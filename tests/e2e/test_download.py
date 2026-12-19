@@ -616,7 +616,8 @@ def test_l8s_install_rolls_nothing_back_when_helm_makes_no_new_revision(tmp_path
 @pytest.mark.download_upgrade
 def test_l8s_models_add_rolls_nothing_back_while_another_upgrade_holds_the_release():
     # A download Job no node can schedule holds the other upgrade in its pre-upgrade hooks, with
-    # its revision pending, until its timeout.
+    # its revision pending, until its timeout. l8s's check before it changes anything finds the
+    # release pending, and says how to free it unless that other command still runs.
     revision = release()["version"]
     holder = subprocess.Popen(
         [
@@ -644,14 +645,22 @@ def test_l8s_models_add_rolls_nothing_back_while_another_upgrade_holds_the_relea
                 f"the other upgrade never held the release: {release()['info']}"
             )
         added = subprocess.run(
-            ["l8s", "models", "add", "--chart", str(CHART), "Qwen3-1.7B-GGUF"],
+            ["l8s", "models", "add", "--chart", str(CHART), "Qwen3-0.6B-GGUF"],
             check=False,
             capture_output=True,
             text=True,
         )
         assert added.returncode != 0, added.stderr
-        assert "another operation" in added.stderr, added.stderr
-        assert "Helm made no new revision" in added.stderr, added.stderr
+        assert (
+            "Helm holds release lemonade in lemonade as pending-upgrade" in added.stderr
+        ), added.stderr
+        assert (
+            "Unless another l8s install or helm command is running on it now"
+            in added.stderr
+        )
+        assert (
+            f"helm rollback lemonade {revision} --namespace lemonade" in added.stderr
+        ), added.stderr
         assert "rolling lemonade back" not in added.stderr, added.stderr
         held = release()
         assert held["version"] == revision + 1, (revision, held["version"])
@@ -703,7 +712,7 @@ exec {real} "$@"
     shim.chmod(0o755)
     revision = release()["version"]
     added = subprocess.run(
-        ["l8s", "models", "add", "--chart", str(CHART), "Qwen3-1.7B-GGUF"],
+        ["l8s", "models", "add", "--chart", str(CHART), "Qwen3-0.6B-GGUF"],
         check=False,
         capture_output=True,
         text=True,
@@ -730,7 +739,8 @@ def test_l8s_rolls_nothing_back_when_another_operator_s_revision_follows_its_fai
     tmp_path, declared
 ):
     # helm, as l8s finds it on PATH, has another operator roll the release back as l8s first reads its
-    # history after its own upgrade failed, so a newer revision follows the failed one.
+    # history after its own upgrade failed, so a newer revision follows the failed one. l8s reads it
+    # before its upgrade too, to count what the download adds, so the operator waits for the upgrade.
     revision = release()["version"]
     real = shutil.which("helm")
     assert real, "helm isn't on PATH"
@@ -740,8 +750,10 @@ def test_l8s_rolls_nothing_back_when_another_operator_s_revision_follows_its_fai
     shim.write_text(
         f"""#!/usr/bin/env bash
 case " $* " in
+  *" upgrade "*" --dry-run"*) ;;
+  *" upgrade "*) touch {tmp_path}/upgraded ;;
   *" history "*)
-    if [ ! -e {tmp_path}/raced ]; then
+    if [ -e {tmp_path}/upgraded ] && [ ! -e {tmp_path}/raced ]; then
       touch {tmp_path}/raced
       {real} -n lemonade rollback lemonade {revision} --timeout=10m > {tmp_path}/other.log 2>&1 ||
         {{ cat {tmp_path}/other.log >&2; exit 1; }}
@@ -1176,6 +1188,41 @@ def registered(name: str) -> bool:
     return asked == "200"
 
 
+def until_registered_as(name: str, checkpoint: str, seconds: float = 300) -> None:
+    """Waits until Lemonade's registration of a declared model names a checkpoint and has its files.
+
+    The registrar replaces a registration whose checkpoint changed by deleting it and importing it again, once the
+    ConfigMap's change reaches its pod, so until then the old checkpoint shows, and between the two, none.
+
+    Args:
+        name: The model's name in values.
+        checkpoint: The checkpoint the registration must name.
+        seconds: How long to wait.
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        answer = kubectl(
+            "exec",
+            "deploy/lemonade",
+            "-c",
+            "lemonade",
+            "--",
+            "sh",
+            "-c",
+            'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -s -w "\\n%{http_code}" -H @- '
+            f'"http://127.0.0.1:13305/v1/models/user.{name}"',
+        )
+        body, _, status = answer.rpartition("\n")
+        model = json.loads(body) if status == "200" else {}
+        if (
+            model.get("checkpoints", {}).get("main") == checkpoint
+            and model["downloaded"]
+        ):
+            return
+        assert time.monotonic() < deadline, (checkpoint, status, body)
+        time.sleep(1)
+
+
 @pytest.mark.download_change
 def test_adding_a_model_downloads_it_and_lemonade_registers_it_without_restarting(
     tmp_path, declared, settled
@@ -1272,14 +1319,14 @@ def test_a_changed_checkpoint_under_a_declared_name_registers_again_without_a_re
     try:
         assert upgraded.returncode == 0, upgraded.stderr
         until_ready(ready)
-        assert downloaded(declared[0]["name"])
+        until_registered_as(declared[0]["name"], f"{repo}:{path}")
         log = kubectl("logs", "job/lemonade-download")
         assert f"Deleting model: user.{declared[0]['name']}" in log, log
         assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
     finally:
         roll_back()
     until_ready(ready)
-    assert downloaded(declared[0]["name"])
+    until_registered_as(declared[0]["name"], f"{repo}:{variant}")
     assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
 
 
@@ -1445,6 +1492,12 @@ def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
         roll_back(revision)
 
 
+# An answer not streamed gets 600 s, from Lemonade's global_timeout and the gateway's headers timeout. llama.cpp's
+# t_max_predict_ms ends its generation at half that, timed from its first token, however slow the runner, so a runner
+# slower than its short stream measured can't run it past either.
+UNSTREAMED_MS = 300_000
+
+
 def long_answer(
     gateway: Lemonade,
     key: str,
@@ -1460,7 +1513,7 @@ def long_answer(
         key: The key to ask with.
         model: The model to ask.
         stream: Whether to stream it.
-        tokens: How many tokens it is.
+        tokens: How many tokens it is, or, not streamed, at most, by `UNSTREAMED_MS`.
         times: For a stream, gets when each of its events arrived, as they arrive.
 
     Returns:
@@ -1474,6 +1527,8 @@ def long_answer(
         "enable_thinking": False,
         "stream": stream,
     }
+    if not stream:
+        body["t_max_predict_ms"] = UNSTREAMED_MS
     request = gateway.request("/v1/chat/completions", body, key=key)
     if not stream:
         status, _, answer = gateway.send(request, timeout=900)

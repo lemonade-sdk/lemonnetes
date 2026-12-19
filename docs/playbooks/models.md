@@ -49,7 +49,7 @@ Through Helm's hooks, a download Job runs at every install, upgrade, and rollbac
 2. The download Job runs Lemonade on the volume to download the models the volume lacks, installs each new set of engine builds in a directory of its own, beside the builds Lemonade runs, and checks that each pinned model has exactly the pinned files, each matching its pin. It deletes a model values no longer declare at the next upgrade, once its engines have stopped.
 3. Helm applies the release. Helm 4's `--wait` then waits until Lemonade's pod is ready, each Job has finished, the volume is bound, and each ModelDeployment is `Ready`, which it is once its engine serves. Helm 3's `--wait` reads no ModelDeployment, and waits for Jobs only with `--wait-for-jobs`, so after it, `l8s status` says when the engines serve. On one host with Helm 4, an install's download runs before this, so `helm install --wait` ends with the models serving; with several hosts, or with Helm 3, it runs after, so install without `--wait` ([Troubleshooting](troubleshooting.md)). New engine builds restart it once, onto them, after a drain; otherwise it keeps running. After a rollback, or with several hosts an install, that stopped Lemonade, a last Job starts it. With the gateway, a container in Lemonade's pod checks each model's files against their pins before it registers the model, then registers its engines, once the kubelet delivers the new list. It checks a model again within 10 s whenever any of its files changes, and while one that Lemonade serves differs from its pins, Lemonade's pod is unready, so no request reaches it. Without it, the pod checks every pin before Lemonade starts.
 
-- **Time:** `l8s install` waits up to 30 minutes for the download. With Helm, `--timeout` defaults to 5 minutes, so give a large model longer. `l8s logs download -f` shows progress.
+- **Time:** `l8s install` waits up to 30 minutes for the download. With Helm, `--timeout` defaults to 5 minutes, so give a large model longer. `l8s install` shows its progress as it waits, and `l8s logs download -f` shows the Job's log.
 - **A failed download,** such as a wrong pin, leaves Lemonade serving its previous models, unless it stopped for engine builds that need its devices. `l8s install` then prints why and rolls back to the last revision that deployed, as [Troubleshooting](troubleshooting.md) says.
 - **The catalog:** [catalog.py](../../.github/scripts/catalog.py) writes it from Lemonade's model list at the chart's Lemonade, with each file's pin and size from Hugging Face, and a GGUF's KV cache and expert count from its header, or a comment saying why not. It records what it read, and every pull request checks the catalog against that record, offline. A check nightly, and a workflow on Dependabot's Lemonade bump, write it again from Lemonade and Hugging Face.
 - **Model and ModelDeployment objects:** the chart writes them from values, one for each served model and each engine, and the gateway routes by them. Lemonade's registration and download come from the same values, so change values, by hand, with `l8s`, or with a [GitOps tool](other-distributions.md#gitops-tools), never the objects.
@@ -200,7 +200,17 @@ A bot writes the catalog, so the chart takes from a catalog model only those fie
 
 ## Size engines
 
-Each engine is a full copy of its model, with KV cache for `engineParallel` requests at once, 4 by default, each of `ctxSize` tokens. The gateway sends it that many at a time, and each slot's prompt cache holds one conversation. A lower `engineParallel` fits more engines, with more requests waiting at the gateway.
+Each engine is a full copy of its model, with KV cache for `engineParallel` requests at once, each of `ctxSize` tokens: 4 by default, and 2 where `l8s install` runs engines on the CPU, unless a `--values` file sets it, then or in an install before. The gateway sends it that many at a time, and each slot's prompt cache holds one conversation. A lower `engineParallel` fits more engines, with more requests waiting at the gateway.
+
+On the CPU, 2 slots serve one person as fast as 4, in 1,154 MiB less for the default model. For Qwen3-4B-Instruct-2507 at a `ctxSize` of 4,096, with 16 threads on 8 cores of a Ryzen AI Max+ 395, each request a prompt of about 450 tokens and 256 tokens out, the medians [range] of 4 runs, taken while other work on the host left the cores used under 17% busy:
+
+| Slots | One chat | Two chats at once | Four chats at once | A chat beside a title and tags request: chat, title | llama-server's KV and buffers (RssAnon) |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 12.3 s [12.1-12.6] | 24.6 s [24.3-25.8] | 50.2 s [48.6-53.7] | 15.8 s, 7.9 s [0.9-16.9] | 2,378 MiB |
+| 2 | 12.2 s [12.1-13.9] | 15.8 s [15.3-16.5] | 29.8 s [28.3-44.3] | 15.0 s, 1.4 s [1.3-1.4] | 2,954 MiB |
+| 4 | 12.2 s [12.2-12.6] | 15.5 s [15.3-16.2] | 19.3 s [17.6-24.0] | 13.8 s, 1.6 s [1.5-1.6] | 4,107 MiB |
+
+Each time is the last request's end. With 1 slot, Open WebUI's title and tags requests wait behind the chat. Each slot's KV cache is held from the engine's start, so memory doesn't vary with the load.
 
 `ctxSize` sets a `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm` engine's context, and is refused on other recipes. An engine without one gets its model's `ctxSize` from the catalog on a device, or else 16,384, and 4,096 on the CPU. Agents need at least 16,384, since Claude Code's first request alone is 9,600 to 9,800 tokens ([findings](../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)).
 
@@ -234,9 +244,9 @@ With the gateway, Lemonade's pod requests 512 MiB of host memory, plus what foll
 - `kvCacheKiBPerToken` times its `ctxSize` times `engineParallel`, and `kvCacheMiBPerSlot` times `engineParallel`, the fixed cache of sliding-window layers, such as Gemma's, a hybrid model's recurrent state, such as Qwen3.6's, and llama.cpp's output buffer, up to 1 MiB;
 - for llama.cpp, a compute buffer of its batch times `computeKiBPerToken` and 2 bytes per token of `ctxSize`, 27 MiB, and for a model with an `mmproj`, its vision projector's compute buffer, `computeMiB`; for other recipes, `computeMiB`. The batch is 512, 2,048 for `moe: true`, an embedding or reranking engine's `ctxSize`, or the model's own `-ub`, at most its `-b`, or 2,048 without one, as llama.cpp caps it.
 
-For Qwen3-4B-Instruct-2507 at the CPU's default `ctxSize`, an engine takes 2,382 MiB of weights, 2,304 MiB of KV cache, and an 87 MiB compute buffer. A recipe that takes no `ctxSize` needs no KV fields. An encoder, such as the catalog's reranker, keeps no KV cache in llama.cpp, so its `kvCacheKiBPerToken` is 0.
+For Qwen3-4B-Instruct-2507 at the CPU's default `ctxSize` and `l8s install`'s 2 slots, an engine takes 2,382 MiB of weights, 1,152 MiB of KV cache, and an 87 MiB compute buffer. A recipe that takes no `ctxSize` needs no KV fields. An encoder, such as the catalog's reranker, keeps no KV cache in llama.cpp, so its `kvCacheKiBPerToken` is 0.
 
-The catalog's larger models run on the CPU too. With one engine each at the defaults, Lemonade's pod requests 24,649 MiB for gpt-oss-20b-mxfp4-GGUF, 35,599 MiB for Qwen3-30B-A3B-Instruct-2507-GGUF, 37,845 MiB for Qwen3-Coder-30B-A3B-Instruct-GGUF, 46,052 MiB for Qwen3.6-35B-A3B-GGUF, and 122,753 MiB for gpt-oss-120b-mxfp-GGUF: about twice each model's files, since the page cache and the engine each hold a copy.
+The catalog's larger models run on the CPU too. With one engine each at `l8s install`'s defaults, Lemonade's pod requests 24,347 MiB for gpt-oss-20b-mxfp4-GGUF, 34,829 MiB for Qwen3-30B-A3B-Instruct-2507-GGUF, 37,075 MiB for Qwen3-Coder-30B-A3B-Instruct-GGUF, 45,764 MiB for Qwen3.6-35B-A3B-GGUF, and 122,301 MiB for gpt-oss-120b-mxfp-GGUF: about twice each model's files, since the page cache and the engine each hold a copy.
 
 ### A model the catalog hasn't measured, on the CPU
 
@@ -245,7 +255,7 @@ The catalog has these fields for Qwen3-0.6B-GGUF, Qwen3-4B-Instruct-2507-GGUF, Q
 The chart doesn't guess an engine's memory. If a model you serve on the CPU lacks one of these fields, the install stops before it changes anything, with a message such as:
 
 ```text
-model Qwen3-Coder-Next-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen3-coder-next-gguf-cee0ec's fixed KV cache per slot. Name a catalog model that has it, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says
+model Qwen3-Coder-Next-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen3-coder-next-gguf-cee0ec's fixed KV cache per slot. Name a model that l8s models catalog sizes under ON THE CPU, serve this one on a GPU, set resources.requests.memory yourself, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says
 ```
 
 It means the chart can't tell Kubernetes how much memory that engine needs. You can:

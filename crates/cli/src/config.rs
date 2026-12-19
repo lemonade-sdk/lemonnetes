@@ -60,6 +60,9 @@ pub struct File {
     pub as_user: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub as_groups: Vec<String>,
+    /// The days the K3s server l8s install set up keeps its API server's audit log.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub audit_days: Option<u32>,
 }
 
 /// How the K3s server `l8s install` set up on this host came to be.

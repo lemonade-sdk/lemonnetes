@@ -1,5 +1,6 @@
 Steps that need root (each runs through sudo):
   sudo rm -f /etc/rancher/k3s/join-token /etc/rancher/k3s/l8s-proxy.env /var/lib/rancher/k3s/server/audit.yaml /var/lib/rancher/k3s/server/psa.yaml
+  sudo rm -rf /etc/rancher/k3s/l8s-curl
   sudo ufw --force delete each rule sudo ufw status numbered lists with a comment l8s join gives its rules, if ufw is here
   sudo rm -f /etc/systemd/timesyncd.conf.d/l8s.conf
   sudo systemctl restart systemd-timesyncd
@@ -7,6 +8,7 @@ Steps that need root (each runs through sudo):
 
 Plan:
   [sudo]  sudo rm -f /etc/rancher/k3s/join-token /etc/rancher/k3s/l8s-proxy.env /var/lib/rancher/k3s/server/audit.yaml /var/lib/rancher/k3s/server/psa.yaml
+  [sudo]  sudo rm -rf /etc/rancher/k3s/l8s-curl
   [sudo]  sudo ufw --force delete each rule sudo ufw status numbered lists with a comment l8s join gives its rules, if ufw is here
   [sudo]  sudo rm -f /etc/systemd/timesyncd.conf.d/l8s.conf
   [sudo]  sudo systemctl restart systemd-timesyncd

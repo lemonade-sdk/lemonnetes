@@ -91,7 +91,18 @@ tests:
           value: Never
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\n *\(cd "\$root" && sha256sum --strict --quiet -c "/etc/lemonade/\$pins"\) \|\| \{\n *echo "l8s: \$id differs from its pins\. [^\n]*"\n *return 2\n *\}\n *done < /etc/lemonade/models\.txt\n *\[ -z "\$gone" \] \|\| return 3\n\}\ncheck_pins "" \|\| exit \$\?\nfor engine in '
+          pattern: '\n *\(cd "\$root" && pinned_sums "/etc/lemonade/\$pins" --strict --quiet\) \|\| \{\n *echo "l8s: \$id differs from its pins\. [^\n]*"\n *return 2\n *\}\n *done < /etc/lemonade/models\.txt\n *\[ -z "\$gone" \] \|\| return 3\n\}\n(.*\n)*?check_pins "" \|\| exit \$\?\nfor engine in '
+
+  - it: hashes only regular files in its pin check, so a pipe or a device in a pinned file's place differs without a read that would block it
+    template: download.yaml
+    documentIndex: 2
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: "pinned_sums\\(\\) \\{\\n *pinned_list=\\$1\\n *shift\\n *pinned_odd=\\$\\(sed 's/\\^\\[0-9a-f\\]\\*  //' \"\\$pinned_list\" \\| while IFS= read -r pinned_file; do\\n *\\[ ! -e \"\\$pinned_file\" \\] \\|\\| \\[ -f \"\\$pinned_file\" \\] \\|\\| printf '%s: FAILED\\\\n' \"\\$pinned_file\"\\n"
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\(cd "\$root" && pinned_sums "/etc/lemonade/\$pins" --strict --quiet --ignore-missing 2>&1\)'
 
   - it: on the CPU, installs whisper.cpp's and stable-diffusion.cpp's CPU builds, unless settings name another backend, which Lemonade then serves them on
     template: download.yaml
@@ -205,7 +216,7 @@ tests:
           pattern: '\nrestore\(\) \{\n *\[ -s "\$aside\.txt" \] \|\| return 0\n *tac "\$aside\.txt" \| while IFS=''\|'' read -r file kept; do \[ ! -d "\$kept" \] \|\| \[ -L "\$kept" \] \|\| rm -rf "\$file"; mv -f "\$kept" "\$file"; done\n(.*\n){2}\}\nrestore\ntrap restore EXIT\n'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\nwhile read -r id role scope pins; do\n(.*\n){3} *\[ -n "\$root" \] \|\| continue\n(.*\n){4} *stale=\$\( \(cd "\$root" && sha256sum -c "/etc/lemonade/\$pins" 2>/dev/null \| sed -n ''s/: FAILED\.\*\$//p''\) \| sed "s\|\^\|\$root/\|"\)\n(.*\n){2} *printf ''%s\\n'' "\$stale" \| while read -r path; do\n *\[ -n "\$path" \] && \{ \[ -e "\$path" \] \|\| \[ -L "\$path" \]; \} \|\| continue\n *kept=\$aside/\$\(wc -l < "\$aside\.txt"\)\n *mv "\$path" "\$kept" && echo "\$path\|\$kept" >> "\$aside\.txt"\n *done\ndone < /etc/lemonade/models\.txt\nfor model in /etc/lemonade/model-\*\.json; do\n'
+          pattern: '\nwhile read -r id role scope pins; do\n(.*\n){3} *\[ -n "\$root" \] \|\| continue\n(.*\n){4} *stale=\$\( \(cd "\$root" && pinned_sums "/etc/lemonade/\$pins" 2>/dev/null \| sed -n ''s/: FAILED\.\*\$//p''\) \| sed "s\|\^\|\$root/\|"\)\n(.*\n){2} *printf ''%s\\n'' "\$stale" \| while read -r path; do\n *\[ -n "\$path" \] && \{ \[ -e "\$path" \] \|\| \[ -L "\$path" \]; \} \|\| continue\n *kept=\$aside/\$\(wc -l < "\$aside\.txt"\)\n *mv "\$path" "\$kept" && echo "\$path\|\$kept" >> "\$aside\.txt"\n *done\ndone < /etc/lemonade/models\.txt\nfor model in /etc/lemonade/model-\*\.json; do\n'
 
   - it: records, before its imports, what it may still delete and what it declares, so a failed run can't lose track
     template: download.yaml
@@ -251,10 +262,18 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\n *for build in flm:; do\n(.*\n)* *lemonade backends install "\$recipe:\$backend" \|\| \{\n(.*\n)* *done\n(.*\n)*for model in /etc/lemonade/model-\*\.json; do\n(.*\n)* *lemonade import "\$model"'
+          pattern: '\n *for build in flm:; do\n(.*\n)* *lemonade backends install "\$recipe:\$backend" \|\| \{\n(.*\n)* *done\n(.*\n)*for model in /etc/lemonade/model-\*\.json; do\n(.*\n)* *\{ lemonade import "\$model"'
       - notMatchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'lemonade import "\$model"(.*\n)*.*lemonade backends install'
+
+  - it: logs each percent of a model's import as a line, at once, and fails on the import's failure
+    template: download.yaml
+    documentIndex: 2
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\n *\{ lemonade import "\$model" 2>&1 \|\| echo \$\? > /tmp/l8s-import-failed; \} \| stdbuf -oL tr ''\\r'' ''\\n''\n *if \[ -e /tmp/l8s-import-failed \]; then\n *echo "l8s: \$id didn''t import, [^\n]*\n *exit 1\n'
 
   - it: also installs the build a model's recipeOptions name, once, else values' backend, and asks Lemonade only for its own picks
     template: download.yaml

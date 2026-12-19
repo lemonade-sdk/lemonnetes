@@ -34,8 +34,8 @@ use serde_json::json;
 
 use crate::config::{File, K3sOrigin, Settings};
 use crate::install::{
-    AmdGpu, GATEWAY_ARCHIVE, GpuIsolation, GpuRule, K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_PROXY_ENV,
-    KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os,
+    AmdGpu, GATEWAY_ARCHIVE, GpuIsolation, GpuRule, K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_CURL_HOME,
+    K3S_PROXY_ENV, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os,
     RANCHER_DESKTOP_CONTEXT, helm, kubelet_runs,
 };
 use crate::join::{K3S_PORTS, K3S_RANGES, TIMESYNCD, TOKEN_FILE};
@@ -354,6 +354,10 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Result<Pl
         ),
     };
     steps.push(Step::Run(k3s));
+    // K3s's own uninstall deletes it with the rest of /etc/rancher/k3s.
+    if !present {
+        steps.push(Step::Run(Run::root(["rm", "-rf", K3S_CURL_HOME])));
+    }
     if here.k3s == (K3s::Server { present: true }) {
         steps.push(Step::Run(Run::root(["rm", "-f", K3S_NODE_PASSWORD])));
     }
@@ -686,7 +690,7 @@ pub fn kept(here: &ThisHost, options: Options, settings: &Settings, sandbox: boo
 /// Sets the kernel's settings back on this host, as `kernel_restore` says.
 pub fn restore_kernel() -> Result<(), String> {
     for run in kernel_restore(Path::new("/")) {
-        run.run()?;
+        run.run(None)?;
     }
     Ok(())
 }
@@ -739,7 +743,7 @@ pub fn delete_join_firewall_rules() -> Result<(), String> {
         .iter()
         .rev()
     {
-        Run::root(["ufw", "--force", "delete", &number.to_string()]).run()?;
+        Run::root(["ufw", "--force", "delete", &number.to_string()]).run(None)?;
     }
     Ok(())
 }
@@ -1782,7 +1786,7 @@ mod tests {
                     }
                 })
                 .collect();
-            run.run().unwrap();
+            run.run(None).unwrap();
         }
     }
 

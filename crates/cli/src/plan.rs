@@ -1,19 +1,21 @@
 //! A plan: the steps a command takes, printed in full by `--dry-run`, with the ones that need
 //! root first.
 
+use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 use std::fs;
-use std::io::ErrorKind;
 use std::io::Write as _;
+use std::io::{BufRead as _, BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use control::crd::ModelDeployment;
 use k8s_openapi::ByteString;
-use k8s_openapi::api::apps::v1::{Deployment, StatefulSet};
+use k8s_openapi::api::apps::v1::{DaemonSet, Deployment, StatefulSet};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
@@ -22,12 +24,16 @@ use kube::{Api, Client};
 use serde_json::{Value, json};
 
 use crate::config::{File, Settings};
+use crate::fits::{Fits, may_run_on};
 use crate::install::{
-    self, GPU_ISOLATION_RULE, HELM_MINIMUM, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE,
-    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, Removals, check_helm, check_k3s_here,
-    check_rancher_desktop, k3s_network, rancher_desktop_settings,
+    self, CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, GPU_ISOLATION_RULE, HELM_MINIMUM,
+    KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, KUBERNETES_MINIMUM, RANCHER_DESKTOP_ENGINE,
+    RANCHER_DESKTOP_KUBERNETES, Removals, check_helm, check_k3s_here, check_kubernetes_version,
+    check_rancher_desktop, check_release, device_plugin_runs, helm_output, k3s_network,
+    rancher_desktop_settings,
 };
 use crate::node::Admission;
+use crate::progress::{self, Waiting};
 use crate::status::condition;
 use crate::uninstall::{
     delete_join_firewall_rules, delete_keys, delete_leftovers, delete_namespace,
@@ -35,14 +41,13 @@ use crate::uninstall::{
 };
 
 pub const FIELD_MANAGER: &str = "l8s";
+const PSA_ENFORCE: &str = "pod-security.kubernetes.io/enforce";
 /// The annotation Helm writes on an object a release owns, naming the release.
 const HELM_RELEASE: &str = "meta.helm.sh/release-name";
 /// The label the CRD chart puts on each definition, naming its version.
 const CHART_VERSION: &str = "l8s.lemonade-server.ai/chart-version";
 const NODE_TIMEOUT: Duration = Duration::from_mins(5);
 const ROLLOUT_TIMEOUT: Duration = Duration::from_mins(15);
-/// How often a rollout's wait asks whether the scheduler has found no Node with room for a pod.
-const SCHEDULING_POLL: Duration = Duration::from_secs(10);
 const ENGINES_POLL: Duration = Duration::from_secs(2);
 
 /// What a command reads on standard input.
@@ -117,7 +122,9 @@ impl Run {
         }
     }
 
-    pub fn run(&self) -> Result<(), String> {
+    /// Runs the command; while `waiting` spins, the command's output passes on through it, and
+    /// its log's last line, if it has a log, says why it still waits.
+    pub fn run(&self, waiting: Option<&Waiting>) -> Result<(), String> {
         let command_line = self.command();
         let (program, args) = match (self.root, command_line.split_first()) {
             (true, _) => ("sudo", command_line.as_slice()),
@@ -157,6 +164,14 @@ impl Run {
             }
             None => None,
         };
+        let spinning = waiting.filter(|w| w.spins() && self.log.is_none());
+        if spinning.is_some() {
+            if self.stdout.is_none() {
+                command.stdout(Stdio::piped());
+            }
+            command.stderr(Stdio::piped());
+        }
+        let mut passing = Vec::new();
         let ran = command
             .spawn()
             .map_err(|e| match e.kind() {
@@ -164,42 +179,20 @@ impl Run {
                 _ => format!("{program}: {e}"),
             })
             .and_then(|mut child| {
+                if let Some(waiting) = spinning {
+                    passing.extend(child.stdout.take().map(|out| pass_on(out, waiting, true)));
+                    passing.extend(child.stderr.take().map(|err| pass_on(err, waiting, false)));
+                }
                 if let (Some(bytes), Some(mut stdin)) = (&checked, child.stdin.take()) {
                     stdin
                         .write_all(bytes)
                         .map_err(|e| format!("{program}: {e}"))?;
                 }
-                let Some((limit, stuck)) = self.deadline else {
-                    return child.wait().map_err(|e| format!("{program}: {e}"));
-                };
-                if self.root {
-                    let status = child.wait().map_err(|e| format!("{program}: {e}"))?;
-                    // timeout's own codes: 124 once it stopped the command, 137 once it killed it.
-                    return match status.code() {
-                        Some(124 | 137) => Err(format!(
-                            "{program} didn't return within {}; {stuck}",
-                            spoken(limit)
-                        )),
-                        _ => Ok(status),
-                    };
-                }
-                let started = Instant::now();
-                loop {
-                    if let Some(status) = child.try_wait().map_err(|e| format!("{program}: {e}"))? {
-                        return Ok(status);
-                    }
-                    if started.elapsed() >= limit {
-                        if child.kill().is_ok() {
-                            let _ = child.wait();
-                        }
-                        return Err(format!(
-                            "{program} didn't return within {}; {stuck}",
-                            spoken(limit)
-                        ));
-                    }
-                    std::thread::sleep(Duration::from_millis(200));
-                }
+                self.wait(&mut child, program, waiting)
             });
+        for thread in passing {
+            let _ = thread.join();
+        }
         match (ran, &self.stdout, partial) {
             (Ok(status), Some(path), Some(partial)) if status.success() => {
                 fs::rename(&partial, path).map_err(|e| format!("{}: {e}", path.display()))
@@ -220,6 +213,71 @@ impl Run {
             }
         }
     }
+
+    /// Waits for `child`, which runs `program`, and stops it past the deadline; meanwhile, the
+    /// last line of the command's log, if it has one, says through `waiting` why it still waits.
+    fn wait(
+        &self,
+        child: &mut Child,
+        program: &str,
+        waiting: Option<&Waiting>,
+    ) -> Result<ExitStatus, String> {
+        let Some((limit, stuck)) = self.deadline else {
+            return child.wait().map_err(|e| format!("{program}: {e}"));
+        };
+        if self.root {
+            let status = child.wait().map_err(|e| format!("{program}: {e}"))?;
+            // timeout's own codes: 124 once it stopped the command, 137 once it killed it.
+            return match status.code() {
+                Some(124 | 137) => Err(format!(
+                    "{program} didn't return within {}; {stuck}",
+                    spoken(limit)
+                )),
+                _ => Ok(status),
+            };
+        }
+        let started = Instant::now();
+        let mut read = started;
+        loop {
+            if let Some(status) = child.try_wait().map_err(|e| format!("{program}: {e}"))? {
+                return Ok(status);
+            }
+            if let (Some(waiting), Some(path)) = (waiting, &self.log)
+                && read.elapsed() >= Duration::from_secs(1)
+            {
+                read = Instant::now();
+                let log = fs::read(path).unwrap_or_default();
+                let log = String::from_utf8_lossy(&log);
+                if let Some(line) = log.lines().map(str::trim).rfind(|l| !l.is_empty()) {
+                    waiting.update(line);
+                }
+            }
+            if started.elapsed() >= limit {
+                if child.kill().is_ok() {
+                    let _ = child.wait();
+                }
+                return Err(format!(
+                    "{program} didn't return within {}; {stuck}",
+                    spoken(limit)
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+}
+
+/// A thread passing on each line `from` gives through `waiting`; `stdout` when `from` is the
+/// command's standard output.
+fn pass_on(from: impl Read + Send + 'static, waiting: &Waiting, stdout: bool) -> JoinHandle<()> {
+    let waiting = waiting.clone();
+    std::thread::spawn(move || {
+        for line in BufReader::new(from).split(b'\n').map_while(Result::ok) {
+            waiting.pass_on(
+                String::from_utf8_lossy(&line).trim_end_matches('\r'),
+                stdout,
+            );
+        }
+    })
 }
 
 /// The bytes of `path`, if their SHA-256 is `sha256`.
@@ -316,6 +374,12 @@ pub fn quote(text: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kube {
     WaitNode,
+    /// Stops unless the API server runs Kubernetes `KUBERNETES_MINIMUM` or later, before any step
+    /// changes the cluster.
+    KubernetesVersion,
+    /// Fetches and checks AMD's GPU device plugin's chart, then installs it, unless the cluster
+    /// already runs that plugin.
+    DevicePlugin(Box<DevicePlugin>),
     /// Creates or updates the namespace, enforcing the restricted Pod Security Standard.
     Namespace(String),
     /// Waits for the Deployment to roll out, if the release has it, as one without its gateway
@@ -412,6 +476,15 @@ pub enum Kube {
     ServiceLb,
 }
 
+/// AMD's GPU device plugin's chart, fetched to `archive`, checked against `sha256`, and installed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DevicePlugin {
+    pub fetch: Run,
+    pub archive: PathBuf,
+    pub sha256: &'static str,
+    pub install: Run,
+}
+
 impl fmt::Display for Kube {
     #[expect(
         clippy::too_many_lines,
@@ -423,6 +496,21 @@ impl fmt::Display for Kube {
                 f,
                 "wait for a Node to be Ready, for at most {}",
                 spoken(NODE_TIMEOUT)
+            ),
+            Kube::KubernetesVersion => {
+                let (major, minor) = KUBERNETES_MINIMUM;
+                write!(
+                    f,
+                    "stop unless the cluster runs Kubernetes {major}.{minor} or later, which the chart needs"
+                )
+            }
+            Kube::DevicePlugin(plugin) => write!(
+                f,
+                "unless a DaemonSet already runs ROCm's device plugin or a Node offers amd.com/gpu: {}, then sha256 {} == {}, then {}",
+                plugin.fetch,
+                plugin.archive.display(),
+                plugin.sha256,
+                plugin.install
             ),
             Kube::ProxySecret {
                 namespace, name, ..
@@ -439,7 +527,7 @@ impl fmt::Display for Kube {
                 deployment,
             } => write!(
                 f,
-                "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}, unless its pod requests more memory than any Node has",
+                "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}, unless its pod requests more memory than any Node it may run on has",
                 spoken(ROLLOUT_TIMEOUT)
             ),
             Kube::RegistryTls {
@@ -452,37 +540,10 @@ impl fmt::Display for Kube {
                 crate::grow::REGISTRY_TLS,
                 config.display()
             ),
-            Kube::LabelNode {
-                node,
-                label,
-                value,
-                uid,
-            } => match uid {
-                Some(uid) => write!(
-                    f,
-                    "label Node {node} {label}={value}, while its UID is {uid}"
-                ),
-                None => write!(f, "label Node {node} {label}={value}"),
-            },
-            Kube::UnlabelNode { node, label } => write!(f, "remove Node {node}'s label {label}"),
-            Kube::Admit {
-                namespace,
-                config_map,
-                node,
-                admission,
-            } => match admission {
-                Some(Admission { join_id, uid }) => write!(
-                    f,
-                    "admit Node {node}, UID {uid}, joined with ID {join_id}, in ConfigMap {namespace}/{config_map}"
-                ),
-                None => write!(
-                    f,
-                    "admit Node {node} no longer, in ConfigMap {namespace}/{config_map}"
-                ),
-            },
-            Kube::UnannotateNode { node, annotation } => {
-                write!(f, "remove Node {node}'s annotation {annotation}")
-            }
+            Kube::LabelNode { .. }
+            | Kube::UnlabelNode { .. }
+            | Kube::Admit { .. }
+            | Kube::UnannotateNode { .. } => self.fmt_node(f),
             Kube::StatefulSetReady { namespace, name } => write!(
                 f,
                 "wait for StatefulSet {namespace}/{name}'s pods to be ready, for at most {}",
@@ -503,7 +564,7 @@ impl fmt::Display for Kube {
             ),
             Kube::Lemonades { namespace, .. } => write!(
                 f,
-                "wait for each host's Lemonade Deployment in {namespace} to roll out, for at most {}, unless a pod requests more memory than any Node has",
+                "wait for each host's Lemonade Deployment in {namespace} to roll out, for at most {}, unless a pod requests more memory than any Node it may run on has",
                 spoken(ROLLOUT_TIMEOUT)
             ),
             Kube::Crds { path, .. } => write!(
@@ -546,6 +607,46 @@ impl fmt::Display for Kube {
     }
 }
 
+impl Kube {
+    /// Says what a step on a Node does: label it, admit it, or remove a label or annotation.
+    fn fmt_node(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Kube::LabelNode {
+                node,
+                label,
+                value,
+                uid,
+            } => match uid {
+                Some(uid) => write!(
+                    f,
+                    "label Node {node} {label}={value}, while its UID is {uid}"
+                ),
+                None => write!(f, "label Node {node} {label}={value}"),
+            },
+            Kube::UnlabelNode { node, label } => write!(f, "remove Node {node}'s label {label}"),
+            Kube::Admit {
+                namespace,
+                config_map,
+                node,
+                admission,
+            } => match admission {
+                Some(Admission { join_id, uid }) => write!(
+                    f,
+                    "admit Node {node}, UID {uid}, joined with ID {join_id}, in ConfigMap {namespace}/{config_map}"
+                ),
+                None => write!(
+                    f,
+                    "admit Node {node} no longer, in ConfigMap {namespace}/{config_map}"
+                ),
+            },
+            Kube::UnannotateNode { node, annotation } => {
+                write!(f, "remove Node {node}'s annotation {annotation}")
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 fn spoken(duration: Duration) -> String {
     match duration.as_secs() {
         seconds if seconds % 60 == 0 => format!("{} min", seconds / 60),
@@ -576,6 +677,9 @@ pub enum Step {
         text: String,
         shown: String,
     },
+    /// Writes the values file at `path` that gives engines on the CPU `CPU_ENGINE_PARALLEL` slots,
+    /// unless the release's own values set `engineParallel`, which Helm then keeps.
+    CpuSlots(PathBuf),
     Kube(Kube),
     /// Stops unless Rancher Desktop already runs, or will start, at the settings l8s starts it with.
     RancherDesktop,
@@ -596,6 +700,12 @@ pub enum Step {
     /// Says which of the release's models and engines the upgrade removes, as `--allow-removal`
     /// lets it.
     Removes(Removals),
+    /// Says what the next Helm upgrade downloads, and stops unless it fits.
+    Fits(Box<Fits>),
+    /// Stops if Helm holds the release pending, from an install, upgrade, or rollback that
+    /// stopped partway, which Helm then refuses to change; through the kubeconfig given, as the
+    /// K3s already here's copy before K3s's installer restarts it, else the install's.
+    Release(Option<PathBuf>),
     /// Root sets the kernel's settings back to what they were before l8s install or join changed
     /// them, unless a kubelet still runs.
     Kernel,
@@ -611,20 +721,32 @@ pub enum Step {
 }
 
 impl Step {
+    /// Whether this is Helm's install or upgrade of `release`, which waits on the chart's hooks,
+    /// such as the model download, so l8s narrates its pods meanwhile.
+    pub fn upgrades(&self, release: &str) -> bool {
+        matches!(self, Step::Helm(run)
+            if run.argv.get(1).is_some_and(|a| a == "upgrade")
+                && run.argv.iter().any(|a| a == release))
+    }
+
     fn tag(&self) -> &'static str {
         match self {
             Step::Run(run) if run.root => "sudo",
             Step::Kernel | Step::JoinFirewall | Step::GpuIsolationLeft => "sudo",
             Step::Run(_) => "you",
-            Step::Helm(_) | Step::HelmUpgrade(_) => "helm",
+            Step::Helm(_) | Step::HelmUpgrade(_) | Step::Kube(Kube::DevicePlugin(_)) => "helm",
             Step::Check { .. }
             | Step::RancherDesktop
             | Step::K3sHere { .. }
             | Step::Removes(_)
-            | Step::NoLemonadeHere(_) => "check",
-            Step::Write { .. } | Step::RegistryCa(_) | Step::Save { .. } | Step::Private { .. } => {
-                "write"
-            }
+            | Step::NoLemonadeHere(_)
+            | Step::Fits(_)
+            | Step::Release(_) => "check",
+            Step::Write { .. }
+            | Step::RegistryCa(_)
+            | Step::Save { .. }
+            | Step::Private { .. }
+            | Step::CpuSlots(_) => "write",
             Step::Kube(_) => "kube",
         }
     }
@@ -654,10 +776,25 @@ impl fmt::Display for Step {
                 serde_json::to_string(file).map_err(|_| fmt::Error)?
             ),
             Step::Private { path, shown, .. } => write!(f, "{}: {shown}", path.display()),
+            Step::CpuSlots(path) => write!(
+                f,
+                "{}: {{\"engineParallel\":{CPU_ENGINE_PARALLEL}}}, unless the release's own values set engineParallel, which it keeps",
+                path.display()
+            ),
             Step::Kube(kube) => write!(f, "{kube}"),
+            Step::Fits(fits) => write!(f, "{fits}"),
             Step::RancherDesktop => write!(
                 f,
                 "stop unless Rancher Desktop, as rdctl list-settings or its settings.json says, runs {RANCHER_DESKTOP_ENGINE} with Kubernetes off or at {RANCHER_DESKTOP_KUBERNETES}"
+            ),
+            Step::Release(None) => write!(
+                f,
+                "stop if Helm holds the release pending, from an install, upgrade, or rollback that stopped partway"
+            ),
+            Step::Release(Some(kubeconfig)) => write!(
+                f,
+                "stop if Helm, through {}, holds the release pending, from an install, upgrade, or rollback that stopped partway",
+                kubeconfig.display()
             ),
             Step::K3sHere { kubeconfig, .. } => write!(
                 f,
@@ -772,7 +909,6 @@ impl Plan {
         for step in &self.0 {
             eprintln!("l8s: [{}] {step}", step.tag());
             match step {
-                Step::Run(run) | Step::Helm(run) => run.run()?,
                 Step::HelmUpgrade(run) => {
                     let mut bytes = [0u8; 8];
                     SystemRandom::new()
@@ -784,15 +920,49 @@ impl Plan {
                         "--labels".to_owned(),
                         format!("{}={attempt}", install::ATTEMPT),
                     ]);
-                    if let Err(failed) = labeled.run() {
+                    if let Err(failed) = helm_upgrade(&labeled, settings, client.clone()).await {
                         return Err(install::recover(settings, failed, &attempt).await);
                     }
                 }
+                Step::Helm(run) if step.upgrades(&settings.release) => {
+                    helm_upgrade(run, settings, client.clone()).await?;
+                }
+                // K3s's install script, which root reads checked, and which can run for minutes.
+                Step::Run(run) if run.root && run.stdin_sha256.is_some() => {
+                    let waiting = Waiting::after_output("waiting for K3s's install script");
+                    run.run(Some(&waiting))?;
+                    waiting.done("K3s's install script finished");
+                }
+                Step::Run(run) if !run.root && run.deadline.is_some() => {
+                    let command = run.argv.iter().take(2).cloned().collect::<Vec<_>>();
+                    let waiting = Waiting::start(format!("waiting for {}", command.join(" ")));
+                    run.run(Some(&waiting))?;
+                    waiting.done(&format!("{} returned", command.join(" ")));
+                }
+                Step::Run(run) | Step::Helm(run) => run.run(None)?,
                 Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),
                 Step::Write { path, file } => file.write(path)?,
                 Step::Save { path, input } => save(path, input)?,
                 Step::RegistryCa(dir) => crate::registry::make_ca(dir)?,
                 Step::Private { path, text, .. } => write_private(path, text.as_bytes())?,
+                Step::CpuSlots(path) => {
+                    let release = &settings.release;
+                    let set = match helm_output(settings, &["get", "values", release, "-o", "json"])
+                    {
+                        Ok(values) => serde_json::from_str::<Value>(&values)
+                            .map_err(|e| format!("helm get values {release}: {e}"))?
+                            .get("engineParallel")
+                            .is_some(),
+                        Err(e) if e.contains("release: not found") => false,
+                        Err(e) => return Err(e),
+                    };
+                    let text = if set {
+                        json!({})
+                    } else {
+                        json!({"engineParallel": CPU_ENGINE_PARALLEL})
+                    };
+                    write_private(path, text.to_string().as_bytes())?;
+                }
                 Step::RancherDesktop => {
                     check_rancher_desktop(rancher_desktop_settings()?.as_ref())?;
                 }
@@ -800,6 +970,14 @@ impl Plan {
                     check_k3s_here(settings, kubeconfig, flags).await?;
                 }
                 Step::Removes(_) => {}
+                Step::Fits(fits) => {
+                    if client.is_none() {
+                        client = Some(settings.client(false).await?);
+                    }
+                    fits.check(client.clone().ok_or("no client")?, settings)
+                        .await?;
+                }
+                Step::Release(here) => check_release(settings, here.as_deref())?,
                 Step::Kernel => restore_kernel()?,
                 Step::JoinFirewall => delete_join_firewall_rules()?,
                 Step::Kube(kube) => {
@@ -874,31 +1052,135 @@ fn save(path: &Path, input: &Input) -> Result<(), String> {
     fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// Runs `run`, Helm's upgrade of the release `settings` name, which waits on the chart's hooks,
+/// such as the model download, while `client`, if l8s has one yet, reads what the release's pods
+/// do.
+async fn helm_upgrade(
+    run: &Run,
+    settings: &Settings,
+    client: Option<Client>,
+) -> Result<(), String> {
+    let waiting = Waiting::start(format!(
+        "waiting for Helm to upgrade release {}",
+        settings.release
+    ));
+    let ended = match &client {
+        Some(client) => progress::ended_pods(client, &settings.namespace, &settings.release).await,
+        None => BTreeSet::new(),
+    };
+    let narrating = client.map(|client| {
+        let (namespace, release) = (settings.namespace.clone(), settings.release.clone());
+        let (waiting, narrator, ended) = (waiting.clone(), client.clone(), ended.clone());
+        let task = tokio::spawn(async move {
+            loop {
+                if let Some(state) =
+                    progress::release_state(&narrator, &namespace, &release, &ended).await
+                {
+                    waiting.update(&state);
+                }
+                tokio::time::sleep(progress::POLL).await;
+            }
+        });
+        (task, client)
+    });
+    let helm = {
+        let (run, waiting) = (run.clone(), waiting.clone());
+        tokio::task::spawn_blocking(move || run.run(Some(&waiting)))
+    };
+    let ran = helm.await.map_err(|e| e.to_string()).and_then(|ran| ran);
+    if let Some((narrating, client)) = narrating {
+        narrating.abort();
+        // A hook that failed as Helm returned says why in its log's last lines.
+        if ran.is_err()
+            && let Some(state) =
+                progress::release_state(&client, &settings.namespace, &settings.release, &ended)
+                    .await
+        {
+            waiting.update(&state);
+        }
+    }
+    ran.map(|()| waiting.done(&format!("Helm upgraded release {}", settings.release)))
+        .map_err(|e| format!("{e}{}", last_seen(&waiting)))
+}
+
+/// Where a wait that failed stood, as the cluster last said.
+fn last_seen(waiting: &Waiting) -> String {
+    waiting.seen().map_or_else(String::new, |seen| {
+        format!("; when l8s last looked, {seen}")
+    })
+}
+
 /// Applies Namespace `name`, enforcing the restricted Pod Security Standard.
 async fn apply_namespace(client: Client, name: &str) -> Result<(), String> {
     let namespace = Namespace {
         metadata: ObjectMeta {
             name: Some(name.to_owned()),
-            labels: Some(
-                [(
-                    "pod-security.kubernetes.io/enforce".to_owned(),
-                    "restricted".to_owned(),
-                )]
-                .into(),
-            ),
+            labels: Some([(PSA_ENFORCE.to_owned(), "restricted".to_owned())].into()),
             ..ObjectMeta::default()
         },
         ..Namespace::default()
     };
-    Api::<Namespace>::all(client)
+    let api = Api::<Namespace>::all(client);
+    match api
         .patch(
             name,
             &PatchParams::apply(FIELD_MANAGER),
             &Patch::Apply(&namespace),
         )
         .await
-        .map(drop)
-        .map_err(|e| format!("applying Namespace {name}: {e}"))
+    {
+        Ok(_) => Ok(()),
+        Err(kube::Error::Api(status)) if status.is_conflict() => {
+            let level = api
+                .get_opt(name)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|namespace| namespace.metadata.labels)
+                .and_then(|labels| labels.get(PSA_ENFORCE).cloned())
+                .unwrap_or_default();
+            Err(format!(
+                "Namespace {name} has {PSA_ENFORCE}={level}, which another tool set, and Lemonnetes runs its pods only under restricted, so l8s changed nothing there: if the namespace's other pods run under restricted too, set it with kubectl label namespace {name} {PSA_ENFORCE}=restricted --overwrite and run l8s install again; otherwise install in a namespace of its own, with --namespace"
+            ))
+        }
+        Err(e) => Err(format!("applying Namespace {name}: {e}")),
+    }
+}
+
+/// Runs `install` unless the cluster already runs AMD's GPU device plugin; refuses to upgrade a
+/// release of its name that l8s didn't install.
+async fn device_plugin(client: Client, plugin: &DevicePlugin) -> Result<(), String> {
+    // What l8s can't read could be a plugin running, so it stops rather than install a second.
+    let unread = |what: &str, e: kube::Error| {
+        format!(
+            "l8s can't tell whether AMD's GPU device plugin already runs, as listing {what} failed, so it installs none: {e}"
+        )
+    };
+    let nodes = Api::<Node>::all(client.clone())
+        .list(&ListParams::default())
+        .await
+        .map_err(|e| unread("Nodes", e))?
+        .items;
+    let daemon_sets = Api::<DaemonSet>::all(client.clone())
+        .list(&ListParams::default())
+        .await
+        .map_err(|e| unread("DaemonSets", e))?
+        .items;
+    // Helm labels the Secret that records each revision with its upgrade's labels.
+    let revisions = Api::<Secret>::namespaced(client, "kube-system")
+        .list(&ListParams::default().labels(&format!("owner=helm,name={DEVICE_PLUGIN_RELEASE}")))
+        .await
+        .map(|list| list.items)
+        .map_err(|e| unread("Helm's releases in kube-system", e));
+    if let Some(found) = device_plugin_runs(&nodes, &daemon_sets, revisions.as_deref())? {
+        eprintln!(
+            "l8s: {found} already runs AMD's GPU device plugin, so l8s installs none of its own and leaves that one as it is"
+        );
+        return Ok(());
+    }
+    plugin.fetch.run(None)?;
+    drop(checked_read(&plugin.archive, plugin.sha256)?);
+    plugin.install.run(None)
 }
 
 /// Applies the Secret `name` in `namespace`, with `url`, the proxy's, under its key `url`.
@@ -949,21 +1231,13 @@ impl Kube {
 
     async fn run(&self, client: Client) -> Result<(), String> {
         match self {
-            Kube::WaitNode => {
-                let nodes: Api<Node> = Api::all(client);
-                let ready = async {
-                    loop {
-                        if let Ok(listed) = nodes.list(&ListParams::default()).await
-                            && listed.items.iter().any(is_ready)
-                        {
-                            return;
-                        }
-                        tokio::time::sleep(Duration::from_secs(2)).await;
-                    }
-                };
-                tokio::time::timeout(NODE_TIMEOUT, ready)
+            Kube::WaitNode => wait_node(client).await,
+            Kube::KubernetesVersion => {
+                let version = client
+                    .apiserver_version()
                     .await
-                    .map_err(|_| format!("no Node was Ready after {}", spoken(NODE_TIMEOUT)))
+                    .map_err(|e| format!("reading the cluster's Kubernetes version: {e}"))?;
+                check_kubernetes_version(&version.major, &version.minor, &version.git_version)
             }
             Kube::Namespace(name) => apply_namespace(client, name).await,
             Kube::ProxySecret {
@@ -978,10 +1252,24 @@ impl Kube {
                 let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
                 match api.get_opt(deployment).await.map(|d| d.is_some()) {
                     Ok(false) => Ok(()),
-                    Ok(true) => rollout(client, namespace, std::slice::from_ref(deployment)).await,
+                    Ok(true) => {
+                        let waiting = Waiting::start(format!(
+                            "waiting for Deployment {namespace}/{deployment} to roll out"
+                        ));
+                        rollout(
+                            client,
+                            namespace,
+                            std::slice::from_ref(deployment),
+                            &waiting,
+                        )
+                        .await?;
+                        waiting.done(&format!("Deployment {namespace}/{deployment} rolled out"));
+                        Ok(())
+                    }
                     Err(e) => Err(format!("reading Deployment {deployment}: {e}")),
                 }
             }
+            Kube::DevicePlugin(plugin) => device_plugin(client, plugin).await,
             Kube::Crds { path, chart } => apply_definitions(client, path, chart).await,
             Kube::Leftovers {
                 namespace,
@@ -994,21 +1282,7 @@ impl Kube {
             Kube::Lemonades {
                 namespace,
                 selector,
-            } => {
-                let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
-                let names: Vec<String> = api
-                    .list(&ListParams::default().labels(selector))
-                    .await
-                    .map_err(|e| format!("listing Lemonade's Deployments: {e}"))?
-                    .items
-                    .into_iter()
-                    .filter_map(|d| d.metadata.name)
-                    .collect();
-                if names.is_empty() {
-                    return Err(format!("{namespace} has no Deployment of Lemonade"));
-                }
-                rollout(client, namespace, &names).await
-            }
+            } => lemonades(client, namespace, selector).await,
             Kube::EnableLb => enable_lb(client).await,
             Kube::RegistryTls {
                 config,
@@ -1035,9 +1309,36 @@ impl Kube {
             Kube::Engines {
                 namespace,
                 selector,
-            } => engines_ready(client, namespace, selector).await,
+            } => {
+                let waiting = Waiting::start(format!(
+                    "waiting for the release's engines in {namespace} to be Ready"
+                ));
+                engines_ready(client, namespace, selector, &waiting).await?;
+                waiting.done(&format!("the release's engines in {namespace} are Ready"));
+                Ok(())
+            }
         }
     }
+}
+
+/// Waits for each of Lemonade's Deployments in `namespace`, by `selector`, to roll out.
+async fn lemonades(client: Client, namespace: &str, selector: &str) -> Result<(), String> {
+    let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
+    let names: Vec<String> = api
+        .list(&ListParams::default().labels(selector))
+        .await
+        .map_err(|e| format!("listing Lemonade's Deployments: {e}"))?
+        .items
+        .into_iter()
+        .filter_map(|d| d.metadata.name)
+        .collect();
+    if names.is_empty() {
+        return Err(format!("{namespace} has no Deployment of Lemonade"));
+    }
+    let waiting = Waiting::start(format!("waiting for Lemonade in {namespace} to roll out"));
+    rollout(client, namespace, &names, &waiting).await?;
+    waiting.done(&format!("Lemonade in {namespace} rolled out"));
+    Ok(())
 }
 
 /// Creates the object `manifest` holds, unless one of its name is there.
@@ -1213,9 +1514,62 @@ async fn label_node(
 /// The label that has K3s's `ServiceLB` publish a `LoadBalancer`'s address on those Nodes alone.
 const ENABLE_LB: &str = "svccontroller.k3s.cattle.io/enablelb";
 
+/// Waits for a Node to be Ready, for at most `NODE_TIMEOUT`, saying why the first isn't.
+async fn wait_node(client: Client) -> Result<(), String> {
+    let nodes: Api<Node> = Api::all(client);
+    let waiting = Waiting::start("waiting for a Node to be Ready");
+    let ready = async {
+        loop {
+            let state = match nodes.list(&ListParams::default()).await {
+                Ok(listed) if listed.items.iter().any(is_ready) => return,
+                Ok(listed) => listed.items.first().map_or_else(
+                    || "no Node has registered yet".to_owned(),
+                    |node| {
+                        let name = node.metadata.name.as_deref().unwrap_or("a Node");
+                        let ready = node
+                            .status
+                            .as_ref()
+                            .and_then(|s| s.conditions.as_ref())
+                            .and_then(|c| c.iter().find(|c| c.type_ == "Ready"));
+                        match ready {
+                            Some(c) => format!(
+                                "{name} isn't Ready: {}",
+                                c.message.as_deref().unwrap_or("no reason given")
+                            ),
+                            None => format!("{name} has no Ready condition yet"),
+                        }
+                    },
+                ),
+                Err(e) => format!("the API server didn't answer: {e}"),
+            };
+            waiting.update(&state);
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    };
+    tokio::time::timeout(NODE_TIMEOUT, ready).await.map_or_else(
+        |_| {
+            Err(format!(
+                "no Node was Ready after {}{}",
+                spoken(NODE_TIMEOUT),
+                last_seen(&waiting)
+            ))
+        },
+        |()| {
+            waiting.done("a Node is Ready");
+            Ok(())
+        },
+    )
+}
+
 /// Waits for each of `deployments` in `namespace` to roll out, for at most `ROLLOUT_TIMEOUT` in
-/// all, and stops sooner once the scheduler finds no Node with the memory one of their pods requests.
-async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Result<(), String> {
+/// all, saying through `waiting` why a pod isn't ready, and stops sooner once the scheduler finds
+/// no Node with the memory one of their pods requests.
+async fn rollout(
+    client: Client,
+    namespace: &str,
+    deployments: &[String],
+    waiting: &Waiting,
+) -> Result<(), String> {
     let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
     let all = async {
         for deployment in deployments {
@@ -1232,7 +1586,7 @@ async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Res
         let nodes: Api<Node> = Api::all(client.clone());
         let mut shown = None;
         loop {
-            tokio::time::sleep(SCHEDULING_POLL).await;
+            tokio::time::sleep(progress::POLL).await;
             for deployment in deployments {
                 let Some(labels) = api
                     .get_opt(deployment)
@@ -1251,6 +1605,12 @@ async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Res
                 let Ok(listed) = pods.list(&ListParams::default().labels(&selector)).await else {
                     continue;
                 };
+                for pod in &listed.items {
+                    if let Some(state) = progress::pod_state(&client, pod).await {
+                        waiting.update(&state);
+                        break;
+                    }
+                }
                 let hosts = nodes
                     .list(&ListParams::default())
                     .await
@@ -1258,7 +1618,7 @@ async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Res
                 match short_of_memory(&listed.items, &hosts) {
                     Some(ShortOfMemory::Never(reason)) => return Err(reason),
                     Some(ShortOfMemory::ForNow(reason)) if shown.as_ref() != Some(&reason) => {
-                        eprintln!("l8s: {reason}");
+                        waiting.note(&reason);
                         shown = Some(reason);
                     }
                     _ => {}
@@ -1275,18 +1635,23 @@ async fn rollout(client: Client, namespace: &str, deployments: &[String]) -> Res
     .await
     .unwrap_or_else(|_| {
         Err(format!(
-            "{} didn't roll out in {}; l8s status says why",
+            "{} didn't roll out in {}{}; l8s status says why",
             deployments.join(", "),
-            spoken(ROLLOUT_TIMEOUT)
+            spoken(ROLLOUT_TIMEOUT),
+            last_seen(waiting)
         ))
     })
 }
 
 /// Waits for every `ModelDeployment` in `namespace` that `selector` picks to be Ready, for at most
-/// `ROLLOUT_TIMEOUT`, saying which it waits for and why, each time that changes.
-async fn engines_ready(client: Client, namespace: &str, selector: &str) -> Result<(), String> {
+/// `ROLLOUT_TIMEOUT`, saying through `waiting` which it waits for and why.
+async fn engines_ready(
+    client: Client,
+    namespace: &str,
+    selector: &str,
+    waiting: &Waiting,
+) -> Result<(), String> {
     let api: Api<ModelDeployment> = Api::namespaced(client, namespace);
-    let mut said = Vec::new();
     let started = Instant::now();
     loop {
         let engines = match api.list(&ListParams::default().labels(selector)).await {
@@ -1295,16 +1660,13 @@ async fn engines_ready(client: Client, namespace: &str, selector: &str) -> Resul
             Err(kube::Error::Api(status)) if status.is_not_found() => return Ok(()),
             Err(e) => return Err(format!("listing ModelDeployments: {e}")),
         };
-        let waiting = unready(&engines);
-        if waiting.is_empty() {
+        let said = unready(&engines);
+        if said.is_empty() {
             return Ok(());
         }
-        if waiting != said {
-            for (engine, why) in &waiting {
-                eprintln!("l8s: waiting for engine {engine}, {why}");
-            }
-            said = waiting;
-        }
+        // Each poll, so the waiting line throttles, says a change late, and says the same once a
+        // minute.
+        waiting.update(&engines_waiting(&said));
         if started.elapsed() >= ROLLOUT_TIMEOUT {
             return Err(format!(
                 "{} weren't Ready in {}; l8s status says why",
@@ -1317,6 +1679,15 @@ async fn engines_ready(client: Client, namespace: &str, selector: &str) -> Resul
         }
         tokio::time::sleep(ENGINES_POLL).await;
     }
+}
+
+/// What a wait for `unready` engines says: each with its reason.
+pub fn engines_waiting(unready: &[(String, String)]) -> String {
+    unready
+        .iter()
+        .map(|(engine, why)| format!("engine {engine}, {why}"))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// Each of `engines` that isn't Ready, with its `Ready` condition's reason; `l8s status` gives the
@@ -1343,7 +1714,7 @@ pub fn unready(engines: &[ModelDeployment]) -> Vec<(String, String)> {
 /// A pod the scheduler found no Node with free memory for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum ShortOfMemory {
-    /// It requests more than any Node's allocatable memory, so it can't ever start.
+    /// It requests more than the allocatable memory of any Node it may run on, so it can't ever start.
     Never(String),
     /// Some Node could hold it once memory frees, as when an upgrade's old pod ends or an
     /// autoscaler adds a Node.
@@ -1351,7 +1722,7 @@ pub enum ShortOfMemory {
 }
 
 /// A Kubernetes quantity, such as `7698Mi` or `16314040Ki`, in bytes.
-fn bytes(quantity: &str) -> Option<f64> {
+pub fn bytes(quantity: &str) -> Option<f64> {
     let units = [
         ("Ki", 1024f64),
         ("Mi", 1024f64.powi(2)),
@@ -1375,8 +1746,9 @@ fn bytes(quantity: &str) -> Option<f64> {
 }
 
 /// Whether one of `pods` waits because the scheduler found no Node with the memory it requests, and
-/// whether any of `nodes` could ever hold it, which only a Node's allocatable memory, read, can rule
-/// out; with how to give WSL more where a Node runs in it, as Rancher Desktop's on Windows does.
+/// whether any of `nodes` it may run on could ever hold it, which only a Node's allocatable memory,
+/// read, can rule out; with how to give WSL more where a Node runs in it, as Rancher Desktop's on
+/// Windows does.
 pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
     let (pod, message) = pods.iter().find_map(|pod| {
         pod.status
@@ -1405,31 +1777,38 @@ pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
     let requested = requests.iter().filter_map(|q| bytes(q)).sum::<f64>();
     let largest = nodes
         .iter()
+        .filter(|n| pod.spec.as_ref().is_none_or(|spec| may_run_on(spec, n)))
         .filter_map(|n| bytes(&n.status.as_ref()?.allocatable.as_ref()?.get("memory")?.0))
         .reduce(f64::max);
-    let wsl = nodes.iter().any(|node| {
-        node.status
-            .as_ref()
-            .and_then(|s| s.node_info.as_ref())
-            .is_some_and(|info| info.kernel_version.contains("WSL2"))
-    });
-    let fix = if wsl {
-        "Kubernetes runs in WSL, which gets half the computer's memory unless told otherwise: put memory=10GB, or more, under [wsl2] in %UserProfile%\\.wslconfig, run wsl --shutdown, and l8s install again"
-    } else {
-        "free memory on the Node, or serve a smaller model, a shorter ctxSize, or a lower engineParallel, and run l8s install again"
-    };
+    let fix = memory_fix(nodes);
     let name = pod.metadata.name.as_deref().unwrap_or("a pod");
     let requested_text = requests.join(" and ");
     let message = message.trim();
     Some(if largest.is_some_and(|largest| requested > largest) {
         ShortOfMemory::Never(format!(
-            "{name}'s pod requests {requested_text} of memory, more than any Node's allocatable memory: {message} To fit it, {fix}"
+            "{name}'s pod requests {requested_text} of memory, more than the allocatable memory of any Node it may run on: {message} To fit it, {fix}"
         ))
     } else {
         ShortOfMemory::ForNow(format!(
             "{name}'s pod waits for {requested_text} of memory, which no Node has free now: {message} If nothing frees it, {fix}"
         ))
     })
+}
+
+/// How to give a pod of `nodes` more memory: in WSL, where a Node runs in it, as Rancher Desktop's
+/// on Windows does, else by asking for less.
+pub fn memory_fix(nodes: &[Node]) -> &'static str {
+    let wsl = nodes.iter().any(|node| {
+        node.status
+            .as_ref()
+            .and_then(|s| s.node_info.as_ref())
+            .is_some_and(|info| info.kernel_version.contains("WSL2"))
+    });
+    if wsl {
+        "Kubernetes runs in WSL, which gets half the computer's memory unless told otherwise: put memory=10GB, or more, under [wsl2] in %UserProfile%\\.wslconfig, run wsl --shutdown, and l8s install again"
+    } else {
+        "free memory on the Node, or serve a smaller model, a shorter ctxSize, or a lower engineParallel, and run l8s install again"
+    }
 }
 
 /// Whether every replica `deployment` asks for runs its newest template and is ready, as
@@ -1557,7 +1936,7 @@ mod tests {
     #[ignore = "run by a_step_s_output_goes_to_standard_error_so_standard_output_holds_only_l8s_s_own"]
     fn a_step_that_prints() {
         Run::new(["sh", "-c", "echo l8s-step-printed"])
-            .run()
+            .run(None)
             .unwrap();
     }
 
@@ -1710,9 +2089,229 @@ mod tests {
         // Other tests may add Nodes to the cluster meanwhile, so only the memory counts.
         assert!(
             refused.contains(
-                "'s pod requests 1000Ti of memory, more than any Node's allocatable memory: "
+                "'s pod requests 1000Ti of memory, more than the allocatable memory of any Node it may run on: "
             ) && refused.contains("Insufficient memory"),
             "{refused}"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_namespace_another_tool_set_to_another_pod_security_level_is_named_and_left_as_it_is()
+    {
+        let path = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        let client = Client::try_from(config).unwrap();
+        let name = "l8s-plan-test-privileged";
+        let namespaces = Api::<Namespace>::all(client.clone());
+        let labeled = serde_json::json!({"metadata": {"labels": {PSA_ENFORCE: "privileged"}}});
+        let as_kubectl_label = PatchParams {
+            field_manager: Some("kubectl-label".to_owned()),
+            ..PatchParams::default()
+        };
+        namespaces
+            .create(
+                &kube::api::PostParams::default(),
+                &serde_json::from_value(serde_json::json!({"metadata": {"name": name}})).unwrap(),
+            )
+            .await
+            .unwrap();
+        namespaces
+            .patch(name, &as_kubectl_label, &Patch::Merge(&labeled))
+            .await
+            .unwrap();
+        let refused = Kube::Namespace(name.to_owned()).run(client.clone()).await;
+        let level =
+            namespaces.get(name).await.unwrap().metadata.labels.unwrap()[PSA_ENFORCE].clone();
+        namespaces
+            .delete(name, &kube::api::DeleteParams::default())
+            .await
+            .unwrap();
+        let refused = refused.unwrap_err();
+        assert!(
+            refused.contains(&format!(
+                "Namespace {name} has {PSA_ENFORCE}=privileged, which another tool set"
+            )),
+            "{refused}"
+        );
+        assert!(refused.contains("--namespace"), "{refused}");
+        assert_eq!(level, "privileged");
+    }
+
+    /// What a wait writes, as a log would hold it.
+    #[derive(Clone, Default)]
+    struct Written(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Written {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn an_engine_wait_off_a_terminal_says_again_once_a_minute_while_nothing_changes() {
+        let path = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        let client = Client::try_from(config).unwrap();
+        let crds = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
+        apply_definitions(
+            client.clone(),
+            &crds,
+            &crds.parent().unwrap().parent().unwrap().join("Chart.yaml"),
+        )
+        .await
+        .unwrap();
+        let namespace = "l8s-plan-test-engines";
+        Kube::Namespace(namespace.to_owned())
+            .run(client.clone())
+            .await
+            .unwrap();
+        // An engine no gateway reads, so its reason stays the same.
+        let engine: ModelDeployment = serde_json::from_value(serde_json::json!({
+            "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+            "kind": "ModelDeployment",
+            "metadata": {"name": "waits", "labels": {"l8s-test": "engines"}},
+            "spec": {"node": "node-a", "model": "m", "trustedFor": []}
+        }))
+        .unwrap();
+        let api: Api<ModelDeployment> = Api::namespaced(client.clone(), namespace);
+        // The definitions may take a moment to serve.
+        for _ in 0..30 {
+            if api
+                .patch(
+                    "waits",
+                    &PatchParams::apply("l8s-plan-test").force(),
+                    &Patch::Apply(&engine),
+                )
+                .await
+                .is_ok()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        let written = Written::default();
+        let waiting = Waiting::lines(
+            "waiting for the release's engines".to_owned(),
+            Box::new(written.clone()),
+        );
+        let waited = tokio::time::timeout(
+            Duration::from_secs(70),
+            engines_ready(client.clone(), namespace, "l8s-test=engines", &waiting),
+        )
+        .await;
+        Api::<Namespace>::all(client)
+            .delete(namespace, &kube::api::DeleteParams::default())
+            .await
+            .unwrap();
+        assert!(waited.is_err(), "the wait ended: {waited:?}");
+        let text = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+        let said = text
+            .lines()
+            .filter(|line| line.ends_with(": engine waits, not yet seen by the gateway"))
+            .count();
+        assert_eq!(said, 2, "{text}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_rollout_off_a_terminal_says_why_its_pod_waits_then_that_it_rolled_out() {
+        let path = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        let client = Client::try_from(config).unwrap();
+        let namespace = "l8s-plan-test-narrate";
+        Kube::Namespace(namespace.to_owned())
+            .run(client.clone())
+            .await
+            .unwrap();
+        // pause -v prints its version and returns, so the pod turns Ready once the probe's delay ends.
+        let deployment: Deployment = serde_json::from_value(serde_json::json!({
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "slow"},
+            "spec": {
+                "selector": {"matchLabels": {"app": "slow"}},
+                "template": {
+                    "metadata": {"labels": {"app": "slow"}},
+                    "spec": {
+                        "securityContext": {"runAsNonRoot": true, "runAsUser": 65532, "seccompProfile": {"type": "RuntimeDefault"}},
+                        "containers": [{
+                            "name": "pause",
+                            "image": "registry.k8s.io/pause:3.10",
+                            "readinessProbe": {"exec": {"command": ["/pause", "-v"]}, "initialDelaySeconds": 20, "periodSeconds": 2},
+                            "securityContext": {"allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}
+                        }]
+                    }
+                }
+            }
+        }))
+        .unwrap();
+        Api::<Deployment>::namespaced(client.clone(), namespace)
+            .patch(
+                "slow",
+                &PatchParams::apply("l8s-plan-test").force(),
+                &Patch::Apply(&deployment),
+            )
+            .await
+            .unwrap();
+        let written = Written::default();
+        let waiting = Waiting::lines(
+            format!("waiting for Deployment {namespace}/slow to roll out"),
+            Box::new(written.clone()),
+        );
+        let started = Instant::now();
+        let rolled = rollout(client.clone(), namespace, &["slow".to_owned()], &waiting).await;
+        waiting.done(&format!("Deployment {namespace}/slow rolled out"));
+        let elapsed = started.elapsed();
+        Api::<Namespace>::all(client)
+            .delete(namespace, &kube::api::DeleteParams::default())
+            .await
+            .unwrap();
+        rolled.unwrap();
+        let text = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+        assert!(elapsed >= Duration::from_secs(20), "{elapsed:?}");
+        assert!(
+            text.chars().all(|c| c == '\n' || !c.is_control()),
+            "{text:?}"
+        );
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(
+            lines.iter().any(|line| line.contains(
+                " waiting for Deployment l8s-plan-test-narrate/slow to roll out: pod slow-"
+            ) && line.ends_with(": pause is starting")),
+            "{text}"
+        );
+        assert!(lines.len() <= 4, "{text}");
+        let last = lines.last().unwrap();
+        assert!(
+            last.starts_with("l8s: 20")
+                && last.contains("Z Deployment l8s-plan-test-narrate/slow rolled out, after "),
+            "{text}"
         );
     }
 
@@ -1782,7 +2381,7 @@ mod tests {
             panic!("a request past every Node's allocatable memory should stop the wait")
         };
         assert!(
-            never.starts_with("too-big-6f7c9d's pod requests 1000Ti of memory, more than any Node's allocatable memory:"),
+            never.starts_with("too-big-6f7c9d's pod requests 1000Ti of memory, more than the allocatable memory of any Node it may run on:"),
             "{never}"
         );
         assert!(
@@ -1822,6 +2421,45 @@ mod tests {
     }
 
     #[test]
+    fn a_rollout_stops_for_a_pod_past_the_memory_of_the_node_it_s_pinned_to() {
+        // Pinned to host-a by name, as the chart pins Lemonade, however large host-b is.
+        let pinned: Pod = serde_json::from_value(serde_json::json!({
+            "metadata": {"name": "pinned-6f7c9d"},
+            "spec": {
+                "containers": [{"name": "lemonade", "resources": {"requests": {"memory": "8Gi"}}}],
+                "affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [
+                    {"matchFields": [{"key": "metadata.name", "operator": "In", "values": ["host-a"]}]}]}}}
+            },
+            "status": {"phase": "Pending", "conditions": [{
+                "type": "PodScheduled", "status": "False", "reason": "Unschedulable",
+                "message": "0/2 nodes are available: 1 Insufficient memory, 1 node(s) didn't match Pod's node affinity/selector."
+            }]}
+        }))
+        .unwrap();
+        let node = |name: &str, allocatable: &str| -> Node {
+            serde_json::from_value(serde_json::json!({
+                "metadata": {"name": name},
+                "status": {"allocatable": {"memory": allocatable}}
+            }))
+            .unwrap()
+        };
+        let Some(ShortOfMemory::Never(never)) = short_of_memory(
+            std::slice::from_ref(&pinned),
+            &[node("host-a", "4Gi"), node("host-b", "32Gi")],
+        ) else {
+            panic!("a pod past the memory of the one Node it may run on should stop the wait")
+        };
+        assert!(
+            never.starts_with("pinned-6f7c9d's pod requests 8Gi of memory, more than the allocatable memory of any Node it may run on:"),
+            "{never}"
+        );
+        assert!(matches!(
+            short_of_memory(&[pinned], &[node("host-a", "16Gi"), node("host-b", "32Gi")]),
+            Some(ShortOfMemory::ForNow(_))
+        ));
+    }
+
+    #[test]
     fn a_word_is_quoted_unless_the_shell_reads_it_as_it_is() {
         assert_eq!(quote("--set"), "--set");
         assert_eq!(quote("devices.amd.com/gpu=1"), "devices.amd.com/gpu=1");
@@ -1857,10 +2495,10 @@ mod tests {
         cat.stdin = Some(Input::File(script.clone()));
         cat.stdout = Some(out.clone());
         cat.stdin_sha256 = Some("0000000000000000000000000000000000000000000000000000000000000000");
-        assert!(cat.run().unwrap_err().contains("not the pinned"));
+        assert!(cat.run(None).unwrap_err().contains("not the pinned"));
         assert_eq!(fs::read_to_string(&out).unwrap(), "old");
         cat.stdin_sha256 = Some("a573c7e7cc74098d02593499cb6aa84f226f9382000f3a4fa5aa56b01f2bba97");
-        cat.run().unwrap();
+        cat.run(None).unwrap();
         assert_eq!(fs::read_to_string(&out).unwrap(), "echo k3s\n");
         assert_eq!(
             fs::metadata(&out).unwrap().permissions().mode() & 0o777,
@@ -1938,13 +2576,13 @@ mod tests {
         hangs.deadline = Some((Duration::from_secs(1), "quit it, and try again"));
         let started = Instant::now();
         assert_eq!(
-            hangs.run().unwrap_err(),
+            hangs.run(None).unwrap_err(),
             "sleep didn't return within 1 s; quit it, and try again"
         );
         assert!(started.elapsed() < Duration::from_secs(10));
         let mut quick = Run::new(["true"]);
         quick.deadline = Some((Duration::from_secs(10), "quit it, and try again"));
-        quick.run().unwrap();
+        quick.run(None).unwrap();
     }
 
     #[cfg(target_os = "linux")]
@@ -1963,7 +2601,7 @@ mod tests {
         hangs.deadline = Some((Duration::from_secs(1), "quit it, and try again"));
         let started = Instant::now();
         assert_eq!(
-            hangs.run().unwrap_err(),
+            hangs.run(None).unwrap_err(),
             "sudo didn't return within 1 s; quit it, and try again"
         );
         assert!(started.elapsed() < Duration::from_secs(10));
@@ -1998,7 +2636,7 @@ mod tests {
             )
         );
         assert_eq!(
-            fails.run().unwrap_err(),
+            fails.run(None).unwrap_err(),
             format!(
                 "{fails} failed: exit status: 3; its output is in {}",
                 log.display()
@@ -2007,7 +2645,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&log).unwrap(), "out\nerr\n");
         let mut again = Run::new(["echo", "again"]);
         again.log = Some(log.clone());
-        again.run().unwrap();
+        again.run(None).unwrap();
         assert_eq!(fs::read_to_string(&log).unwrap(), "again\n");
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -2020,7 +2658,7 @@ mod tests {
         fs::write(&out, "before").unwrap();
         let mut fails = Run::new(["false"]);
         fails.stdout = Some(out.clone());
-        assert!(fails.run().is_err());
+        assert!(fails.run(None).is_err());
         assert_eq!(fs::read_to_string(&out).unwrap(), "before");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         fs::remove_dir_all(&dir).unwrap();
@@ -2054,6 +2692,10 @@ mod tests {
             ]
         );
         assert_eq!(unready(&engines[..1]), []);
+        assert_eq!(
+            engines_waiting(&unready(&engines)),
+            "engine registering, NotRegistered; engine new, not yet seen by the gateway"
+        );
     }
 
     #[test]
