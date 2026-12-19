@@ -32,6 +32,13 @@ tests:
       - hasDocuments:
           count: 3
 
+  - it: refuses a replica model without the gateway, the only way to its engines
+    set:
+      gateway.enabled: false
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-0.6B-Replica is a replica, whose engines only the gateway reaches: keep gateway.enabled"
+
   - it: refuses a replica image named without its digest
     set:
       models:

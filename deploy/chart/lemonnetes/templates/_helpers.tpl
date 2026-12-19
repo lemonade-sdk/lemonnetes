@@ -79,6 +79,9 @@ from a model's own registration by name, so no model takes an engine's name. */}
 {{- $root := index . 0 }}
 {{- $model := index . 1 }}
 {{- $replica := $model.replica }}
+{{- if not $root.Values.gateway.enabled }}
+{{- fail (printf "model %s is a replica, whose engines only the gateway reaches: keep gateway.enabled" $model.name) }}
+{{- end }}
 {{- if $root.Values.hostKinds }}
 {{- fail (printf "model %s is a replica, which runs on one host only, for now: unset hostKinds" $model.name) }}
 {{- end }}
