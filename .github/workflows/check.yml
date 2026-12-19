@@ -1975,7 +1975,8 @@ jobs:
           $images = kubectl -n lemonade get deploy lemonade-gateway -o jsonpath='{.spec.template.spec.containers[*].image}'
           Write-Output "The gateway's images: $images"
           if (-not ($images -split ' ' -contains 'l8s-gateway:dev')) { throw "The gateway doesn't run the image the clone built" }
-          $lemonade = kubectl -n lemonade get deploy lemonade -o jsonpath='{.spec.template.spec.containers[?(@.name=="lemonade")].image}'
+          # Windows PowerShell drops the double quotes a jsonpath filter needs, so PowerShell reads the Deployment's JSON.
+          $lemonade = ((kubectl -n lemonade get deploy lemonade -o json | Out-String | ConvertFrom-Json).spec.template.spec.containers | Where-Object name -eq 'lemonade').image
           Write-Output "Lemonade's image: $lemonade"
           if ($lemonade -ne 'l8s-lemonade:dev') { throw "Lemonade doesn't run the slim image the clone built" }
           l8s user add alice
