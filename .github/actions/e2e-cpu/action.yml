@@ -8,9 +8,6 @@ inputs:
   flavor:
     description: The cluster cluster.sh started, for loading the gateway's image into it.
     default: ""
-  gateway:
-    description: Install the gateway from the build job's image, with the engines in tests/e2e/engines.json, and test through it with keys from the CLI.
-    default: "true"
   install-as:
     description: Who installs the chart, cluster-admin or namespace-admin, after a cluster admin applies the cluster-scoped objects as the playbook says.
     default: cluster-admin
@@ -62,7 +59,6 @@ runs:
         python -m pip install --require-hashes -r tests/requirements.txt
 
     - name: Load the build job's images, which the job downloaded, into the cluster, put its CLI on PATH, and write the gateway's values
-      if: inputs.gateway == 'true'
       shell: bash
       env:
         FLAVOR: ${{ inputs.flavor }}
@@ -137,7 +133,6 @@ runs:
         fi
 
     - name: Install agent-sandbox, which the gateway's tools need, with the playbook's steps as written
-      if: inputs.gateway == 'true'
       shell: bash
       run: |
         source .github/scripts/annotate-failures.sh "agent-sandbox"
@@ -151,7 +146,6 @@ runs:
       env:
         CHART: ${{ inputs.upgrade-from || 'deploy/chart/lemonnetes' }}
         UPGRADE_FROM: ${{ inputs.upgrade-from }}
-        GATEWAY: ${{ inputs.gateway }}
         INSTALL_AS: ${{ inputs.install-as }}
         HOSTS: ${{ inputs.hosts }}
         PROXY: ${{ inputs.proxy }}
@@ -161,15 +155,10 @@ runs:
         kubectl label namespace lemonade pod-security.kubernetes.io/enforce=restricted
         values=(-f tests/e2e/models.yaml)
         if [ -n "$UPGRADE_FROM" ]; then
-          values=(-f "${UPGRADE_FROM%/deploy/chart/lemonnetes}/tests/e2e/models.yaml")
+          values=(-f "${UPGRADE_FROM%/deploy/chart/lemonnetes}/tests/e2e/models.yaml" --set gateway.enabled=false)
         else
           # The base chart's schema refuses values it doesn't know, so slim's go to this commit's chart only.
-          values+=(-f "$RUNNER_TEMP/slim.yaml")
-        fi
-        if [ -z "$UPGRADE_FROM" ] && [ "$GATEWAY" = true ]; then
-          values+=(-f tests/e2e/gateway.yaml -f "$RUNNER_TEMP/engines.json" -f "$RUNNER_TEMP/gateway.yaml")
-        else
-          values+=(--set gateway.enabled=false)
+          values+=(-f "$RUNNER_TEMP/slim.yaml" -f tests/e2e/gateway.yaml -f "$RUNNER_TEMP/engines.json" -f "$RUNNER_TEMP/gateway.yaml")
         fi
         if [ "$HOSTS" = true ]; then
           kubectl -n lemonade create secret generic l8s-registry-tls \
@@ -204,7 +193,7 @@ runs:
         wait=()
         [ -n "$UPGRADE_FROM" ] || [ "$HOSTS" = true ] || wait=(--wait)
         helm install lemonade "$CHART" --namespace lemonade --timeout 20m "${wait[@]}" "${values[@]}"
-        if [ "${#wait[@]}" != 0 ] && [ "$GATEWAY" = true ]; then
+        if [ "${#wait[@]}" != 0 ]; then
           # Helm 4's --wait returned, so each engine is Ready now, with nothing more to wait for.
           kubectl -n lemonade get modeldeployments -o json |
             jq -e '.items != [] and all(.items[]; any(.status.conditions[]?; .type == "Ready" and .status == "True"))'
@@ -221,20 +210,18 @@ runs:
         for lemonade in $(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o name); do
           kubectl -n lemonade rollout status "$lemonade" --timeout=15m
         done
-        [ -n "$UPGRADE_FROM" ] || [ "$GATEWAY" != true ] || kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
+        [ -n "$UPGRADE_FROM" ] || kubectl -n lemonade rollout status deploy/lemonade-gateway --timeout=5m
         if [ "$HOSTS" = true ]; then
           # k3d started the hosts with the server, so K3s's local-path provisioner may be on one: the several-hosts playbook's restart pins it.
           kubectl -n kube-system rollout restart deploy/local-path-provisioner
           kubectl -n kube-system rollout status deploy/local-path-provisioner --timeout=5m
-        fi
-        if [ "$HOSTS" = true ] && [ "$GATEWAY" = true ]; then
           # Installed before the chart, agent-sandbox's controller restarts after it, as the shared-tools playbook says, to be pinned to the server.
           kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
           kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
         fi
 
     - name: A namespace admin upgrades a release on one host with l8s install --values, which reads nothing outside its namespace
-      if: inputs.install-as == 'namespace-admin' && inputs.gateway == 'true'
+      if: inputs.install-as == 'namespace-admin'
       shell: bash
       run: |
         source .github/scripts/annotate-failures.sh 'namespace-admin upgrade'
@@ -381,25 +368,14 @@ runs:
     - name: End-to-end tests of Lemonade, through a port-forward with its own key as an operator would
       if: contains(fromJSON('["all", "read"]'), inputs.suites)
       shell: bash
-      env:
-        GATEWAY: ${{ inputs.gateway }}
       run: |
         source .github/scripts/annotate-failures.sh "Lemonade tests"
         export OPENAI_BASE_URL=http://localhost:13308/v1
         OPENAI_API_KEY=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
         export OPENAI_API_KEY
-        # With the gateway, the Service is the gateway's, so each host's Lemonade is reached on its pod.
-        if [ "$GATEWAY" = true ]; then
-          targets=$(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o name)
-        else
-          targets=svc/lemonade
-        fi
-        for target in $targets; do
-          if [ "$target" = svc/lemonade ]; then
-            kubectl -n lemonade port-forward svc/lemonade 13308 >"$RUNNER_TEMP/port-forward.log" 2>&1 &
-          else
-            kubectl -n lemonade port-forward "$target" 13308:13305 >"$RUNNER_TEMP/port-forward.log" 2>&1 &
-          fi
+        # The Service is the gateway's, so each host's Lemonade is reached on its pod.
+        for target in $(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o name); do
+          kubectl -n lemonade port-forward "$target" 13308:13305 >"$RUNNER_TEMP/port-forward.log" 2>&1 &
           forward=$!
           curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:13308/live ||
             { echo "$target didn't answer through the port-forward"; exit 1; }
@@ -409,7 +385,7 @@ runs:
         done
 
     - name: End-to-end tests through the gateway, with people and keys from l8s
-      if: inputs.gateway == 'true' && contains(fromJSON('["all", "smoke", "read", "upgrade"]'), inputs.suites)
+      if: contains(fromJSON('["all", "smoke", "read", "upgrade"]'), inputs.suites)
       shell: bash
       env:
         LOAD_BALANCER: ${{ inputs.load-balancer }}
@@ -531,7 +507,7 @@ runs:
         (exit "$status")
 
     - name: helm test, with a short-lived key in its Secret, asks a model through the gateway, and fails while the gateway is down
-      if: inputs.gateway == 'true' && contains(fromJSON('["all", "smoke", "read"]'), inputs.suites)
+      if: contains(fromJSON('["all", "smoke", "read"]'), inputs.suites)
       shell: bash
       run: |
         source .github/scripts/annotate-failures.sh 'helm test'
