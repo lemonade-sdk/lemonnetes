@@ -112,10 +112,10 @@ Then load the archive into the cluster. The blueprint names its image by tag, wi
 kind load image-archive l8s-bp-<name>.tar --name <cluster>
 ```
 
-On K3s, on each host that may run the blueprint's pods:
+On K3s, on each host that may run the blueprint's pods. K3s imports it within seconds, and pins it, so the kubelet's image cleanup leaves it:
 
 ```bash
-sudo k3s ctr images import l8s-bp-<name>.tar
+sudo install -D -m 600 l8s-bp-<name>.tar /var/lib/rancher/k3s/agent/images/l8s-bp-<name>.tar
 ```
 
 Loading on Rancher Desktop hasn't been checked.
