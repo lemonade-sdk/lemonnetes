@@ -1,7 +1,6 @@
 //! Control's watches: one kube reflector per kind, which `Control` decides from; kube
 //! `Controller`s that write each `ModelDeployment`'s and `Tool`'s verdict into its status; a
-//! writer of agentgateway's configuration; and a timer for what no watch reports, sessions
-//! expiring and watches failing too long.
+//! writer of agentgateway's configuration; and a sweep of ended sessions.
 
 use std::collections::BTreeMap;
 use std::fmt::Debug;
@@ -43,7 +42,7 @@ const WATCH_TIMEOUT_SECS: u32 = 20;
 /// How long any call waits for the API server to answer: past a healthy watch's silences, so it
 /// catches only a dead connection, such as one under a list.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
-/// How often control sweeps ended sessions besides at each deadline.
+/// How often control deletes ended sessions.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(10);
 /// How often control makes a round-trip for each kind it watches, and how long until an unanswered
 /// one counts as failing: together, the 15 s within which an API server that stopped answering
@@ -169,41 +168,14 @@ where
     }
 }
 
-/// Sweeps at each deadline no watch reports, once control's caches have synced, and every
-/// `SWEEP_INTERVAL`, which also catches a session that arrived already ended or a delete that
-/// failed. One sweep runs at a time, in a task of its own.
-async fn deadlines(control: Control) {
-    let mut since = (Timestamp::now(), Instant::now());
+/// Sweeps every `SWEEP_INTERVAL` once control's caches have synced, one sweep at a time.
+async fn sweeps(control: Control) {
     control.synced().await;
-    let mut sweeps = JoinSet::new();
-    let mut sweep_interval = tokio::time::interval(SWEEP_INTERVAL);
-    sweep_interval.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut updates = control.updates();
-    let mut sweep = false;
+    let mut every = tokio::time::interval(SWEEP_INTERVAL);
+    every.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
-        // One `now` for both what has passed and what's next, so no deadline falls between.
-        let now = (Timestamp::now(), Instant::now());
-        if control.passed(since, now) {
-            sweep = true;
-        }
-        since = now;
-        while sweeps.try_join_next().is_some() {}
-        if sweep && sweeps.is_empty() {
-            let swept = control.clone();
-            sweeps.spawn(async move { swept.sweep().await });
-        }
-        sweep = false;
-        let next = control.next_deadline(now);
-        tokio::select! {
-            () = async {
-                match next {
-                    Some(wait) => tokio::time::sleep(wait).await,
-                    None => future::pending().await,
-                }
-            } => {}
-            sent = updates.changed() => if sent.is_err() { return },
-            _ = sweep_interval.tick() => sweep = true,
-        }
+        every.tick().await;
+        control.sweep().await;
     }
 }
 
@@ -220,7 +192,7 @@ impl Control {
     /// Watches `namespace`, and the cluster's Nodes, through a client made from `config` with
     /// its read timeout set; keeps each `ModelDeployment`'s and `Tool`'s status current, and with
     /// `tools_config`, agentgateway's configuration in that `ConfigMap`; and deletes sessions as
-    /// they expire, none living past `max_session_lifetime`. Run one per namespace, since each
+    /// they end, none living past `max_session_lifetime`. Run one per namespace, since each
     /// writes the statuses. No task in the returned set ends while it runs: if one does, by
     /// panicking, exit so that the process restarts, since a stopped watch would leave changes in
     /// Kubernetes, deleted users among them, unapplied.
@@ -315,7 +287,7 @@ impl Control {
             control.clone(),
             vec![config_trigger],
         ));
-        tasks.spawn(deadlines(control.clone()));
+        tasks.spawn(sweeps(control.clone()));
         tasks.spawn(judge(deployments, control.clone(), deployments_triggered));
         tasks.spawn(judge(tools, control.clone(), tools_triggered));
         match tools_config {
@@ -565,7 +537,7 @@ mod tests {
     use tokio::time::Instant;
 
     use super::{
-        PROBE_INTERVAL, PROBE_TIMEOUT, READ_TIMEOUT, api_failure, deadlines, probe, watch_failure,
+        PROBE_INTERVAL, PROBE_TIMEOUT, READ_TIMEOUT, api_failure, probe, sweeps, watch_failure,
     };
     use crate::control::{Control, STALE_AFTER, Stores};
     use crate::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User};
@@ -654,7 +626,7 @@ mod tests {
             control_through(Client::try_from(Config::new(url.parse().unwrap())).unwrap());
         sessions.apply_watcher_event(&expired("key", false));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
-        tokio::spawn(deadlines(control));
+        tokio::spawn(sweeps(control));
 
         sweep_ticks(6).await;
         assert_eq!(accepted.load(Ordering::SeqCst), 1);
@@ -667,7 +639,7 @@ mod tests {
             control_through(Client::try_from(Config::new(url.parse().unwrap())).unwrap());
         sessions.apply_watcher_event(&expired("held-by-a-finalizer", true));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
-        tokio::spawn(deadlines(control));
+        tokio::spawn(sweeps(control));
         sweep_ticks(1).await;
         assert_eq!(accepted.load(Ordering::SeqCst), 0);
 
@@ -740,11 +712,7 @@ mod tests {
                 "ready after {:?}",
                 started.elapsed()
             );
-            failing += usize::from(
-                control
-                    .next_deadline((Timestamp::now(), Instant::now()))
-                    .is_some(),
-            );
+            failing += usize::from(control.failing());
         }
         // Failing for the 2 s of each 10 between its probe's timeout and its answer.
         assert!((70..=90).contains(&failing), "{failing}");

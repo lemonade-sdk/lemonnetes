@@ -84,8 +84,7 @@ struct Inner {
     stores: Stores,
     sessions: Api<Session>,
     requests: Mutex<Requests>,
-    /// Ticks on every change to the caches, and when a watch fails or recovers: the timer
-    /// re-reads its next deadline.
+    /// Ticks on every change to the caches.
     updates: watch::Sender<u64>,
     /// The kinds whose watch has listed everything once.
     listed: watch::Sender<BTreeSet<String>>,
@@ -317,29 +316,19 @@ impl Control {
     /// Records that `kind`'s watch, or a round-trip for it, as `by` says, failed. The first
     /// failure's time stands until that same source shows it works again.
     pub(crate) fn failed(&self, kind: &str, by: Shown) {
-        let new = {
-            let mut failing = self.inner.failing.lock();
-            let key = (kind.to_owned(), by);
-            let new = !failing.contains_key(&key);
-            failing.entry(key).or_insert_with(Instant::now);
-            new
-        };
-        if new {
-            self.inner.updates.send_modify(|count| *count += 1);
-        }
+        self.inner
+            .failing
+            .lock()
+            .entry((kind.to_owned(), by))
+            .or_insert_with(Instant::now);
     }
 
     /// Records that a round-trip for `kind` was answered, so the API server works for it again.
     pub(crate) fn answered(&self, kind: &str) {
-        let removed = self
-            .inner
+        self.inner
             .failing
             .lock()
-            .remove(&(kind.to_owned(), Shown::RoundTrip))
-            .is_some();
-        if removed {
-            self.inner.updates.send_modify(|count| *count += 1);
-        }
+            .remove(&(kind.to_owned(), Shown::RoundTrip));
     }
 
     /// Waits until every cache holds a complete list, which a decision needs: until then, a
@@ -1414,52 +1403,9 @@ impl Control {
             .map(|()| self.inner.stores.sessions.len())
     }
 
-    /// How long after `now`, by the wall clock and the monotonic one, control must act on
-    /// something no watch reports: the earliest end of a session (its `expiresAt`, or its
-    /// creation plus the maximum lifetime, if earlier), or a failing watch reaching
-    /// `STALE_AFTER`, after `now`.
-    pub(crate) fn next_deadline(&self, now: (Timestamp, Instant)) -> Option<Duration> {
-        let expiry = self
-            .inner
-            .stores
-            .sessions
-            .state()
-            .iter()
-            .map(|s| s.spec.expires_at.0.min(self.latest(s)))
-            .filter(|at| *at > now.0)
-            .min()
-            .map(|at| at.duration_since(now.0).unsigned_abs());
-        let stale = self
-            .inner
-            .failing
-            .lock()
-            .values()
-            .map(|since| *since + STALE_AFTER)
-            .filter(|at| *at > now.1)
-            .min()
-            .map(|at| at - now.1);
-        expiry.into_iter().chain(stale).min()
-    }
-
-    /// Whether a session ended, or a failing watch reached `STALE_AFTER`, after `from` and by
-    /// `to`, each a time by the wall clock and by the monotonic one.
-    pub(crate) fn passed(&self, from: (Timestamp, Instant), to: (Timestamp, Instant)) -> bool {
-        let ended = self
-            .inner
-            .stores
-            .sessions
-            .state()
-            .iter()
-            .map(|s| s.spec.expires_at.0.min(self.latest(s)))
-            .any(|at| from.0 < at && at <= to.0);
-        let stale = self
-            .inner
-            .failing
-            .lock()
-            .values()
-            .map(|since| *since + STALE_AFTER)
-            .any(|at| from.1 < at && at <= to.1);
-        ended || stale
+    #[cfg(all(test, not(feature = "shuttle")))]
+    pub(crate) fn failing(&self) -> bool {
+        !self.inner.failing.lock().is_empty()
     }
 
     /// Deletes every session past its end, by UID, so one created again under the same name
@@ -1583,15 +1529,11 @@ impl<'a> Audit<'a> {
 mod tests {
     use std::time::Duration;
 
-    use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
-    use k8s_openapi::jiff::{SignedDuration, Timestamp};
     use kube::runtime::reflector;
     use kube::runtime::watcher;
     use kube::{Api, Client, Config};
-    use tokio::time::Instant;
 
-    use super::{Control, STALE_AFTER, Stores};
-    use crate::crd::{Session, SessionSpec, User};
+    use super::{Control, Stores};
 
     #[tokio::test(start_paused = true)]
     async fn every_task_waiting_for_the_caches_wakes_once_the_last_lists() {
@@ -1644,95 +1586,6 @@ mod tests {
                 .unwrap_or_else(|_| panic!("waiter {i} wasn't woken"))
                 .unwrap();
         }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn control_wakes_for_the_next_expiry_and_for_a_watch_reaching_stale_after() {
-        let (sessions, mut sessions_writer) = reflector::store();
-        let client = Client::try_from(Config::new("http://127.0.0.1:1".parse().unwrap())).unwrap();
-        let control = Control::new(
-            Stores {
-                users: reflector::store().0,
-                sessions,
-                models: reflector::store().0,
-                deployments: reflector::store().0,
-                nodes: reflector::store().0,
-                endpoint_slices: reflector::store().0,
-                tools: reflector::store().0,
-            },
-            Api::namespaced(client, "lemonade"),
-            "lemonade",
-            Duration::from_secs(3600),
-        );
-        assert_eq!(
-            control.next_deadline((Timestamp::now(), Instant::now())),
-            None
-        );
-
-        sessions_writer.apply_watcher_event(&watcher::Event::Apply(Session {
-            metadata: ObjectMeta {
-                name: Some("key".to_owned()),
-                namespace: Some("lemonade".to_owned()),
-                ..ObjectMeta::default()
-            },
-            spec: SessionSpec {
-                label: Vec::new(),
-                expires_at: Time(Timestamp::now() + SignedDuration::from_mins(10)),
-            },
-        }));
-        let expiry = control
-            .next_deadline((Timestamp::now(), Instant::now()))
-            .unwrap();
-        assert!(expiry > Duration::from_secs(590) && expiry <= Duration::from_secs(600));
-
-        sessions_writer.apply_watcher_event(&watcher::Event::Apply(Session {
-            metadata: ObjectMeta {
-                name: Some("key".to_owned()),
-                namespace: Some("lemonade".to_owned()),
-                creation_timestamp: Some(Time(Timestamp::now() - SignedDuration::from_mins(55))),
-                ..ObjectMeta::default()
-            },
-            spec: SessionSpec {
-                label: Vec::new(),
-                expires_at: Time(Timestamp::now() + SignedDuration::from_hours(2)),
-            },
-        }));
-        let capped = control
-            .next_deadline((Timestamp::now(), Instant::now()))
-            .unwrap();
-        assert!(
-            capped > Duration::from_secs(290) && capped <= Duration::from_secs(300),
-            "a session ends at its creation plus the maximum, if that's before its expiry"
-        );
-
-        control.observe::<User>(&Err(watcher::Error::NoResourceVersion));
-        control.answered("User");
-        assert_eq!(
-            control.next_deadline((Timestamp::now(), Instant::now())),
-            Some(STALE_AFTER),
-            "an answered round-trip doesn't clear a failed watch"
-        );
-        tokio::time::advance(STALE_AFTER).await;
-        assert!(
-            control
-                .next_deadline((Timestamp::now(), Instant::now()))
-                .unwrap()
-                > STALE_AFTER,
-            "a watch already past STALE_AFTER sets no deadline"
-        );
-
-        // What a wake-up acts on, whatever woke it: deadlines between the last one and now.
-        let wall = Timestamp::now();
-        let failed = Instant::now() - STALE_AFTER;
-        let four = wall + SignedDuration::from_mins(4);
-        let six = wall + SignedDuration::from_mins(6);
-        assert!(!control.passed((wall, failed), (four, failed)));
-        assert!(control.passed((wall, failed), (six, failed)));
-        assert!(control.passed((wall, failed), (wall, failed + STALE_AFTER)));
-        assert!(!control.passed(
-            (wall, failed + STALE_AFTER),
-            (wall, failed + STALE_AFTER * 2)
-        ));
     }
 }
 
