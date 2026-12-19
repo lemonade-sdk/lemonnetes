@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import pathlib
+import re
 
 import pytest
 
@@ -104,3 +105,7 @@ def test_a_flag_s_value_goes_apart_since_llama_server_reads_no_equals() -> None:
         "--temp",
         "-0.5",
     ]
+
+
+def test_lemonade_s_tag_is_the_chart_s_lemonade_image_s() -> None:
+    assert re.fullmatch(r"v[\d.]+", measure_compute.lemonade_tag())
