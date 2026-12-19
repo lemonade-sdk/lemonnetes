@@ -3521,7 +3521,9 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh "Lemonnetes for ${PLAYBOOK##*/}"
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
-          kind load docker-image l8s-gateway:ci --name l8s
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
+          bash .github/scripts/load-image.sh kind l8s-gateway:ci
+          bash .github/scripts/load-image.sh kind l8s-lemonade:ci
           install -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/bin/"
           (umask 077 && mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/l8s" && cp "$KUBECONFIG" "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig")
           # A blueprint that sends many requests at once waits for the CPU's slots longer than the gateway's 300 seconds.
@@ -3529,9 +3531,9 @@ jobs:
           # A blueprint whose models need engines of their own names them all in its own values.
           if [ -n "$INSTALL" ]; then
             printf '%s\n' "$INSTALL" >> "$RUNNER_TEMP/slow.yaml"
-            l8s install --chart deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:ci --values "$RUNNER_TEMP/slow.yaml"
+            l8s install --chart deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:ci --lemonade-image l8s-lemonade:ci --values "$RUNNER_TEMP/slow.yaml"
           else
-            l8s install --chart deploy/chart/lemonnetes --cpu --no-k3s --model "$MODEL" --gateway-image l8s-gateway:ci --values "$RUNNER_TEMP/slow.yaml"
+            l8s install --chart deploy/chart/lemonnetes --cpu --no-k3s --model "$MODEL" --gateway-image l8s-gateway:ci --lemonade-image l8s-lemonade:ci --values "$RUNNER_TEMP/slow.yaml"
           fi
           l8s user add bob
 
