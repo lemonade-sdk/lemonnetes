@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::config::{Chart, File, K3sOrigin, OPERATORS, RELEASE_VERSION, Settings};
 use crate::fits::{Fits, K3S_STORAGE};
+use crate::join::registry_of;
 use crate::models;
 use crate::plan::{DevicePlugin, Input, Kube, Plan, Run, Step};
 use crate::registry::{CA_CERT, Existing, REGISTRY_CA, REGISTRY_PORT, registries_steps};
@@ -1834,7 +1835,8 @@ pub fn plan(
 
 /// Before K3s starts on its server: the registry's CA, made unless it's there, and K3s's
 /// registries.yaml naming the registry at `registry`, `options.registry_host` or `host`'s address,
-/// so a later join needs no restart of the server; then the image archive for K3s to import, if any;
+/// on the port the file names already, else the chart's, so a later join needs no restart of the
+/// server; then the image archive for K3s to import, if any;
 /// then this host's GPU isolation, as `options` asks.
 fn before_k3s(
     host: &Host,
@@ -1842,7 +1844,15 @@ fn before_k3s(
     settings: &Settings,
     registry: &str,
 ) -> Result<Vec<Step>, String> {
-    let registry = format!("{registry}:{REGISTRY_PORT}");
+    // Hosts that joined pull from the port registries.yaml names, an earlier release's default among them.
+    let port = host
+        .registries
+        .text
+        .as_deref()
+        .and_then(|text| registry_of(text).ok())
+        .and_then(|named| named.rsplit_once(':')?.1.parse::<u16>().ok())
+        .unwrap_or(REGISTRY_PORT);
+    let registry = format!("{registry}:{port}");
     let mut ca = Run::root(["install", "-D", "-m", "0644", "/dev/stdin", REGISTRY_CA]);
     ca.stdin = Some(Input::File(settings.dirs.config.join(CA_CERT)));
     let mut steps = vec![
@@ -3042,6 +3052,7 @@ mod tests {
     use super::*;
     use crate::config::{Dirs, Flags, RELEASED_CHART};
     use crate::plan::{golden, quote};
+    use crate::registry::registries_yaml;
     use crate::test_support::FORK;
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -4837,6 +4848,38 @@ mod tests {
             &nodes(&[&["198.18.0.0/24"]]),
             &services(&[])
         ));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_rerun_keeps_the_registry_port_the_server_s_registries_yaml_names() {
+        // A server set up when the chart's default port was 30500, which joined hosts pull from.
+        let rerun = |registries: Option<String>| {
+            plan(
+                &Host {
+                    k3s: K3sHere::Server,
+                    registries: Existing {
+                        text: registries,
+                        ..Existing::default()
+                    },
+                    ..linux()
+                },
+                &Options {
+                    audit_days: Some(7),
+                    ..Options::default()
+                },
+                &linux_settings(local_chart()),
+                None,
+            )
+            .unwrap()
+            .0
+            .to_string()
+        };
+        let older = rerun(Some(registries_yaml("192.0.2.10:30500")));
+        assert!(older.contains("then from 192.0.2.10:30500 "), "{older}");
+        assert!(!older.contains(":30050"), "{older}");
+        // A server with none takes the chart's default.
+        assert!(rerun(None).contains("then from 192.0.2.10:30050 "));
     }
 
     #[test]
