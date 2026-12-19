@@ -373,13 +373,17 @@ impl Trace {
         Some(row.clone())
     }
 
-    /// Ends each request still open on a gateway pod that no longer runs, at `now`.
-    fn lose(&mut self, running: &BTreeSet<String>, now: Timestamp) {
+    /// Ends each request still open on a gateway pod that no longer runs, at `now`, and returns
+    /// them.
+    fn lose(&mut self, running: &BTreeSet<String>, now: Timestamp) -> Vec<Row> {
+        let mut lost = Vec::new();
         for row in &mut self.rows {
             if row.ended.is_none() && !running.contains(&row.pod) {
                 row.ended = Some((now, Outcome::Lost));
+                lost.push(row.clone());
             }
         }
+        lost
     }
 
     pub fn rows(&self) -> impl DoubleEndedIterator<Item = &Row> {
@@ -681,7 +685,11 @@ impl Watcher {
             }
             Message::Snapshot(snapshot, now) => {
                 if let Ok(gateways) = &snapshot.gateways {
-                    self.app.trace.lose(gateways, now);
+                    for row in self.app.trace.lose(gateways, now) {
+                        if self.plain {
+                            println!("{}", row.plain(&self.app.snapshot.people, &self.zone));
+                        }
+                    }
                     for pod in gateways {
                         drop(self.follow(pod, Some(self.started)));
                     }
@@ -831,7 +839,7 @@ mod tests {
     }
 
     #[test]
-    fn a_log_followed_again_skips_the_lines_it_showed_and_a_stopped_pod_loses_its_requests() {
+    fn a_log_followed_again_skips_the_lines_it_showed_and_a_stopped_pod_ends_its_requests_once() {
         let mut trace = Trace::default();
         let opened: Vec<&str> = LOG.lines().take(9).collect();
         for line in &opened {
@@ -844,15 +852,17 @@ mod tests {
         }
         assert_eq!(trace.rows().count(), 4);
         let now = Timestamp::from_second(1_797_652_000).unwrap();
-        trace.lose(&BTreeSet::from(["lemonade-gateway-0".to_owned()]), now);
+        let running = BTreeSet::from(["lemonade-gateway-0".to_owned()]);
+        assert_eq!(trace.lose(&running, now), []);
         assert_eq!(trace.rows().filter(|row| row.ended.is_none()).count(), 3);
-        trace.lose(&BTreeSet::new(), now);
         let lost: Vec<String> = trace
-            .rows()
-            .filter(|row| row.ended.as_ref().is_some_and(|(_, o)| *o == Outcome::Lost))
+            .lose(&BTreeSet::new(), now)
+            .iter()
             .map(|row| row.plain(&people(), &TimeZone::UTC))
             .collect();
         assert_eq!(lost.len(), 3);
+        assert!(trace.rows().all(|row| row.ended.is_some()));
+        assert_eq!(trace.lose(&BTreeSet::new(), now), []);
         assert!(
             lost[0].ends_with("  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  lost: its gateway pod stopped"),
             "{lost:?}"
