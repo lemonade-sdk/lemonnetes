@@ -16,6 +16,7 @@ FROM docker.io/rancher/k3s:v1.37.2-k3s1@sha256:21ea6e0fac4e3930c2ce8aa40ddd41a8b
 FROM docker.io/k0sproject/k0s:v1.37.2-k0s.1@sha256:b315f63e2e23430e68c9fcaf14fb13a27413dd92b973c24a4b5272968923a644
 FROM docker.io/library/ubuntu:24.04@sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8
 FROM docker.io/ubuntu/squid:6.6-24.04_beta@sha256:6a097f68bae708cedbabd6188d68c7e2e7a38cedd05a176e1cc0ba29e3bbe029
+FROM docker.io/library/fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5
 FROM docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
 # llama-server, the replica engine the end-to-end tests run on the CPU.
 FROM ghcr.io/ggml-org/llama.cpp:server-b13449@sha256:b5197d09c3a2c93bd2b8348b4e9c1080975213ed101f3af1b96276f27ab9a30b

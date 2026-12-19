@@ -3,6 +3,9 @@
   "apiVersion": "apiextensions.k8s.io/v1",
   "kind": "CustomResourceDefinition",
   "metadata": {
+    "annotations": {
+      "helm.sh/resource-policy": "keep"
+    },
     "name": "users.l8s.lemonade-server.ai"
   },
   "spec": {
@@ -75,6 +78,9 @@
   "apiVersion": "apiextensions.k8s.io/v1",
   "kind": "CustomResourceDefinition",
   "metadata": {
+    "annotations": {
+      "helm.sh/resource-policy": "keep"
+    },
     "name": "sessions.l8s.lemonade-server.ai"
   },
   "spec": {
@@ -166,6 +172,9 @@
   "apiVersion": "apiextensions.k8s.io/v1",
   "kind": "CustomResourceDefinition",
   "metadata": {
+    "annotations": {
+      "helm.sh/resource-policy": "keep"
+    },
     "name": "modeldeployments.l8s.lemonade-server.ai"
   },
   "spec": {
@@ -364,6 +373,9 @@
   "apiVersion": "apiextensions.k8s.io/v1",
   "kind": "CustomResourceDefinition",
   "metadata": {
+    "annotations": {
+      "helm.sh/resource-policy": "keep"
+    },
     "name": "models.l8s.lemonade-server.ai"
   },
   "spec": {
@@ -715,6 +727,9 @@
   "apiVersion": "apiextensions.k8s.io/v1",
   "kind": "CustomResourceDefinition",
   "metadata": {
+    "annotations": {
+      "helm.sh/resource-policy": "keep"
+    },
     "name": "tools.l8s.lemonade-server.ai"
   },
   "spec": {

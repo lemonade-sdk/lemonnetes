@@ -6,7 +6,7 @@ You need what the README's [Try it](../../README.md#try-it) asks for. Steps 3 an
 
 ## 1. Install
 
-Run the first block of [Try it](../../README.md#try-it), for Linux or Windows. It downloads `l8s`, the Lemonnetes command, and `l8s install` sets up Kubernetes and Lemonnetes, then downloads a model, Qwen3-4B-Instruct-2507-GGUF, about 2.5 GB.
+Run the first block of [Try it](../../README.md#try-it), for Linux or Windows, on the computer that becomes the host that runs Lemonade: x86-64, or Arm on Linux with `--cpu`. It downloads `l8s`, the Lemonnetes command, or, on Linux, apt or dnf installs it from the release's `.deb` or `.rpm`, as Try it shows, and `l8s install` sets up Kubernetes and Lemonnetes, then downloads a model, Qwen3-4B-Instruct-2507-GGUF, about 2.5 GB.
 
 Along the way, it prints Helm's notes, a summary the chart writes for administrators, with commands this walk-through covers, so skip them. While the model downloads, the terminal may sit quiet for several minutes. The download is done when the install prints its last line:
 
@@ -130,11 +130,11 @@ Its steps use `kubectl` and Helm, and a settings file from Lemonnetes. On Linux,
 
 ```bash
 export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
-curl -fsSL --create-dirs -o deploy/open-webui/values.yaml https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha/deploy/open-webui/values.yaml
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o deploy/open-webui/values.yaml https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha/deploy/open-webui/values.yaml
 ```
 
 ```powershell
-curl.exe -fsSL --create-dirs -o deploy/open-webui/values.yaml https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha/deploy/open-webui/values.yaml
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o deploy/open-webui/values.yaml https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha/deploy/open-webui/values.yaml
 ```
 
 Then, in the same terminal, run steps 1 and 2 of [Open WebUI](connect-apps.md#open-webui). `l8s connect` gives Open WebUI a key of alice's, and prints an `env:` block for people building apps; Open WebUI's settings file already has it, so skip it.

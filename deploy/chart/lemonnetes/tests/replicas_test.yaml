@@ -13,6 +13,7 @@ templates:
   - networkpolicy.yaml
   - podmonitor.yaml
   - NOTES.txt
+  - helm-test.yaml
 release:
   name: lemonade
   namespace: lemonade
@@ -79,6 +80,20 @@ tests:
         documentSelector:
           path: kind
           value: Deployment
+
+  - it: needs no slimImage, which only Lemonade's pods run, and helm test still checks the gateway
+    template: helm-test.yaml
+    documentSelector:
+      path: kind
+      value: Pod
+    asserts:
+      - isNotEmpty:
+          path: spec.containers[0].image
+      - equal:
+          path: spec.containers[0].env[1]
+          value:
+            name: CHAT_MODELS
+            value: ""
 
   - it: runs each engine as a Deployment of one pod, replaced whole, with the restricted pod's settings and its devices
     template: replicas.yaml

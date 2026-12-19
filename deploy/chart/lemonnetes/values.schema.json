@@ -30,6 +30,12 @@
     "image": {
       "type": "string"
     },
+    "slim": {
+      "type": "boolean"
+    },
+    "slimImage": {
+      "type": "string"
+    },
     "backend": {
       "enum": ["auto", "vulkan", "rocm", "cuda", "cpu"]
     },
@@ -649,6 +655,15 @@
       "additionalProperties": false,
       "properties": {
         "existingSecret": {
+          "type": "string"
+        }
+      }
+    },
+    "tests": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keySecret": {
           "type": "string"
         }
       }

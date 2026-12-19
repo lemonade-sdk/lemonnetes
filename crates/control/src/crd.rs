@@ -557,13 +557,21 @@ pub struct ResourceStatus {
     pub conditions: Vec<Condition>,
 }
 
-/// Every Lemonnetes custom resource definition.
+/// Every Lemonnetes custom resource definition, each of which `helm uninstall` of the CRD chart
+/// keeps, since deleting one deletes every object of its kind, each User and Session among them.
 pub fn definitions() -> Vec<CustomResourceDefinition> {
-    vec![
+    let mut definitions = vec![
         User::crd(),
         Session::crd(),
         ModelDeployment::crd(),
         Model::crd(),
         Tool::crd(),
-    ]
+    ];
+    for definition in &mut definitions {
+        definition.metadata.annotations = Some(BTreeMap::from([(
+            "helm.sh/resource-policy".to_owned(),
+            "keep".to_owned(),
+        )]));
+    }
+    definitions
 }

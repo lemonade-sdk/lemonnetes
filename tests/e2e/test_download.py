@@ -21,19 +21,77 @@ pytestmark = pytest.mark.upgrades
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 LEMONADE = "app.kubernetes.io/component=lemonade"
+ASIDE = "/var/lib/lemonade/l8s-moved-aside"
 # Flips the lowest bit of a file's last byte, so a second run restores it.
-FLIP = "open my $f, '+<', $ARGV[0] or die $!; seek $f, -1, 2; read $f, my $b, 1; seek $f, -1, 2; print $f chr(ord($b) ^ 1)"
-# Touches a file, then moves it aside once a reader has held it open for 0.1 s, as the registrar's hash of it does and
-# Lemonade's reads of its header don't, through inotify's opens (0x20) and closes (0x10).
-MOVE_WHILE_HASHED = (
-    'require "syscall.ph"; my ($file, $aside) = @ARGV; alarm 120; my $fd = syscall(&SYS_inotify_init1, 0); '
-    '$fd >= 0 or die "inotify: $!"; open my $events, "<&=", $fd or die $!; '
-    'syscall(&SYS_inotify_add_watch, $fd, $file, 0x30) >= 0 or die "watch: $!"; utime undef, undef, $file or die $!; '
-    "my $open = 0; while (1) { my $in = ''; vec($in, $fd, 1) = 1; "
-    "if (!select($in, undef, undef, $open > 0 ? 0.1 : undef)) { rename $file, $aside or die $!; last } "
-    "sysread $events, my $read, 4096 or die $!; while (length $read >= 16) { my (undef, $mask, undef, $len) = unpack 'iIII', $read; "
-    "$open += $mask & 0x20 ? 1 : -1; substr($read, 0, 16 + $len) = '' } $open = 0 if $open < 0 }"
-)
+FLIP = """
+import sys
+with open(sys.argv[1], "r+b") as file:
+    file.seek(-1, 2)
+    last = file.read(1)[0]
+    file.seek(-1, 2)
+    file.write(bytes([last ^ 1]))
+"""
+# Touches a file, moves it aside once a reader has held it open for 0.1 s, as the registrar's hash of it does and
+# Lemonade's reads of its header don't, through inotify's opens (0x20) and closes (0x10), and puts it back after 15 s.
+MOVE_WHILE_HASHED = """
+import ctypes, os, select, signal, struct, sys, time
+file, aside = sys.argv[1:]
+libc = ctypes.CDLL(None, use_errno=True)
+signal.alarm(120)
+fd = libc.inotify_init1(0)
+if fd < 0 or libc.inotify_add_watch(fd, file.encode(), 0x30) < 0:
+    raise OSError(ctypes.get_errno(), "inotify")
+os.utime(file)
+try:
+    opened = 0
+    while select.select([fd], [], [], 0.1 if opened > 0 else None)[0]:
+        events = os.read(fd, 4096)
+        while len(events) >= 16:
+            _, mask, _, length = struct.unpack("iIII", events[:16])
+            opened += 1 if mask & 0x20 else -1
+            events = events[16 + length :]
+        opened = max(opened, 0)
+    os.rename(file, aside)
+    signal.alarm(0)
+    time.sleep(15)
+finally:
+    if os.path.lexists(aside):
+        os.rename(aside, file)
+"""
+# Puts a pipe in a file's place for 60 s, then opens it to write, without blocking, and puts the file back.
+HOLD_WITH_A_PIPE = """
+import os, stat, sys, time
+file, aside = sys.argv[1:]
+try:
+    os.rename(file, aside)
+    os.mkfifo(file)
+    time.sleep(60)
+finally:
+    if os.path.lexists(file) and stat.S_ISFIFO(os.lstat(file).st_mode):
+        writer = os.open(file, os.O_RDWR)
+        os.remove(file)
+    if os.path.lexists(aside):
+        os.rename(aside, file)
+"""
+# Moves a repository's snapshot to another commit's name and points its main there, as Hugging Face's main moving
+# by a file no pin names leaves the volume.
+REPIN = """
+import os, sys
+repository, revision, older = sys.argv[1:]
+os.rename(f"{repository}/snapshots/{revision}", f"{repository}/snapshots/{older}")
+with open(f"{repository}/refs/main", "w") as main:
+    main.write(older)
+"""
+# Moves a repository aside whole for 20 s, as the download Job does when its revision pin changes, and puts it back.
+MOVE_REPOSITORY = """
+import os, sys, time
+repository, aside = sys.argv[1:]
+os.rename(repository, aside)
+try:
+    time.sleep(20)
+finally:
+    os.rename(aside, repository)
+"""
 
 
 def helm(*args: str) -> subprocess.CompletedProcess:
@@ -187,15 +245,17 @@ def downloaded(name: str) -> bool:
     return json.loads(model)["downloaded"]
 
 
-def on_the_volume(*command: str) -> None:
-    """Runs a command in Lemonade's image, in a pod that can write the models' volume, where Lemonade's pod mounts it.
+def on_the_volume(program: str, *args: str) -> None:
+    """Runs a Python program in a pod that can write the models' volume, where Lemonade's pod mounts it.
 
     Args:
-        command: The command and its arguments.
+        program: The program's source, which reads `args` from `sys.argv[1:]`.
+        args: The program's arguments.
     """
+    # The docs fetcher's image, which the cluster has, and which has Python, unlike the slim Lemonade image.
     image = kubectl(
         "get",
-        "deploy/lemonade",
+        "deploy/lemonade-docs-fetch",
         "-o",
         "jsonpath={.spec.template.spec.containers[0].image}",
     )
@@ -215,7 +275,7 @@ def on_the_volume(*command: str) -> None:
                 {
                     "name": "on-the-volume",
                     "image": image,
-                    "command": list(command),
+                    "command": ["python3", "-I", "-c", program, *args],
                     "securityContext": {
                         "allowPrivilegeEscalation": False,
                         "capabilities": {"drop": ["ALL"]},
@@ -241,12 +301,14 @@ def on_the_volume(*command: str) -> None:
         text=True,
     ).stdout.strip()
     try:
-        kubectl(
-            "wait",
-            pod,
-            "--for=jsonpath={.status.phase}=Succeeded",
-            "--timeout=3m",
-        )
+        deadline = time.monotonic() + 180
+        while (phase := kubectl("get", pod, "-o", "jsonpath={.status.phase}")) not in (
+            "Succeeded",
+            "Failed",
+        ):
+            assert time.monotonic() < deadline, f"{pod} is still {phase} after 3 min"
+            time.sleep(1)
+        assert phase == "Succeeded", kubectl("logs", pod)
     finally:
         kubectl("delete", pod, "--ignore-not-found")
 
@@ -852,7 +914,7 @@ def test_a_changed_file_keeps_only_its_engines_unregistered(tmp_path, declared):
     assert of_model and others, engines
     ready = ("True", "EngineReady")
     # Lemonade's pod can't write the file, so it changes as damaged storage could change it.
-    on_the_volume("perl", "-e", FLIP, path)
+    on_the_volume(FLIP, path)
     try:
         kubectl("delete", "pods", "-l", LEMONADE)
         until_ready(
@@ -900,15 +962,7 @@ def test_a_revision_pin_downloads_its_snapshot_over_another_commit_s_with_the_sa
     repository, revision = path.removesuffix(f"/{pinned}").split("/snapshots/")
     older = "1" * 40
     # The same files under an older commit, as the volume holds them once Hugging Face's main moves by a file no pin names.
-    on_the_volume(
-        "sh",
-        "-c",
-        'mv "$1/snapshots/$2" "$1/snapshots/$3" && printf %s "$3" > "$1/refs/main"',
-        "sh",
-        repository,
-        revision,
-        older,
-    )
+    on_the_volume(REPIN, repository, revision, older)
     pinning = copy.deepcopy(declared)
     pinning[0]["checkpoints"]["main"]["revision"] = revision
     engines = json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)[
@@ -974,7 +1028,7 @@ def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_
     before = lemonade_pod()["metadata"]["uid"]
     # Checked once already: Lemonade serves the model's engines.
     assert lemonade_ready()
-    on_the_volume("perl", "-e", FLIP, path)
+    on_the_volume(FLIP, path)
     try:
         deadline = time.monotonic() + 120
         while lemonade_ready():
@@ -990,7 +1044,7 @@ def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_
             time.sleep(1)
     finally:
         # A second flip restores the file, and its check passes again.
-        on_the_volume("perl", "-e", FLIP, path)
+        on_the_volume(FLIP, path)
     deadline = time.monotonic() + 120
     while not lemonade_ready():
         assert time.monotonic() < deadline, "Lemonade never came back into rotation"
@@ -1039,14 +1093,9 @@ def test_a_served_repository_moved_aside_whole_keeps_its_engines_serving(
     missing = f"l8s: user.{name}'s main files are missing from {snapshot}"
     unloaded = f"l8s: user.{name}'s files changed since their check"
     log = kubectl("logs", "deploy/lemonade", "-c", "register")
-    # As the download Job moves a repository aside whole when its revision pin changes, for longer than a pass.
-    moved = (
-        'aside=/var/lib/lemonade/l8s-moved-aside; trap \'[ ! -e "$aside" ] || mv "$aside" "$0"\' EXIT; '
-        'mv "$0" "$aside" && sleep 20'
-    )
     with Load(gateway, finance_key, name, threads=2, name="repository-aside") as load:
         started = time.monotonic()
-        on_the_volume("sh", "-c", moved, snapshot.split("/snapshots/")[0])
+        on_the_volume(MOVE_REPOSITORY, snapshot.split("/snapshots/")[0], ASIDE)
         ended = time.monotonic()
     after = kubectl("logs", "deploy/lemonade", "-c", "register")
     assert after.count(missing) > log.count(missing), after
@@ -1069,13 +1118,9 @@ def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines
     log = kubectl("logs", "deploy/lemonade", "-c", "register")
     # Moved aside while the registrar hashes it in its check of the snapshot, the file is gone by its check of the
     # files Lemonade resolves, as when the download Job moves it aside between the two.
-    moved = (
-        'aside=/var/lib/lemonade/l8s-moved-aside; trap \'[ ! -e "$aside" ] || mv "$aside" "$0"\' EXIT; '
-        'perl -e "$1" "$0" "$aside" && sleep 15'
-    )
     with Load(gateway, finance_key, name, threads=2, name="moved-aside") as load:
         started = time.monotonic()
-        on_the_volume("sh", "-c", moved, path, MOVE_WHILE_HASHED)
+        on_the_volume(MOVE_WHILE_HASHED, path, ASIDE)
         ended = time.monotonic()
     after = kubectl("logs", "deploy/lemonade", "-c", "register")
     assert after.count(gone) > log.count(gone), after
@@ -1099,11 +1144,7 @@ def test_the_registrar_asks_lemonade_again_when_a_call_goes_unanswered(declared)
     log = kubectl("logs", "deploy/lemonade", "-c", "register")
     # Lemonade reads each model file's header to list its models, so a pipe in the file's place holds every such
     # call unanswered, until something opens the pipe to write, as this does after 60 s, before it puts the file back.
-    held = (
-        'aside=/var/lib/lemonade/l8s-moved-aside; trap \'[ ! -p "$0" ] || { exec 3<>"$0"; rm "$0"; }; '
-        '[ ! -e "$aside" ] || mv "$aside" "$0"\' EXIT; mv "$0" "$aside" && mkfifo "$0" && sleep 60'
-    )
-    on_the_volume("sh", "-c", held, path)
+    on_the_volume(HOLD_WITH_A_PIPE, path, ASIDE)
     after = kubectl("logs", "deploy/lemonade", "-c", "register")
     assert after.count(said) > log.count(said), after
     deadline = time.monotonic() + 120
@@ -1165,9 +1206,8 @@ def test_an_offline_an_older_lemonade_saved_on_the_volume_doesnt_stop_the_downlo
     # Where an older chart's Lemonade saved its settings, and the download Job's Lemonade would load them over its own.
     saved = "/var/lib/lemonade/.config/lemonade/config.json"
     on_the_volume(
-        "sh",
-        "-c",
-        'mkdir -p "${0%/*}" && printf %s "$1" > "$0"',
+        "import pathlib, sys; path = pathlib.Path(sys.argv[1]); path.parent.mkdir(parents=True, exist_ok=True); "
+        "path.write_text(sys.argv[2])",
         saved,
         '{"offline": true}',
     )
@@ -1200,7 +1240,11 @@ def test_an_offline_an_older_lemonade_saved_on_the_volume_doesnt_stop_the_downlo
             time.sleep(2)
         assert downloaded(uncached["name"])
     finally:
-        on_the_volume("rm", "-f", saved, f"{saved}.serving")
+        on_the_volume(
+            "import pathlib, sys\nfor path in sys.argv[1:]:\n    pathlib.Path(path).unlink(missing_ok=True)",
+            saved,
+            f"{saved}.serving",
+        )
         roll_back()
     assert downloaded(declared[0]["name"])
 

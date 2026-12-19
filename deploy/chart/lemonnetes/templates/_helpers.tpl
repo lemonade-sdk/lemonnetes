@@ -221,6 +221,31 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
 {{ include "l8s.chartLabels" . }}
 {{- end }}
 
+{{- /* The image a Lemonade pod with these engines runs, or a Job, given every engine: slimImage with slim,
+but image for an engine of vLLM, whose Triton compiles at runtime, which slimImage has no compiler for, and without
+the gateway, whose clients reach every declared model, for any vLLM model; and in a release of replicas, which runs
+no Lemonade, image, for helm test's pod alone. */}}
+{{- define "l8s.lemonadeImage" -}}
+{{- $root := index . 0 }}
+{{- $image := $root.Values.image }}
+{{- if and $root.Values.slim (not (include "l8s.replicaRelease" $root)) }}
+{{- $image = required "set slimImage: a released chart pins it, and a chart from the repository needs one built from deploy/lemonade; or set slim=false to run image" $root.Values.slimImage }}
+{{- $recipes := dict }}
+{{- range include "l8s.models" $root | fromJsonArray }}
+{{- $_ := set $recipes .name .recipe }}
+{{- if and (not $root.Values.gateway.enabled) (eq .recipe "vllm") }}
+{{- $image = $root.Values.image }}
+{{- end }}
+{{- end }}
+{{- range index . 1 }}
+{{- if eq (get $recipes .model) "vllm" }}
+{{- $image = $root.Values.image }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $image }}
+{{- end }}
+
 {{- define "l8s.containerSecurityContext" -}}
 allowPrivilegeEscalation: false
 readOnlyRootFilesystem: true
@@ -475,14 +500,41 @@ affinity:
               values: [{{ .Values.node | quote }}]
 {{- end }}
 
+{{- /* "amd64" when the release runs anything with no arm64 build: Lemonade's own image, without slim or for a
+vLLM model, any recipe but llamacpp, or ROCm's build of it, which Lemonade has for x86-64 alone; else nothing, as the
+slim image is built for amd64 and arm64. */}}
+{{- define "l8s.arch" -}}
+{{- $amd64 := not .Values.slim }}
+{{- if eq (toString .Values.backend) "rocm" }}
+{{- $amd64 = true }}
+{{- end }}
+{{- range $kind := .Values.hostKinds | default dict }}
+{{- if eq (toString $kind.backend) "rocm" }}
+{{- $amd64 = true }}
+{{- end }}
+{{- end }}
+{{- range include "l8s.models" . | fromJsonArray }}
+{{- if or (ne .recipe "llamacpp") (eq (get (.recipeOptions | default dict) "llamacpp_backend" | toString) "rocm") }}
+{{- $amd64 = true }}
+{{- end }}
+{{- end }}
+{{- ternary "amd64" "" $amd64 }}
+{{- end }}
+
 {{- /* Where a pod runs, pinned to a node: Lemonade's on its host, and the download Job's on the node that holds the volume. */}}
 {{- define "l8s.placement" -}}
 {{- $node := index . 1 }}
 {{- with index . 0 }}
-{{- /* Lemonade's image is amd64 only; nodeSelector's own kubernetes.io/arch, as for an image of your
-own, takes its place. */}}
+{{- /* On amd64 when the release needs it; nodeSelector's own kubernetes.io/arch, as for an image of your own, takes
+its place. */}}
+{{- $selector := deepCopy (.Values.nodeSelector | default dict) }}
+{{- with include "l8s.arch" . }}
+{{- $selector = merge $selector (dict "kubernetes.io/arch" .) }}
+{{- end }}
+{{- with $selector }}
 nodeSelector:
-  {{- merge (deepCopy (.Values.nodeSelector | default dict)) (dict "kubernetes.io/arch" "amd64") | toYaml | nindent 2 }}
+  {{- toYaml . | nindent 2 }}
+{{- end }}
 {{- with .Values.tolerations }}
 tolerations:
   {{- toYaml . | nindent 2 }}
