@@ -10,6 +10,11 @@ Ask questions and share ideas in an issue or in the [Lemonnetes channel on Lemon
 
 ## Your first pull request
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/first-pr.dark.svg">
+  <img alt="1: pick an issue labeled good first issue. 2: fork the repository and make a branch. 3: make the change, and run it from a clone to try it on a cluster. 4: run the checks that cover what you changed. 5: open the pull request against main. 6: a maintainer approves the checks before they start, reviews, and merges it once the tests pass." src="../docs/assets/first-pr.light.svg" width="720">
+</picture>
+
 Stuck? Ask on the issue, or on Discord.
 
 1. **Pick an issue** labeled `good first issue`, with a [size](#labels) that fits your time, and say on it that you're taking it. Its mentoring note says where to start.
