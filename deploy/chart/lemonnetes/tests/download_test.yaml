@@ -91,7 +91,7 @@ tests:
           value: Never
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\n *\(cd "\$root" && pinned_sums "/etc/lemonade/\$pins" --strict --quiet\) \|\| \{\n *echo "l8s: \$id differs from its pins\. [^\n]*"\n *return 2\n *\}\n *done < /etc/lemonade/models\.txt\n *\[ -z "\$gone" \] \|\| return 3\n\}\ncheck_pins "" \|\| exit \$\?\nfor engine in '
+          pattern: '\n *\(cd "\$root" && pinned_sums "/etc/lemonade/\$pins" --strict --quiet\) \|\| \{\n *echo "l8s: \$id differs from its pins\. [^\n]*"\n *return 2\n *\}\n *done < /etc/lemonade/models\.txt\n *\[ -z "\$gone" \] \|\| return 3\n\}\n(.*\n)*?check_pins "" \|\| exit \$\?\nfor engine in '
 
   - it: hashes only regular files in its pin check, so a pipe or a device in a pinned file's place differs without a read that would block it
     template: download.yaml
@@ -216,7 +216,7 @@ tests:
           pattern: '\nrestore\(\) \{\n *\[ -s "\$aside\.txt" \] \|\| return 0\n *tac "\$aside\.txt" \| while IFS=''\|'' read -r file kept; do \[ ! -d "\$kept" \] \|\| \[ -L "\$kept" \] \|\| rm -rf "\$file"; mv -f "\$kept" "\$file"; done\n(.*\n){2}\}\nrestore\ntrap restore EXIT\n'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\nwhile read -r id role scope pins; do\n(.*\n){3} *\[ -n "\$root" \] \|\| continue\n(.*\n){4} *stale=\$\( \(cd "\$root" && sha256sum -c "/etc/lemonade/\$pins" 2>/dev/null \| sed -n ''s/: FAILED\.\*\$//p''\) \| sed "s\|\^\|\$root/\|"\)\n(.*\n){2} *printf ''%s\\n'' "\$stale" \| while read -r path; do\n *\[ -n "\$path" \] && \{ \[ -e "\$path" \] \|\| \[ -L "\$path" \]; \} \|\| continue\n *kept=\$aside/\$\(wc -l < "\$aside\.txt"\)\n *mv "\$path" "\$kept" && echo "\$path\|\$kept" >> "\$aside\.txt"\n *done\ndone < /etc/lemonade/models\.txt\nfor model in /etc/lemonade/model-\*\.json; do\n'
+          pattern: '\nwhile read -r id role scope pins; do\n(.*\n){3} *\[ -n "\$root" \] \|\| continue\n(.*\n){4} *stale=\$\( \(cd "\$root" && pinned_sums "/etc/lemonade/\$pins" 2>/dev/null \| sed -n ''s/: FAILED\.\*\$//p''\) \| sed "s\|\^\|\$root/\|"\)\n(.*\n){2} *printf ''%s\\n'' "\$stale" \| while read -r path; do\n *\[ -n "\$path" \] && \{ \[ -e "\$path" \] \|\| \[ -L "\$path" \]; \} \|\| continue\n *kept=\$aside/\$\(wc -l < "\$aside\.txt"\)\n *mv "\$path" "\$kept" && echo "\$path\|\$kept" >> "\$aside\.txt"\n *done\ndone < /etc/lemonade/models\.txt\nfor model in /etc/lemonade/model-\*\.json; do\n'
 
   - it: records, before its imports, what it may still delete and what it declares, so a failed run can't lose track
     template: download.yaml

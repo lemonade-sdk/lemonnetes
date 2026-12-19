@@ -236,6 +236,7 @@ spec:
               repository moves aside when its snapshot isn't the pinned revision, or when a file differs in a snapshot
               directory Lemonade lists, as vllm's, which counts as downloaded while it stands. Lemonade may be serving it,
               so if this run fails, each moves back, and a failed replacement leaves the volume as it was. */}}
+              {{- include "l8s.checkPins" . | nindent 14 }}
               aside=/var/lib/lemonade/l8s/aside
               restore() {
                 [ -s "$aside.txt" ] || return 0
@@ -257,7 +258,7 @@ spec:
                 if [ -e "$revision" ] && [ "${root##*/}" != "$(cat "$revision")" ]; then
                   stale=${root%/snapshots/*}
                 else
-                  stale=$( (cd "$root" && sha256sum -c "/etc/lemonade/$pins" 2>/dev/null | sed -n 's/: FAILED.*$//p') | sed "s|^|$root/|")
+                  stale=$( (cd "$root" && pinned_sums "/etc/lemonade/$pins" 2>/dev/null | sed -n 's/: FAILED.*$//p') | sed "s|^|$root/|")
                   [ -z "$stale" ] || [ ! -d "$listed" ] || stale=${root%/snapshots/*}
                 fi
                 printf '%s\n' "$stale" | while read -r path; do
@@ -284,7 +285,6 @@ spec:
                   exit 1
                 fi
               done
-              {{- include "l8s.checkPins" . | nindent 14 }}
               check_pins "" || exit $?
               for engine in /etc/lemonade/engine-*.json; do
                 [ -e "$engine" ] || continue
