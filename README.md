@@ -22,9 +22,11 @@
   <a href="https://discord.gg/Gw8EJc8fXw">Discord</a>
 </h3>
 
-**Your own AI, shared.** alice sets up a Strix Halo in the closet. bob, a teammate, gets a key. Their apps, from Open WebUI to Claude Code, reach the models at one private address, and the models run on the team's own computers.
+One private AI endpoint for a group: Lemonade's local models, with Kubernetes' controls and scale.
 
-When the team grows, add another computer with `l8s node add` and `l8s join`. When someone's work is sensitive, give their key a label, and their requests run only on engines of that label, which share no process or cache with other labels' engines.
+- **A research lab** shares one Strix Halo: each person gets a key, and a project's sensitive data runs only on engines of its own label.
+- **A class** gives every student a key to the same models, and closes the keys when the term ends.
+- **A small team** starts on one computer and adds Linux hosts as it grows, all behind one URL.
 
 > [!WARNING]
 > Lemonnetes is a prototype: for homelabs and trying out, not for production. Expect breaking changes between releases.
@@ -37,14 +39,9 @@ When the team grows, add another computer with `l8s node add` and `l8s join`. Wh
 
 <table>
 <tr>
-<td width="33%" valign="top"><b>🔑 A key per person</b><br>Over HTTPS, for any app that speaks OpenAI's or Anthropic's API.</td>
-<td width="33%" valign="top"><b>🏷️ Labels that keep data apart</b><br>A <code>research</code> key reaches only <code>research</code> engines. On an AMD GPU, they never read another label's leftover scratch memory.</td>
-<td width="33%" valign="top"><b>🖥️ One host to many</b><br>Start on one Linux or Windows computer, and join more Linux hosts as you grow.</td>
-</tr>
-<tr>
-<td valign="top"><b>🤖 Agents, self-hosted</b><br>Claude Code in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.</td>
-<td valign="top"><b>📊 A dashboard</b><br>Every host, engine, and request, in Prometheus and Perses.</td>
-<td valign="top"><b>🧩 12 blueprints</b><br>Chat, PDF to podcast, agentic RAG, translation, and more, each with a playbook CI runs.</td>
+<td width="33%" valign="top"><b>🤖 Agents, self-hosted</b><br>Claude Code in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.</td>
+<td width="33%" valign="top"><b>📊 A dashboard</b><br>Every host, engine, and request, in Prometheus and Perses.</td>
+<td width="33%" valign="top"><b>🧩 12 blueprints</b><br>Chat, PDF to podcast, agentic RAG, translation, and more, each with a playbook CI runs.</td>
 </tr>
 </table>
 
