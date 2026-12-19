@@ -26,11 +26,14 @@ jobs:
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           EVENT: ${{ github.event.workflow_run.event }}
           HEAD_REPO: ${{ github.event.workflow_run.head_repository.id }}
+          CREATED: ${{ github.event.workflow_run.created_at }}
         run: |
-          # A rerun joins its branch's concurrency group, which would cancel a newer commit's run.
-          newest=$(gh api -X GET "repos/$REPO/actions/workflows/$WORKFLOW/runs" -f branch="$BRANCH" -f event="$EVENT" -F per_page=30 \
-            --jq '[.workflow_runs[] | select(.head_repository.id == (env.HEAD_REPO | tonumber))] | max_by(.id) | .id')
-          if [ "$newest" != "$RUN" ]; then
+          # A rerun joins its branch's concurrency group, which would cancel a newer commit's run. Forks' runs share
+          # the branch's name, so every run since this one is read, and only this repository's count.
+          newest=$(gh api --paginate -X GET "repos/$REPO/actions/workflows/$WORKFLOW/runs" -f branch="$BRANCH" -f event="$EVENT" \
+            -f created=">=$CREATED" -F per_page=100 \
+            --jq '.workflow_runs[] | select(.head_repository.id == (env.HEAD_REPO | tonumber)) | .id' | sort -n | tail -n 1)
+          if [ -n "$newest" ] && [ "$newest" != "$RUN" ]; then
             echo "Run $RUN isn't its branch's newest Check run, $newest, so it isn't rerun." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
