@@ -1,22 +1,22 @@
 # Deskside secure agent gateway
 
-AMD's [deskside secure agent gateway](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/platform-blueprints/deskside-secure-agent-gateway) governs a coding agent, Claude Code, on two planes. Claude Code's own tools are off, so its only way to act is one MCP tool, `run`, from AMD's connector, which runs each command in an [AXIS](https://github.com/ROCm/axis) sandbox: Landlock limits the files a command reaches, and seccomp its system calls and its network. Its model calls go through AMD's proxy. Both write each call to one SQLite audit database. It's for a person who wants to see, and contain, what their agent does.
+AMD's [deskside secure agent gateway](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/platform-blueprints/deskside-secure-agent-gateway) lets you see, and contain, what a coding agent does. Claude Code's own tools are off, so it acts only through AMD's connector, whose one tool, `run`, runs each command in an [AXIS](https://github.com/ROCm/axis) sandbox: Landlock limits the files a command reaches, and seccomp its system calls and network. Its model calls go through AMD's proxy. Both write each call to one SQLite audit database.
 
 On Lemonnetes, it runs its local tier only: every model call goes through the gateway with bob's key, and nothing goes to a cloud model. Checked with the blueprint at the second commit [Run AMD's solution blueprints](README.md) names, AXIS at the commit the blueprint pins, and Claude Code 2.1.334, on kind, on the CPU.
 
 ## Where it runs
 
-AMD runs it on one desk machine. Here it runs in one pod, in the namespace `bp-deskside`, with three containers:
+AMD runs it on one desk machine. Here it's one pod in the namespace `bp-deskside`, with three containers:
 
 - **`agent`:** Claude Code, AMD's connector, and AXIS. You open Claude Code there with `kubectl exec`.
 - **`proxy`:** AMD's inference proxy, which Claude Code calls, and which audits each call.
-- **The key sidecar,** which the proxy calls, and which adds bob's key, as [Point a blueprint at the gateway](README.md#point-a-blueprint-at-the-gateway) says.
+- **The [key sidecar](README.md#point-a-blueprint-at-the-gateway),** which the proxy calls, and which adds bob's key.
 
-So CI runs it as written, the gateway sees every model call under bob, and neither Claude Code nor the proxy holds his key. AXIS needs nothing restricted Pod Security refuses: no `/dev/kvm`, no capability, and no privilege escalation. On kind, under restricted Pod Security, with every capability dropped and the runtime's default seccomp profile, AXIS reported `landlock: ABI version 8` and `seccomp: prepared default-deny mode — 141 syscalls whitelisted`, and ran each command.
+So the gateway sees every model call under bob, and neither Claude Code nor the proxy holds his key. AXIS needs nothing restricted Pod Security refuses: no `/dev/kvm`, no capability, and no privilege escalation. On kind, with every capability dropped and the runtime's default seccomp profile, AXIS reported `landlock: ABI version 8` and `seccomp: prepared default-deny mode — 141 syscalls whitelisted`, and ran each command.
 
 ## What it sends to the model
 
-Claude Code's requests, on `/v1/messages`: its system prompt, the connector's two tools, your prompts, and each command's output. The proxy forwards them as they are. It records each request's model, size, time, and status, never its text.
+Claude Code's requests, on `/v1/messages`: its system prompt, the connector's two tools, your prompts, and each command's output. The proxy forwards them unchanged, and records each one's model, size, time, and status, never its text.
 
 ## Models
 
@@ -27,7 +27,7 @@ It needs a model that calls tools. [model.yaml](../../../deploy/blueprints/desks
 
 ## Install it
 
-You need Docker with Buildx, `kubectl`, `jq`, and the `l8s` CLI. Run these in a clone of the repository at the release's tag, as for Open WebUI in [Connect apps](../connect-apps.md#open-webui).
+You need Docker with Buildx, and what [Set up a namespace](README.md#set-up-a-namespace) lists.
 
 1. Name the namespace, as [the kustomization](../../../deploy/blueprints/deskside-secure-agent-gateway/kustomization.yaml) does. Then set it up with [Set up a namespace](README.md#set-up-a-namespace), in the same shell, without `--label` or `--internet`:
 
@@ -62,8 +62,6 @@ You need Docker with Buildx, `kubectl`, `jq`, and the `l8s` CLI. Run these in a 
    kubectl -n "$ns" rollout status deployment/deskside --timeout=10m
    ```
 
-   `kubectl` warns that the Deployment would violate restricted Pod Security: [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml) gives its pod the settings as Kubernetes creates it. To change a setting later, edit the folder's files and run the same lines again.
-
 [The blueprint's folder](../../../deploy/blueprints/deskside-secure-agent-gateway) sets:
 
 - **The image,** `l8s-bp-deskside-secure-agent-gateway:3.0.3`, which step 2 builds, with `imagePullPolicy: Never`. AMD publishes none. It holds AMD's proxy and connector from the blueprint's commit, with a patch so that `AUDIT_REQUIRED=1`, which the folder sets, refuses a call the audit can't record, under [Check that the audit fails closed](#check-that-the-audit-fails-closed); their npm packages from its lockfiles, with the fixed versions of six that had high or critical vulnerabilities, within the blueprint's own version ranges; AXIS, built from the commit the blueprint pins; and Claude Code, checked by its SHA-256.
@@ -76,7 +74,7 @@ You need Docker with Buildx, `kubectl`, `jq`, and the `l8s` CLI. Run these in a 
 
 ## Run an agent
 
-Open Claude Code in the pod, in its workspace, with `kubectl -n "$ns" exec -it deploy/deskside -c agent -- bash -c 'cd /data/work && claude'`, the same in either shell. The first time, it asks Claude Code's own first-run questions, such as its theme.
+Open Claude Code in the pod's workspace with `kubectl -n "$ns" exec -it deploy/deskside -c agent -- bash -c 'cd /data/work && claude'`, the same in either shell. The first time, it asks Claude Code's first-run questions, such as its theme.
 
 Or give it one task, AMD's own check, and print its answer and the file it wrote. bash prints `ROCM_OK` last:
 
@@ -137,7 +135,7 @@ kubectl -n $ns exec deploy/deskside -c agent -- bash -c 'cd /data/work && node /
 
 ### Check that nothing escalates
 
-The proxy sends a request to a cloud model only when its router, which is off, or `LEMON_FORCE_FRONTIER=1`, which isn't set, says so, and it has a frontier key, which it hasn't. Then it sends the client's headers on, with the frontier key added. Here the client's key is a placeholder, `l8s-key-sidecar`: bob's key is only in the key sidecar, which the proxy calls for the local tier alone.
+The proxy sends a request to a cloud model only when its router (off) or `LEMON_FORCE_FRONTIER=1` (unset) says so, and it has a frontier key, which it hasn't. It would send the client's headers on, with the frontier key added. Here the client's key is a placeholder, `l8s-key-sidecar`: bob's key is only in the key sidecar, which the proxy calls for the local tier alone.
 
 To see it fail anyway, start a second proxy in the pod with escalation forced and a made-up frontier key, and send it a request. bash prints `502 frontier`, then `TypeError: fetch failed`: the namespace's NetworkPolicy lets the pod reach no address outside the cluster, so the connection to `api.anthropic.com` times out. The gateway's audit gets no line for it:
 
@@ -189,24 +187,24 @@ $failclosed -replace "`r", "" | kubectl -n $ns exec -i deploy/deskside -c agent 
 
 ## What stays outside Lemonnetes
 
-- **Who it is:** the audit's user is asserted, not authenticated, as AMD's [own notes](https://github.com/amd-enterprise-ai/solution-blueprints/blob/bb233d0cc997c3da39fd8f5d1263103f2140c466/platform-blueprints/deskside-secure-agent-gateway/stack/README.md) say. On kind, `AXIS_USER=alice` before `claude` put `alice` on that run's command in the audit, while the proxy's model calls said bob, and the gateway recorded them under bob's ID. Anyone who can `kubectl exec` into the pod acts as bob, at his key's tags. Trust the gateway's audit for who.
-- **The audit:** a file in the pod's volume. A command in the sandbox can't read or change it, but anyone who can exec into the pod can, and it isn't shipped anywhere. If the proxy or the connector can't open it as it starts, it refuses every call, as above. A write that fails once the database is open, such as on a full disk, is only logged, and the call goes on.
-- **Claude Code itself** isn't in AXIS's sandbox, only the commands it runs, as in AMD's design. It runs in the pod, under restricted Pod Security, with no key and no internet.
-- **A command in the sandbox** reads the system's folders, `/usr`, `/lib`, `/bin`, and `/etc`, and writes the workspace, as AMD's policy allows. It opens no network socket, so it reaches neither the key sidecar nor the proxy. It can still open Unix sockets, which AXIS allows; the pod has none.
-- **The pod's network:** `l8s connect`'s NetworkPolicy lets the pod reach only DNS, the gateway, and its own namespace. DNS lookups leave the cluster through its DNS server, a channel a NetworkPolicy doesn't close. The sandbox's commands can't make them; Claude Code and the proxy can.
-- **No cloud models,** as above. AMD's router, cost-measured escalation, and GPU telemetry stay off.
-- **The workspace:** your code, on the pod's volume. It reaches the pod through `kubectl cp` or `kubectl exec`, since the pod has no internet to clone from.
+- **Who it is:** the audit's user is asserted, not authenticated, as AMD's [own notes](https://github.com/amd-enterprise-ai/solution-blueprints/blob/bb233d0cc997c3da39fd8f5d1263103f2140c466/platform-blueprints/deskside-secure-agent-gateway/stack/README.md) say. On kind, `AXIS_USER=alice` before `claude` put `alice` on that run's command in the audit, while the gateway recorded the model calls under bob's ID. Anyone who can `kubectl exec` into the pod acts as bob, at his key's tags. Trust the gateway's audit for who.
+- **The audit:** a file in the pod's volume. A command in the sandbox can't read or change it, but anyone who can exec into the pod can, and it isn't shipped anywhere. If the proxy or the connector can't open it as it starts, it refuses every call. A write that fails later, such as on a full disk, is only logged, and the call goes on.
+- **Claude Code itself** isn't in AXIS's sandbox, only the commands it runs, as in AMD's design. It runs under restricted Pod Security, with no key and no internet.
+- **A command in the sandbox** reads `/usr`, `/lib`, `/bin`, and `/etc`, writes the workspace, and opens no network socket, so it reaches neither the key sidecar nor the proxy. It can still open Unix sockets, which AXIS allows; the pod has none.
+- **The pod's network:** the pod reaches only DNS, the gateway, and its own namespace. DNS lookups leave the cluster through its DNS server, which a NetworkPolicy doesn't close. Claude Code and the proxy can make them; the sandbox's commands can't.
+- **No cloud models:** AMD's router, cost-measured escalation, and GPU telemetry stay off.
+- **The workspace:** your code, on the pod's volume. Bring it in with `kubectl cp` or `kubectl exec`, since the pod has no internet to clone from.
 
 ## Measured
 
-On kind, on the CPU, with one engine of Qwen3-4B-Instruct-2507-GGUF at a `ctxSize` of 32,768 and `engineParallel` 1, with bob's key, AMD's check above:
+On kind, on the CPU, with one engine of Qwen3-4B-Instruct-2507-GGUF at a `ctxSize` of 32,768 and `engineParallel` 1, AMD's check above:
 
 - **Requests:** 3 a run, all through the gateway under bob: one refused with 400 `system_role`, which Claude Code sent again, and two answered. The proxy's audit had the same 3, with `tier` `local`.
 - **Time:** by Claude Code's count, 5.1 seconds in the playbook's run, then 1.9, 2.0, 2.0, and 17.2 seconds in four more, with the engine serving earlier runs.
 - **Size:** Claude Code's prompt was 2,025 tokens in the engine's slot, and 7,570 to 7,680 characters by the proxy's count.
-- **Tokens in the audit:** 0. Claude Code streams its requests, and Lemonade's streamed `/v1/messages` answers report 0 input and 0 output tokens, as they did straight from Lemonade too, so the proxy records 0. Answers that aren't streamed report them.
+- **Tokens in the audit:** 0. Claude Code streams its requests, and Lemonade's streamed `/v1/messages` answers report 0 input and 0 output tokens, straight from Lemonade too. Answers that aren't streamed report them.
 - **Memory:** at most 186 MiB for `agent`, 29 MiB for `proxy`, and 22 MiB for the key sidecar, sampled every 2 seconds over 3 runs.
 
 ## Remove it
 
-Close the key and delete the namespace, with the audit, Claude Code's home folder, and the workspace, as [Remove a blueprint](README.md#remove-a-blueprint) says.
+Follow [Remove a blueprint](README.md#remove-a-blueprint). Deleting the namespace deletes the audit, Claude Code's home folder, and the workspace too.
