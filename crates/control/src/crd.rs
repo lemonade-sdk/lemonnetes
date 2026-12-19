@@ -337,6 +337,8 @@ impl JsonSchema for Files {
     .message("descriptions needs one for each tool in tools"))]
 #[x_kube(validation = Rule::new("self.tools.all(t, t in self.inputSchemas)")
     .message("inputSchemas needs one for each tool in tools"))]
+#[x_kube(validation = Rule::new("self.isolation == 'perCall' || self.capabilities.internet")
+    .message("isolation perLabel is built only for a Tool that reaches the internet: use perCall"))]
 #[serde(rename_all = "camelCase")]
 #[schemars(transform = required_of_new_tools)]
 pub struct ToolSpec {
@@ -349,7 +351,7 @@ pub struct ToolSpec {
     #[schemars(with = "Tags")]
     pub approved_for: Vec<String>,
     /// `perCall`: each call runs somewhere new, deleted after it. `perLabel`: one server instance
-    /// per label in use.
+    /// per label in use, built only for a Tool that reaches the internet, whose one label is public.
     pub isolation: Isolation,
     /// The server's tools this Tool approves, by the server's names, such as `fetch`. agentgateway
     /// lists and calls no other, so a tool the server adds later needs a new Tool.

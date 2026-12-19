@@ -1456,6 +1456,7 @@ async fn control_runs_on_its_rbac_alone() {
 
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
+#[expect(clippy::too_many_lines, reason = "one refused Tool a row")]
 async fn the_api_server_enforces_the_tool_rules() {
     let cluster = Cluster::connect().await;
     let raw: Api<DynamicObject> = Api::namespaced_with(
@@ -1495,6 +1496,8 @@ async fn the_api_server_enforces_the_tool_rules() {
     unstated["capabilities"] = json!({});
     let mut shared = spec.clone();
     shared["isolation"] = json!("shared");
+    let mut per_label = spec.clone();
+    per_label["isolation"] = json!("perLabel");
     let mut odd_name = spec.clone();
     odd_name["descriptions"] = json!({"run code": "Runs code."});
     let mut long = spec.clone();
@@ -1510,6 +1513,11 @@ async fn the_api_server_enforces_the_tool_rules() {
         ("runner", unschemed, "inputSchemas needs one"),
         ("runner", unstated, "internet"),
         ("runner", shared, "isolation"),
+        (
+            "runner",
+            per_label,
+            "isolation perLabel is built only for a Tool that reaches the internet",
+        ),
         ("runner", odd_name, "a tool's name is letters"),
         ("runner", long, "4096"),
         ("runner", many, "8,192 characters together"),
@@ -1578,23 +1586,20 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
         )
         .await
         .unwrap();
-    let tool = |name: &str, isolation: &str| -> Tool {
-        serde_json::from_value(json!({
-            "metadata": {"name": name},
+    let runner: Tool = serde_json::from_value(json!({
+            "metadata": {"name": "runner"},
             "spec": {
-                "server": {"service": {"name": name}, "port": 8080},
+                "server": {"service": {"name": "runner"}, "port": 8080},
                 "capabilities": {"internet": false},
                 "approvedFor": ["finance"],
-                "isolation": isolation,
+                "isolation": "perCall",
                 "tools": ["run"],
                 "descriptions": {"run": "Runs code."},
                 "inputSchemas": {"run": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}},
             },
         }))
-        .unwrap()
-    };
-    cluster.create(&tool("runner", "perCall")).await;
-    cluster.create(&tool("docs", "perLabel")).await;
+        .unwrap();
+    cluster.create(&runner).await;
     let (control, _running) = Control::start(
         impersonating(cluster.config.clone(), &account, &[]),
         &cluster.namespace,
@@ -1615,15 +1620,6 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
             [
                 ("Accepted", "True", "Applied"),
                 ("Ready", "False", "NoEndpointSlices"),
-            ],
-        )
-        .await;
-    cluster
-        .until_tool_conditions(
-            "docs",
-            [
-                ("Accepted", "False", "PerLabelNotBuilt"),
-                ("Ready", "False", "NotAdmitted"),
             ],
         )
         .await;

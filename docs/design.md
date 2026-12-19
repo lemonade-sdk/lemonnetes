@@ -315,7 +315,6 @@ A Tool lists the tags it's approved for and the server's tools it approves, by n
 
 - **A per-call tool** keeps nothing between calls, so it serves a session whose every tag it's approved for: one approved for `[research, hr]` serves `{}`, `{research}`, `{hr}`, and `{research, hr}`.
 - **A tool that reaches the internet** serves public sessions only.
-- **Any other `perLabel` Tool** control refuses, with the reason in its status.
 
 `isolation` and `capabilities.internet` are the operator's claims, which nothing checks: a server that keeps state, declared `perCall`, carries one label's data into another's answers.
 

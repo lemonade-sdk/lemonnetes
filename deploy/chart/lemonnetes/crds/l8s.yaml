@@ -800,7 +800,7 @@
                     ]
                   },
                   "isolation": {
-                    "description": "`perCall`: each call runs somewhere new, deleted after it. `perLabel`: one server instance\nper label in use.",
+                    "description": "`perCall`: each call runs somewhere new, deleted after it. `perLabel`: one server instance\nper label in use, built only for a Tool that reaches the internet, whose one label is public.",
                     "enum": [
                       "perCall",
                       "perLabel"
@@ -881,6 +881,10 @@
                   {
                     "message": "inputSchemas needs one for each tool in tools",
                     "rule": "self.tools.all(t, t in self.inputSchemas)"
+                  },
+                  {
+                    "message": "isolation perLabel is built only for a Tool that reaches the internet: use perCall",
+                    "rule": "self.isolation == 'perCall' || self.capabilities.internet"
                   }
                 ]
               },

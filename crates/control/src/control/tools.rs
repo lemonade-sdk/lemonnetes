@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{Audit, CONDITION_TYPES, Control};
 use crate::call::ErrorReply;
-use crate::crd::{Isolation, Tool};
+use crate::crd::Tool;
 use crate::wire::{KeyHash, Name};
 
 /// The header agentgateway reads a session's tags from: sorted, comma-separated, and empty for
@@ -18,16 +18,12 @@ const AGENTGATEWAY_PORT: u16 = 3000;
 
 /// Why control doesn't serve a `Tool` yet.
 enum Unserved {
-    PerLabelNotBuilt,
     Deleting,
 }
 
 fn served(tool: &Tool) -> Result<(), Unserved> {
-    // An internet tool serves public sessions only, so its one instance is the per-label one.
     if tool.metadata.deletion_timestamp.is_some() {
         Err(Unserved::Deleting)
-    } else if tool.spec.isolation == Isolation::PerLabel && !tool.spec.capabilities.internet {
-        Err(Unserved::PerLabelNotBuilt)
     } else {
         Ok(())
     }
@@ -42,10 +38,6 @@ impl Control {
         let [accepted, ready] = CONDITION_TYPES;
         if let Err(unserved) = served(tool) {
             let (reason, message) = match unserved {
-                Unserved::PerLabelNotBuilt => (
-                    "PerLabelNotBuilt",
-                    "isolation perLabel is built only for a tool that reaches the internet: use perCall",
-                ),
                 Unserved::Deleting => ("Deleting", "the Tool is being deleted"),
             };
             return [
@@ -476,23 +468,6 @@ mod tests {
                 "methods": {"tools/list": "response"},
                 "transform": r#"mcp.result.merge({"tools": mcp.result.tools.filter(t, t.name in ["docs-fetch_fetch","runner_run"]).map(t, t.name == "docs-fetch_fetch" ? {"description":"Fetches \"kubernetes.io\" only.","inputSchema":{"properties":{"url":{"type":"string"}},"required":["url"],"type":"object"},"name":"docs-fetch_fetch"} : {"description":"Runs code.","inputSchema":{"properties":{"code":{"type":"string"}},"required":["code"],"type":"object"},"name":"runner_run"})})"#,
             }]})
-        );
-    }
-
-    #[tokio::test]
-    async fn per_label_tools_are_refused_until_they_are_built() {
-        let mut world = world(&[&[]]);
-        let mut per_label = tool("docs", &[], false);
-        per_label.spec.isolation = crate::crd::Isolation::PerLabel;
-        let [(_, accepted, why, _), (_, ready, _, _)] = world.control.tool_conditions(&per_label);
-        assert_eq!((accepted, why, ready), (false, "PerLabelNotBuilt", false));
-        world
-            .tools
-            .apply_watcher_event(&watcher::Event::Apply(per_label));
-        assert_eq!(denial(&world.control, 0, "docs"), Some(Denial::UnknownTool));
-        assert_eq!(
-            world.control.tools_config("cluster.local")["binds"][0]["listeners"][0]["routes"],
-            json!([])
         );
     }
 

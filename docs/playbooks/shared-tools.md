@@ -120,4 +120,4 @@ Its tools appear as `notes_<tool>`.
 
 - **`tools`** names the server's tools the Tool approves. agentgateway lists and calls no other, so a tool the server adds or renames stays hidden until a new Tool names it.
 - **`descriptions` and `inputSchemas`** replace the server's own, so a server can't rewrite what an approved tool says; agentgateway also drops the instructions a server sends when a session starts. State the schema the server takes, as its `tools/list` shows it. Both can change in place.
-- **`internet` and `isolation`** are your claims; nothing checks them. A tool with `internet: true` serves only keys with no tags, and control refuses `isolation: perLabel` unless `internet: true`. A server that keeps anything between calls, declared `perCall`, carries one label's data into another's answers.
+- **`internet` and `isolation`** are your claims; nothing checks them. A tool with `internet: true` serves only keys with no tags, and Kubernetes refuses `isolation: perLabel` unless `internet: true`. A server that keeps anything between calls, declared `perCall`, carries one label's data into another's answers.
