@@ -290,6 +290,9 @@ pub fn free_disk(path: &Path) -> Result<u64, String> {
 
 /// Why a count of files models share in part is at most what they take.
 const TWICE: &str = "some of them share files that l8s can't size apart and counts twice";
+/// Why a count of files that a model naming no source shares with one naming its source is at most
+/// what they take.
+const AUTO: &str = "default_model_source auto lets Lemonade fetch a model that names no source from Hugging Face or ModelScope, whose caches differ";
 /// Why a count of the files a volume keeps of models replaced in part is at most what they take.
 const FREED: &str = "the download deletes some of a replaced model's files before it fetches the rest, which l8s can't size apart";
 /// Why a count of the files an upgrade adds to a volume already in use is at most what it adds.
@@ -742,6 +745,20 @@ pub fn adding(
         }
         counted.push((files, mib));
     }
+    // Lemonade resolves auto, a source naming no registry, only once it runs.
+    let keys = |auto: bool| -> BTreeSet<&str> {
+        now.values()
+            .chain(other.values())
+            .flatten()
+            .filter_map(|file| {
+                let (source, rest) = file.split_once('\n')?;
+                ((source == "auto") == auto).then_some(rest)
+            })
+            .collect()
+    };
+    if !keys(true).is_disjoint(&keys(false)) {
+        at_most = at_most.or(Some(AUTO));
+    }
     Taken {
         bytes: added << 20,
         at_most,
@@ -763,7 +780,16 @@ pub fn adding_and_kept(
     let freed = freed(&registrations(deployed), &registrations(manifests));
     let (now, before) = (files(manifests), files(deployed));
     let kept = self::declared(values, catalog);
-    let added = adding(&now, declared, &before, &kept);
+    // An earlier run may have fetched a model that names no source, under auto, from the other
+    // registry, so its files there vouch for none here.
+    let vouching = before
+        .iter()
+        .map(|(name, files)| {
+            let named = files.iter().filter(|file| !file.starts_with("auto\n"));
+            (name.clone(), named.cloned().collect())
+        })
+        .collect();
+    let added = adding(&now, declared, &vouching, &kept);
     // A model the download deletes some of the files of, but not all, keeps the rest at a size
     // l8s can't tell.
     let partly = before
@@ -1106,6 +1132,69 @@ mod tests {
         // Its names for one source are one source.
         assert_eq!(total(again(Some("HF")), "settings={}"), 365);
         assert_eq!(total(again(Some("modelscope")), modelscope), 365);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn under_an_auto_default_source_a_model_naming_none_counts_at_most() {
+        let catalog = catalog();
+        let auto = r#"settings={"default_model_source": "auto"}"#;
+        // The catalog's Qwen3-0.6B-GGUF, under a name of its own, from Hugging Face.
+        let again = serde_json::json!({"name": "Qwen3-0.6B-Again", "recipe": "llamacpp", "source": "huggingface",
+            "weightsMiB": 365, "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 1,
+            "checkpoints": {"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {
+                "Qwen3-0.6B-Q4_0.gguf": "33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb"}}}});
+        let release = |models: Value, settings: &str| {
+            let values = serde_json::json!({ "models": models });
+            let set = format!("models={}", values["models"]);
+            (
+                rendered(&chart(), &["--set-json", &set, "--set-json", settings]),
+                values,
+            )
+        };
+        let total = |(manifests, values): &(Vec<Value>, Value)| {
+            adding(
+                &files(manifests),
+                &declared(values, &catalog),
+                &BTreeMap::new(),
+                &[],
+            )
+        };
+        // Lemonade fetches Qwen3-0.6B-GGUF from Hugging Face, sharing Again's file, or from
+        // ModelScope, as it decides once it runs.
+        assert_eq!(
+            total(&release(
+                serde_json::json!(["Qwen3-0.6B-GGUF", again]),
+                auto
+            )),
+            Taken {
+                bytes: 730 << 20,
+                at_most: Some(AUTO)
+            }
+        );
+        // Models that name no source take one registry in a run.
+        assert_eq!(
+            total(&release(serde_json::json!(["Qwen3-0.6B-GGUF"]), auto)),
+            Taken {
+                bytes: 365 << 20,
+                at_most: None
+            }
+        );
+        // The last revision's run may have fetched it from the other registry, so it counts.
+        let added = |settings: &str| {
+            let (deployed, before) = release(serde_json::json!(["Qwen3-0.6B-GGUF"]), settings);
+            let (now, values) = release(serde_json::json!(["Qwen3-0.6B-GGUF"]), settings);
+            adding_and_kept(
+                &now,
+                &declared(&values, &catalog),
+                &deployed,
+                &before,
+                &catalog,
+            )
+            .0
+        };
+        assert_eq!(added(auto).bytes, 365 << 20);
+        assert_eq!(added("settings={}").bytes, 0);
     }
 
     /// `chart`'s objects as Helm renders them for a CPU install of a catalog model, with `set`.
