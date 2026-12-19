@@ -21,9 +21,9 @@ The playbooks were checked at AMD's commit `e2126f78c665c4fe9715a153b92ff795023e
 | [PDF to podcast](pdf-to-podcast.md) | Turns a PDF into a podcast with two hosts | Qwen3-VL-8B-Instruct, and kokoro-v1 for speech | The internet once, an image you build |
 | [Preventative healthcare](preventative-healthcare.md) | Drafts emails that invite patients to a screening | Qwen3-VL-8B-Instruct | |
 
-The models are AMD's own choices where the catalog has them, and each playbook says what else works. CI runs every playbook's steps as written, on kind on the CPU, in bash and then in PowerShell 7 on Linux: MRI analysis, agentic RAG, AutoGen Studio, and chat's LibreChat on each pull request, and the other eight each night. Windows PowerShell 5.1 hasn't run them. A few also ran on Strix Halo GPUs, as their playbooks say.
+Each playbook says what other models work. CI runs every playbook's steps as written, on kind on the CPU, in bash and then in PowerShell 7 on Linux: MRI analysis, agentic RAG, AutoGen Studio, and chat's LibreChat on each pull request, and the other eight each night. Windows PowerShell 5.1 hasn't run them. A few also ran on Strix Halo GPUs, as their playbooks say.
 
-AMD's other blueprints have no playbook yet. Their status comes from reading their charts and code at the same commit:
+AMD's other blueprints have no playbook yet. From reading their charts and code at the same commit:
 
 | Blueprint | Status | Why |
 | --- | --- | --- |
@@ -40,11 +40,11 @@ AMD's other blueprints have no playbook yet. Their status comes from reading the
 ## What Lemonnetes hosts, and what it doesn't
 
 - **The models:** every request goes through the gateway, with the key's person and tags, to the engines for those tags.
-- **Not the blueprint's own pods:** its app, web page, and any database run as its chart sets them up. Your data, such as patient records, stays in those pods. Read a blueprint's code before you give it data.
-- **One key for everyone:** the app's requests all carry one key, so everyone who uses it acts as that key's person, at its tags. Install one copy per person, or per group that may share a key, each in its own namespace.
-- **Mostly no sign-in:** most blueprints' apps have none, so anyone who reaches an app's port uses it as the key's person.
+- **Not the blueprint's own pods:** its app, web page, and any database run as its chart sets them up, and your data, such as patient records, stays there. Read a blueprint's code before you give it data.
+- **One key for everyone:** everyone who uses an app acts as its key's person, at its tags. Install one copy per person, or per group that may share a key, each in its own namespace.
+- **Mostly no sign-in:** anyone who reaches most apps' ports uses them as the key's person.
 
-Each blueprint but one is AMD's own Helm chart, outside this repository. Its folder in [deploy/blueprints](../../../deploy/blueprints) renders that chart with kustomize, with Lemonnetes's values and patches, so `kubectl` installs it, and installs it again after a change. The deskside secure agent gateway, which AMD ships without a chart, has a folder of its own manifests. None of this is part of a Lemonnetes install.
+Each blueprint's folder in [deploy/blueprints](../../../deploy/blueprints) renders AMD's Helm chart with kustomize, with Lemonnetes's values and patches, so `kubectl` installs it, and installs it again after a change. The deskside secure agent gateway, which AMD ships without a chart, has manifests of its own. None of this is part of a Lemonnetes install.
 
 ## Set up a namespace
 
@@ -61,9 +61,8 @@ kubectl label namespace "$ns" l8s.lemonade-server.ai/blueprint=true
 kubectl -n "$ns" apply -f deploy/blueprints/network-policy.yaml
 ```
 
-- **[restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml)** is a cluster-wide admission policy, so a cluster admin applies it, once. No blueprint's chart sets what restricted Pod Security requires. So in a namespace with the `blueprint=true` label, the policy fills in what a pod leaves unset: no root, user and group 1000, the runtime's default seccomp profile, no privilege escalation, and no capabilities. A pod that asks for root is still refused, and its playbook says what replaces that need.
-- **`l8s connect`** makes the namespace, with restricted Pod Security, the gateway's certificate in each new pod, bob's key in the `l8s-key` Secret, and a NetworkPolicy that lets its pods reach only cluster DNS, the gateway, and each other. For tags, add `--label`. For a blueprint that needs the internet, add `--internet`, which takes no `--label`. [Apps in the cluster](../connect-apps.md#apps-in-the-cluster) explains each part, and how to replace the key.
-- **The certificate** reaches Python, curl, and Node through `SSL_CERT_FILE` and its kin, so no blueprint needs a CA setting.
+- **[restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml)** is a cluster-wide admission policy, so a cluster admin applies it, once. No blueprint's chart sets what restricted Pod Security requires, so in a namespace with the `blueprint=true` label, the policy fills in what a pod leaves unset: no root, user and group 1000, the runtime's default seccomp profile, no privilege escalation, and no capabilities. A pod that asks for root is still refused.
+- **`l8s connect`** makes the namespace, with restricted Pod Security, the gateway's certificate in each new pod, bob's key in the `l8s-key` Secret, and a NetworkPolicy that lets its pods reach only cluster DNS, the gateway, and each other. For tags, add `--label`. For the internet, add `--internet`, which takes no `--label`. [Apps in the cluster](../connect-apps.md#apps-in-the-cluster) explains each part. The certificate reaches Python, curl, and Node through `SSL_CERT_FILE` and its kin.
 - **[network-policy.yaml](../../../deploy/blueprints/network-policy.yaml)** lets only the namespace's own pods reach its pods. A port-forward bypasses it.
 - **Volumes** come from the storage class `local-path`, which K3s and Rancher Desktop have. On another distribution, make a class of that name from your default one, as CI does on kind, whose class `standard` runs the same provisioner:
 
@@ -83,11 +82,11 @@ The playbook's next steps download AMD's chart, check its SHA-256, and install i
 
 Here's how a blueprint reaches your models without ever holding the key. A blueprint's chart starts its own model server with AMD's `aimchart-llm` chart, under an alias, usually `llm`. Its folder sets these values under that alias instead:
 
-- **`existingService`:** the blueprint's setting for an existing model server. It's `http://127.0.0.1:13309`, the key sidecar in the app's own pod.
+- **`existingService`:** `http://127.0.0.1:13309`, the key sidecar in the app's own pod, in place of a model server.
 - **`apiKey`:** a placeholder, `l8s-key-sidecar`. The sidecar replaces whatever key a request carries with bob's.
 - **`model`:** a model from the install's `models`. Without it, many blueprints take the first one `/v1/models` lists.
 
-**The key sidecar,** [deploy/blueprints/key-sidecar](../../../deploy/blueprints/key-sidecar), is an Envoy beside the app, in each pod that calls models, listening only on the pod's own `127.0.0.1`. It's the only container that mounts the `l8s-key` Secret. It puts the key in each request's `Authorization`, and sends the request to the gateway over TLS, checking the gateway's certificate. So:
+**The key sidecar,** [deploy/blueprints/key-sidecar](../../../deploy/blueprints/key-sidecar), is an Envoy in each pod that calls models, listening only on the pod's `127.0.0.1`. It's the only container that mounts the `l8s-key` Secret. It puts the key in each request's `Authorization`, and sends it to the gateway over TLS, checking the gateway's certificate. So:
 
 - **The app never holds the key,** in its environment or in the files and databases it writes. It can still use the key, through the sidecar, for anything bob's key allows.
 - **Requests sent without a key get one,** such as init containers' waits for `/v1/models`. A wait for `/health` goes to the gateway's `/readyz`.
@@ -96,7 +95,7 @@ Here's how a blueprint reaches your models without ever holding the key. A bluep
 
 ## Models, memory, and speed
 
-The gateway serves the models the install declares, to the engines for each key's tags. Blueprints' own defaults, such as Llama 3.3 70B, aren't in the [catalog](../models.md#declare-models), so each playbook names catalog models that suit it.
+Blueprints' own defaults, such as Llama 3.3 70B, aren't in the [catalog](../models.md#declare-models), so each playbook names catalog models that suit it.
 
 - **Models that think first,** such as Qwen3.6-35B-A3B, can run out of a blueprint's token or time limits, as in [preventative healthcare](preventative-healthcare.md).
 - **Blueprints at one tag share its engines,** with each other and with people's chats and agents. A blueprint adds no GPU memory unless it needs a model or tags no engine serves.
@@ -105,7 +104,7 @@ The gateway serves the models the install declares, to the engines for each key'
 
 ## Build a blueprint's image
 
-Some blueprints run an image you build: AMD's, or the Python image its chart names, with what the chart would install at every start installed ahead, pinned by hash, and fixes for the vulnerabilities a scan finds. Lemonnetes doesn't publish these images, since they hold Debian's packages, under the GPL among others, whose sources a published image would have to offer. The playbook builds the image from the Dockerfile in the blueprint's folder, with each base image named by digest, and checks that it's byte for byte the image the playbook was checked with.
+Some blueprints run an image you build: AMD's, or the Python image its chart names, with what the chart would install at every start installed ahead, pinned by hash, and fixes for the vulnerabilities a scan finds. Lemonnetes doesn't publish them, since they hold Debian's packages, under the GPL among others, whose sources a published image would have to offer. The playbook builds the image from the blueprint's Dockerfile, with each base image named by digest, and checks that it's byte for byte the image the playbook was checked with.
 
 - **You need** Docker with Buildx and its containerd image store, for the build's `type=oci` output. Docker 29.1.3 built the checked images. In PowerShell, `$env:SOURCE_DATE_EPOCH = "0"` comes before the same build line.
 - **The build** writes `l8s-bp-<name>.tar` in the clone. Delete it once it's loaded. Docker keeps the base images and its build cache, which `docker builder prune` frees.
