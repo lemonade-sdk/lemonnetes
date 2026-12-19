@@ -1,0 +1,17 @@
+# Lemonnetes values that declare MedGemma 4B, Unsloth's Q4_K_M quantization of Google's MedGemma, pinned to Unsloth's
+# commit and the file's SHA-256. Google's Health AI Developer Foundations terms apply to anyone who uses it:
+# https://developers.google.com/health-ai-developer-foundations/terms
+models:
+  - name: MedGemma-4b-it-GGUF
+    recipe: llamacpp
+    weightsMiB: 2375
+    kvCacheKiBPerToken: 20
+    kvCacheMiBPerSlot: 175
+    computeKiBPerToken: 174
+    labels: [chat]
+    checkpoints:
+      main:
+        checkpoint: unsloth/medgemma-4b-it-GGUF:Q4_K_M
+        revision: "fa17ea2647ef236db91adfe1465a61ab6562cf2c"
+        files:
+          medgemma-4b-it-Q4_K_M.gguf: "d842e8d2aca3fc5e613c5f9255e693768eeccae729e5c2653159eb79afe751f3"

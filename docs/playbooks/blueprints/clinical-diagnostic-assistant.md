@@ -18,15 +18,24 @@ The prompts carry the note's text and the entities found in it. GLiNER-BioMed an
 
 ## Models
 
-[chart/values.yaml](../../../deploy/blueprints/clinical-diagnostic-assistant/chart/values.yaml) names Gemma-3-4b-it-GGUF, from the catalog, in `pipeline.llmModel`: it needs no Hugging Face token, runs on the CPU, and is what CI runs. It isn't trained on medical text, and its diagnoses aren't MedGemma's.
+[chart/values.yaml](../../../deploy/blueprints/clinical-diagnostic-assistant/chart/values.yaml) names MedGemma-4b-it-GGUF in `pipeline.llmModel`. It's Unsloth's Q4_K_M quantization of Google's MedGemma 4B, which [medgemma-4b.yaml](../../../deploy/blueprints/clinical-diagnostic-assistant/medgemma-4b.yaml) declares, pinned to Unsloth's commit and the file's SHA-256. It runs on the CPU, and CI runs it.
 
-The model AMD intends is Google's MedGemma 27B, `google/medgemma-27b-it`. Google publishes MedGemma only as 16-bit safetensors, behind its terms, so it needs the `vllm` recipe, on a GPU with about 55 GB for its weights, more than a 32 GB Radeon AI PRO R9700 holds, and a Hugging Face token for its download, which the chart's `huggingFace.existingSecret` gives the download Job, as [Gated models](../models.md#gated-models) says. MedGemma hasn't run this blueprint.
+- **No token:** Unsloth's repositories aren't gated, so the download needs no Hugging Face token, and none is used. Google's own, such as `google/medgemma-27b-it`, are gated; for those, `huggingFace.existingSecret` gives the download Job a token, as [Gated models](../models.md#gated-models) says.
+- **Google's terms:** Google's [Health AI Developer Foundations terms](https://developers.google.com/health-ai-developer-foundations/terms) apply to anyone who uses MedGemma, these quantizations included.
+- **Text only:** the blueprint sends the model text, so neither file declares the vision projector.
+- **On a GPU:** [medgemma-27b.yaml](../../../deploy/blueprints/clinical-diagnostic-assistant/medgemma-27b.yaml) declares MedGemma 27B, the model AMD intends, as Unsloth's Q4_K_M: one file of 15,781 MiB. At a GPU's default `ctxSize` of 16,384 and 4 slots, the chart's GPU check counts 22,437 MiB: the weights, 5,120 MiB of KV cache at 80 KiB a token, and 1,536 MiB of overhead. Its 52 sliding-window layers need about 416 MiB a slot more, by the same arithmetic. These come from the file and its header: MedGemma 27B hasn't run this blueprint. To use it, declare it with that file in step 1, and set `pipeline.llmModel` to MedGemma-27b-it-GGUF.
 
 ## Install it
 
 You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the repository at the release's tag, as for Open WebUI in [Connect apps](../connect-apps.md#open-webui).
 
-1. Name the namespace, as [the kustomization](../../../deploy/blueprints/clinical-diagnostic-assistant/kustomization.yaml) does. Then set it up with [Set up a namespace](README.md#set-up-a-namespace), with `--internet` added to `l8s connect`, in the same shell. Step 5 closes the internet again, once GLiNER-BioMed and SapBERT are downloaded:
+1. Declare MedGemma 4B in Lemonnetes, the same in either shell. A values file's models replace the install's, so if it serves others, add them to the file first:
+
+   ```bash
+   l8s install --values deploy/blueprints/clinical-diagnostic-assistant/medgemma-4b.yaml
+   ```
+
+2. Name the namespace, as [the kustomization](../../../deploy/blueprints/clinical-diagnostic-assistant/kustomization.yaml) does. Then set it up with [Set up a namespace](README.md#set-up-a-namespace), with `--internet` added to `l8s connect`, in the same shell. Step 6 closes the internet again, once GLiNER-BioMed and SapBERT are downloaded:
 
    ```bash
    ns=bp-clinical
@@ -36,7 +45,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
    $ns = "bp-clinical"
    ```
 
-2. Download the blueprint's chart beside its kustomization, check its SHA-256, and unpack it. bash prints `aimsb-clinical-diagnostic-assistant-0.2.3.tgz: OK`:
+3. Download the blueprint's chart beside its kustomization, check its SHA-256, and unpack it. bash prints `aimsb-clinical-diagnostic-assistant-0.2.3.tgz: OK`:
 
    ```bash
    mkdir -p deploy/blueprints/clinical-diagnostic-assistant/chart/charts
@@ -51,7 +60,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
    tar -xzf deploy/blueprints/clinical-diagnostic-assistant/chart/charts/aimsb-clinical-diagnostic-assistant-0.2.3.tgz -C deploy/blueprints/clinical-diagnostic-assistant/chart/charts
    ```
 
-3. Build the NER and embedding services' images from their Dockerfiles, [NER's](../../../deploy/blueprints/clinical-diagnostic-assistant/image/ner/Dockerfile) and [embedding's](../../../deploy/blueprints/clinical-diagnostic-assistant/image/embedding/Dockerfile), and check that they're the images this playbook was checked with. bash prints `true` twice. Then load both into your cluster, as [Build a blueprint's image](README.md#build-a-blueprints-image) says:
+4. Build the NER and embedding services' images from their Dockerfiles, [NER's](../../../deploy/blueprints/clinical-diagnostic-assistant/image/ner/Dockerfile) and [embedding's](../../../deploy/blueprints/clinical-diagnostic-assistant/image/embedding/Dockerfile), and check that they're the images this playbook was checked with. bash prints `true` twice. Then load both into your cluster, as [Build a blueprint's image](README.md#build-a-blueprints-image) says:
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-clinical-diagnostic-assistant-ner.tar,rewrite-timestamp=true,name=l8s-bp-clinical-diagnostic-assistant-ner:0.2.3 deploy/blueprints/clinical-diagnostic-assistant/image/ner
@@ -70,7 +79,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 
    The first builds download about 1,570 MiB: AMD's two images, 599 and 595 MiB, of which they share 51 MiB, and for each, 196 MiB of Python packages, mostly torch, and 17 MiB of Debian packages. They write archives of 806 and 803 MiB, and took about 100 seconds each here, with AMD's images already downloaded.
 
-4. Install it with [warm](../../../deploy/blueprints/clinical-diagnostic-assistant/warm/kustomization.yaml), which lets the NER and embedding services download their models as they start, and wait for it. The same lines run in either shell, with `$ns`:
+5. Install it with [warm](../../../deploy/blueprints/clinical-diagnostic-assistant/warm/kustomization.yaml), which lets the NER and embedding services download their models as they start, and wait for it. The same lines run in either shell, with `$ns`:
 
    ```bash
    kubectl kustomize --enable-helm deploy/blueprints/clinical-diagnostic-assistant/warm -o blueprint.yaml
@@ -80,7 +89,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 
    GLiNER-BioMed, 1.8 GB, and SapBERT, 418 MB, each go to its service's own volume, which keeps them across restarts.
 
-5. Close the internet: close the key, connect the namespace again without `--internet`, with `--label` if it holds tagged data, and install it as it runs from now on, without warm. The same lines run in either shell:
+6. Close the internet: close the key, connect the namespace again without `--internet`, with `--label` if it holds tagged data, and install it as it runs from now on, without warm. The same lines run in either shell:
 
    ```bash
    kubectl -n "$ns" get secret l8s-key -o go-template='{{.data.key | base64decode}}' | l8s key close
@@ -103,7 +112,7 @@ You need `kubectl`, Helm, `jq`, and the `l8s` CLI. Run these in a clone of the r
 - **CPU:** 100m requested for each, as the other blueprints ask, with no limit. The chart asks for a whole core each for NER and embedding and 500m for the orchestrator, and limits their CPU: on a 4-core node beside Lemonnetes, the orchestrator then never started, for want of CPU to schedule it on.
 - **Other web pages kept out:** `corsOrigins` lets only the page itself, `http://localhost:8080`, read the orchestrator's answers. The chart's default, `*`, lets any web page read them.
 - **The models, by commit:** `HF_MODEL_REVISION` on each service, which its image passes to Hugging Face, and the service fails to start without it. GLiNER-BioMed's is `b4344d38e7acc73bfd88fb48c661582177e7ceb5`, the safetensors conversion Hugging Face's own bot opened as a pull request on `main`: its tensors are equal to `main`'s pickle's, all 414 of them. SapBERT's is `main`'s, `090663c3ae57bf35ffe4d0d468a2a88d03051a4d`, which holds safetensors. Both are as Hugging Face's API gave them on December 16, 2026, and Hugging Face's cache names each model's folder for its commit. To move one, read `.sha` from `https://huggingface.co/api/models/<repository>`, set it in the kustomization, and install it again from step 1.
-- **The NER and embedding images,** built in step 3, by tag, never pulled: AMD's, with torch 2.10.0 in place of 2.3.1, past CVE-2025-32434's bypass of `torch.load`'s restricted loading, transformers 5.10.1 in place of 4.41.2, GLiNER 0.2.28 in place of 0.2.13, and their other Python and Debian packages past every HIGH or CRITICAL vulnerability with a fix, by Trivy.
+- **The NER and embedding images,** built in step 4, by tag, never pulled: AMD's, with torch 2.10.0 in place of 2.3.1, past CVE-2025-32434's bypass of `torch.load`'s restricted loading, transformers 5.10.1 in place of 4.41.2, GLiNER 0.2.28 in place of 0.2.13, and their other Python and Debian packages past every HIGH or CRITICAL vulnerability with a fix, by Trivy.
 - **The other images,** by digest. The chart names them by tag alone.
 - **The volumes** from `local-path`, K3s's storage class. The chart's default is the cluster's default class. The model caches ask for 4 GiB for GLiNER-BioMed's 1.8 GB, and 1 GiB for SapBERT's 418 MB, in place of 20 GiB each.
 
@@ -169,17 +178,16 @@ Before real patient data, read [Patient data](README.md#patient-data).
 - **The notes:** the page holds them, and the results, until you reload it. The orchestrator keeps none on disk, but its log records what it finds in each, such as `bilateral knee joint pain`, and its diagnoses' reasoning, in the pod's log, which the cluster keeps by its own rules.
 - **Who uses it:** the app has no sign-in. Anyone who reaches its port analyzes notes as bob. [network-policy.yaml](../../../deploy/blueprints/network-policy.yaml) keeps other namespaces' pods out, but a port-forward bypasses it.
 - **Web pages:** with `corsOrigins` set, a page from another site, open in your browser while the port-forward runs, can't read results, nor start an analysis, which takes a JSON request. Stop the port-forward when you're done.
-- **The internet:** none after step 5. Step 4 downloads GLiNER-BioMed and SapBERT from Hugging Face once, each at the commit the kustomization pins. Both load from safetensors, so no pickle is read: GLiNER-BioMed's `main` holds only a PyTorch pickle, `pytorch_model.bin`, so its pin is Hugging Face's safetensors conversion. Its download still brings the pickle, and two training files, which GLiNER never opens: replaced by junk, GLiNER-BioMed still loaded and found the same entities.
+- **The internet:** none after step 6. Step 5 downloads GLiNER-BioMed and SapBERT from Hugging Face once, each at the commit the kustomization pins. Both load from safetensors, so no pickle is read: GLiNER-BioMed's `main` holds only a PyTorch pickle, `pytorch_model.bin`, so its pin is Hugging Face's safetensors conversion. Its download still brings the pickle, and two training files, which GLiNER never opens: replaced by junk, GLiNER-BioMed still loaded and found the same entities.
 
 ## Measured
 
-On kind, on a 32-core host, with Gemma-3-4b-it-GGUF on the CPU, as the stand-in, at the CPU's default `ctxSize` of 4,096, bob's key, and this playbook's steps as written, the shell's note above:
+On kind, on a 32-core host, with MedGemma-4b-it-GGUF on the CPU, at the CPU's default `ctxSize` of 4,096, bob's key, and this playbook's steps as written, the shell's note above:
 
-- **Time:** 58 seconds from the request to the answer. The steps from setting up the namespace to the answer, with the images' builds and GLiNER-BioMed's and SapBERT's downloads, took 255 seconds.
-- **Requests:** 5 to the model, one at a time, with no errors. The largest took 1,989 tokens, prompt and answer.
-- **The answer:** a FHIR bundle of 25 resources, with 16 entities, and 2 of 8 candidate diagnoses past the confidence floor: Lyme at 0.7 and Lyme Disease at 0.6.
-- **Memory, at its peak:** NER 2,977 MiB, and 2,393 MiB in the run before, embedding 300 MiB, the orchestrator 216 MiB and its key sidecar 17 MiB, and the page 27 MiB, with no restarts.
-- **The page's health:** every service `ok`, the model's through the sidecar's answer to `/health`.
+- **Time:** 492 seconds for the steps in bash, from declaring MedGemma 4B to the answer, with its download, the images' builds, and GLiNER-BioMed's and SapBERT's downloads. The PowerShell run after took 274.
+- **Requests:** 5 to the model, each completed.
+- **The answer:** a FHIR bundle of 27 resources, and 3 candidate diagnoses past the confidence floor, in both shells: Lyme disease at 0.8, erythema migrans at 0.7, and Lyme at 0.7. Gemma-3-4b-it, the stand-in before, passed 2: Lyme at 0.7 and Lyme Disease at 0.6.
+- **Memory, at its peak, with Gemma-3-4b-it:** NER 2,977 MiB, and 2,393 MiB in the run before, embedding 300 MiB, the orchestrator 216 MiB and its key sidecar 17 MiB, and the page 27 MiB, with no restarts.
 
 Not measured yet: MedGemma on a GPU.
 

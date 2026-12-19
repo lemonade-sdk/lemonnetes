@@ -200,12 +200,12 @@ jobs:
       - name: The health blueprints' playbooks leave their namespaces off the internet once set up
         run: |
           dir=docs/playbooks/blueprints
-          # The clinical playbook's step 5, its code only: it connects again without --internet, and never applies warm.
-          sealed=$(awk '/^5\. Close the internet/{on = 1} on && /^## /{on = 0} on && /^   ```$/{code = 0} on && code{print} on && /^   ```bash$/{code = 1}' "$dir/clinical-diagnostic-assistant.md")
+          # The clinical playbook's step 6, its code only: it connects again without --internet, and never applies warm.
+          sealed=$(awk '/^6\. Close the internet/{on = 1} on && /^## /{on = 0} on && /^   ```$/{code = 0} on && code{print} on && /^   ```bash$/{code = 1}' "$dir/clinical-diagnostic-assistant.md")
           # shellcheck disable=SC2016 # the playbook's own $ns, as written
           grep -qF 'l8s connect "$ns" --user' <<< "$sealed"
           if grep -qE -e '--internet|/warm' <<< "$sealed"; then
-            echo "::error::the clinical playbook's step 5 must connect without --internet, and not apply warm"; exit 1
+            echo "::error::the clinical playbook's step 6 must connect without --internet, and not apply warm"; exit 1
           fi
           # Its NER and embedding services load their models offline, as rendered; the render step downloaded its chart.
           offline=$(kubectl kustomize --enable-helm deploy/blueprints/clinical-diagnostic-assistant | yq ea -o=json -I=0 'select(.kind == "Deployment")' |
@@ -3587,7 +3587,9 @@ jobs:
           - playbook: clinical-diagnostic-assistant
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $bundle > bundle.json'
             values: .pipeline.llmModel
-            model: Gemma-3-4b-it-GGUF
+            model: MedGemma-4b-it-GGUF
+            # Lemonnetes starts with no model: the playbook's step 1 declares MedGemma 4B.
+            install: 'models: []'
             # Its playbook adds this to the shared step's l8s connect, for the models' download, and closes it after.
             connect: --internet
             check: >-
