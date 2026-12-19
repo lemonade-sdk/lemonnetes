@@ -256,23 +256,33 @@ engine=$(jq -b -c '.engines[0]' <<< "$values")
 gateway_url=https://$release.$namespace.svc:$(jq -b -r .service.port <<< "$values")
 
 echo "== PostgreSQL, the agents namespace, and Coder"
-off_server() {
-  kubectl -n "$1" get pods -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' |
-    awk -v server="$server" 'NF == 2 && $2 != server { print $1 " on " $2 }'
-}
-# Before Coder's upgrade can replace them: a host that ran a pod here could read alice's key, or Coder's token,
-# which starts pods that read it, so the key is replaced below, and the marker kept until it is.
+kubectl create namespace coder --dry-run=client -o yaml | kubectl apply -f -
+kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted l8s.lemonade-server.ai/on-server=true --overwrite
+# A host that ran a pod in coder or agents could read alice's key, or Coder's token, which starts pods that read it.
 if [ -n "$server" ]; then
-  exposed=$( { off_server coder; off_server agents; } | paste -sd, -)
-  if [ -n "$exposed" ]; then
-    echo "== Off the K3s server, $server, before Coder's upgrade: $exposed; alice's key is replaced once they're moved"
-    : > .demo/key-exposed
+  off=$(for ns in coder agents; do
+    kubectl -n "$ns" get pods -o jsonpath='{range .items[*]}{.metadata.namespace} {.metadata.name} {.spec.nodeName}{"\n"}{end}'
+  done | awk -v server="$server" 'NF == 3 && $3 != server')
+  if [ -n "$off" ]; then
+    {
+      echo "Pods run off the K3s server, $server, where their hosts could read alice's key or Coder's token:"
+      awk '{print "  " $1 "/" $2 " on " $3}' <<< "$off"
+      echo "Move them, replace alice's key once they're gone, restart the workspaces with it, and run the demo again:"
+      for ns in coder agents; do
+        pods=$(awk -v ns="$ns" '$1 == ns {printf " pod/%s", $2}' <<< "$off")
+        [ -z "$pods" ] || echo "  kubectl -n $ns rollout restart deployment && kubectl -n $ns wait --for=delete$pods --timeout=5m"
+      done
+      for key in $(kubectl -n agents get secret -o name | sed -n 's|^secret/\(l8s-key-.*\)|\1|p'); do
+        echo "  $l8s -n $namespace key rotate --as l8s-demo --as-group l8s:operators --secret agents/$key --expires 7d"
+      done
+      echo "  kubectl -n agents rollout restart deployment"
+      echo "A pod whose local-path volume is bound to its host stays there until the volume's data moves."
+    } >&2
+    exit 2
   fi
 fi
 # Coder's chart 2.40.2, its image's version in values.yaml.
 coder_chart=oci://ghcr.io/coder/chart/coder@sha256:d93cbbbe80f5a317e53c97d578c2460ae81e30e56ff0a874f67c4b3f51e7ff43
-kubectl create namespace coder --dry-run=client -o yaml | kubectl apply -f -
-kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted l8s.lemonade-server.ai/on-server=true --overwrite
 # Secrets reach kubectl on stdin, not in its arguments, which any user on the host can list.
 if ! kubectl -n coder get secret coder-db >/dev/null 2>&1; then
   # Windows' openssl ends its line with CRLF, and a CR in the URL keeps Coder from starting.
@@ -304,27 +314,6 @@ helm upgrade --install coder "$coder_chart" --namespace coder -f deploy/coder/va
   --set-json "coder.hostAliases=[{\"ip\": \"$coder_ip\", \"hostnames\": [\"coder.coder.svc\"]}]"
 kubectl -n coder rollout status deploy/postgres --timeout=5m
 kubectl -n coder rollout status deploy/coder --timeout=5m
-# With several hosts, the chart's policy puts a pod in coder or agents on the K3s server only as the pod is
-# created, so pods from before their namespace's label, or before several hosts, are replaced.
-if [ -n "$server" ]; then
-  for ns in coder agents; do
-    [ -n "$(off_server "$ns")" ] || continue
-    echo "== Replacing $ns's pods off the K3s server, $server: $(off_server "$ns" | paste -sd, -)"
-    : > .demo/key-exposed
-    kubectl -n "$ns" rollout restart deployment
-    for deployment in $(kubectl -n "$ns" get deployment -o name); do
-      kubectl -n "$ns" rollout status "$deployment" --timeout=5m ||
-        { echo "$ns's $deployment didn't move to $server: a volume bound to another host, as local-path binds one, keeps its pod there; move the volume's data, or delete it to start over" >&2; exit 1; }
-    done
-    # Until the replaced pods have gone.
-    for _ in $(seq 60); do
-      [ -n "$(off_server "$ns")" ] || break
-      sleep 2
-    done
-    [ -z "$(off_server "$ns")" ] ||
-      { echo "pods in $ns still run off the K3s server, $server: $(off_server "$ns" | paste -sd, -)" >&2; exit 1; }
-  done
-fi
 
 echo "== The gateway's certificate for workspaces, and a Lemonnetes User for alice"
 tls=$(kubectl -n "$namespace" get deploy "$release-gateway" -o jsonpath='{.spec.template.spec.volumes[?(@.name=="tls")].secret.secretName}')
@@ -360,15 +349,7 @@ if [ "$issuer" != "$namespace" ] && [ -n "$session" ]; then
 fi
 if [ "$issuer" != "$namespace" ] || [ -z "$session" ]; then
   "$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user alice --expires 7d --secret "agents/l8s-key-$alice_id"
-elif [ -f .demo/key-exposed ]; then
-  echo "== Replacing alice's key, which a host off the K3s server could read, and restarting the workspaces with the new one"
-  "$l8s" -n "$namespace" key rotate --as l8s-demo --as-group l8s:operators --secret "agents/l8s-key-$alice_id" --expires 7d
-  for deployment in $(kubectl -n agents get deployment -o name); do
-    kubectl -n agents rollout restart "$deployment"
-    kubectl -n agents rollout status "$deployment" --timeout=5m
-  done
 fi
-rm -f .demo/key-exposed
 # Coder's terraform init downloads the providers from GitHub and doesn't retry a download; a push that fails changes nothing.
 for attempt in 1 2 3; do
   "$coder" templates push claude-code -d deploy/coder/template --variable image="$workspace_image" \

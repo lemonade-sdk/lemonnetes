@@ -2361,37 +2361,34 @@ jobs:
           done | awk '$2 != "k3d-l8s-server-0"')
           [ -z "$off" ] || { echo "::error::pods off the K3s server: $off"; exit 1; }
 
-      - name: After Coder ran on a host, the demo's upgrade of Coder moves it to the K3s server, and the demo then replaces alice's key, which that host could read
+      - name: After Coder ran on a host, the demo stops and names the commands that move it to the K3s server and replace alice's key, which work
         if: matrix.shard == 'apps'
-        timeout-minutes: 25
+        timeout-minutes: 30
         run: |
           source .github/scripts/annotate-failures.sh 'demo rerun'
           secret=$(grep -m1 '/l8s-key-' < <(kubectl -n agents get secret -o name))
           old=$(kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
-          # As before its namespace's label: with the server cordoned, Coder's pod starts on a host, with a setting
-          # the demo's Helm upgrade of Coder sets back, so that upgrade itself replaces the pod. Helm sets it, so
-          # Helm's own server-side apply owns it and sets it back with no conflict. The demo's hostAliases stay, or
-          # the pod would look up Coder's access URL through the host's search domains.
+          # As before its namespace's label: with the server cordoned, Coder's new pod starts on a host.
           kubectl label namespace coder l8s.lemonade-server.ai/on-server-
           kubectl cordon k3d-l8s-server-0
-          sed '/name: CODER_TELEMETRY_ENABLE$/{n;s/value: "false"$/value: "true"/}' deploy/coder/values.yaml > "$RUNNER_TEMP/coder-telemetry.yaml"
-          grep -qx '      value: "true"' "$RUNNER_TEMP/coder-telemetry.yaml"
-          helm upgrade coder oci://ghcr.io/coder/chart/coder@sha256:d93cbbbe80f5a317e53c97d578c2460ae81e30e56ff0a874f67c4b3f51e7ff43 --namespace coder --reuse-values -f "$RUNNER_TEMP/coder-telemetry.yaml"
+          kubectl -n coder rollout restart deploy/coder
           kubectl -n coder rollout status deploy/coder --timeout=10m
           kubectl uncordon k3d-l8s-server-0
           pod=$(kubectl -n coder get pods -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' |
-            awk '$1 ~ /^coder-/ && $2 ~ /^k3d-l8s-agent-/ { print $1 " on " $2 }')
+            awk '$1 ~ /^coder-/ && $2 ~ /^k3d-l8s-agent-/ { print $1 }')
           [ -n "$pod" ] || { echo "::error::Coder's pod didn't start on a host"; exit 1; }
-          set -o pipefail
-          bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade |
-            tee "$RUNNER_TEMP/demo-rerun.log"
-          # The demo's own record, from before Coder's upgrade could replace the pod, so no pod's timing decides it.
-          grep -qF "$pod" < <(grep -F "== Off the K3s server, k3d-l8s-server-0, before Coder's upgrade: " "$RUNNER_TEMP/demo-rerun.log") ||
-            { echo "::error::the demo didn't record, before Coder's upgrade, that $pod ran off the K3s server"; exit 1; }
-          grep -qF "== Replacing alice's key, which a host off the K3s server could read" "$RUNNER_TEMP/demo-rerun.log" ||
-            { echo "::error::the demo didn't replace alice's key"; exit 1; }
-          telemetry=$(kubectl -n coder get deploy coder -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="CODER_TELEMETRY_ENABLE")].value}')
-          [ "$telemetry" = false ] || { echo "::error::the demo's upgrade of Coder didn't replace its pod, so this step checks nothing"; exit 1; }
+          status=0
+          bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade \
+            2> "$RUNNER_TEMP/demo-refusal.log" || status=$?
+          cat "$RUNNER_TEMP/demo-refusal.log"
+          [ "$status" = 2 ] || { echo "::error::the demo exited $status with Coder's pod off the K3s server, not 2"; exit 1; }
+          awk '/^Move them/ {on = 1; next} on && /^  / {print substr($0, 3)}' "$RUNNER_TEMP/demo-refusal.log" > "$RUNNER_TEMP/move.sh"
+          grep -qF "kubectl -n coder wait --for=delete pod/$pod " "$RUNNER_TEMP/move.sh" ||
+            { echo "::error::the demo's refusal doesn't wait for $pod to go"; exit 1; }
+          grep -qF -- "--secret agents/${secret#secret/} " "$RUNNER_TEMP/move.sh" ||
+            { echo "::error::the demo's refusal doesn't replace alice's key"; exit 1; }
+          bash -euo pipefail "$RUNNER_TEMP/move.sh"
+          bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
           new=$(kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
           [ "$new" != "$old" ] || { echo "::error::alice's key is still the one a host could read"; exit 1; }
           kubectl -n lemonade wait --for=delete "sessions.l8s.lemonade-server.ai/$old" --timeout=1m
