@@ -1,0 +1,15 @@
+# Lemonnetes values that declare MedGemma 27B for a GPU, Unsloth's Q4_K_M quantization of Google's MedGemma, pinned to
+# Unsloth's commit and the file's SHA-256. Google's Health AI Developer Foundations terms apply to anyone who uses it:
+# https://developers.google.com/health-ai-developer-foundations/terms
+models:
+  - name: MedGemma-27b-it-GGUF
+    recipe: llamacpp
+    weightsMiB: 15781
+    kvCacheKiBPerToken: 80
+    labels: [chat]
+    checkpoints:
+      main:
+        checkpoint: unsloth/medgemma-27b-it-GGUF:Q4_K_M
+        revision: "c56c561dd4fcb1b57bc64cd75cc8f728eb5befcd"
+        files:
+          medgemma-27b-it-Q4_K_M.gguf: "89fdb77fd378f4e4f7f1ed2bb349c8cb0784f354970736758368f9d3cc7449c3"

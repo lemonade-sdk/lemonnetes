@@ -11,7 +11,8 @@ base=${3:-}
 root=$(git rev-parse --show-toplevel)
 out=${RUNNER_TEMP:-$(mktemp -d)}/mutants-$shard
 mkdir -p "$out"
-args=(--in-place --shard "$shard/$shards" --sharding round-robin --timeout 15 -o "$out")
+# No --timeout: cargo-mutants applies it to the unmutated baseline too, and sets each mutant's from the baseline's time.
+args=(--in-place --shard "$shard/$shards" --sharding round-robin -o "$out")
 if [ -n "$base" ]; then
   diff=${4:-$out/pr.diff}
   [ -n "${4:-}" ] || git -C "$root" diff --relative=crates "$base...HEAD" -- crates/ > "$diff"

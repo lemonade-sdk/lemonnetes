@@ -62,7 +62,7 @@ mkdir -p "$out"
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Remove it" "$out/remove-bash" --language bash --count 1
       ;;
     clinical-diagnostic-assistant)
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/clinical-diagnostic-assistant.md "## Install it" "$out/install-bash" --language bash --count 5
+      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/clinical-diagnostic-assistant.md "## Install it" "$out/install-bash" --language bash --count 6
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/clinical-diagnostic-assistant.md "## Install it" "$out/install-powershell" --language powershell --count 3
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/clinical-diagnostic-assistant.md "## Analyze a note" "$out/run-bash" --language bash --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/clinical-diagnostic-assistant.md "## Analyze a note" "$out/run-powershell" --language powershell --count 1
