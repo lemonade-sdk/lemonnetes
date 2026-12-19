@@ -1,6 +1,6 @@
 # Connect apps to the gateway
 
-Point an OpenAI-compatible app at the gateway, in the cluster or outside it. Every app needs four things. For an app in the cluster, `l8s connect` sets them up ([below](#apps-in-the-cluster)); for one elsewhere, `l8s env` prints all but the model name. [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) explains them:
+Point an OpenAI-compatible app at the gateway, in the cluster or outside it. The gateway serves chat completions, Responses, Anthropic's Messages, embeddings, reranking, transcription, speech, and image generation, but not `/v1/completions` or image edits ([every route](models.md#what-lemonade-features-work-and-how-to-set-them)). Every app needs four things. For an app in the cluster, `l8s connect` sets them up ([below](#apps-in-the-cluster)); for one elsewhere, `l8s env` prints all but the model name. [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) explains them:
 
 - **The URL,** `OPENAI_BASE_URL`, at an address the gateway's certificate names. The chart's and cert-manager's certificates always name `localhost`, where `l8s forward` serves it; yours must too. A URL from Lemonade's own guides, ending in `/api/v1`, works as well: the gateway answers each of its `/v1` routes there too, except Anthropic's `/v1/messages`.
 - **A key,** `OPENAI_API_KEY`. Everyone who uses the app acts as the key's person, at its tags.
