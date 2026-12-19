@@ -174,12 +174,6 @@ async fn run() -> Result<(), String> {
     let limit: u64 = setting("L8S_RUN_SECONDS")?
         .parse()
         .map_err(|e| format!("L8S_RUN_SECONDS: {e}"))?;
-    if limit > sandbox::MAX_RUN.as_secs() {
-        return Err(format!(
-            "L8S_RUN_SECONDS is at most {}, so a call ends before the gateway stops waiting",
-            sandbox::MAX_RUN.as_secs()
-        ));
-    }
     let runs: usize = setting("L8S_RUNS")?
         .parse()
         .map_err(|e| format!("L8S_RUNS: {e}"))?;

@@ -20,9 +20,10 @@ use tokio_util::sync::CancellationToken;
 
 /// How long a sandbox may take to start.
 const START_TIMEOUT: Duration = Duration::from_secs(60);
-/// The longest a program may run: with its sandbox's start and a margin for the claim and the
-/// answer, a call ends before the gateway and agentgateway stop waiting for it.
-pub const MAX_RUN: Duration = Duration::from_secs(480);
+/// The longest a program may run, as the chart's `tools.codeRunner.runSeconds` allows: with its
+/// sandbox's start and a margin for the claim and the answer, a call ends before the gateway and
+/// agentgateway stop waiting for it.
+const MAX_RUN: Duration = Duration::from_secs(480);
 const _: () = assert!(
     START_TIMEOUT.as_secs() + MAX_RUN.as_secs() + 60 <= policy::TOOL_ANSWER_TIMEOUT.as_secs()
 );
@@ -636,6 +637,18 @@ mod tests {
         let methods = methods.lock().unwrap();
         assert_eq!(methods.first(), Some(&http::Method::POST), "{methods:?}");
         assert_eq!(methods.last(), Some(&http::Method::DELETE), "{methods:?}");
+    }
+
+    #[test]
+    fn the_chart_allows_runs_of_at_most_max_run() {
+        let schema: Value = serde_json::from_str(include_str!(
+            "../../../deploy/chart/lemonnetes/values.schema.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            schema.pointer("/properties/tools/properties/codeRunner/properties/runSeconds/maximum"),
+            Some(&json!(MAX_RUN.as_secs()))
+        );
     }
 
     #[test]
