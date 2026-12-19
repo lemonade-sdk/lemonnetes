@@ -47,7 +47,7 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
 fi
 
 fetch() {
-  curl -fsSL --retry 5 --retry-all-errors -o "$3" "$1"
+  curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$3" "$1"
   echo "$2  $3" | sha256sum -c -
 }
 

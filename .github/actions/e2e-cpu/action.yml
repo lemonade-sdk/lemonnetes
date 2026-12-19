@@ -298,9 +298,9 @@ runs:
         PROMETHEUSRULE_CRD_SHA256: 76c6ed5e3e4fb1fd500506e21d33c6753e912e4380aef8f29960702d59ec81eb
       run: |
         source .github/scripts/annotate-failures.sh "monitoring"
-        curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/podmonitors.yaml" "$PODMONITOR_CRD"
+        curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/podmonitors.yaml" "$PODMONITOR_CRD"
         echo "$PODMONITOR_CRD_SHA256  $RUNNER_TEMP/podmonitors.yaml" | sha256sum -c
-        curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/prometheusrules.yaml" "$PROMETHEUSRULE_CRD"
+        curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/prometheusrules.yaml" "$PROMETHEUSRULE_CRD"
         echo "$PROMETHEUSRULE_CRD_SHA256  $RUNNER_TEMP/prometheusrules.yaml" | sha256sum -c
         kubectl apply --server-side -f "$RUNNER_TEMP/podmonitors.yaml" -f "$RUNNER_TEMP/prometheusrules.yaml"
         kubectl wait --for=condition=Established crd/podmonitors.monitoring.coreos.com crd/prometheusrules.monitoring.coreos.com --timeout=1m

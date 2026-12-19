@@ -241,7 +241,7 @@ jobs:
             for url in "${urls[@]}"; do
               retries=2
               [ "$url" != "${urls[-1]}" ] || retries=5
-              curl -fsSL --retry "$retries" --retry-all-errors --connect-timeout 20 --max-time 600 -o "$file" "$url" &&
+              curl -fsSL --retry "$retries" --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 --max-time 600 -o "$file" "$url" &&
                 echo "$sum  $file" | sha256sum -c --quiet - && continue 2
               echo "::warning::$url didn't give ${file##*/} with its SHA-256"
             done
@@ -409,7 +409,7 @@ jobs:
           grep -v '^#' "$list" > "$RUNNER_TEMP/sources.txt"
           while read -r sum url; do
             file=$RUNNER_TEMP/sources/${url##*/}
-            curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --max-time 600 -o "$file" "$url"
+            curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 --max-time 600 -o "$file" "$url"
             echo "$sum  $file" | sha256sum -c --quiet -
           done < "$RUNNER_TEMP/sources.txt"
           options=(--format=gnu --sort=name --mtime="@$(git log -1 --format=%ct)" --owner=0 --group=0 --numeric-owner "--mode=a=rX,u+w")
@@ -629,7 +629,7 @@ jobs:
         name: Helm
         run: |
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/helm.tar.gz" "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/helm.tar.gz" "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
           echo "$HELM_SHA256  $RUNNER_TEMP/helm.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 linux-amd64/helm
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
@@ -639,7 +639,7 @@ jobs:
         working-directory: crates
         run: |
           rustup toolchain install
-          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/cargo-deny.tar.gz" \
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/cargo-deny.tar.gz" \
             https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz
           echo "13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d  $RUNNER_TEMP/cargo-deny.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/cargo-deny.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 \
@@ -742,7 +742,7 @@ jobs:
           # The commit's time, so that the tag's run packages the draft's files byte for byte.
           epoch=$(git log -1 --format=%ct)
           ubuntu=$(grep -om1 'docker.io/library/ubuntu:[^ ]*' .github/pins/Dockerfile)
-          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/nfpm.tar.gz" \
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/nfpm.tar.gz" \
             "https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
           echo "$NFPM_SHA256  $RUNNER_TEMP/nfpm.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/nfpm.tar.gz" -C "$RUNNER_TEMP/bin" nfpm
@@ -936,7 +936,7 @@ jobs:
           LEMONADE_DIGEST: ${{ steps.package.outputs.lemonade-digest }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
-          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/ah.tar.gz" \
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/ah.tar.gz" \
             "https://github.com/artifacthub/hub/releases/download/v$AH_VERSION/ah_${AH_VERSION}_linux_amd64.tar.gz"
           echo "$AH_SHA256  $RUNNER_TEMP/ah.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/ah.tar.gz" -C "$RUNNER_TEMP/bin" ah
@@ -1142,7 +1142,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $version = (Get-Content deploy/chart/lemonnetes/Chart.yaml | Select-String '^version: (.*)$').Matches[0].Groups[1].Value
           $installer = Join-Path $env:RUNNER_TEMP 'scoop-install.ps1'
-          Invoke-WebRequest "https://raw.githubusercontent.com/ScoopInstaller/Install/$env:SCOOP_INSTALL_COMMIT/install.ps1" -OutFile $installer
+          Invoke-WebRequest "https://raw.githubusercontent.com/ScoopInstaller/Install/$env:SCOOP_INSTALL_COMMIT/install.ps1" -OutFile $installer -MaximumRetryCount 5 -RetryIntervalSec 5 -OperationTimeoutSeconds 20
           if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne $env:SCOOP_INSTALL_SHA256) { throw "Scoop's installer isn't the one pinned" }
           # The runner runs as an administrator, which the installer refuses without this.
           & $installer -RunAsAdmin
@@ -1170,7 +1170,7 @@ jobs:
         if: matrix.manager == 'krew'
         run: |
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/krew.tar.gz" \
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/krew.tar.gz" \
             "https://github.com/kubernetes-sigs/krew/releases/download/v$KREW_VERSION/krew-linux_amd64.tar.gz"
           echo "$KREW_SHA256  $RUNNER_TEMP/krew.tar.gz" | sha256sum -c -
           mkdir "$RUNNER_TEMP/krew"
