@@ -50,7 +50,7 @@ impl fmt::Display for Fits {
         if let Some(disk) = &self.disk {
             write!(
                 f,
-                " and, on local-path storage, the free disk under {}, as df says",
+                " and, for a new volume on local-path storage, the free disk under {}, as df says",
                 disk.display()
             )?;
         }
@@ -283,8 +283,10 @@ pub fn free_disk(path: &Path) -> Result<u64, String> {
         })
 }
 
-/// Why an over-size estimate of models that share some files is a note, not a refusal.
+/// Why a count of files models share in part is at most what they take.
 const TWICE: &str = "some of them share files that l8s can't size apart and counts twice";
+/// Why a count of the files an upgrade adds to a volume already in use is at most what it adds.
+const HELD: &str = "the volume may hold some of their files already, from an earlier revision or a failed download";
 
 /// Provisioners whose volumes are block devices or images of the size asked for, so files can't
 /// outgrow it; others, such as local-path and hostPath storage, keep files on a Node's disk past it.
@@ -316,8 +318,8 @@ pub fn volume_verdict(
     if (total.bytes + kept.bytes) as f64 <= volume {
         return Ok(None);
     }
-    let exact = total.exact && kept.exact;
-    let up_to = if exact { "" } else { "up to " };
+    let at_most = total.at_most.or(kept.at_most);
+    let up_to = if at_most.is_some() { "up to " } else { "" };
     let (fix, total) = if kept.bytes == 0 {
         ("declare fewer models", progress::bytes(total.bytes))
     } else {
@@ -332,11 +334,11 @@ pub fn volume_verdict(
     };
     let volume = shown(volume);
     match provisioner {
-        Some(p) if ENFORCED.contains(&p) && exact => Err(format!(
+        Some(p) if ENFORCED.contains(&p) && at_most.is_none() => Err(format!(
             "the models take {total}, more than the models' volume, {volume}, which {p} holds it to: {fix}, or give the volume more, where its storage class lets it grow"
         )),
-        Some(p) if ENFORCED.contains(&p) => Ok(Some(format!(
-            "the models take up to {total}, more than the models' volume, {volume}, which {p} holds it to; {TWICE}, so l8s doesn't refuse them. If the download runs out of room: {fix}, or give the volume more"
+        Some(p) if let Some(why) = at_most.filter(|_| ENFORCED.contains(&p)) => Ok(Some(format!(
+            "the models take up to {total}, more than the models' volume, {volume}, which {p} holds it to; {why}, so l8s doesn't refuse them. If the download runs out of room: {fix}, or give the volume more"
         ))),
         Some(p) => Ok(Some(format!(
             "the models take {up_to}{total}, more than the models' volume asks for, {volume}; {p} isn't one l8s knows holds a volume to its size, as local-path and hostPath storage don't, so the disk under it decides"
@@ -355,23 +357,31 @@ pub fn local_disk<'a>(disk: Option<&'a Path>, provisioner: Option<&str>) -> Opti
 }
 
 /// What the disk under `disk`, with `free` bytes, says of the models: `adding` bytes the upgrade
-/// adds, where l8s knows what the volume holds; a refusal where they don't fit.
+/// adds, where l8s knows what the volume holds; a refusal where they don't fit, unless that's only
+/// at most what it adds.
 pub fn disk_verdict(disk: &Path, free: u64, adding: Option<Taken>) -> Result<String, String> {
     let shown_free = progress::bytes(free);
     match adding {
-        Some(adding) if adding.bytes > free && adding.exact => Err(format!(
+        Some(adding) if adding.bytes > free && adding.at_most.is_none() => Err(format!(
             "the models this adds take {}, and the disk under {} has {shown_free} free: free some there, or declare fewer models",
             progress::bytes(adding.bytes),
             disk.display()
         )),
-        Some(adding) if adding.bytes > free => Ok(format!(
-            "the models this adds take up to {}, and the disk under {} has {shown_free} free; {TWICE}, so l8s doesn't refuse them",
-            progress::bytes(adding.bytes),
+        Some(Taken {
+            bytes,
+            at_most: Some(why),
+        }) if bytes > free => Ok(format!(
+            "the models this adds take up to {}, and the disk under {} has {shown_free} free; {why}, so l8s doesn't refuse them",
+            progress::bytes(bytes),
             disk.display()
         )),
         Some(adding) => Ok(format!(
             "the models this adds take {}{}, and the disk under {} has {shown_free} free",
-            if adding.exact { "" } else { "up to " },
+            if adding.at_most.is_some() {
+                "up to "
+            } else {
+                ""
+            },
             progress::bytes(adding.bytes),
             disk.display()
         )),
@@ -539,13 +549,13 @@ pub fn files(manifests: &[Value]) -> BTreeMap<String, BTreeSet<String>> {
     files
 }
 
-/// Bytes models' files take: `exact` unless a model shares some of its files with another but not
-/// all, as two quantizations share a projector, since the catalog sizes models, not files, so
-/// `bytes` counts those shared files twice.
+/// Bytes models' files take: exactly, or `at_most` that, for the reason it gives, as when a model
+/// shares some of its files with another but not all, as two quantizations share a projector,
+/// since the catalog sizes models, not files, so `bytes` counts those shared files twice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Taken {
     pub bytes: u64,
-    pub exact: bool,
+    pub at_most: Option<&'static str>,
 }
 
 /// The bytes of `now`'s files, from `files`, that `other`'s don't hold, each model sized by
@@ -571,17 +581,20 @@ pub fn adding(
     // The largest first, so a variant counts once, whole, and its base adds nothing.
     models.sort_by_key(|(_, mib)| std::cmp::Reverse(*mib));
     let mut added = 0;
-    let mut exact = true;
+    let mut at_most = None;
     for (files, mib) in models {
         if !files.iter().all(|file| held.contains(file)) {
             let shared = counted
                 .iter()
                 .filter(|(others, _)| others.is_subset(files))
                 .max_by_key(|(_, mib)| *mib);
-            exact &= files
+            if !files
                 .iter()
                 .filter(|file| held.contains(file))
-                .all(|file| shared.is_some_and(|(others, _)| others.contains(file)));
+                .all(|file| shared.is_some_and(|(others, _)| others.contains(file)))
+            {
+                at_most = Some(TWICE);
+            }
             added += mib.saturating_sub(shared.map_or(0, |(_, mib)| *mib));
             held.extend(files);
         }
@@ -589,7 +602,7 @@ pub fn adding(
     }
     Taken {
         bytes: added << 20,
-        exact,
+        at_most,
     }
 }
 
@@ -606,8 +619,12 @@ pub fn adding_and_kept(
 ) -> (Taken, Taken) {
     let (now, before) = (files(manifests), files(deployed));
     let kept = self::declared(values, catalog);
+    let added = adding(&now, declared, &before, &kept);
     (
-        adding(&now, declared, &before, &kept),
+        Taken {
+            at_most: added.at_most.or(Some(HELD)),
+            ..added
+        },
         adding(&before, &kept, &now, declared),
     )
 }
@@ -649,9 +666,9 @@ impl Fits {
     }
 
     /// Refuses `declared`, the models, past the models' volume, the one there or the one in
-    /// `manifests`, where its storage class holds it to its size, or past the free disk under
-    /// `disk`, counting only the files the upgrade adds to the release's last deployed revision's;
-    /// `catalog` sizes that revision's models.
+    /// `manifests`, where its storage class holds it to its size, or a new volume's past the free
+    /// disk under `disk`; for a volume in use, it notes at most the files the upgrade adds to the
+    /// release's last deployed revision's, whose models `catalog` sizes.
     async fn check_disk(
         &self,
         client: Client,
@@ -694,7 +711,7 @@ impl Fits {
                 Some(total),
                 Taken {
                     bytes: 0,
-                    exact: true,
+                    at_most: None,
                 },
             )
         } else if let Some((deployed, values, sizes)) = deployed_release(settings)? {
@@ -706,7 +723,7 @@ impl Fits {
                 None,
                 Taken {
                     bytes: 0,
-                    exact: true,
+                    at_most: None,
                 },
             )
         };
@@ -1078,7 +1095,7 @@ mod tests {
     fn a_volume_refuses_models_past_its_size_only_where_its_storage_holds_it_to_that() {
         let gib = |n: u64| Taken {
             bytes: n << 30,
-            exact: true,
+            at_most: None,
         };
         let none = gib(0);
         let volume = 100.0 * 1024f64.powi(3);
@@ -1130,7 +1147,7 @@ mod tests {
                 before,
                 &catalog,
             );
-            assert!(added.exact && kept.exact, "{added:?}, {kept:?}");
+            assert_eq!((added.at_most, kept.at_most), (Some(HELD), None));
             (added, kept)
         };
         let before = release(serde_json::json!(["Qwen3-4B-Instruct-2507-GGUF"]));
@@ -1149,16 +1166,54 @@ mod tests {
             &release(mine("mine-Q4_0.gguf", 1024)),
         );
         assert_eq!((grown.0.bytes, grown.1.bytes), (4096 << 20, 1024 << 20));
+        // What the volume check weighs: all the upgrade's files, as against an empty volume.
+        let total = adding(
+            &files(&now.0),
+            &declared(&now.1, &catalog),
+            &BTreeMap::new(),
+            &[],
+        );
         let volume = 2.5 * 1024f64.powi(3);
         assert_eq!(
-            volume_verdict(added, kept, volume, Some("ebs.csi.aws.com")),
+            volume_verdict(total, kept, volume, Some("ebs.csi.aws.com")),
             Err("the models take 365.0 MiB, and the volume keeps 2.3 GiB of the last deployed revision's files while the download runs, more than the models' volume, 2.5 GiB, which ebs.csi.aws.com holds it to: upgrade first without the models this replaces, so the next upgrade deletes their files before it downloads, or give the volume more, where its storage class lets it grow".to_owned())
         );
         // Once an upgrade without the replaced model is the last deployed, the volume holds it.
         let (_, nothing_kept) = replaced(&now, &(Vec::new(), Value::Null));
         assert_eq!(
-            volume_verdict(added, nothing_kept, volume, Some("ebs.csi.aws.com")),
+            volume_verdict(total, nothing_kept, volume, Some("ebs.csi.aws.com")),
             Ok(None)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_model_the_volume_may_still_hold_is_noted_not_refused_on_the_disk() {
+        let catalog = catalog();
+        let release = |entries: Value| {
+            let set = format!("models={entries}");
+            (
+                rendered(&chart(), &["--set-json", &set]),
+                serde_json::json!({ "models": entries }),
+            )
+        };
+        // Qwen3-4B, removed by the last deployed revision, stays on the volume for one more
+        // upgrade, as download.yaml deletes what's undeclared a revision late.
+        let (deployed, before) = release(serde_json::json!(["Qwen3-0.6B-GGUF"]));
+        let (manifests, values) = release(serde_json::json!([
+            "Qwen3-0.6B-GGUF",
+            "Qwen3-4B-Instruct-2507-GGUF"
+        ]));
+        let (added, _) = adding_and_kept(
+            &manifests,
+            &declared(&values, &catalog),
+            &deployed,
+            &before,
+            &catalog,
+        );
+        assert_eq!(
+            disk_verdict(Path::new(K3S_STORAGE), 1 << 30, Some(added)),
+            Ok("the models this adds take up to 2.3 GiB, and the disk under /var/lib/rancher/k3s/storage has 1.0 GiB free; the volume may hold some of their files already, from an earlier revision or a failed download, so l8s doesn't refuse them".to_owned())
         );
     }
 
@@ -1252,7 +1307,7 @@ mod tests {
             adding(&both, &sizes, &deployed, &sizes),
             Taken {
                 bytes: 0,
-                exact: true
+                at_most: None
             }
         );
         // Their files take the volume once.
@@ -1260,7 +1315,7 @@ mod tests {
             adding(&both, &sizes, &BTreeMap::new(), &[]),
             Taken {
                 bytes: 365 << 20,
-                exact: true
+                at_most: None
             }
         );
     }
@@ -1303,7 +1358,7 @@ mod tests {
             adding(&both, &sizes, &BTreeMap::new(), &[]),
             Taken {
                 bytes: 1100 << 20,
-                exact: true
+                at_most: None
             }
         );
         // The variant on a volume that holds the base adds its draft alone.
@@ -1313,7 +1368,7 @@ mod tests {
             adding(&variant, &sizes, &base, &sizes),
             Taken {
                 bytes: 100 << 20,
-                exact: true
+                at_most: None
             }
         );
     }
@@ -1351,12 +1406,12 @@ mod tests {
             taken,
             Taken {
                 bytes: 2200 << 20,
-                exact: false
+                at_most: Some(TWICE)
             }
         );
         let volume = 2150.0 * 1024f64.powi(2);
         assert_eq!(
-            volume_verdict(taken, Taken { bytes: 0, exact: true }, volume, Some("ebs.csi.aws.com")),
+            volume_verdict(taken, Taken { bytes: 0, at_most: None }, volume, Some("ebs.csi.aws.com")),
             Ok(Some("the models take up to 2.1 GiB, more than the models' volume, 2.1 GiB, which ebs.csi.aws.com holds it to; some of them share files that l8s can't size apart and counts twice, so l8s doesn't refuse them. If the download runs out of room: declare fewer models, or give the volume more".to_owned()))
         );
         assert_eq!(
@@ -1395,7 +1450,7 @@ mod tests {
                         (before, deployed): &(Vec<Value>, Value)| {
             let (added, kept) =
                 adding_and_kept(now, &declared(values, &catalog), before, deployed, &catalog);
-            assert!(added.exact && kept.exact, "{added:?}, {kept:?}");
+            assert_eq!((added.at_most, kept.at_most), (Some(HELD), None));
             (added.bytes >> 20, kept.bytes >> 20)
         };
         // Gemma-4-26B-A4B-it-GGUF to its MTP variant: the draft alone is new, and nothing goes.
@@ -1436,14 +1491,14 @@ mod tests {
             adding(&new, &sizes, &old, &sizes),
             Taken {
                 bytes: 365 << 20,
-                exact: true
+                at_most: None
             }
         );
         assert_eq!(
             adding(&old, &sizes, &pinned("a".repeat(40)), &sizes),
             Taken {
                 bytes: 0,
-                exact: true
+                at_most: None
             }
         );
     }
@@ -1621,11 +1676,11 @@ mod tests {
     fn the_disk_refuses_only_the_models_an_upgrade_adds_past_its_free_space() {
         let disk = Path::new(K3S_STORAGE);
         assert_eq!(
-            disk_verdict(disk, 10 << 30, Some(Taken { bytes: 60 << 30, exact: true })),
+            disk_verdict(disk, 10 << 30, Some(Taken { bytes: 60 << 30, at_most: None })),
             Err("the models this adds take 60.0 GiB, and the disk under /var/lib/rancher/k3s/storage has 10.0 GiB free: free some there, or declare fewer models".to_owned())
         );
         assert_eq!(
-            disk_verdict(disk, 10 << 30, Some(Taken { bytes: 2 << 30, exact: true })),
+            disk_verdict(disk, 10 << 30, Some(Taken { bytes: 2 << 30, at_most: None })),
             Ok("the models this adds take 2.0 GiB, and the disk under /var/lib/rancher/k3s/storage has 10.0 GiB free".to_owned())
         );
         assert!(disk_verdict(disk, 1 << 30, None).is_ok());
