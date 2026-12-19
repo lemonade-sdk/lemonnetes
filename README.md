@@ -90,7 +90,7 @@ What's Lemonnetes's own, and what you can swap or leave out:
 
 <p align="center">
   <a href="docs/playbooks/connect-apps.md#open-webui" title="Open WebUI"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/open-webui/logo.png" alt="Open WebUI" width="60"></a>&nbsp;&nbsp;
-  <a href="docs/playbooks/blueprints/chat.md#librechat" title="LibreChat"><img src="https://raw.githubusercontent.com/danny-avila/LibreChat/b3701195f68d16235f869d5ad83e0fd2b5adffb7/client/public/assets/logo.svg" alt="LibreChat" width="60"></a>&nbsp;&nbsp;
+  <a href="docs/playbooks/blueprints/chat.md#what-librechat-needs" title="LibreChat"><img src="https://raw.githubusercontent.com/danny-avila/LibreChat/b3701195f68d16235f869d5ad83e0fd2b5adffb7/client/public/assets/logo.svg" alt="LibreChat" width="60"></a>&nbsp;&nbsp;
   <a href="docs/playbooks/agents-with-coder.md#open-claude-code" title="Claude Code"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/claude-code/logo.png" alt="Claude Code" width="60"></a>&nbsp;&nbsp;
   <a href="docs/playbooks/agents-with-coder.md" title="Coder"><img src="https://raw.githubusercontent.com/coder/coder/09ef654097039b8e9fff74a8d310d280c1899822/site/static/apple-touch-icon.png" alt="Coder" width="60"></a>&nbsp;&nbsp;
   <a href="docs/playbooks/connect-apps.md#continue" title="Continue"><img src="https://raw.githubusercontent.com/continuedev/continue/5522c6f44ca0ac3528b37244818fbfa39b5af470/extensions/vscode/media/icon.png" alt="Continue" width="60"></a>&nbsp;&nbsp;
