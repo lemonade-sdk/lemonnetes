@@ -1587,6 +1587,16 @@ jobs:
         timeout-minutes: 10
         run: |
           source .github/scripts/annotate-failures.sh "dashboards"
+          # The demo, whose workspace the dashboards count as agents' work, runs in apps-demo's own cluster, so a pod in
+          # agents, under the restricted Pod Security K3s enforces, stands in for it.
+          image=$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)
+          overrides=$(jq -cn --arg image "$image" '{spec: {
+            securityContext: {runAsNonRoot: true, runAsUser: 65534, seccompProfile: {type: "RuntimeDefault"}},
+            containers: [{name: "workspace", image: $image, command: ["sleep", "3600"],
+              securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}}]}}')
+          kubectl create namespace agents --dry-run=client -o yaml | kubectl apply -f -
+          kubectl -n agents run workspace --image="$image" --restart=Never --overrides="$overrides"
+          kubectl -n agents wait pod/workspace --for=condition=Ready --timeout=2m
           bash .github/scripts/dashboards.sh
 
       - name: Cluster state
