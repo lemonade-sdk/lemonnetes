@@ -631,6 +631,8 @@ jobs:
     name: Release version
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      upgrade-from: ${{ steps.base.outputs.upgrade-from }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -642,7 +644,8 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
           "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests/test_release_version.py
 
-      - name: The README and the playbooks use the chart's version, a release's no older than the latest release
+      - name: The README and the playbooks use the chart's version, a release's no older than the latest, which the upgrade playbook's title names
+        id: base
         run: |
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           # A released CLI installs its own release's chart, so the CLI the Quickstart downloads picks the chart.
@@ -663,9 +666,18 @@ jobs:
           fi
           python3 -I .github/scripts/release-version.py check "$version"
           latest=$(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
-          if [[ -n $latest ]]; then
-            python3 -I .github/scripts/release-version.py at-least "$version" "$latest"
+          [ -z "$latest" ] || python3 -I .github/scripts/release-version.py at-least "$version" "$latest"
+          if [ -z "$latest" ] || [ ! -e docs/playbooks/upgrade.md ]; then
+            echo "::notice::There's no ${latest:+upgrade playbook for the latest release, }${latest:-release to upgrade from}, so upgrade-windows is skipped."
+            exit 0
           fi
+          # A playbook that names another release would turn the upgrade's test off silently, so it fails. Its title
+          # names the release without its alpha, as v0.1.0 for v0.1.0-alpha.2.
+          if ! grep -qx "# Upgrade from v${latest%%-*}" docs/playbooks/upgrade.md; then
+            echo "::error file=docs/playbooks/upgrade.md,line=1::The upgrade playbook's title doesn't name v${latest%%-*}, the latest release: upgrade from it, or remove the playbook"
+            exit 1
+          fi
+          echo "upgrade-from=$latest" >> "$GITHUB_OUTPUT"
 
   e2e-cpu:
     name: End-to-end on K3s, after an upgrade (${{ matrix.shard }})
@@ -2019,37 +2031,10 @@ jobs:
         if: ${{ !success() }}
         run: bash .github/scripts/cluster-state.sh rancher-desktop
 
-  upgrade-base:
-    name: The release the upgrade playbook upgrades from, if it's the latest
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      version: ${{ steps.base.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: The latest release, and whether the upgrade playbook's title names it
-        id: base
-        run: |
-          latest=$(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
-          if [ -z "$latest" ] || [ ! -e docs/playbooks/upgrade.md ]; then
-            echo "::notice::There's no ${latest:+upgrade playbook for the latest release, }${latest:-release to upgrade from}, so upgrade-windows is skipped."
-            exit 0
-          fi
-          # A playbook that names another release would turn the upgrade's test off silently, so it fails. Its title
-          # names the release without its alpha, as v0.1.0 for v0.1.0-alpha.2.
-          if ! grep -qx "# Upgrade from v${latest%%-*}" docs/playbooks/upgrade.md; then
-            echo "::error file=docs/playbooks/upgrade.md,line=1::The upgrade playbook's title doesn't name v${latest%%-*}, the latest release: upgrade from it, or remove the playbook"
-            exit 1
-          fi
-          echo "version=$latest" >> "$GITHUB_OUTPUT"
-
   upgrade-windows:
     name: The upgrade playbook's in-place steps on Windows, from the latest release, in Rancher Desktop
-    needs: [build, upgrade-base]
-    if: needs.upgrade-base.outputs.version
+    needs: [build, release-version]
+    if: needs.release-version.outputs.upgrade-from
     runs-on: windows-2025
     timeout-minutes: 75
     steps:
@@ -2072,7 +2057,7 @@ jobs:
       - name: The latest release's README install, then the playbook's in-place upgrade as written, in Windows PowerShell, with the build job's CLI and image, and this pull request's packaged chart through L8S_CHART, in place of the new release's
         timeout-minutes: 50
         env:
-          BASE: ${{ needs.upgrade-base.outputs.version }}
+          BASE: ${{ needs.release-version.outputs.upgrade-from }}
         run: |
           source .github/scripts/annotate-failures.sh 'upgrade'
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
@@ -3951,7 +3936,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, prune-build-cache, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
