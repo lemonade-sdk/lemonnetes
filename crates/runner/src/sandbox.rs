@@ -32,9 +32,6 @@ const CLAIM_MARGIN: Duration = Duration::from_secs(60);
 /// How long one call to the API server may take: kube's client sets no read timeout of its own,
 /// so a stalled call would hold a run's place.
 const API_TIMEOUT: Duration = Duration::from_secs(10);
-/// Tries at deleting a claim, a second apart, before its shutdown time is left to delete it.
-const DELETE_ATTEMPTS: u32 = 3;
-const DELETE_RETRY: Duration = Duration::from_secs(1);
 /// The bytes kept of each of stdout and stderr; the rest is read and counted.
 pub const MAX_OUTPUT: usize = 64 << 10;
 /// The annotation of a Sandbox whose pod came from a warm pool, naming the pod.
@@ -361,7 +358,7 @@ impl Sandboxes {
 }
 
 /// A sandbox's claim, deleted by `delete`, or else when it's dropped, as a call is when its client
-/// goes away. It stays armed until a delete succeeds, finds the claim gone, or runs out of tries.
+/// goes away. agent-sandbox deletes one that a delete missed at its shutdown time.
 struct Claim {
     claims: Api<DynamicObject>,
     name: String,
@@ -369,27 +366,23 @@ struct Claim {
 
 impl Claim {
     async fn delete(&mut self) {
-        for attempt in 1..=DELETE_ATTEMPTS {
-            let deleted = tokio::time::timeout(
-                API_TIMEOUT,
-                self.claims.delete(&self.name, &DeleteParams::default()),
-            )
-            .await;
-            let failure = match deleted {
-                Ok(Ok(_)) => break,
-                Ok(Err(kube::Error::Api(status))) if status.code == 404 => break,
-                Ok(Err(error)) => api_failure(&error),
-                Err(_) => format!("no answer within {} s", API_TIMEOUT.as_secs()),
-            };
-            if attempt == DELETE_ATTEMPTS {
-                tracing::warn!(
-                    claim = self.name,
-                    error = failure,
-                    "deleting a sandbox failed; agent-sandbox deletes it at its shutdown time"
-                );
-            } else {
-                tokio::time::sleep(DELETE_RETRY).await;
-            }
+        let deleted = tokio::time::timeout(
+            API_TIMEOUT,
+            self.claims.delete(&self.name, &DeleteParams::default()),
+        )
+        .await;
+        let failure = match deleted {
+            Ok(Ok(_)) => None,
+            Ok(Err(kube::Error::Api(status))) if status.code == 404 => None,
+            Ok(Err(error)) => Some(api_failure(&error)),
+            Err(_) => Some(format!("no answer within {} s", API_TIMEOUT.as_secs())),
+        };
+        if let Some(error) = failure {
+            tracing::warn!(
+                claim = self.name,
+                error,
+                "deleting a sandbox failed; agent-sandbox deletes it at its shutdown time"
+            );
         }
         self.name.clear();
     }
@@ -505,15 +498,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_claim_is_deleted_until_it_is_gone_or_the_tries_run_out() {
-        for (statuses, tries) in [(vec![500, 404], 2), (vec![500, 500, 500, 500], 3)] {
-            let (claims, served) = api_server(statuses).await;
+    async fn a_claim_is_deleted_once_whatever_the_api_server_answers() {
+        for status in [200, 404, 500] {
+            let (claims, served) = api_server(vec![status]).await;
             let mut claim = Claim {
                 claims,
                 name: "run-1".to_owned(),
             };
             claim.delete().await;
-            assert_eq!(served.load(Ordering::SeqCst), tries);
+            assert_eq!(served.load(Ordering::SeqCst), 1, "{status}");
             assert!(claim.name.is_empty(), "disarmed once done");
         }
     }
@@ -544,8 +537,7 @@ mod tests {
 
         assert_eq!(claim.name, "");
         assert!(
-            took >= API_TIMEOUT * DELETE_ATTEMPTS
-                && took < (API_TIMEOUT + DELETE_RETRY) * DELETE_ATTEMPTS + Duration::from_secs(5),
+            took >= API_TIMEOUT && took < API_TIMEOUT + Duration::from_secs(5),
             "{took:?}"
         );
     }
