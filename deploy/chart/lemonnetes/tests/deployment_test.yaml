@@ -507,6 +507,31 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition[^\n]*\n(.*\n)* *exit 1\n(.*\n)*exec lemond '
 
+  - it: starts a Lemonade given no GPU without checking amdgpu's isolation, since its engines of several labels can't reach a GPU
+    set:
+      node: node-a
+      backend: cpu
+      devices: null
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      gateway.image: l8s-gateway:test
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults
+        template: deployment.yaml
+      - equal:
+          path: metadata.name
+          value: lemonade-defaults
+        template: configmap.yaml
+
   - it: starts engines that all serve one label without checking amdgpu's isolation, since no other label's engine runs beside them
     template: deployment.yaml
     set:

@@ -401,7 +401,8 @@ amdgpu to run one process at a time and clear that memory between them, whatever
 {{- end }}
 {{- $_ := set $labels ($label | uniq | sortAlpha | join ",") true }}
 {{- end }}
-{{- $_ := set $lemonade "isolated" (gt (len $labels) 1) }}
+{{- /* A pod given no device can't reach a GPU, so its engines need none of amdgpu's isolation. */}}
+{{- $_ := set $lemonade "isolated" (and (not (empty $lemonade.devices)) (gt (len $labels) 1)) }}
 {{- /* The name carries the requirement, so engines that change it restart the pod, which checks it, before any registers. */}}
 {{- if $lemonade.isolated }}
 {{- $_ := set $lemonade "config" (printf "%s-isolated" $lemonade.config) }}

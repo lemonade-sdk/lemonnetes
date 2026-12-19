@@ -255,7 +255,7 @@ struct HostFlags {
     no_panic_reboot: bool,
     #[arg(
         long,
-        help = "Leave amdgpu's process isolation off on this host's GPUs: engines running at once are faster, but a ROCm engine's GPU local memory reaches other GPU programs running beside it, and Lemonade won't start engines of more than one label here. Removes the udev rule an earlier l8s install or join wrote"
+        help = "Leave amdgpu's process isolation off on this host's GPUs: engines running at once are faster, but a ROCm engine's GPU local memory reaches other GPU programs running beside it, and a Lemonade given a GPU won't start engines of more than one label here. Removes the udev rule an earlier l8s install or join wrote"
     )]
     no_gpu_isolation: bool,
 }
