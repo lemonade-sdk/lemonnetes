@@ -45,6 +45,8 @@ pub(crate) fn quantity(mib: u64) -> String {
 /// Keeps every Lemonade pod in `namespace` in step with its `ConfigMap`, at each change to either
 /// and every `RETRY`. Never ends: a failed watch backs off and starts again.
 pub(crate) async fn tend(client: Client, control: Control) {
+    // Until every cache has listed, a Node reads as missing, so a refused resize would read as one to ask again.
+    control.synced().await;
     let namespace = control.namespace().to_owned();
     let pods: Api<Pod> = Api::namespaced(client.clone(), &namespace);
     let config_maps: Api<ConfigMap> = Api::namespaced(client, &namespace);
