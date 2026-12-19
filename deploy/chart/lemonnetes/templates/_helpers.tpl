@@ -1518,19 +1518,24 @@ whose snapshot directory checked, a file of "role root" lines, names was hashed 
 It returns 2 for files that differ from their pins, 3 for files only missing, and 1 when Lemonade didn't answer, which may
 pass. */}}
 {{- /* pinned_sums list [option...]: sha256sum -c list, with its options, in the current directory, except that a listed
-path that is there but isn't a regular file fails unread, as sha256sum would block reading a pipe or a device. */}}
+path that is there but isn't a regular file fails unread, as sha256sum would block reading a pipe or a device. The other
+files are still hashed, so every one that differs is named. */}}
 pinned_sums() {
   pinned_list=$1
   shift
   pinned_odd=$(sed 's/^[0-9a-f]*  //' "$pinned_list" | while IFS= read -r pinned_file; do
-    [ ! -e "$pinned_file" ] || [ -f "$pinned_file" ] || printf '%s: FAILED\n' "$pinned_file"
+    [ ! -e "$pinned_file" ] || [ -f "$pinned_file" ] || printf '%s\n' "$pinned_file"
   done)
-  [ -z "$pinned_odd" ] || {
-    printf '%s\n' "$pinned_odd"
-    echo "l8s: a pinned path isn't a regular file, so it isn't read"
-    return 1
+  [ -n "$pinned_odd" ] || {
+    sha256sum "$@" -c "$pinned_list"
+    return
   }
-  sha256sum "$@" -c "$pinned_list"
+  pinned_status=1
+  pinned_rest=$(printf '%s\n' "$pinned_odd" | awk 'NR == FNR { odd[$0]; next } !(substr($0, index($0, "  ") + 2) in odd)' - "$pinned_list")
+  [ -z "$pinned_rest" ] || printf '%s\n' "$pinned_rest" | sha256sum "$@" -c - || pinned_status=$?
+  printf '%s\n' "$pinned_odd" | sed 's/$/: FAILED/'
+  echo "l8s: a pinned path isn't a regular file, so it isn't read"
+  return "$pinned_status"
 }
 check_pins() {
   gone=
