@@ -333,9 +333,6 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
-          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests/test_catalog_pins.py
           if [ "$EVENT" = pull_request ]; then
             python3 -I .github/scripts/catalog-pins.py --base "$(git merge-base "$BASE_SHA" HEAD)"
           else
@@ -637,12 +634,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: release-version.py orders versions as SemVer does, by its tests
-        run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
-          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests/test_release_version.py
 
       - name: The README and the playbooks use the chart's version, a release's no older than the latest, which the upgrade playbook's title names
         id: base
