@@ -231,7 +231,7 @@ impl GpuIsolation {
                         _ => None,
                     })
                     .collect();
-                if able.is_empty() {
+                if able.is_empty() && rule != GpuRule::Ours {
                     return Ok(Vec::new());
                 }
                 Ok((rule != GpuRule::Foreign)
@@ -283,9 +283,11 @@ pub enum GpuRule {
 impl GpuRule {
     pub fn at(root: &Path) -> Self {
         let path = root.join(GPU_ISOLATION_RULE.trim_start_matches('/'));
-        // The entry itself, so a symlink, even one to nothing, holds the place.
-        if fs::symlink_metadata(&path).is_err_and(|e| e.kind() == ErrorKind::NotFound) {
-            return GpuRule::Absent;
+        // l8s writes no symlink, so one is an admin's, even one to nothing or to l8s's text.
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return GpuRule::Absent,
+            Ok(entry) if entry.is_file() => {}
+            _ => return GpuRule::Foreign,
         }
         match fs::read_to_string(&path) {
             Ok(text) if text == GPU_ISOLATION_UDEV || text == GPU_ISOLATION_UDEV_EARLIER => {
@@ -3102,6 +3104,13 @@ mod tests {
             shown(GpuIsolation::On.steps(&gpus[1..], GpuRule::Absent)),
             Ok(Vec::new())
         );
+        // l8s's rule, perhaps an earlier one, is brought up to date even with no GPU to set now.
+        assert_eq!(
+            shown(GpuIsolation::On.steps(&gpus[1..], GpuRule::Ours)),
+            Ok(vec![format!(
+                "sudo install -D -m 0644 /dev/stdin {GPU_ISOLATION_RULE} < [a udev rule that sets amdgpu's enforce_isolation to 1, on each of a GPU's partitions, as it binds]"
+            )])
+        );
         assert_eq!(
             shown(GpuIsolation::Off.steps(&gpus, GpuRule::Ours)),
             Ok(vec![
@@ -3150,6 +3159,11 @@ mod tests {
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(root.join("nowhere"), &rule).unwrap();
+            assert_eq!(GpuRule::at(&root), GpuRule::Foreign);
+            // l8s writes no symlink, so one is an admin's, whatever it points to.
+            fs::write(root.join("target"), GPU_ISOLATION_UDEV).unwrap();
+            fs::remove_file(&rule).unwrap();
+            std::os::unix::fs::symlink(root.join("target"), &rule).unwrap();
             assert_eq!(GpuRule::at(&root), GpuRule::Foreign);
         }
         fs::remove_dir_all(&root).unwrap();
