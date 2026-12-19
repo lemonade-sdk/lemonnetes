@@ -545,8 +545,13 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
-        "download_change: a download test of a file, model, or build change Lemonade takes, or of its pin checks; CI "
-        "runs these in another",
+        "download_change: a download test of a model, engine, settings, or build change Lemonade takes, or of its "
+        "pin checks; CI runs these in another",
+    )
+    config.addinivalue_line(
+        "markers",
+        "download_files: a download test of a served file that changes, goes, or holds Lemonade's answer, and the "
+        "registrar's checks of it; CI runs these in a third",
     )
     config.addinivalue_line(
         "markers",
@@ -555,8 +560,8 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
-        "download_rollout: a download test of an engine or settings change, or a rollback, rolled out while engines "
-        "answer; CI runs these in a fourth job",
+        "download_rollback: the download test of a rollback while the changed engines answer, whose long answers fill "
+        "a job of their own",
     )
 
 

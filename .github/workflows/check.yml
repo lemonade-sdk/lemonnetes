@@ -632,7 +632,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [read, upgrade, download-upgrade, download-change, download-removal, download-rollout, apps]
+        shard: [read, upgrade, download-upgrade, download-change, download-files, download-removal, download-rollback, apps]
     env:
       # The suites' upgrades and rollbacks would otherwise prune revision 1, the base chart the last steps return to.
       HELM_MAX_HISTORY: "0"
@@ -1376,7 +1376,7 @@ jobs:
       fail-fast: false
       matrix:
         # The apps' playbooks each in a job of their own: in one, they took 13 of its 18 minutes.
-        shard: [read, upgrade, download-upgrade, download-change, download-removal, download-rollout, apps-demo, apps-open-webui, apps-dashboards]
+        shard: [read, upgrade, download-upgrade, download-change, download-files, download-removal, download-rollback, apps-demo, apps-open-webui, apps-dashboards]
     timeout-minutes: 100
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2016,7 +2016,7 @@ jobs:
       fail-fast: false
       matrix:
         flavor: [kind, k0s, minikube, rke2, kubeadm]
-        shard: ${{ fromJSON(inputs.full && '["read", "upgrade", "download-upgrade", "download-change", "download-removal", "download-rollout", "apps"]' || '["smoke"]') }}
+        shard: ${{ fromJSON(inputs.full && '["read", "upgrade", "download-upgrade", "download-change", "download-files", "download-removal", "download-rollback", "apps"]' || '["smoke"]') }}
         include:
           # One job takes the playbook's second install path: a namespace admin installs. Without its shard, the entry
           # would join every k0s combination.
