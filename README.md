@@ -98,12 +98,12 @@ What's Lemonnetes's own, and what you can swap or leave out:
   <a href="docs/playbooks/blueprints/autogen-studio.md" title="AutoGen Studio"><img src="https://raw.githubusercontent.com/microsoft/autogen/8390985108cb1e3881f5f7297765758d8ad2540c/python/docs/src/_static/images/logo/logo.svg" alt="AutoGen Studio" width="60"></a>
 </p>
 
-The OpenAI SDKs and any other app that speaks OpenAI's or Anthropic's API work too, with a key ([Connect apps](docs/playbooks/connect-apps.md)).
+Other apps work too, with a key, through the routes the gateway serves: OpenAI's chat completions, Responses, embeddings, reranking, transcription, speech, and image generation, and Anthropic's Messages. It doesn't serve `/v1/completions`, which Continue's autocomplete needs, or image edits ([Connect apps](docs/playbooks/connect-apps.md)).
 
 ## Getting started
 
 1. **Install** on [Linux](docs/playbooks/quickstart.md#on-linux) · [Windows](docs/playbooks/quickstart.md#on-windows) · [your own cluster](docs/playbooks/other-distributions.md)
-2. **Add models** from the catalog: `l8s models catalog`, then `l8s models add Qwen3-0.6B-GGUF`
+2. **Add models** from the catalog: `l8s models catalog`, then `l8s models add Qwen3-0.6B-GGUF`. On Windows, a second model needs more than the 10 GB of WSL memory the [Quickstart](docs/playbooks/quickstart.md#on-windows) gives it, so skip this step there
 3. **Give alice a key:** `l8s user add alice`, then `export L8S_KEY=$(l8s key create --user alice)`, or in PowerShell, `$env:L8S_KEY = l8s key create --user alice`
 4. **Connect apps:** `eval "$(l8s env)"`, or in PowerShell, `l8s env | Invoke-Expression`, for apps on your computer ([Say hello](docs/playbooks/quickstart.md#2-say-hello)), or `l8s connect` for apps in the cluster
 5. **Grow:** `l8s node add` on the first computer, then `l8s join` on the next ([how](docs/playbooks/several-hosts.md))
