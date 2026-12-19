@@ -17,15 +17,15 @@ This playbook runs Lemonnetes day to day: its settings, people's keys, backups, 
 - **`kernel.yama.ptrace_scope` of 1 or more,** Ubuntu's default, so an engine can't read another engine's memory through ptrace. `l8s install` stops at 0.
 - **Helm 3.14.0 or later, or Helm 4.** `l8s` stops at an older one. Prefer 3.22.2 or 4.3.3 and later, past Helm's [advisories](https://github.com/helm/helm/security/advisories).
 - **Port 13308,** so a Lemonade already on the host keeps its 13305. The two then share the GPU's memory with nothing dividing it.
-- **Windows:** an x64 computer with 16 GB of memory, Windows 11 or Windows Server 2025, WSL (`wsl --install` in a PowerShell opened as administrator, then restart), and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm; then open a new PowerShell to find its `kubectl` and `helm`. Give WSL 10 GB of memory, as the [Quickstart](quickstart.md#on-windows) does. Its install asks for 6,672 MiB: 6,544 for Lemonade, as [Size engines](models.md#size-engines) counts it, and 128 for the gateway. Engines run on the CPU, since WSL2 offers the GPU only as `/dev/dxg`, which doesn't work in pods.
+- **Windows:** Windows 11 or Windows Server 2025 on x64, with WSL (`wsl --install`) and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), set up as the [Quickstart](quickstart.md#on-windows) says. Engines run on the CPU: pods can't use WSL2's `/dev/dxg`.
 - **Disk for the audit log:** K3s's API server logs each request's metadata, about 0.076 GB a day on an idle install, and keeps 14 days of it, in at most 2.2 GB. To keep more, run `l8s install --audit-days 30`, or any number of days, each of which may take up to 0.15 GB; reruns keep the number.
 - **The CLI alone** runs on Linux, macOS, and Windows, on x86-64 or Arm, and manages a cluster elsewhere with `l8s install --no-k3s` and its other commands, as on Windows on Arm, where Rancher Desktop doesn't run. `l8s join` joins only Linux hosts.
 
 ### What `l8s install` sets on the host
 
 - **K3s,** with WireGuard between hosts and K3s's embedded registry, and AMD's GPU device plugin.
-- **Reboot after a kernel panic.** Like any kubelet, K3s's sets the kernel to reboot about 10 s after a panic or oops ([why](../security.md#the-clusters-own-hardening)). On a shared machine, pass `--no-panic-reboot` to `l8s install` and `l8s join`, so the host hangs instead until someone resets it.
-- **GPU isolation:** amdgpu's `enforce_isolation`, with the cleaner shader, on each GPU that offers it, and at each boot. A GPU then runs one process at a time and clears its local memory between them ([why](../security.md#threats)). Two engines at once decoded 13.6% less in total on ROCm, and 8.1% less on Vulkan. A Lemonade given a GPU serves more than one label on a host only with it on. `--no-gpu-isolation` turns it off, and removes l8s's udev rule.
+- **Reboot after a kernel panic,** as every kubelet sets; on a shared machine, pass `--no-panic-reboot` to `l8s install` and `l8s join` ([why](../security.md#the-clusters-own-hardening)).
+- **GPU isolation:** amdgpu's `enforce_isolation` on each GPU that offers it, so one engine's GPU local memory never reaches another's ([why, and its cost](../design.md#the-back-end-and-gpu-local-memory-cleared)). `--no-gpu-isolation` turns it off.
 
 ## Behind a corporate proxy
 
@@ -228,7 +228,7 @@ A namespace admin without cluster-wide rights follows [Install as a namespace ad
 
 - **Who issues keys:** members of the `l8s:operators` group, which `l8s key` acts as; `--as` and `--as-group` change that. A cluster admin can act as the group, so can issue keys for any User in any namespace. To let someone else issue keys, add them to the group in your cluster's authentication.
 - **One gateway per namespace,** since control, the policy inside it, reads every engine there, so a second release there refuses to install.
-- **Address:** the gateway's Service is a [LoadBalancer](other-distributions.md#a-loadbalancer). Its certificate names `localhost`, `tls.ipAddresses`, and `tls.dnsNames`, or with neither set, the node's InternalIP and ExternalIP, where K3s's ServiceLB serves it. When they change, apps must trust the new CA or certificate.
+- **Address:** the gateway's Service is a [LoadBalancer](other-distributions.md#a-loadbalancer). Its certificate names the gateway's Service names, `localhost`, 127.0.0.1, `tls.ipAddresses`, and `tls.dnsNames`, or with neither set, the node's InternalIP and ExternalIP, where K3s's ServiceLB serves it. A certificate of your own must name `localhost` for `l8s forward`. When they change, apps must trust the new CA or certificate.
 - **Certificate:** from cert-manager if it's installed, otherwise from the chart; `tls.source: cert-manager` or `chart` fixes the choice. `tls.existingSecret` takes your own `kubernetes.io/tls` Secret with `ca.crt`.
   - **The chart's own** is self-signed and lasts 825 days. The `lemonade-gateway-tls` Secret keeps it across upgrades and uninstalls. Only an install or upgrade from its day 795 on replaces it, so upgrade between days 795 and 825. A rollback reapplies the old one.
   - **cert-manager's** is signed by the install's own CA and renewed by cert-manager, so apps notice only a new CA.
@@ -238,13 +238,7 @@ A namespace admin without cluster-wide rights follows [Install as a namespace ad
 
 ### Tune the gateway
 
-Five of the gateway's [bounds](../design.md#bounds-before-and-after-the-key) are settings, each with its default:
-
-- `gateway.connectionsPerSource`, 64: one address's share of the gateway's 512 connections. Behind a LoadBalancer that rewrites clients' addresses, all clients share it; `service: {externalTrafficPolicy: Local}` keeps them apart, where your distribution supports it.
-- `gateway.idleTimeoutSeconds`, 60: how long a stream may be silent, or a client read nothing, before the gateway cuts it off.
-- `gateway.slotWaitSeconds`, 300: how long a request waits for a slot before 429 `engine_busy`.
-- `gateway.holdSeconds`, 120: how long a request waits for its engine to be ready, as while Lemonade restarts, before 503 `not_ready`.
-- `gateway.headersTimeoutSeconds`, 600: how long an answer that isn't streamed gets, and `/v1/messages` may be silent. Raise it on the CPU.
+Five of the gateway's [bounds](../design.md#bounds-before-and-after-the-key) are settings, with their defaults there. Behind a LoadBalancer that rewrites clients' addresses, all clients share `gateway.connectionsPerSource`; `service: {externalTrafficPolicy: Local}` keeps them apart, where your distribution supports it. On the CPU, raise `gateway.headersTimeoutSeconds`, which also bounds a `/v1/messages` stream's silence.
 
 ## Run it without the gateway
 
