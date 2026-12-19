@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 
 import pytest
-from conftest import Lemonade, Load, endings, kubectl
+from conftest import Lemonade, Load, ended_as_a_removal_allows, endings, kubectl
 
 pytestmark = pytest.mark.upgrades
 
@@ -1542,6 +1542,7 @@ def long_answer(
             "whole": status == 200
             and bool(choices := answered.get("choices"))
             and all(c.get("finish_reason") for c in choices),
+            "code": answered.get("error", {}).get("code"),
             "answer": answered,
             "ended": time.monotonic(),
         }
@@ -1549,7 +1550,12 @@ def long_answer(
     try:
         opened = urllib.request.urlopen(request, timeout=900, context=gateway.context)
     except urllib.error.HTTPError as refused:
-        return {"status": refused.code, "whole": False, "ended": time.monotonic()}
+        return {
+            "status": refused.code,
+            "code": json.loads(refused.read() or b"{}").get("error", {}).get("code"),
+            "whole": False,
+            "ended": time.monotonic(),
+        }
     with opened as answer:
         for line in answer:
             event = line.removeprefix(b"data: ").strip()
@@ -1565,6 +1571,7 @@ def long_answer(
             )
         return {
             "status": answer.status,
+            "code": None,
             "whole": finished and done,
             "ended": time.monotonic(),
         }
@@ -1702,12 +1709,12 @@ def test_removing_an_engine_waits_for_its_answers(
             ended = 0.0
             for stream, futures in chains.items():
                 answers = [a for future in futures for a in future.result()]
-                # Each answer before the upgrade ends whole; one asked as it ran may find e3 gone, and is refused.
-                assert all(
-                    a["whole"]
-                    for a in answers
-                    if a["started"] < started or a["status"] == 200
-                ), (stream, answers, measured)
+                # Each answer before the upgrade ends whole; one asked as it ran may find e3 going or gone, and is refused.
+                assert all(ended_as_a_removal_allows(a, started) for a in answers), (
+                    stream,
+                    answers,
+                    measured,
+                )
                 # A removal isn't a revocation: an answer open as e3 goes, streamed or not yet, finishes too.
                 assert any(
                     a["whole"] and a["started"] <= present and a["ended"] >= gone
