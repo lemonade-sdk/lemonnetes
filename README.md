@@ -20,7 +20,7 @@
 One private AI endpoint for your team: Lemonade's easy local models, with Kubernetes' controls and scale. It's for a group sharing AI on its own computers, such as a family, a class, a lab, or a team at work.
 
 - **A key per person,** over HTTPS, that apps for OpenAI's and Anthropic's APIs already accept.
-- **Data kept apart by label:** a key labeled, say, `research` reaches only engines of exactly that label, which share no process or cache with another's.
+- **Data kept apart by label:** a key labeled, say, `research` reaches only engines of exactly that label, which share no process or cache with another label's engines, and on an AMD GPU never read their leftover GPU scratch memory.
 - **One URL, from one host to several:** start on one Linux or Windows computer, and join more Linux hosts as you grow; the gateway spreads the load.
 - **Agents and tools, self-hosted:** Claude Code in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.
 - **A dashboard** of every host, engine, and request.
@@ -70,6 +70,7 @@ One Linux box with an AMD GPU is enough: `l8s install` sets up K3s, a small Kube
 - **Chat in the browser:** [Open WebUI](docs/playbooks/connect-apps.md#open-webui) runs in the cluster, where it reaches the gateway, and nothing outside the cluster. Back up its volume, which holds its accounts and chats. Models download again.
 - **From other computers:** apps must use an address the gateway's certificate names, such as the host's own, or a Tailscale name you add to `tls.dnsNames` ([Give each person a key](docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)).
 - **Reboots and updates:** K3s and Lemonnetes start again with the box, but a port-forward doesn't. To update, put a newer release's `l8s` on your PATH, and run `l8s install` again: a newer CLI installs its own release's chart.
+- **When something's wrong:** `l8s status` names the problems it recognizes, each with its fix, and [Troubleshooting](docs/playbooks/troubleshooting.md) covers more. `l8s uninstall` removes Lemonnetes and the K3s that `l8s install` installed ([Uninstall](docs/playbooks/lemonade-on-kubernetes.md#uninstall)).
 - **Proxmox:** a VM with its GPU passed through isn't tested.
 
 </details>
@@ -77,13 +78,13 @@ One Linux box with an AMD GPU is enough: `l8s install` sets up K3s, a small Kube
 <details>
 <summary>Lemonade users</summary>
 
-Lemonnetes runs the same Lemonade server behind a gateway on port 13308, so a Lemonade already on the host keeps its 13305. By default it runs Lemonnetes's slim build of Lemonade's image: the same `lemond` without the compiler, for amd64 and arm64, 67 MB compressed against 268, with 15 HIGH or CRITICAL vulnerability IDs against 586 (Trivy 0.76.2, 2026-12-16; [why](docs/design.md#lemonades-image)). `slim: false` runs Lemonade's own image. Each person gets a key, and each set of data tags gets engines of its own, which share no process and no prompt cache with another's. Lemonade's pod reaches nothing, so in place of `lemonade pull`, `l8s models add` declares models from the chart's catalog, the list of models Lemonnetes knows how to download and check, and downloads them. [How it compares with Lemonade on its own](docs/playbooks/lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own) shows the rest.
+Lemonnetes runs the same Lemonade server behind a gateway on port 13308, so a Lemonade already on the host keeps its 13305. By default it runs Lemonnetes's slim build of Lemonade's image: the same `lemond` without the compiler, for amd64 and arm64, 67 MB compressed against 268, with 15 HIGH or CRITICAL vulnerability IDs against 586 (Trivy 0.76.2, 2026-12-16; [why](docs/design.md#lemonades-image)). A pod with a vLLM engine, and every pod with `slim: false`, runs Lemonade's own image. Each person gets a key, and each set of data tags gets engines of its own, which share no process and no prompt cache with another's. Lemonade's pod reaches nothing, so in place of `lemonade pull`, `l8s models add` declares models from the chart's catalog, the list of models Lemonnetes knows how to download and check, and downloads them. [How it compares with Lemonade on its own](docs/playbooks/lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own) shows the rest.
 </details>
 
 <details>
 <summary>Kubernetes users</summary>
 
-Lemonnetes is a Helm chart, `oci://ghcr.io/lemonade-sdk/charts/lemonnetes`, for Kubernetes 1.36 to 1.37, with a gateway and a CLI in Rust. People and keys are custom resources, Users and Sessions, and an admission policy lets only the `l8s:operators` group create Sessions. The chart's NetworkPolicy lets only the gateway reach Lemonade's pod, and lets the pod reach nothing. `l8s install --no-k3s` installs on the cluster your kubeconfig reaches; [Run it on other distributions](docs/playbooks/other-distributions.md) covers load balancers and installing as a namespace admin, and [design.md](docs/design.md) covers the rest.
+Lemonnetes is a Helm chart, `oci://ghcr.io/lemonade-sdk/charts/lemonnetes`, for Kubernetes 1.36 to 1.37, with a gateway and a CLI in Rust. People and keys are custom resources, Users and Sessions, and an admission policy lets only the `l8s:operators` group create Sessions. The chart's NetworkPolicy lets only the gateway reach Lemonade's pod, and lets the pod reach nothing. The images and charts are signed with cosign ([verify](docs/playbooks/lemonade-on-kubernetes.md#verify-a-release)). `l8s install --no-k3s` installs on the cluster your kubeconfig reaches; [Run it on other distributions](docs/playbooks/other-distributions.md) covers load balancers and installing as a namespace admin, and [design.md](docs/design.md) covers the rest.
 </details>
 
 <details>

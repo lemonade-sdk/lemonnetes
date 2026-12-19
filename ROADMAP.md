@@ -18,6 +18,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 ## Tools and agents
 
 - **Tools at a label:** per-label tool servers, starting with document search; approvals, with the Tool's `approval` field; agents' keys; and credentials in a Secret per tool server that only it mounts, plus a short-lived token per call from the gateway naming the person and the Session. When a team asks ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53), [proposal](docs/proposals/tools.md)).
+- **AI blueprints:** ready-made apps on the gateway, AMD's among them, each installed with kustomize from its own folder, with its key in an Envoy sidecar outside the app, and a playbook CI runs ([#136](https://github.com/lemonade-sdk/lemonnetes/pull/136)).
 - **Tools with side effects:** web search for public sessions; idempotency keys; labels in MCP's `_meta`; and links in the docs fetcher's pages. With the first tool that has side effects, or when a team asks.
 - **The docs fetcher behind a proxy:** when a team behind one needs it.
 - **The code runner's sandboxes in VMs:** with agents in microVMs, or code from untrusted sources.
@@ -52,6 +53,7 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 
 ## Engines and hardware
 
+- **Replica engines:** each engine a server in its own pod, with no Lemonade, starting with Plasm; once the proof of concept runs on a Strix Halo ([#150](https://github.com/lemonade-sdk/lemonnetes/pull/150)).
 - **Engines as their own pods:** scaled to zero by KEDA; when a host's engines don't fit its GPU's memory, or labels mustn't trust each other's engines ([#32](https://github.com/lemonade-sdk/lemonnetes/issues/32), [proposal](docs/proposals/engine-pods.md)).
 - **GPU memory that Kubernetes counts:** when Kubernetes places an engine, or a host spills ([proposal](docs/proposals/gpu-memory-ledger.md)).
 - **Serving the engines that fit:** control grants a host's memory to its engines in a fixed order until the Node is full, and marks the rest `MemoryPastNode`; when a user asks for it.
@@ -63,9 +65,8 @@ What's planned after the first release; [docs/design.md](docs/design.md) describ
 - **vLLM checked again** on the pinned Lemonade's build, on a GPU, before the docs call it checked.
 - **One copy of the weights for all engines:** when llama.cpp loads from dma-buf.
 - **ROCm with udmabuf:** with Linux 7.2 or later (waits on upstream: [#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
-- **Private models and a revision pin:** when Lemonade accepts a pin.
+- **Private models, and downloads at a pinned revision:** when Lemonade can fetch a chosen revision.
 - **Control tokens as plain text:** the chart sets llama.cpp's `--no-chat-input-special` once Lemonade carries llama.cpp b13298 or later, so a message or tool result can't forge a turn.
-- **A slim Lemonade image:** a serving image of our own for engines, with the full image kept for downloads and builds, and how we build and publish it; when its answers match the full image's in CI.
 - **From Lemonade, as it adds them:** a user per engine; Lemonade's keys kept from its engines; Lemonade noticing a stopped engine; verified engine builds and a signed Lemonade image; and a metrics-only key for Lemonade (waits on upstream: [#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
 
 ## Windows

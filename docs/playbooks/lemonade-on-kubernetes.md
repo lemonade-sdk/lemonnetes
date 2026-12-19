@@ -45,7 +45,7 @@ helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha
 gh attestation verify lemonnetes-0.1.0-alpha.tgz --repo lemonade-sdk/lemonnetes --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v0.1.0-alpha
 ```
 
-Then follow the README's [Try it](../../README.md#try-it), and add `--chart lemonnetes-0.1.0-alpha.tgz` to `l8s install`. Helm then installs the file you verified. The chart's values pin the gateway's and the docs fetcher's images by digest, so it runs only the images the release built.
+Then follow the README's [Try it](../../README.md#try-it), and add `--chart lemonnetes-0.1.0-alpha.tgz` to `l8s install`. Helm then installs the file you verified. The chart's values pin the release's images by digest: the gateway's, the docs fetcher's, and the slim Lemonade image. They pin Lemonade's own image, which vLLM engines and `slim: false` run, by digest too.
 
 Verify the CLI the same way. Use the file for your computer, such as `l8s-linux-amd64`, `l8s-macos-arm64`, or `l8s-windows-amd64.exe`:
 
@@ -67,7 +67,7 @@ sudo install -m 0755 l8s-macos-arm64 /usr/local/bin/l8s
 l8s --version
 ```
 
-Verify the images, `oci://ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha` and `oci://ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha`, the same way. Each architecture's image has its own digest, with attested provenance and an attested SPDX SBOM. The SBOM lists the gateway's Rust crates or the docs fetcher's Python packages. [THIRD-PARTY.md](../../THIRD-PARTY.md) lists the rest of each image. Each CLI file has an attested SPDX SBOM of its Rust crates too, attached to the release as `<file>.sbom.spdx.json`. The images' and the chart's attestations are also on ghcr.io, beside what they attest, for tools that read them there. `gh attestation verify --bundle-from-oci` checks those copies.
+Verify the images, `oci://ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha`, `oci://ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha`, and `oci://ghcr.io/lemonade-sdk/l8s-lemonade:0.1.0-alpha`, the same way. Each architecture's image has its own digest, with attested provenance and an attested SPDX SBOM. The SBOM lists the gateway's Rust crates, the docs fetcher's Python packages, or the slim Lemonade image's Debian packages. [THIRD-PARTY.md](../../THIRD-PARTY.md) lists the rest of each image. Each CLI file has an attested SPDX SBOM of its Rust crates too, attached to the release as `<file>.sbom.spdx.json`. The images' and the chart's attestations are also on ghcr.io, beside what they attest, for tools that read them there. `gh attestation verify --bundle-from-oci` checks those copies.
 
 The images and the charts are also signed with [cosign](https://docs.sigstore.dev/cosign/), keylessly, by the Release workflow at the release's tag, for tools that check signatures, such as Kubernetes admission policies. With cosign 3:
 
