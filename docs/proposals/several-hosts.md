@@ -13,7 +13,7 @@
 
 ### Labels only an admin can set
 
-NodeRestriction stops a node from setting labels under `node-restriction.kubernetes.io/` on itself, so Lemonnetes keeps its placement facts there. The chart reads two at each install and upgrade ([design.md](../design.md#several-hosts)): `l8s-host-kind`, which makes a Node a host of one of `hostKinds`, and `l8s-tag-<tag>`, which trusts it for a tag. Still to come, under the same prefix:
+Still to come, under `node-restriction.kubernetes.io/`, beside `l8s-host-kind` and `l8s-tag-<tag>` ([design.md](../design.md#several-hosts)):
 
 - **`l8s-trust-group`:** the host's trust group, the hosts that may serve the same tags.
 - **`l8s-owner`:** the workstation's owner, a User.
@@ -29,7 +29,7 @@ A host trusted for tags carries a taint only its trust group's engines tolerate,
 
 ### Joining
 
-`l8s node add` and `l8s join` join a host ([design.md](../design.md#one-cli-over-k3ss-installer-helm-and-the-kubernetes-api)). Still to come, `l8s join`:
+Still to come, `l8s join`:
 
 1. lists the privileged components, which make cluster admins root on the host, and warns that an engine or agent escape could reach the owner's home directory, SSH keys, and VPN credentials; the owner accepts, or the join stops;
 2. writes the conformance facts (below) and sysctl drop-ins (`kernel.yama.ptrace_scope` of 1 or more, and KSM off), and refuses a clock offset over 1 s;
@@ -58,9 +58,9 @@ For a Strix Halo, the expected values start from AMD's ROCm 7.2 documentation: k
 
 ### Where everything runs
 
-- **The gateway, the registry, and the control plane** stay on the server, with a stable name through DNS or kube-vip.
+- **The server** keeps a stable name, through DNS or kube-vip.
 - **Engines** run on any admitted host trusted for every tag of their label; [engine pods](engine-pods.md) covers how they share a GPU.
-- **Coder, its workspaces, and agentgateway** run on the K3s server today; with more always-on hosts, on those only, and off the control-plane host once there are two.
+- **Coder, its workspaces, and agentgateway,** with more always-on hosts, run on those only, and off the control-plane host once there are two.
 - **A Lemonade key per trust group,** in its own Secret, rotated when a host leaves the group.
 
 The gateway notices a lost host with its own check before NotReady, as the prototype's did ([the evidence](#the-evidence)). [Live cuts](live-cuts.md#honest-endings) end a sleeping host's streams, and `TCP_USER_TIMEOUT` bounds a request the host never acknowledges. A label with no ready engine gets a 503 that says why (every trusted host asleep, a host still pulling, or none trusted), not today's `not_ready`.
@@ -73,7 +73,7 @@ Beyond the [playbook's](../playbooks/several-hosts.md#set-up-the-hosts) ports, s
 
 ### Models as images
 
-Models reach hosts as images ([design.md](../design.md#several-hosts)). Each host's Lemonade mounts the images of its own engines' models, so adding a model restarts the Lemonade of each host that serves it. Still to come: the registry's egress capped with the `kubernetes.io/egress-bandwidth` annotation, so a late joiner's pull doesn't crowd prompts off the server's link, and Dragonfly near 30 hosts.
+Still to come for models as images: the registry's egress capped with the `kubernetes.io/egress-bandwidth` annotation, so a late joiner's pull doesn't crowd prompts off the server's link, and Dragonfly near 30 hosts.
 
 ### The control-plane host
 
