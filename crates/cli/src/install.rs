@@ -3052,7 +3052,7 @@ mod tests {
     /// A pod in `namespace` on Node `node`, labeled as the chart labels Lemonade's.
     async fn lemonade_pod(client: &Client, namespace: &str, node: &str) -> String {
         let pod: Pod = serde_json::from_value(json!({
-            "metadata": {"name": "lemonade", "labels": {"app.kubernetes.io/name": "l8s", "app.kubernetes.io/component": "lemonade"}},
+            "metadata": {"name": format!("lemonade-{node}"), "labels": {"app.kubernetes.io/name": "l8s", "app.kubernetes.io/component": "lemonade"}},
             "spec": {"nodeName": node, "containers": [{"name": "pause", "image": "registry.k8s.io/pause:3.10"}]},
         }))
         .unwrap();
@@ -3061,6 +3061,38 @@ mod tests {
             .await
             .unwrap();
         pod.metadata.name.unwrap()
+    }
+
+    /// Namespace `name`, made after deleting what an earlier run that stopped partway left: its
+    /// Lemonade pods, which count on their Nodes, and their namespaces.
+    async fn fresh_namespace(client: &Client, name: &str) -> String {
+        use k8s_openapi::api::core::v1::Namespace;
+        use kube::api::{DeleteParams, Patch, PatchParams};
+        let namespaces = Api::<Namespace>::all(client.clone());
+        let leftovers = Api::<Pod>::all(client.clone())
+            .list(&ListParams::default().labels("app.kubernetes.io/name=l8s"))
+            .await
+            .unwrap();
+        for pod in leftovers.items {
+            let namespace = pod.metadata.namespace.clone().unwrap();
+            if namespace.starts_with("l8s-gpu-test-") {
+                gone(client, &namespace, &pod.metadata.name.unwrap()).await;
+                let _ = namespaces
+                    .delete(&namespace, &DeleteParams::default())
+                    .await;
+            }
+        }
+        let namespace =
+            json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": name}});
+        namespaces
+            .patch(
+                name,
+                &PatchParams::apply("l8s-cli-test"),
+                &Patch::Apply(namespace),
+            )
+            .await
+            .unwrap();
+        name.to_owned()
     }
 
     /// Deletes pod `name` in `namespace` at once, and waits until it's gone.
@@ -3090,11 +3122,24 @@ mod tests {
         let client = test_cluster().await;
         let nodes = Api::<Node>::all(client.clone());
         let listed = nodes.list(&ListParams::default()).await.unwrap().items;
-        let [node] = listed.as_slice() else {
-            panic!("the test cluster has {} Nodes, not one", listed.len())
-        };
-        let node = node.metadata.name.clone().unwrap();
-        // K3s annotates its Node with its host's name; the test cluster's Node takes one made up here.
+        let names: Vec<String> = listed
+            .iter()
+            .map(|node| node.metadata.name.clone().unwrap())
+            .collect();
+        // Each Node's own annotation, put back at the end, as on a K3s cluster that has them.
+        let before: Vec<Value> = listed
+            .iter()
+            .map(|node| {
+                json!(
+                    node.metadata
+                        .annotations
+                        .as_ref()
+                        .and_then(|a| a.get("k3s.io/hostname"))
+                )
+            })
+            .collect();
+        let node = names.first().expect("the test cluster has no Node").clone();
+        // K3s annotates its Node with its host's name; the first Node takes one made up here.
         let hostname = format!("l8s-gpu-test-{}", std::process::id());
         let annotate = |value: Value| {
             Patch::Merge(json!({"metadata": {"annotations": {"k3s.io/hostname": value}}}))
@@ -3103,32 +3148,7 @@ mod tests {
             .patch(&node, &PatchParams::default(), &annotate(json!(hostname)))
             .await
             .unwrap();
-        let namespaces = Api::<Namespace>::all(client.clone());
-        // An earlier run that stopped partway leaves its Lemonade pod on the Node, where it counts.
-        let leftovers = Api::<Pod>::all(client.clone())
-            .list(&ListParams::default().labels("app.kubernetes.io/name=l8s"))
-            .await
-            .unwrap();
-        for pod in leftovers.items {
-            let namespace = pod.metadata.namespace.clone().unwrap();
-            if namespace.starts_with("l8s-gpu-test-") {
-                gone(&client, &namespace, &pod.metadata.name.unwrap()).await;
-                let _ = namespaces
-                    .delete(&namespace, &DeleteParams::default())
-                    .await;
-            }
-        }
-        let other = format!("{hostname}-other");
-        let namespace =
-            json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": other}});
-        namespaces
-            .patch(
-                &other,
-                &PatchParams::apply("l8s-cli-test"),
-                &Patch::Apply(namespace),
-            )
-            .await
-            .unwrap();
+        let other = fresh_namespace(&client, &format!("{hostname}-other")).await;
         let root = std::env::temp_dir().join(&hostname);
         let here = Here {
             hostname: hostname.clone(),
@@ -3166,6 +3186,19 @@ mod tests {
                 format!("sudo rm -f {GPU_ISOLATION_RULE}"),
             ])
         );
+        // With more Nodes, as CI's cluster has, a Lemonade on another one doesn't hold this host's GPUs,
+        // and a second Node with this host's name leaves l8s unable to tell which is its own.
+        if let Some(twin) = names.get(1) {
+            let far = lemonade_pod(&client, &other, twin).await;
+            assert!(left_steps(&client, &here).await.is_ok());
+            nodes
+                .patch(twin, &PatchParams::default(), &annotate(json!(hostname)))
+                .await
+                .unwrap();
+            let unsure = left_steps(&client, &here).await.unwrap_err();
+            assert!(unsure.starts_with("l8s can't tell"), "{unsure}");
+            gone(&client, &other, &far).await;
+        }
         // A rule an admin wrote stays.
         assert_eq!(
             shown(
@@ -3180,14 +3213,16 @@ mod tests {
             ),
             Ok(Vec::new())
         );
-        namespaces
+        Api::<Namespace>::all(client.clone())
             .delete(&other, &DeleteParams::default())
             .await
             .unwrap();
-        nodes
-            .patch(&node, &PatchParams::default(), &annotate(Value::Null))
-            .await
-            .unwrap();
+        for (name, value) in names.iter().zip(before) {
+            nodes
+                .patch(name, &PatchParams::default(), &annotate(value))
+                .await
+                .unwrap();
+        }
         fs::remove_dir_all(&root).unwrap();
     }
 
