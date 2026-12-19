@@ -6,10 +6,10 @@ Checked with its chart 0.3.0 and image 0.3.0, from the commit [Run AMD's solutio
 
 ## What it needs
 
-- **A chat model that follows instructions and returns JSON when asked.** [chart/values.yaml](../../../deploy/blueprints/ai-report-generator/chart/values.yaml) names AMD's own choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, from the [catalog](../models.md#declare-models), in `llm.model`. It hasn't run this blueprint on a GPU yet. Qwen3-30B-A3B-Instruct-2507-GGUF did, and CI runs Qwen3-0.6B-GGUF on the CPU. To use another, change `llm.model` there before you install.
+- **A chat model that follows instructions and returns JSON when asked.** [chart/values.yaml](../../../deploy/blueprints/ai-report-generator/chart/values.yaml) names AMD's own choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, from the [catalog](../models.md#declare-models), in `llm.model`. It hasn't run this blueprint on a GPU yet. Qwen3-30B-A3B-Instruct-2507-GGUF did, and CI runs Qwen3-4B-Instruct-2507-GGUF on the CPU. To use another, change `llm.model` there before you install.
 - **A `ctxSize` of 16,384.** The introduction and summary read the whole draft: at the CPU's default of 4,096, a request of 4,340 tokens failed, and the introduction read "Content generation failed for this section."
 - **Patience with models that think first.** They work, since the answer comes apart from the thinking, so its JSON parses, but slowly: with Qwen3.6-35B-A3B, a report took 17 minutes 18 seconds, and one section 7 minutes 26 seconds. gpt-oss-20b, the blueprint's own default, thinks first too, and wasn't tried.
-- **Patience on the CPU.** Qwen3-4B-Instruct-2507 wrote reports of 4 sections in 9 minutes 4 seconds and 4 minutes 42 seconds, on a 32-core host shared with other work. On 4 cores, Qwen3-0.6B wrote one of 5 sections in 3 minutes 43 seconds.
+- **Patience on the CPU.** Qwen3-4B-Instruct-2507 wrote reports of 4 sections in 9 minutes 4 seconds and 4 minutes 42 seconds, on a 32-core host shared with other work. Qwen3-0.6B is faster, but failed a report with `Could not generate report sections`.
 
 ## Install it
 

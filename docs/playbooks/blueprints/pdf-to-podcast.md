@@ -146,6 +146,7 @@ A worker converts each PDF to text with docling's models, outside the gateway. T
 - **Memory** near each container's peak, with no CPU limit. The worker's peak came from a 4-page PDF: a longer one takes more.
 - **No volume for the page,** which writes only to `/tmp`, in place of the chart's 20Gi.
 - **No liveness probe.** The chart's restarts the app after one missed answer, losing the podcast in progress.
+- **A restart that stops the old app first,** so step 5 needs no room for a second app.
 - **Redis without snapshots,** `--save ""`: as user 1000, it can't write the image's `/data`, and a failed snapshot makes it refuse writes.
 
 ## Remove it

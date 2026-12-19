@@ -6,6 +6,7 @@ models:
     recipe: llamacpp
     weightsMiB: 15781
     kvCacheKiBPerToken: 80
+    kvCacheMiBPerSlot: 625
     labels: [chat]
     checkpoints:
       main:
