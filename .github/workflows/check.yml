@@ -3325,34 +3325,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - playbook: preventative-healthcare
-            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > campaign.json'
-            # A key a nightly leg uses, which actionlint reads in this job's matrix too.
-            diagnose: ""
-            values: .llm.model
-            # Qwen3-0.6B picked no agent to speak, and returned no criteria.
-            model: Qwen3-4B-Instruct-2507-GGUF
-            check: >-
-              jq -e '.status == "completed" and (.criteria.criteria | length > 0) and .summary.drafts_generated > 0
-              and (.emails[0].content | test("colonoscopy"; "i") and test("555-0100"))' campaign.json
-            summary: jq -r '"\(.summary.matched_patients) patients matched, \(.summary.drafts_generated) drafts"' campaign.json
-          - playbook: ai-report-generator
-            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $report > report.json'
-            values: .llm.model
-            # Qwen3-4B took 32 minutes for one shell's report on a runner's 4 cores. The introduction reads the whole draft,
-            # and one of 4,340 tokens failed at the CPU's default ctxSize of 4,096.
-            model: Qwen3-0.6B-GGUF
-            install: |
-              models: [Qwen3-0.6B-GGUF]
-              engineParallel: 1
-              engines:
-                - {name: chat, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 16384}
-            check: >-
-              jq -e '(.sections | length > 1) and all(.sections[].content; length > 0 and (startswith("*Content generation failed") | not))
-              and (.final_report | test("EPYC") and test("Instinct"))' report.json
-            summary: jq -r '"\(.metadata.section_count) sections, \(.metadata.total_words) words"' report.json
           - playbook: mri-analysis
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > analysis.json'
+            # Keys the nightly legs use, which actionlint reads in this job's matrix too.
+            connect: ""
+            diagnose: ""
+            file: ""
+            ps-check: ""
             values: .llm.model
             model: Gemma-3-4b-it-GGUF
             # The prompt's last section, so a report cut off at the app's 2,048 tokens fails, and the scan's subject, which
@@ -3377,18 +3356,6 @@ jobs:
             check: >-
               jq -e '(.answer | test("4417")) and (.citations | length > 0) and (.citations[0].source == "roster.txt")' answer.json
             summary: jq -r '"\(.citations | length) citation, answering \(.answer | length) characters"' answer.json
-          - playbook: financial-stock-intelligence
-            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $report > analysis.json; ConvertTo-Json -Depth 100 -InputObject $chat > chat.json'
-            values: .llm.model
-            model: Qwen3-4B-Instruct-2507-GGUF
-            # Its playbook adds this to the shared step's l8s connect.
-            connect: --internet
-            # Without Yahoo Finance's data, the app asks the model nothing.
-            check: >-
-              jq -e '.[0] | contains("No data is available") | not' analysis.json &&
-              jq -e '.[0] | contains("RECOMMENDATION FOR AMD") and test("\\b(BUY|SELL|HOLD)\\b")' analysis.json &&
-              jq -e '.[1][-1].content[0].text | length > 0 and (startswith("The chat response could not be generated") | not) and test("risk"; "i")' chat.json
-            summary: jq -rs '"a report of \(.[0][0] | length) characters, and an answer of \(.[1][1][-1].content[0].text | length)"' analysis.json chat.json
           - playbook: autogen-studio
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $team > team.json'
             values: .llm.model
@@ -3399,40 +3366,6 @@ jobs:
               jq -e '.run.status == "complete" and ([.messages[] | select(.data.type == "ToolCallExecutionEvent") | .data.content[].content]
               | any(. == "7006652.0"))' team.json
             summary: jq -r '"\([.messages[] | select(.type == "message")] | length) messages, status \(.run.status)"' team.json
-          - playbook: agentic-translation
-            ps-save: '$turns | ForEach-Object { ConvertTo-Json -Depth 100 -Compress -InputObject $_ } > translation.ndjson'
-            values: .llm.model
-            model: Qwen3-4B-Instruct-2507-GGUF
-            check: jq -se 'any(.agent == "judge") and (map(select(.agent == "action")) | last | .content | test("jardin"; "i"))' translation.ndjson
-            summary: jq -rs '"\(length) turns, \(map(select(.agent == "judge")) | length) verdicts"' translation.ndjson
-          - playbook: deskside-secure-agent-gateway
-            # No Helm chart: the model is in its own ConfigMap.
-            file: model.yaml
-            values: .data.model
-            model: Qwen3-4B-Instruct-2507-GGUF
-            # model.yaml's contextTokens is 32,768.
-            install: |
-              models: [Qwen3-4B-Instruct-2507-GGUF]
-              engineParallel: 1
-              engines:
-                - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 32768}
-            check: >-
-              jq -e '.is_error == false' agent.json &&
-              jq -se 'any(.event == "axis.toolcall" and .decision == "allow" and (.command.argv_redacted[2] | test("ROCM_OK")))
-              and any(.event == "llm.request" and .result.status == 200 and .routing.tier == "local" and .routing.upstream == "http://127.0.0.1:13309")' audit.ndjson &&
-              grep -q '^502 frontier .*fetch failed' escalate.txt &&
-              grep -qx ROCM_OK < <(kubectl -n bp-deskside exec deploy/deskside -c agent -- cat /data/work/ok.txt) &&
-              grep -q 'refused: the audit database /nowhere/audit.db' failclosed.txt &&
-              grep -q '^ls: cannot access .unrecorded.txt.' failclosed.txt &&
-              grep -q '^503 ' failclosed.txt &&
-              l8s logs gateway | jq -se --arg uid "$(kubectl -n lemonade get l8suser bob -o jsonpath='{.metadata.uid}')"
-              'any(.target == "audit" and .fields."user.id" == $uid and .fields."l8s.action" == "request_completed")'
-            ps-check: >-
-              jq -e '.is_error == false' agent.json &&
-              grep -q '^502 frontier .*fetch failed' leg.log &&
-              grep -q 'refused: the audit database /nowhere/audit.db' leg.log &&
-              grep -q '^503 ' leg.log
-            summary: jq -rs '"\(map(select(.event == "llm.request")) | length) model calls and \(map(select(.event == "axis.toolcall")) | length) commands in the audit"' audit.ndjson
           - playbook: chat
             model: Qwen3-0.6B-GGUF
             # alice's key is at finance, so an engine serves that tag.
@@ -3582,7 +3515,7 @@ jobs:
   blueprints-nightly:
     name: The ${{ matrix.playbook }} blueprint's steps, on kind on the CPU, nightly
     needs: [build, lint, helm3, comment-slop]
-    # Nightly only: each leg here takes longer on a runner than a pull request's 20 minutes for a whole leg.
+    # Nightly only: each leg here takes longer on a runner than the about 10 minutes a pull request gives a whole leg.
     if: ${{ inputs.full && !failure() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -3651,6 +3584,81 @@ jobs:
             summary: >-
               jq -r '"\([.entry[].resource | select(.resourceType == "RiskAssessment")] | length) diagnoses,
               \(.entry[].resource | select(.resourceType == "DiagnosticReport") | .conclusion)"' bundle.json
+          # Its leg took 14.8 minutes on a runner.
+          - playbook: preventative-healthcare
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > campaign.json'
+            values: .llm.model
+            # Qwen3-0.6B picked no agent to speak, and returned no criteria.
+            model: Qwen3-4B-Instruct-2507-GGUF
+            check: >-
+              jq -e '.status == "completed" and (.criteria.criteria | length > 0) and .summary.drafts_generated > 0
+              and (.emails[0].content | test("colonoscopy"; "i") and test("555-0100"))' campaign.json
+            summary: jq -r '"\(.summary.matched_patients) patients matched, \(.summary.drafts_generated) drafts"' campaign.json
+          # Its leg took 14.5 minutes on a runner.
+          - playbook: ai-report-generator
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $report > report.json'
+            values: .llm.model
+            # Qwen3-4B took 32 minutes for one shell's report on a runner's 4 cores. The introduction reads the whole draft,
+            # and one of 4,340 tokens failed at the CPU's default ctxSize of 4,096.
+            model: Qwen3-0.6B-GGUF
+            install: |
+              models: [Qwen3-0.6B-GGUF]
+              engineParallel: 1
+              engines:
+                - {name: chat, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 16384}
+            check: >-
+              jq -e '(.sections | length > 1) and all(.sections[].content; length > 0 and (startswith("*Content generation failed") | not))
+              and (.final_report | test("EPYC") and test("Instinct"))' report.json
+            summary: jq -r '"\(.metadata.section_count) sections, \(.metadata.total_words) words"' report.json
+          # Its leg took 13.8 minutes on a runner.
+          - playbook: financial-stock-intelligence
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $report > analysis.json; ConvertTo-Json -Depth 100 -InputObject $chat > chat.json'
+            values: .llm.model
+            model: Qwen3-4B-Instruct-2507-GGUF
+            # Its playbook adds this to the shared step's l8s connect.
+            connect: --internet
+            # Without Yahoo Finance's data, the app asks the model nothing.
+            check: >-
+              jq -e '.[0] | contains("No data is available") | not' analysis.json &&
+              jq -e '.[0] | contains("RECOMMENDATION FOR AMD") and test("\\b(BUY|SELL|HOLD)\\b")' analysis.json &&
+              jq -e '.[1][-1].content[0].text | length > 0 and (startswith("The chat response could not be generated") | not) and test("risk"; "i")' chat.json
+            summary: jq -rs '"a report of \(.[0][0] | length) characters, and an answer of \(.[1][1][-1].content[0].text | length)"' analysis.json chat.json
+          # Its leg took 13.4 minutes on a runner.
+          - playbook: agentic-translation
+            ps-save: '$turns | ForEach-Object { ConvertTo-Json -Depth 100 -Compress -InputObject $_ } > translation.ndjson'
+            values: .llm.model
+            model: Qwen3-4B-Instruct-2507-GGUF
+            check: jq -se 'any(.agent == "judge") and (map(select(.agent == "action")) | last | .content | test("jardin"; "i"))' translation.ndjson
+            summary: jq -rs '"\(length) turns, \(map(select(.agent == "judge")) | length) verdicts"' translation.ndjson
+          # Its leg took 11.1 minutes on a runner.
+          - playbook: deskside-secure-agent-gateway
+            # No Helm chart: the model is in its own ConfigMap.
+            file: model.yaml
+            values: .data.model
+            model: Qwen3-4B-Instruct-2507-GGUF
+            # model.yaml's contextTokens is 32,768.
+            install: |
+              models: [Qwen3-4B-Instruct-2507-GGUF]
+              engineParallel: 1
+              engines:
+                - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 32768}
+            check: >-
+              jq -e '.is_error == false' agent.json &&
+              jq -se 'any(.event == "axis.toolcall" and .decision == "allow" and (.command.argv_redacted[2] | test("ROCM_OK")))
+              and any(.event == "llm.request" and .result.status == 200 and .routing.tier == "local" and .routing.upstream == "http://127.0.0.1:13309")' audit.ndjson &&
+              grep -q '^502 frontier .*fetch failed' escalate.txt &&
+              grep -qx ROCM_OK < <(kubectl -n bp-deskside exec deploy/deskside -c agent -- cat /data/work/ok.txt) &&
+              grep -q 'refused: the audit database /nowhere/audit.db' failclosed.txt &&
+              grep -q '^ls: cannot access .unrecorded.txt.' failclosed.txt &&
+              grep -q '^503 ' failclosed.txt &&
+              l8s logs gateway | jq -se --arg uid "$(kubectl -n lemonade get l8suser bob -o jsonpath='{.metadata.uid}')"
+              'any(.target == "audit" and .fields."user.id" == $uid and .fields."l8s.action" == "request_completed")'
+            ps-check: >-
+              jq -e '.is_error == false' agent.json &&
+              grep -q '^502 frontier .*fetch failed' leg.log &&
+              grep -q 'refused: the audit database /nowhere/audit.db' leg.log &&
+              grep -q '^503 ' leg.log
+            summary: jq -rs '"\(map(select(.event == "llm.request")) | length) model calls and \(map(select(.event == "axis.toolcall")) | length) commands in the audit"' audit.ndjson
     env: *blueprint-env
     steps: *blueprint-steps
 
