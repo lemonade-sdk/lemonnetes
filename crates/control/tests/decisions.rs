@@ -753,9 +753,20 @@ async fn an_engine_whose_service_also_reaches_another_node_takes_no_work() {
         .control
         .open_request(&key_hash("key-a"), Some(&name(MODEL)))
         .unwrap();
+    // Another writer's slice, whose endpoint's readiness is unset, as kube-proxy routes over it.
     let mut elsewhere = endpoint_slice(DEPLOYMENT, OTHER_NODE, true);
     elsewhere.metadata.name = Some(format!("{DEPLOYMENT}-fghij"));
+    for endpoint in elsewhere.endpoints.iter_mut().flatten() {
+        endpoint.conditions = None;
+    }
     put(&mut world.endpoint_slices, elsewhere.clone());
+    assert_eq!(
+        world
+            .control
+            .conditions(&deployment(DEPLOYMENT, NODE, &["finance"]))[1]
+            .2,
+        "EndpointOnOtherNode"
+    );
 
     assert_eq!(
         denial(

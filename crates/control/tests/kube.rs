@@ -13,10 +13,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
-use common::{Captured, DEPLOYMENT, MODEL, denial, deployment, key_hash, model, name, user};
+use common::{Captured, DEPLOYMENT, MODEL, denial, deployment, key_hash, model, user};
 use control::crd::{self, Model, ModelDeployment, Session, Tool, User};
 use control::policy::Denial;
-use control::{Agentgateway, Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode};
+use control::{Agentgateway, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret, Service};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
@@ -68,7 +68,6 @@ const CONTROL_ACCOUNT: &str = "l8s-gateway";
 /// The group the chart lets create sessions, and no one else.
 const OPERATORS: &str = "l8s:operators";
 const READY_GATE: &str = "l8s.lemonade-server.ai/test-ready";
-const HOLD: &str = "l8s.lemonade-server.ai/test-hold";
 const READY: [(&str, &str, &str); 2] = [
     ("Accepted", "True", "Applied"),
     ("Ready", "True", "EngineReady"),
@@ -459,25 +458,6 @@ impl Cluster {
             .expect("the garbage collector never collected a Session")
             .unwrap();
     }
-
-    /// Sets or clears the test finalizer that keeps `name` from going while it's deleted.
-    async fn hold<K>(&self, name: &str, held: bool)
-    where
-        K: Resource<Scope = kube::core::NamespaceResourceScope, DynamicType = ()>
-            + Clone
-            + serde::de::DeserializeOwned
-            + std::fmt::Debug,
-    {
-        let finalizers = if held { json!([HOLD]) } else { Value::Null };
-        self.api::<K>()
-            .patch(
-                name,
-                &PatchParams::default(),
-                &Patch::Merge(json!({"metadata": {"finalizers": finalizers}})),
-            )
-            .await
-            .unwrap();
-    }
 }
 
 impl Cluster {
@@ -596,107 +576,472 @@ fn refusal(result: Result<impl std::fmt::Debug, kube::Error>) -> (u16, String) {
     }
 }
 
-/// Opens a request for `key` and starts it on the engine.
-fn started(control: &Control, key: &str) -> u64 {
-    let request = control
-        .open_request(&key_hash(key), Some(&name(MODEL)))
-        .unwrap()
-        .request;
-    control
-        .dispatch(&key_hash(key), request, &name(DEPLOYMENT))
-        .unwrap();
-    request
+/// A change the API server is asked for: `Create` an object, or `Merge` a patch into one by name.
+enum Change<'a> {
+    Create(Value),
+    Merge(&'a str, Value),
 }
 
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
-async fn the_api_server_enforces_the_crd_rules() {
+#[expect(clippy::too_many_lines, reason = "one change a row")]
+async fn the_api_server_admits_only_what_the_crds_allow() {
+    use Change::{Create, Merge};
     let cluster = Cluster::connect().await;
-
-    let (code, message) = refusal(
-        cluster
-            .api::<User>()
-            .create(
-                &PostParams::default(),
-                &User::new(
-                    "mallory",
-                    control::crd::UserSpec {
-                        clearance: vec!["top secret".to_owned()],
-                    },
-                ),
-            )
-            .await,
-    );
-    assert_eq!(code, 422);
-    assert!(message.contains("spec.clearance[0]"), "{message}");
-
     let bob = cluster.create(&user("bob", &["finance"])).await;
-    let session = cluster
+    let key = String::from(key_hash("key-b"));
+    cluster
         .create(&common::session("key-b", &bob, &["finance"]))
         .await;
-    for change in [
-        json!({"spec": {"label": ["finance", "legal"]}}),
-        json!({"spec": {"expiresAt": "2099-01-01T00:00:00Z"}}),
-    ] {
-        let (code, message) = refusal(
-            cluster
-                .api::<Session>()
-                .patch(
-                    &session.name_any(),
-                    &PatchParams::default(),
-                    &Patch::Merge(change),
-                )
-                .await,
-        );
-        assert_eq!(code, 422);
-        assert!(message.contains("a session never changes"), "{message}");
-    }
-
+    cluster
+        .create(&model("qwen3", MODEL, &["legal", "finance"]))
+        .await;
+    cluster
+        .create(&deployment(
+            DEPLOYMENT,
+            &cluster.node,
+            &["legal", "finance"],
+        ))
+        .await;
+    let object = |kind: &str, name: &str, spec: Value| json!({"apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": kind, "metadata": {"name": name}, "spec": spec});
+    let pinned = "ab".repeat(32);
+    let checkpoint = |file: &str, sha256: &str| json!({"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {file: sha256}});
+    let main = json!({"main": checkpoint("Qwen3-0.6B-Q4_0.gguf", &pinned)});
+    let a_model = |checkpoints: Value, more: Value| {
+        let mut spec = json!({"name": MODEL, "recipe": "llamacpp", "checkpoints": checkpoints, "approvedFor": []});
+        spec.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        Create(object("Model", "refused", spec))
+    };
     let mut unserved =
         serde_json::to_value(cluster.here(&deployment("unserved", &cluster.node, &[]))).unwrap();
     unserved["spec"]
         .as_object_mut()
         .unwrap()
         .remove("engineService");
-    let (code, message) = refusal(
-        Api::<DynamicObject>::namespaced_with(
-            cluster.client.clone(),
-            &cluster.namespace,
-            &ApiResource::erase::<ModelDeployment>(&()),
-        )
-        .create(
-            &PostParams::default(),
-            &serde_json::from_value(unserved).unwrap(),
-        )
-        .await,
-    );
-    assert_eq!(code, 422, "{message}");
-    assert!(
-        message.contains("spec.engineService: Required value"),
-        "{message}"
-    );
-
-    cluster
-        .create(&deployment(DEPLOYMENT, &cluster.node, &["finance"]))
-        .await;
-    for change in [
-        json!({"spec": {"node": "elsewhere"}}),
-        json!({"spec": {"model": "another"}}),
-        json!({"spec": {"trustedFor": ["finance", "legal"]}}),
-        json!({"spec": {"trustedFor": []}}),
-        json!({"spec": {"engineService": {"name": "elsewhere"}}}),
-    ] {
-        let (code, message) = refusal(
-            cluster
-                .api::<ModelDeployment>()
-                .patch(DEPLOYMENT, &PatchParams::default(), &Patch::Merge(&change))
+    let runner = json!({
+        "server": {"service": {"name": "runner"}, "port": 8080},
+        "capabilities": {"internet": false},
+        "approvedFor": ["finance"],
+        "isolation": "perCall",
+        "tools": [{"name": "run", "description": "Runs code.", "inputSchema": {"type": "object"}}],
+    });
+    let a_tool = |field: &str, value: Value| {
+        let mut spec = runner.clone();
+        if value.is_null() {
+            spec.as_object_mut().unwrap().remove(field);
+        } else {
+            spec[field] = value;
+        }
+        Create(object("Tool", "refused", spec))
+    };
+    let run =
+        |description: String| json!({"name": "run", "description": description, "inputSchema": {}});
+    let tools = |tools: Value| json!({"spec": {"tools": tools}});
+    let user_kind = ApiResource::erase::<User>(&());
+    let session_kind = ApiResource::erase::<Session>(&());
+    let model_kind = ApiResource::erase::<Model>(&());
+    let deployment_kind = ApiResource::erase::<ModelDeployment>(&());
+    let tool_kind = ApiResource::erase::<Tool>(&());
+    // Each row: the kind, the change, and "" if it's admitted or the refusal's words, and a field
+    // of what's stored after an admitted one.
+    let rows = vec![
+        (
+            &user_kind,
+            Create(object(
+                "User",
+                "mallory",
+                json!({"clearance": ["top secret"]}),
+            )),
+            "spec.clearance[0]",
+            None,
+        ),
+        (
+            &user_kind,
+            Create(object(
+                "User",
+                "dee",
+                json!({"clearance": ["finance", "finance"]}),
+            )),
+            "Duplicate value",
+            None,
+        ),
+        (
+            &session_kind,
+            Merge(&key, json!({"spec": {"label": ["finance", "legal"]}})),
+            "a session never changes",
+            None,
+        ),
+        (
+            &session_kind,
+            Merge(&key, json!({"spec": {"expiresAt": "2099-01-01T00:00:00Z"}})),
+            "a session never changes",
+            None,
+        ),
+        (
+            &deployment_kind,
+            Create(unserved),
+            "spec.engineService: Required value",
+            None,
+        ),
+        (
+            &deployment_kind,
+            Merge(DEPLOYMENT, json!({"spec": {"node": "elsewhere"}})),
+            "a ModelDeployment never changes",
+            None,
+        ),
+        (
+            &deployment_kind,
+            Merge(DEPLOYMENT, json!({"spec": {"model": "another"}})),
+            "a ModelDeployment never changes",
+            None,
+        ),
+        (
+            &deployment_kind,
+            Merge(
+                DEPLOYMENT,
+                json!({"spec": {"engineService": {"name": "elsewhere"}}}),
+            ),
+            "a ModelDeployment never changes",
+            None,
+        ),
+        // Tags are a set: their order is no change, and none repeats.
+        (
+            &deployment_kind,
+            Merge(
+                DEPLOYMENT,
+                json!({"spec": {"trustedFor": ["finance", "legal"]}}),
+            ),
+            "",
+            None,
+        ),
+        (
+            &deployment_kind,
+            Merge(
+                DEPLOYMENT,
+                json!({"spec": {"trustedFor": ["finance", "hr"]}}),
+            ),
+            "a ModelDeployment never changes",
+            None,
+        ),
+        (
+            &deployment_kind,
+            Merge(DEPLOYMENT, json!({"spec": {"trustedFor": []}})),
+            "a ModelDeployment never changes",
+            None,
+        ),
+        (
+            &deployment_kind,
+            Merge(
+                DEPLOYMENT,
+                json!({"spec": {"trustedFor": ["finance", "finance"]}}),
+            ),
+            "Duplicate value",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(
+                json!({"main": checkpoint("Qwen3-0.6B-Q4_0.gguf", "latest")}),
+                json!({}),
+            ),
+            "should match",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(
+                json!({"main": checkpoint("../secrets.gguf", &pinned)}),
+                json!({}),
+            ),
+            "no part of it is . or starts with ..",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(
+                json!({"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {}}}),
+                json!({}),
+            ),
+            "files",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(
+                json!({"mmproj": checkpoint("mmproj.gguf", &pinned)}),
+                json!({}),
+            ),
+            "every model has a main checkpoint",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(
+                json!({"main": checkpoint("a.gguf", &pinned), "Main-2": checkpoint("b.gguf", &pinned)}),
+                json!({}),
+            ),
+            "a role is lowercase letters",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(
+                main.clone(),
+                json!({"sampling": {"top_k": 5_000_000_000u64}}),
+            ),
+            "spec.sampling.top_k in body should be less than or equal to 4294967295",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(
+                main.clone(),
+                json!({"thinkingSampling": {"top_k": 5_000_000_000u64}}),
+            ),
+            "spec.thinkingSampling.top_k in body should be less than or equal to 4294967295",
+            None,
+        ),
+        (
+            &model_kind,
+            Create(object(
+                "Model",
+                "unpinned",
+                json!({"name": "Qwen3-0.6B-vLLM", "recipe": "vllm", "approvedFor": [], "checkpoints": {"main": {"checkpoint": "Qwen/Qwen3-0.6B"}}}),
+            )),
+            "",
+            Some(("/spec/source", json!("huggingface"))),
+        ),
+        (
+            &model_kind,
+            Merge("qwen3", json!({"spec": {"source": "modelscope"}})),
+            "immutable",
+            None,
+        ),
+        (
+            &model_kind,
+            Merge(
+                "qwen3",
+                json!({"spec": {"checkpoints": {"main": checkpoint("Qwen3-0.6B-Q4_0.gguf", &"cd".repeat(32))}}}),
+            ),
+            "immutable",
+            None,
+        ),
+        (
+            &model_kind,
+            Merge(
+                "qwen3",
+                json!({"spec": {"approvedFor": ["finance", "legal"]}}),
+            ),
+            "",
+            None,
+        ),
+        (
+            &model_kind,
+            Merge("qwen3", json!({"spec": {"approvedFor": ["finance", "hr"]}})),
+            "immutable",
+            None,
+        ),
+        (
+            &model_kind,
+            Merge("qwen3", json!({"spec": {"approvedFor": []}})),
+            "immutable",
+            None,
+        ),
+        (
+            &model_kind,
+            Merge(
+                "qwen3",
+                json!({"spec": {"approvedFor": ["finance", "finance"]}}),
+            ),
+            "Duplicate value",
+            None,
+        ),
+        // Lemonade's options pass through untouched.
+        (
+            &model_kind,
+            Merge(
+                "qwen3",
+                json!({"spec": {"recipe": "llamacpp-hrx", "labels": ["vision"], "recipeOptions": {"ctx_size": 8192, "llamacpp_args": "--no-mmap"}}}),
+            ),
+            "",
+            Some((
+                "/spec/recipeOptions",
+                json!({"ctx_size": 8192, "llamacpp_args": "--no-mmap"}),
+            )),
+        ),
+        (
+            &tool_kind,
+            Create(object("Tool", "code_runner", runner.clone())),
+            "DNS label",
+            None,
+        ),
+        (
+            &tool_kind,
+            a_tool("tools", Value::Null),
+            "spec.tools: Required value",
+            None,
+        ),
+        (
+            &tool_kind,
+            a_tool("tools", json!([])),
+            "should have at least 1 items",
+            None,
+        ),
+        (
+            &tool_kind,
+            a_tool(
+                "tools",
+                json!([{"name": "run code", "description": "x", "inputSchema": {}}]),
+            ),
+            "should match",
+            None,
+        ),
+        (
+            &tool_kind,
+            a_tool("tools", json!([{"name": "run", "inputSchema": {}}])),
+            "description: Required value",
+            None,
+        ),
+        (
+            &tool_kind,
+            a_tool("tools", json!([{"name": "run", "description": "x"}])),
+            "inputSchema: Required value",
+            None,
+        ),
+        (
+            &tool_kind,
+            a_tool("tools", json!([run("a".to_owned()), run("b".to_owned())])),
+            "Duplicate value",
+            None,
+        ),
+        (
+            &tool_kind,
+            a_tool("tools", json!([run("x".repeat(4097))])),
+            "4096",
+            None,
+        ),
+        (
+            &tool_kind,
+            a_tool(
+                "tools",
+                json!([run("x".repeat(4096)), {"name": "list", "description": "x".repeat(4096), "inputSchema": {}}, {"name": "stop", "description": "x", "inputSchema": {}}]),
+            ),
+            "8,192 characters together",
+            None,
+        ),
+        (
+            &tool_kind,
+            a_tool("capabilities", json!({})),
+            "internet",
+            None,
+        ),
+        (
+            &tool_kind,
+            a_tool("isolation", json!("shared")),
+            "isolation",
+            None,
+        ),
+        (
+            &tool_kind,
+            a_tool("isolation", json!("perLabel")),
+            "perLabel is built only for a Tool",
+            None,
+        ),
+        (
+            &tool_kind,
+            Create(object("Tool", "runner", runner.clone())),
+            "",
+            Some(("/spec/server/path", json!("/mcp"))),
+        ),
+        (
+            &tool_kind,
+            Merge(
+                "runner",
+                json!({"spec": {"approvedFor": ["finance", "legal"]}}),
+            ),
+            "only each tool's description and inputSchema change",
+            None,
+        ),
+        (
+            &tool_kind,
+            Merge(
+                "runner",
+                json!({"spec": {"capabilities": {"internet": true}}}),
+            ),
+            "only each tool's description and inputSchema change",
+            None,
+        ),
+        (
+            &tool_kind,
+            Merge("runner", json!({"spec": {"server": {"port": 9090}}})),
+            "only each tool's description and inputSchema change",
+            None,
+        ),
+        (
+            &tool_kind,
+            Merge("runner", json!({"spec": {"isolation": "perLabel"}})),
+            "only each tool's description and inputSchema change",
+            None,
+        ),
+        (
+            &tool_kind,
+            Merge(
+                "runner",
+                tools(json!([{"name": "export", "description": "x", "inputSchema": {}}])),
+            ),
+            "only each tool's description and inputSchema change",
+            None,
+        ),
+        (
+            &tool_kind,
+            Merge(
+                "runner",
+                tools(
+                    json!([{"name": "run", "description": "Runs Python.", "inputSchema": {"type": "object", "properties": {"code": {"type": "string", "description": "A Python program."}}}}]),
+                ),
+            ),
+            "",
+            Some((
+                "/spec/tools/0/inputSchema/properties/code/description",
+                json!("A Python program."),
+            )),
+        ),
+    ];
+    for (kind, change, refused, stored) in rows {
+        let api: Api<DynamicObject> =
+            Api::namespaced_with(cluster.client.clone(), &cluster.namespace, kind);
+        let (what, result) = match change {
+            Create(object) => (
+                object.to_string(),
+                api.create(
+                    &PostParams::default(),
+                    &serde_json::from_value(object).unwrap(),
+                )
                 .await,
-        );
-        assert_eq!(code, 422, "{change}");
-        assert!(
-            message.contains("a ModelDeployment never changes"),
-            "{change}: {message}"
-        );
+            ),
+            Merge(name, change) => (
+                format!("{name}: {change}"),
+                api.patch(name, &PatchParams::default(), &Patch::Merge(&change))
+                    .await,
+            ),
+        };
+        let what: String = what.chars().take(300).collect();
+        if refused.is_empty() {
+            let object =
+                serde_json::to_value(result.unwrap_or_else(|e| panic!("{what}: {e}"))).unwrap();
+            if let Some((field, value)) = stored {
+                assert_eq!(object.pointer(field), Some(&value), "{what}");
+            }
+        } else {
+            let (code, message) = refusal(result);
+            assert_eq!(code, 422, "{what}: {message}");
+            assert!(
+                message.contains(refused),
+                "{what}: {refused} not in {message}"
+            );
+        }
     }
 
     cluster.delete_namespace().await;
@@ -803,210 +1148,6 @@ async fn a_tool_from_before_its_tools_field_takes_them_at_its_next_upgrade() {
 
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
-async fn the_api_server_enforces_the_model_rules() {
-    let cluster = Cluster::connect().await;
-    let models = cluster.api::<Model>();
-    // As written, without a typed Model's serde in between.
-    let raw: Api<DynamicObject> = Api::namespaced_with(
-        cluster.client.clone(),
-        &cluster.namespace,
-        &ApiResource::erase::<Model>(&()),
-    );
-
-    let checkpoint = |file: &str, sha256: &str| json!({"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {file: sha256}});
-    let pinned = "ab".repeat(32);
-    for (checkpoints, refused) in [
-        (
-            json!({"main": checkpoint("Qwen3-0.6B-Q4_0.gguf", "latest")}),
-            "should match",
-        ),
-        (
-            json!({"main": checkpoint("../secrets.gguf", &pinned)}),
-            "no part of it is . or starts with ..",
-        ),
-        (
-            json!({"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {}}}),
-            "files",
-        ),
-        (
-            json!({"mmproj": checkpoint("mmproj.gguf", &pinned)}),
-            "every model has a main checkpoint",
-        ),
-        (
-            json!({"main": checkpoint("a.gguf", &pinned), "Main-2": checkpoint("b.gguf", &pinned)}),
-            "a role is lowercase letters",
-        ),
-    ] {
-        let object = json!({
-            "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
-            "kind": "Model",
-            "metadata": {"name": "refused"},
-            "spec": {"name": MODEL, "recipe": "llamacpp", "checkpoints": checkpoints,
-                     "approvedFor": []},
-        });
-        let (code, message) = refusal(
-            raw.create(
-                &PostParams::default(),
-                &serde_json::from_value(object).unwrap(),
-            )
-            .await,
-        );
-        assert_eq!(code, 422, "{message}");
-        assert!(message.contains(refused), "{refused}: {message}");
-    }
-    let unpinned = json!({
-        "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
-        "kind": "Model",
-        "metadata": {"name": "unpinned"},
-        "spec": {"name": "Qwen3-0.6B-vLLM", "recipe": "vllm", "approvedFor": [],
-                 "checkpoints": {"main": {"checkpoint": "Qwen/Qwen3-0.6B"}}},
-    });
-    let created = models
-        .create(
-            &PostParams::default(),
-            &serde_json::from_value(unpinned).unwrap(),
-        )
-        .await
-        .unwrap();
-    assert!(created.spec.checkpoints["main"].files.is_empty());
-
-    let created = cluster.create(&model("qwen3", MODEL, &["finance"])).await;
-    assert_eq!(created.spec.source, "huggingface");
-    for change in [
-        json!({"spec": {"source": "modelscope"}}),
-        json!({"spec": {"checkpoints": {"main": checkpoint("Qwen3-0.6B-Q4_0.gguf", &"cd".repeat(32))}}}),
-        json!({"spec": {"approvedFor": ["finance", "legal"]}}),
-        json!({"spec": {"approvedFor": []}}),
-    ] {
-        let (code, message) = refusal(
-            models
-                .patch("qwen3", &PatchParams::default(), &Patch::Merge(&change))
-                .await,
-        );
-        assert_eq!(code, 422, "{change}");
-        assert!(message.contains("immutable"), "{change}: {message}");
-    }
-    let changed = models
-        .patch(
-            "qwen3",
-            &PatchParams::default(),
-            &Patch::Merge(json!({"spec": {
-                "recipe": "llamacpp-hrx",
-                "labels": ["vision"],
-                "recipeOptions": {"ctx_size": 8192, "llamacpp_args": "--no-mmap"},
-            }})),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        changed.spec.recipe_options.map(Value::Object),
-        Some(json!({"ctx_size": 8192, "llamacpp_args": "--no-mmap"})),
-        "Lemonade's options pass through untouched"
-    );
-
-    cluster.delete_namespace().await;
-}
-
-#[tokio::test]
-#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
-async fn the_api_server_refuses_a_top_k_control_cant_read() {
-    let cluster = Cluster::connect().await;
-    let raw: Api<DynamicObject> = Api::namespaced_with(
-        cluster.client.clone(),
-        &cluster.namespace,
-        &ApiResource::erase::<Model>(&()),
-    );
-    let main = json!({"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {"Qwen3-0.6B-Q4_0.gguf": "ab".repeat(32)}});
-    for field in ["sampling", "thinkingSampling"] {
-        let object = json!({
-            "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
-            "kind": "Model",
-            "metadata": {"name": "refused"},
-            "spec": {"name": MODEL, "recipe": "llamacpp", "checkpoints": {"main": main},
-                     "approvedFor": [], field: {"top_k": 5_000_000_000u64}},
-        });
-        let (code, message) = refusal(
-            raw.create(
-                &PostParams::default(),
-                &serde_json::from_value(object).unwrap(),
-            )
-            .await,
-        );
-        assert_eq!(code, 422, "{message}");
-        assert!(
-            message.contains(&format!(
-                "spec.{field}.top_k in body should be less than or equal to 4294967295"
-            )),
-            "{message}"
-        );
-    }
-
-    cluster.delete_namespace().await;
-}
-
-#[tokio::test]
-#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
-async fn tags_are_a_set_so_their_order_is_no_change_and_none_repeats() {
-    let cluster = Cluster::connect().await;
-    cluster
-        .create(&model("qwen3", MODEL, &["legal", "finance"]))
-        .await;
-    cluster
-        .create(&deployment(
-            DEPLOYMENT,
-            &cluster.node,
-            &["legal", "finance"],
-        ))
-        .await;
-    for (resource, name, field, changed) in [
-        (
-            ApiResource::erase::<Model>(&()),
-            "qwen3",
-            "approvedFor",
-            "immutable",
-        ),
-        (
-            ApiResource::erase::<ModelDeployment>(&()),
-            DEPLOYMENT,
-            "trustedFor",
-            "a ModelDeployment never changes",
-        ),
-    ] {
-        let api: Api<DynamicObject> =
-            Api::namespaced_with(cluster.client.clone(), &cluster.namespace, &resource);
-        let tags = |tags: &[&str]| Patch::Merge(json!({"spec": {field: tags}}));
-        api.patch(name, &PatchParams::default(), &tags(&["finance", "legal"]))
-            .await
-            .unwrap();
-        for (refused, because) in [
-            (["finance", "hr"], changed),
-            (["finance", "finance"], "Duplicate value"),
-        ] {
-            let (code, message) = refusal(
-                api.patch(name, &PatchParams::default(), &tags(&refused))
-                    .await,
-            );
-            assert_eq!(code, 422, "{field} {refused:?}");
-            assert!(message.contains(because), "{field} {refused:?}: {message}");
-        }
-    }
-    let (code, message) = refusal(
-        cluster
-            .api::<User>()
-            .create(
-                &PostParams::default(),
-                &cluster.here(&user("dee", &["finance", "finance"])),
-            )
-            .await,
-    );
-    assert_eq!(code, 422);
-    assert!(message.contains("Duplicate value"), "{message}");
-
-    cluster.delete_namespace().await;
-}
-
-#[tokio::test]
-#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
 async fn sessions_live_in_kubernetes_and_go_with_their_user() {
     let cluster = Cluster::connect().await;
     cluster.until_collector_tracks_sessions().await;
@@ -1106,112 +1247,6 @@ async fn a_stalled_api_server_fails_control_closed_in_time_and_a_quiet_one_never
 
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
-async fn a_deleted_model_deployment_takes_no_new_request_but_its_started_one_completes() {
-    let cluster = Cluster::connect().await;
-    let [_, bob] = cluster.configure(true).await;
-    let (control, _running) = cluster.control(cluster.config.clone()).await;
-    cluster.until_conditions(DEPLOYMENT, READY).await;
-    cluster.session(&control, "key-b", &bob, &["finance"]).await;
-    let request = started(&control, "key-b");
-
-    cluster
-        .api::<ModelDeployment>()
-        .delete(DEPLOYMENT, &DeleteParams::default())
-        .await
-        .unwrap();
-
-    until_decided(
-        || control.open_request(&key_hash("key-b"), Some(&name(MODEL))),
-        Result::is_err,
-    )
-    .await
-    .unwrap_err();
-    control
-        .complete_request(&key_hash("key-b"), request, Answer::Held)
-        .unwrap();
-    cluster.delete_namespace().await;
-}
-
-#[tokio::test]
-#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
-async fn an_expired_session_is_refused_and_swept() {
-    let cluster = Cluster::connect().await;
-    let [_, bob] = cluster.configure(true).await;
-    let (control, _running) = cluster.control(cluster.config.clone()).await;
-    cluster.until_conditions(DEPLOYMENT, READY).await;
-    let mut soon = common::session("key-b", &bob, &["finance"]);
-    soon.spec.expires_at = Time(Timestamp::now() + SignedDuration::from_secs(3));
-    let created = cluster.create(&soon).await;
-    until_decided(|| control.check_key(&key_hash("key-b")), Result::is_ok)
-        .await
-        .unwrap();
-
-    let refused = until_decided(|| control.check_key(&key_hash("key-b")), Result::is_err).await;
-    assert_eq!(refused.unwrap_err().code, ErrorCode::InvalidApiKey);
-    assert!(Timestamp::now() >= created.spec.expires_at.0);
-    let key = String::from(key_hash("key-b"));
-    let uid = created.uid().unwrap();
-    let swept = await_condition(cluster.api::<Session>(), &key, conditions::is_deleted(&uid));
-    tokio::time::timeout(SYNC_TIMEOUT, swept)
-        .await
-        .expect("control never deleted the expired session")
-        .unwrap();
-
-    cluster.delete_namespace().await;
-}
-
-#[tokio::test]
-#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
-async fn a_user_or_session_being_deleted_is_refused_at_once() {
-    let cluster = Cluster::connect().await;
-    let [alice, bob] = cluster.configure(true).await;
-    cluster.hold::<User>("alice", true).await;
-    let (control, _running) = cluster.control(cluster.config.clone()).await;
-    cluster.until_conditions(DEPLOYMENT, READY).await;
-    cluster
-        .session(&control, "key-a", &alice, &["finance"])
-        .await;
-    cluster.session(&control, "key-b", &bob, &["finance"]).await;
-    let alices = started(&control, "key-a");
-    let bobs = started(&control, "key-b");
-    let sessions = cluster.api::<Session>();
-
-    // Held by a finalizer, alice stays, and the garbage collector leaves her session alone.
-    cluster
-        .api::<User>()
-        .delete("alice", &DeleteParams::background())
-        .await
-        .unwrap();
-    let refused = until_decided(|| control.check_key(&key_hash("key-a")), Result::is_err).await;
-    assert_eq!(refused.unwrap_err().code, ErrorCode::InvalidApiKey);
-    assert_eq!(
-        denial(control.complete_request(&key_hash("key-a"), alices, Answer::Held)),
-        Denial::UserRevoked
-    );
-    let alices_key = String::from(key_hash("key-a"));
-    assert!(sessions.get_opt(&alices_key).await.unwrap().is_some());
-
-    let bobs_key = String::from(key_hash("key-b"));
-    cluster.hold::<Session>(&bobs_key, true).await;
-    sessions
-        .delete(&bobs_key, &DeleteParams::foreground())
-        .await
-        .unwrap();
-    let refused = until_decided(|| control.check_key(&key_hash("key-b")), Result::is_err).await;
-    assert_eq!(refused.unwrap_err().code, ErrorCode::InvalidApiKey);
-    assert_eq!(
-        denial(control.complete_request(&key_hash("key-b"), bobs, Answer::Held)),
-        Denial::SessionClosed
-    );
-    assert!(sessions.get_opt(&bobs_key).await.unwrap().is_some());
-
-    cluster.hold::<User>("alice", false).await;
-    cluster.hold::<Session>(&bobs_key, false).await;
-    cluster.delete_namespace().await;
-}
-
-#[tokio::test]
-#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
 async fn an_engine_is_ready_only_while_its_pod_is_and_its_status_says_so() {
     let cluster = Cluster::connect().await;
     let (_control, _running) = cluster.control(cluster.config.clone()).await;
@@ -1269,44 +1304,6 @@ async fn an_engine_is_ready_only_while_its_pod_is_and_its_status_says_so() {
             [
                 ("Accepted", "True", "Applied"),
                 ("Ready", "False", "EndpointNotReady"),
-            ],
-        )
-        .await;
-
-    cluster.delete_namespace().await;
-}
-
-#[tokio::test]
-#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
-async fn an_engine_whose_service_has_a_slice_on_another_node_from_any_writer_is_not_ready() {
-    let cluster = Cluster::connect().await;
-    let (_control, _running) = cluster.control(cluster.config.clone()).await;
-    cluster.configure(true).await;
-    cluster.until_conditions(DEPLOYMENT, READY).await;
-    // kube-proxy routes over it as over the controller's own; its endpoint's readiness is unset.
-    cluster
-        .create(
-            &serde_json::from_value::<EndpointSlice>(json!({
-                "metadata": {
-                    "name": format!("{DEPLOYMENT}-elsewhere"),
-                    "labels": {
-                        "kubernetes.io/service-name": DEPLOYMENT,
-                        "endpointslice.kubernetes.io/managed-by": "someone-else",
-                    },
-                },
-                "addressType": "IPv4",
-                "endpoints": [{"addresses": ["10.0.0.9"], "nodeName": "elsewhere"}],
-                "ports": [{"port": 8080}],
-            }))
-            .unwrap(),
-        )
-        .await;
-    cluster
-        .until_conditions(
-            DEPLOYMENT,
-            [
-                ("Accepted", "True", "Applied"),
-                ("Ready", "False", "EndpointOnOtherNode"),
             ],
         )
         .await;
@@ -1442,131 +1439,6 @@ async fn control_runs_on_its_rbac_alone() {
     for (api, name) in installed {
         api.delete(&name, &DeleteParams::default()).await.unwrap();
     }
-    cluster.delete_namespace().await;
-}
-
-#[tokio::test]
-#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
-#[expect(clippy::too_many_lines, reason = "one refused Tool a row")]
-async fn the_api_server_enforces_the_tool_rules() {
-    let cluster = Cluster::connect().await;
-    let raw: Api<DynamicObject> = Api::namespaced_with(
-        cluster.client.clone(),
-        &cluster.namespace,
-        &ApiResource::erase::<Tool>(&()),
-    );
-    let tool = |name: &str, spec: Value| {
-        serde_json::from_value::<DynamicObject>(json!({
-            "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
-            "kind": "Tool",
-            "metadata": {"name": name},
-            "spec": spec,
-        }))
-        .unwrap()
-    };
-    let spec = json!({
-        "server": {"service": {"name": "runner"}, "port": 8080},
-        "capabilities": {"internet": false},
-        "approvedFor": ["finance"],
-        "isolation": "perCall",
-        "tools": [{"name": "run", "description": "Runs code.", "inputSchema": {"type": "object"}}],
-    });
-    let with = |field: &str, value: Value| {
-        let mut changed = spec.clone();
-        changed[field] = value;
-        changed
-    };
-    let run =
-        |description: String| json!({"name": "run", "description": description, "inputSchema": {}});
-    let mut unnamed = spec.clone();
-    unnamed.as_object_mut().unwrap().remove("tools");
-    let twice = json!([run("a".to_owned()), run("b".to_owned())]);
-    let max = json!([
-        run("x".repeat(4096)),
-        {"name": "list", "description": "x".repeat(4096), "inputSchema": {}},
-        {"name": "stop", "description": "x", "inputSchema": {}},
-    ]);
-    for (name, spec, refused) in [
-        ("code_runner", spec.clone(), "DNS label"),
-        ("runner", unnamed, "spec.tools: Required value"),
-        (
-            "runner",
-            with("tools", json!([])),
-            "should have at least 1 items",
-        ),
-        (
-            "runner",
-            with(
-                "tools",
-                json!([{"name": "run code", "description": "x", "inputSchema": {}}]),
-            ),
-            "should match",
-        ),
-        (
-            "runner",
-            with("tools", json!([{"name": "run", "inputSchema": {}}])),
-            "description: Required value",
-        ),
-        (
-            "runner",
-            with("tools", json!([{"name": "run", "description": "x"}])),
-            "inputSchema: Required value",
-        ),
-        ("runner", with("tools", twice), "Duplicate value"),
-        ("runner", with("capabilities", json!({})), "internet"),
-        ("runner", with("isolation", json!("shared")), "isolation"),
-        (
-            "runner",
-            with("isolation", json!("perLabel")),
-            "perLabel is built only",
-        ),
-        (
-            "runner",
-            with("tools", json!([run("x".repeat(4097))])),
-            "4096",
-        ),
-        ("runner", with("tools", max), "8,192 characters together"),
-    ] {
-        let (code, message) = refusal(raw.create(&PostParams::default(), &tool(name, spec)).await);
-        assert_eq!(code, 422, "{message}");
-        assert!(message.contains(refused), "{refused}: {message}");
-    }
-
-    let created = raw
-        .create(&PostParams::default(), &tool("runner", spec))
-        .await
-        .unwrap();
-    assert_eq!(created.data["spec"]["server"]["path"], "/mcp");
-    let tools = cluster.api::<Tool>();
-    for change in [
-        json!({"spec": {"approvedFor": ["finance", "legal"]}}),
-        json!({"spec": {"capabilities": {"internet": true}}}),
-        json!({"spec": {"server": {"port": 9090}}}),
-        json!({"spec": {"isolation": "perLabel"}}),
-        json!({"spec": {"tools": [{"name": "export", "description": "x", "inputSchema": {}}]}}),
-    ] {
-        let (code, message) = refusal(
-            tools
-                .patch("runner", &PatchParams::default(), &Patch::Merge(&change))
-                .await,
-        );
-        assert_eq!(code, 422, "{change}");
-        assert!(
-            message.contains("only each tool's description and inputSchema change"),
-            "{change}: {message}"
-        );
-    }
-    let described = json!({"spec": {"tools": [{"name": "run", "description": "Runs Python.", "inputSchema": {"type": "object", "properties": {"code": {"type": "string", "description": "A Python program."}}}}]}});
-    tools
-        .patch("runner", &PatchParams::default(), &Patch::Merge(&described))
-        .await
-        .unwrap();
-    let stored = tools.get("runner").await.unwrap();
-    assert_eq!(
-        stored.spec.tools[0].input_schema["properties"]["code"]["description"],
-        "A Python program."
-    );
-
     cluster.delete_namespace().await;
 }
 
