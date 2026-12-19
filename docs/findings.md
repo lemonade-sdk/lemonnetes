@@ -184,6 +184,11 @@ Each label gets its own engines, sharing the prompt cache only within the label 
 
 ### Turning the cache off would make every turn re-read the whole conversation: 17,693 ms a turn at 17K tokens, against 100.8 ms with the cache
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/findings-cache-off.dark.svg">
+  <img alt="Time to read a turn's prompt, n = 10 turns each, on a log scale. At 3,955 to 4,581 tokens: 2,527 ms with the cache off, 54.4 ms on. At 7,935 to 8,456: 5,907 and 70.4 ms. At 16,976 to 17,606: 17,693 and 100.8 ms." src="assets/findings-cache-off.light.svg" width="720">
+</picture>
+
 - **Evidence:** with `cache_prompt: false`, reading a turn's prompt took 2,527 ms at 3,955–4,581 tokens, 5,907 ms at 7,935–8,456, and 17,693 ms at 16,976–17,606; with the cache, 54.4, 70.4, and 100.8 ms (n = 10 turns each), so 46, 84, and 176 times as long without (derived). Through Lemonade, a repeated 1,995-token prompt's first token came in 16 ms with the cache and 1.03 s without. In the prototype, 16 agent sessions of 4 turns sharing one long system prompt ran at 58.5 tok/s in total with the cache and 44.5 without (−24%, derived), and 78.3 tok/s with each session sent back to its last slot.
 - **Conditions:** llama-server b12109, `-np 4 --kv-unified -c 81920`, Qwen3-4B, flash attention and batch sizes at the build's defaults, two conversations over four slots; Lemonade v2026.47.1 passed `cache_prompt` through. Prototype: 2026-11-18, Lemonade 2026.47.1 on Vulkan, Qwen3-30B-A3B Q4_0, 4 slots, unified KV cache, no pauses or tool calls between requests, 86.9% of prompt tokens cacheable, two interleaved runs per configuration, combined in a way not recorded.
 - **Limits:** only prompt reading was timed, without answer lengths. Published agent calls carry 68K–122K prompt tokens ([section 7](#7-what-do-real-chat-and-agent-workloads-look-like)), past these lengths; the prototype's load is heavier and more cacheable than published pacing.
