@@ -3,3 +3,6 @@ __pycache__/
 /crates/target/
 /.demo/
 .terraform/
+deploy/blueprints/*/chart/charts/
+/blueprint.yaml
+/l8s-bp-*.tar

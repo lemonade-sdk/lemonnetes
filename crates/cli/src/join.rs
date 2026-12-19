@@ -24,8 +24,8 @@ use x509_cert::der::Decode;
 use crate::config::Settings;
 use crate::hardware::{HARDWARE, Report};
 use crate::install::{
-    AmdGpu, GpuIsolation, K3S_BINARY, K3S_DATA, Os, Panic, Proxy, check_panic, check_ptrace_scope,
-    gpu_isolation_note, gpu_isolation_ours, k3s_network, k3s_steps, kernel_before, kernel_record,
+    AmdGpu, GpuIsolation, GpuRule, K3S_BINARY, K3S_DATA, Os, Panic, Proxy, check_panic,
+    check_ptrace_scope, gpu_isolation_note, k3s_network, k3s_steps, kernel_before, kernel_record,
     on_k3s_networks, panic_unit_here, render_gid, root_file, systemd,
 };
 use crate::plan::{Plan, Run, Step};
@@ -524,10 +524,6 @@ pub async fn issue(
 }
 
 /// What `l8s join` depends on about this host.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each says whether K3s, ufw, or a file l8s writes is on the host"
-)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewHost {
     pub os: Os,
@@ -539,8 +535,8 @@ pub struct NewHost {
     pub panic_unit: bool,
     /// This host's amdgpu GPUs.
     pub gpus: Vec<AmdGpu>,
-    /// The udev rule l8s writes for GPU isolation is here, as l8s wrote it.
-    pub gpu_isolation_ours: bool,
+    /// What holds the place of the udev rule l8s writes for GPU isolation.
+    pub gpu_isolation_rule: GpuRule,
     /// The kernel's settings the kubelet changes, before any l8s install or join here changed them.
     pub kernel_before: Option<String>,
     /// The proxy this host reaches the internet through, if any.
@@ -564,7 +560,11 @@ impl NewHost {
                 .is_ok_and(|conf| conf.lines().any(|line| line.trim() == "ENABLED=yes")),
             panic_unit: os == Os::Linux && panic_unit_here(),
             gpus: AmdGpu::all(Path::new("/sys")),
-            gpu_isolation_ours: os == Os::Linux && gpu_isolation_ours(Path::new("/")),
+            gpu_isolation_rule: if os == Os::Linux {
+                GpuRule::at(Path::new("/"))
+            } else {
+                GpuRule::Absent
+            },
             kernel_before: (os == Os::Linux)
                 .then(|| kernel_before(Path::new("/")))
                 .flatten(),
@@ -699,7 +699,7 @@ pub fn plan(
     }
     before.extend(kernel_record(host.kernel_before.as_deref()));
     before.extend(panic.steps("k3s-agent", host.panic_unit));
-    before.extend(gpu_isolation.steps(&host.gpus, host.gpu_isolation_ours)?);
+    before.extend(gpu_isolation.steps(&host.gpus, host.gpu_isolation_rule)?);
     let mut steps = k3s_steps(
         settings,
         &token.k3s,
@@ -950,7 +950,7 @@ mod tests {
                 partitions: Some(Ok(1)),
                 cleaner: true,
             }],
-            gpu_isolation_ours: false,
+            gpu_isolation_rule: GpuRule::Absent,
             kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             report: halo(),
@@ -1051,7 +1051,7 @@ mod tests {
             "{isolated}"
         );
         let ours = NewHost {
-            gpu_isolation_ours: true,
+            gpu_isolation_rule: GpuRule::Ours,
             ..linux()
         };
         golden(

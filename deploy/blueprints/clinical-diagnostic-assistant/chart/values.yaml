@@ -1,0 +1,35 @@
+images:
+  orchestrator:
+    tag: "0.2.3@sha256:dbf5a07c093c1820a015abb2a1c44a133abe090d117ac0c17a1e8abe6defc6b5"
+  ui:
+    tag: "0.2.3@sha256:5466815b6b337472528c940157f4c7d65338c2451bb96410594affe31e8b3fb5"
+pipeline:
+  llmModel: Gemma-3-4b-it-GGUF
+  llmTimeout: "900"
+medgemma:
+  enabled: false
+  existingService: http://127.0.0.1:13309
+  apiKey: l8s-key-sidecar
+storage:
+  hfCache:
+    storageClassName: local-path
+    size: 4Gi
+corsOrigins: http://localhost:8080
+# Memory requests near each container's measured peak, and limits with headroom. 100m of CPU each, as the other
+# blueprints ask, with no CPU limit, so the blueprint fits beside Lemonnetes on a 4-core node.
+ner:
+  resources:
+    requests: {cpu: 100m, memory: 3Gi}
+    limits: {cpu: null, memory: 5Gi}
+embedding:
+  resources:
+    requests: {cpu: 100m, memory: 384Mi}
+    limits: {cpu: null, memory: 1Gi}
+orchestrator:
+  resources:
+    requests: {cpu: 100m, memory: 384Mi}
+    limits: {cpu: null, memory: 1Gi}
+ui:
+  resources:
+    requests: {cpu: 100m, memory: 64Mi}
+    limits: {cpu: null, memory: 256Mi}
