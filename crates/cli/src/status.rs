@@ -350,7 +350,11 @@ async fn engines(
     lemonades: &BTreeMap<String, Result<Lemonade, String>>,
     queues: &Result<BTreeMap<String, Queue>, String>,
 ) -> Result<(String, bool), String> {
-    let (engines, served) = declared_engines(client.clone(), settings).await?;
+    let (engines, models) = declared_engines(client.clone(), settings).await?;
+    let served = models
+        .into_iter()
+        .map(|(name, model)| (name, model.spec.name))
+        .collect();
     if engines.is_empty() {
         return Ok((String::new(), true));
     }
@@ -387,25 +391,25 @@ async fn engines(
     Ok(engine_table(&engines, &served, lemonades, queues, &short))
 }
 
-/// The engines the install declares, and the name each Model serves, by its object's name.
+/// The engines the install declares, and its Models, by their objects' names.
 pub async fn declared_engines(
     client: Client,
     settings: &Settings,
-) -> Result<(Vec<ModelDeployment>, BTreeMap<String, String>), String> {
-    let served = list_kind(
+) -> Result<(Vec<ModelDeployment>, BTreeMap<String, Model>), String> {
+    let models = list_kind(
         &Api::<Model>::namespaced(client.clone(), &settings.namespace),
         "Models",
     )
     .await?
     .into_iter()
-    .filter_map(|m| Some((m.metadata.name?, m.spec.name)))
+    .filter_map(|m| Some((m.metadata.name.clone()?, m)))
     .collect();
     let engines = list_kind(
         &Api::<ModelDeployment>::namespaced(client, &settings.namespace),
         "ModelDeployments",
     )
     .await?;
-    Ok((engines, served))
+    Ok((engines, models))
 }
 
 /// Why `pod`'s registrar holds back a new engine, if it does: the memory its engines need,

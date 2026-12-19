@@ -8,13 +8,14 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::IsTerminal;
 use std::time::Duration;
 
-use control::crd::{ModelDeployment, User};
+use control::crd::{Model, ModelDeployment, User};
 use futures::{AsyncBufReadExt, TryStreamExt};
 use k8s_openapi::api::core::v1::{Node, Pod};
 use k8s_openapi::jiff::Timestamp;
 use k8s_openapi::jiff::tz::TimeZone;
 use kube::api::{ListParams, LogParams};
 use kube::{Api, Client, ResourceExt};
+use policy::Label;
 use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot};
 
@@ -449,23 +450,27 @@ pub struct Engine {
 impl Engine {
     fn of(
         engine: ModelDeployment,
-        served: &BTreeMap<String, String>,
+        models: &BTreeMap<String, Model>,
         (queues, speeds): (&BTreeMap<String, Queue>, &BTreeMap<String, Speed>),
     ) -> Self {
         let name = engine.name_any();
         let queue = queues.get(&name).copied();
+        let model = models.get(&engine.spec.model);
+        let trusted = Label::new(&engine.spec.trusted_for);
+        let label = match model {
+            Some(model) => trusted.meet(&Label::new(&model.spec.approved_for)),
+            None => trusted,
+        }
+        .to_string();
         Self {
             slots: queue.and_then(|q| q.slots),
             queue,
             ready: status::condition(engine.status.as_ref(), "Ready").is_ok(),
-            model: served
-                .get(&engine.spec.model)
-                .unwrap_or(&engine.spec.model)
-                .clone(),
-            tags: if engine.spec.trusted_for.is_empty() {
+            model: model.map_or_else(|| engine.spec.model.clone(), |m| m.spec.name.clone()),
+            tags: if label.is_empty() {
                 "public".to_owned()
             } else {
-                engine.spec.trusted_for.join(",")
+                label
             },
             speed: speeds.get(&name).copied(),
             service: engine.spec.engine_service.map(|s| s.name),
@@ -529,9 +534,9 @@ impl Snapshot {
             |text| live::parse_lemonade_metrics(&text),
         );
         let engines: Vec<Engine> = match engines {
-            Ok((engines, served)) => engines
+            Ok((engines, models)) => engines
                 .into_iter()
-                .map(|engine| Engine::of(engine, &served, (&queues, &speeds)))
+                .map(|engine| Engine::of(engine, &models, (&queues, &speeds)))
                 .collect(),
             Err(e) => {
                 problems.push(format!("Engines: unknown, {e}"));
@@ -872,6 +877,33 @@ mod tests {
             (&queues, &BTreeMap::new()),
         );
         assert_eq!(engine.slots, Some(4));
+    }
+
+    #[test]
+    fn an_engine_s_tags_are_the_label_control_serves_it_at() {
+        let tags = |trusted_for: &[&str], approved_for: &[&str]| {
+            let model: Model = serde_json::from_value(serde_json::json!({
+                "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+                "kind": "Model",
+                "metadata": {"name": "qwen-model"},
+                "spec": {"name": "Qwen3-0.6B", "recipe": "llamacpp", "checkpoints": {}, "approvedFor": approved_for}
+            }))
+            .unwrap();
+            let models = BTreeMap::from([("qwen-model".to_owned(), model)]);
+            let engine = Engine::of(
+                deployment(trusted_for),
+                &models,
+                (&BTreeMap::new(), &BTreeMap::new()),
+            );
+            assert_eq!(engine.model, "Qwen3-0.6B");
+            engine.tags
+        };
+        assert_eq!(
+            tags(&["legal", "finance"], &["finance", "legal"]),
+            "finance,legal"
+        );
+        assert_eq!(tags(&["legal", "finance"], &["finance"]), "finance");
+        assert_eq!(tags(&["finance"], &["legal"]), "public");
     }
 
     #[test]
