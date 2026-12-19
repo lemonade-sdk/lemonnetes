@@ -721,8 +721,6 @@ pub fn plan(
     Ok(Plan(steps))
 }
 
-/// Once the agent runs: waiting for its Node `name` to register, then reporting `report`, and the
-/// token's join ID, on it.
 /// The shell that waits for Node `$1` to register, saying why every 30 s itself, since a line l8s
 /// redraws would draw over sudo's password prompt; with `quiet`, as `--quiet` asks, silently.
 fn registration_wait(quiet: bool) -> String {
@@ -737,6 +735,8 @@ fn registration_wait(quiet: bool) -> String {
     )
 }
 
+/// Once the agent runs: waiting for its Node `name` to register, then reporting `report`, and the
+/// token's join ID, on it.
 fn registered(token: &JoinToken, name: &str, report: &Report) -> Result<[Step; 2], String> {
     // Under OpenRC, K3s's install script returns once the agent starts, before it registers.
     let mut registered = Run::root([
