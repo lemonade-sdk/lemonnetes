@@ -4,6 +4,8 @@ Steps that need root (each runs through sudo):
   sudo systemctl disable --now l8s-no-panic-reboot.service
   sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
   sudo systemctl daemon-reload
+  sudo tee /sys/class/drm/card1/device/enforce_isolation < [0]
+  sudo rm -f /etc/udev/rules.d/90-l8s-gpu-isolation.rules
   if l8s's record /etc/sysctl.d/90-kubelet.conf.before is here, and no kubelet, K3s, or RKE2 runs here: sudo rm -f /etc/sysctl.d/90-kubelet.conf, sudo sysctl -p the record, then sudo rm -f the record
 
 Plan:
@@ -12,5 +14,7 @@ Plan:
   [sudo]  sudo systemctl disable --now l8s-no-panic-reboot.service
   [sudo]  sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
   [sudo]  sudo systemctl daemon-reload
+  [sudo]  sudo tee /sys/class/drm/card1/device/enforce_isolation < [0]
+  [sudo]  sudo rm -f /etc/udev/rules.d/90-l8s-gpu-isolation.rules
   [sudo]  if l8s's record /etc/sysctl.d/90-kubelet.conf.before is here, and no kubelet, K3s, or RKE2 runs here: sudo rm -f /etc/sysctl.d/90-kubelet.conf, sudo sysctl -p the record, then sudo rm -f the record
   [you]   rm -f /home/alice/.config/l8s/registry-ca.key /home/alice/.config/l8s/registry-ca.crt
