@@ -4,9 +4,6 @@
 # xz, and lscpu), what the chart's scripts run (curl, Perl's JSON::PP, awk, and coreutils), GCC's libatomic, which
 # whisper.cpp's ROCm build loads, and the Vulkan loader and Mesa's AMD driver, which llama.cpp's Vulkan builds load.
 # Engines arrive as the builds the download Job installs, so none is here.
-# One moment of Debian's snapshot archive, for both stages below.
-ARG SNAPSHOT=20261216T000000Z
-
 # Lemonade's image is amd64 only; its resources are the same files on every architecture.
 FROM --platform=linux/amd64 ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c AS lemonade
 
@@ -22,18 +19,21 @@ RUN mkdir /out && \
     tar -xzf "/src/$TARGETARCH.tar.gz" -C /out --strip-components=1 --wildcards '*/lemond' '*/lemonade' && \
     touch -d @0 /out/lemond /out/lemonade
 
+# Packages come from one moment of Debian's snapshot archive, its security updates included, so a rebuild installs the
+# same versions. That's HTTP, since the image has no CA certificates yet, and apt checks the snapshot's signature.
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS trixie
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+ARG SNAPSHOT=20261216T000000Z
+RUN sed -i -E "s|^URIs: http://deb.debian.org/(debian(-security)?)\$|URIs: http://snapshot.debian.org/archive/\1/$SNAPSHOT|" \
+      /etc/apt/sources.list.d/debian.sources; \
+    echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot
+
 # RADV, Mesa's Vulkan driver for AMD GPUs, at the Mesa version Lemonade's image has, from Debian's source of it, with
 # Debian's patches and hardening flags, but without LLVM, which Debian's build links for a fallback to RADV's own
 # compiler, ACO, and without window-system support, which llama.cpp's compute doesn't use. Debian 13's own Mesa is
 # older, so the image takes only this driver and its manifest, not Debian's mesa-vulkan-drivers.
-FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS radv
-SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
-ARG SNAPSHOT
-RUN sed -i -e "s|^URIs: http://deb.debian.org/debian\$|URIs: http://snapshot.debian.org/archive/debian/$SNAPSHOT|" \
-      -e "s|^URIs: http://deb.debian.org/debian-security\$|URIs: http://snapshot.debian.org/archive/debian-security/$SNAPSHOT|" \
-      /etc/apt/sources.list.d/debian.sources; \
-    echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot; \
-    apt-get update; \
+FROM trixie AS radv
+RUN apt-get update; \
     apt-get install -y --no-install-recommends build-essential dpkg-dev meson ninja-build pkg-config python3-mako \
       python3-yaml python3-packaging glslang-tools bison flex libdrm-dev libelf-dev libexpat1-dev zlib1g-dev libzstd-dev
 ADD --checksum=sha256:91fee469af69e03bf7130605d798e015302cb8cde9aa12d7dc20e82b8e412e20 \
@@ -61,21 +61,13 @@ RUN cd /src; \
     strip --strip-unneeded "/out/$lib/libvulkan_radeon.so"; \
     find /out -exec touch -h -d @0 {} +
 
-FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
-# Packages come from one moment of Debian's snapshot archive, its security updates included, so a rebuild installs the
-# same versions. That's HTTP, since the image has no CA certificates yet, and apt checks the snapshot's signature. Then
-# apt goes, so the image has no package manager, only dpkg's records, which scanners and SBOMs read, and so do the
-# packages of Debian's base image that no program here loads or runs: bash, PAM, systemd's libraries, shadow's login
-# and passwd, and the like, whose dependents (util-linux, for lscpu, and perl-base) run without them here. Perl's
-# modules come without the rest of Perl, since the chart's scripts need only JSON::PP. RADV's own libraries come by
-# name, since no package of the image holds it.
-ARG SNAPSHOT
-RUN sed -i -e "s|^URIs: http://deb.debian.org/debian\$|URIs: http://snapshot.debian.org/archive/debian/$SNAPSHOT|" \
-      -e "s|^URIs: http://deb.debian.org/debian-security\$|URIs: http://snapshot.debian.org/archive/debian-security/$SNAPSHOT|" \
-      /etc/apt/sources.list.d/debian.sources; \
-    echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot; \
-    apt-get update; \
+FROM trixie
+# Once its packages are in, apt goes, so the image has no package manager, only dpkg's records, which scanners and SBOMs
+# read, and so do the packages of Debian's base image that no program here loads or runs: bash, PAM, systemd's
+# libraries, shadow's login and passwd, and the like, whose dependents (util-linux, for lscpu, and perl-base) run
+# without them here. Perl's modules come without the rest of Perl, since the chart's scripts need only JSON::PP. RADV's
+# own libraries come by name, since no package of the image holds it.
+RUN apt-get update; \
     apt-get upgrade -y; \
     apt-get install -y --no-install-recommends ca-certificates curl libatomic1 libdrm-amdgpu1 libelf1t64 libexpat1 \
       libgomp1 libvulkan1 perl-modules-5.40 unzip xz-utils; \
