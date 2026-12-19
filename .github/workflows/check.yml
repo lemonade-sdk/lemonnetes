@@ -40,7 +40,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -91,7 +92,8 @@ jobs:
       - name: Every bash and PowerShell block in the docs runs in a job, or is exempt with its reason
         run: python3 .github/scripts/docs-blocks.py check
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - &helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ env.HELM_VERSION }}
           checksum-policy: required
@@ -288,7 +290,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout-history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -354,9 +357,7 @@ jobs:
       run:
         working-directory: crates
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -379,14 +380,9 @@ jobs:
       run:
         working-directory: crates
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
       - name: Test the CLI natively, its paths and install plans included
         run: |
@@ -398,9 +394,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
@@ -419,9 +413,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: The oldest Helm l8s takes
         id: minimum
@@ -472,16 +464,12 @@ jobs:
       run:
         working-directory: crates
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - &cargo-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index/
@@ -565,18 +553,9 @@ jobs:
       SHARD: ${{ matrix.shard }}
       RUN_NUMBER: ${{ github.run_number }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      - *checkout-history
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            crates/target/
-          key: rust-${{ hashFiles('crates/rust-toolchain.toml', 'crates/Cargo.lock') }}
+      - *cargo-cache
 
       - name: Toolchain and cargo-mutants
         timeout-minutes: 5
@@ -610,10 +589,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      - *checkout-history
 
       - name: Comments in the change
         env:
@@ -632,9 +608,7 @@ jobs:
     outputs:
       upgrade-from: ${{ steps.base.outputs.upgrade-from }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: The README and the playbooks use the chart's version, a release's no older than the latest, which the upgrade playbook's title names
         id: base
@@ -684,9 +658,7 @@ jobs:
       # The suites' upgrades and rollbacks would otherwise prune revision 1, the base chart the last steps return to.
       HELM_MAX_HISTORY: "0"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: K3s
         timeout-minutes: 15
@@ -694,15 +666,13 @@ jobs:
           source .github/scripts/annotate-failures.sh "K3s"
           bash .github/scripts/cluster.sh k3s
 
-      - name: CoreDNS's query log, for the check that no cluster-internal name leaves the cluster
+      - &dns-log
+        name: CoreDNS's query log, for the check that no cluster-internal name leaves the cluster
         run: |
           source .github/scripts/annotate-failures.sh "CoreDNS's query log"
           python3 .github/scripts/dns-leaks.py log
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
       - name: Base chart, the latest release's
         timeout-minutes: 5
@@ -1085,12 +1055,14 @@ jobs:
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
           kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
 
-      - name: No cluster-internal name left the cluster, by CoreDNS's query log
+      - &dns-leaks
+        name: No cluster-internal name left the cluster, by CoreDNS's query log
         run: |
           source .github/scripts/annotate-failures.sh "DNS leaks"
           python3 .github/scripts/dns-leaks.py check --image "$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)"
 
-      - name: Cluster state
+      - &k3s-state
+        name: Cluster state
         if: ${{ !success() }}
         run: bash .github/scripts/cluster-state.sh k3s
 
@@ -1099,14 +1071,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
       - &buildkit
         name: BuildKit, as the Release workflow runs it
@@ -1338,9 +1305,7 @@ jobs:
       # Each target's own cache. The images' keeps buildx-, a prefix none of the others' keys start with.
       CACHE: ${{ matrix.target == 'images' && 'buildx' || format('{0}-buildx', matrix.target) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - *buildkit
 
@@ -1406,7 +1371,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout-base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A pull request's merge and main's head, its first parent, whose images the scan compares.
           fetch-depth: 2
@@ -1497,9 +1463,7 @@ jobs:
         shard: [read, upgrade, download-upgrade, download-change, download-files, download-removal, download-rollback, apps-demo, apps-open-webui, apps-dashboards]
     timeout-minutes: 100
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: K3s in a WSL2 distro, at the version l8s install installs on Linux
         # Room for start-wsl-k3s.ps1's two 240 s attempts at the node, though the step takes about a minute.
@@ -1709,9 +1673,7 @@ jobs:
         # Run it from a clone builds the gateway and the CLI in Rancher Desktop, uncached, in 30 to 50 minutes, so only the nightly run takes it.
         doc: ${{ fromJSON(inputs.full && '["quickstart.md", "CONTRIBUTING.md"]' || '["quickstart.md"]') }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -2030,9 +1992,7 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - *rancher-desktop-download
       - *rancher-desktop-install
@@ -2147,14 +2107,9 @@ jobs:
     env:
       FLAVOR: ${{ matrix.flavor }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
       - name: Cluster
         timeout-minutes: 15
@@ -2239,9 +2194,7 @@ jobs:
         # The full suite, its tests that upgrade in a job of their own, and beside them the playbook's check of zot and the demo.
         shard: [tests, upgrade, apps]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - &registry-files
         name: The registry's certificate and each host's registries.yaml, with the playbook's own commands
@@ -2273,10 +2226,7 @@ jobs:
           # Kubernetes resizes no Lemonade pod past its Node's allocatable memory, the most a host's engines may need.
           echo "::notice title=allocatable memory::$(KUBECONFIG=$HOME/.kube/k3d.yaml kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.allocatable.memory}; {end}')"
 
-      - name: CoreDNS's query log, for the check that no cluster-internal name leaves the cluster
-        run: |
-          source .github/scripts/annotate-failures.sh "CoreDNS's query log"
-          python3 .github/scripts/dns-leaks.py log
+      - *dns-log
 
       - *download-build
 
@@ -2356,12 +2306,10 @@ jobs:
           done | awk '$2 != "k3d-l8s-server-0"')
           [ -z "$off" ] || { echo "::error::pods off the K3s server: $off"; exit 1; }
 
-      - name: No cluster-internal name left the cluster, by CoreDNS's query log
-        run: |
-          source .github/scripts/annotate-failures.sh "DNS leaks"
-          python3 .github/scripts/dns-leaks.py check --image "$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)"
+      - *dns-leaks
 
-      - name: Cluster state
+      - &k3d-state
+        name: Cluster state
         if: ${{ !success() }}
         run: bash .github/scripts/cluster-state.sh k3d
 
@@ -2378,9 +2326,7 @@ jobs:
         # with none; fresh: l8s install --several-hosts from the start, then a host is added with none.
         case: [grow, prep, fresh]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - *registry-files
 
@@ -2388,10 +2334,7 @@ jobs:
 
       - *download-build
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
       - name: The server serving alone, with l8s install on the CPU, a key for alice, and a request every half second through the gateway
         timeout-minutes: 30
@@ -2585,9 +2528,7 @@ jobs:
           echo "::notice title=grow pauses ($CASE)::$(grep '^ *- ' "$RUNNER_TEMP/grow-summary.md" | sed 's/^ *- //' | paste -sd' ' -)"
           exit "$status"
 
-      - name: Cluster state
-        if: ${{ !success() }}
-        run: bash .github/scripts/cluster-state.sh k3d
+      - *k3d-state
 
   install-over-k3s:
     name: l8s install over an older install's K3s
@@ -2600,10 +2541,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
       - *download-build
 
@@ -2707,14 +2645,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
       - *download-build
 
@@ -3035,16 +2968,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
-      - name: Cluster
+      - &kind
+        name: Cluster
         timeout-minutes: 15
         run: |
           source .github/scripts/annotate-failures.sh "Cluster"
@@ -3171,7 +3100,8 @@ jobs:
             [ -z "$(kubectl get "$object" --ignore-not-found -o name)" ] || { echo "::error::$object is still there after Uninstall"; exit 1; }
           done
 
-      - name: Cluster state
+      - &kind-state
+        name: Cluster state
         if: ${{ !success() }}
         run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
 
@@ -3181,18 +3111,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
-      - name: Cluster
-        timeout-minutes: 15
-        run: bash .github/scripts/cluster.sh kind
+      - *kind
 
       - *download-build
 
@@ -3219,20 +3142,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
-      - name: Cluster
-        timeout-minutes: 15
-        run: |
-          source .github/scripts/annotate-failures.sh "Cluster"
-          bash .github/scripts/cluster.sh kind
+      - *kind
 
       - *download-build
 
@@ -3340,9 +3254,7 @@ jobs:
           eval "$models" > bob-closed.json
           jq -e '.error.code == "invalid_api_key"' bob-closed.json
 
-      - name: Cluster state
-        if: ${{ !success() }}
-        run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
+      - *kind-state
 
   fuzz-build:
     name: Build the gateway's fuzz targets once, for each target's job
@@ -3355,9 +3267,7 @@ jobs:
       run:
         working-directory: crates/gateway
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: The pinned nightly Rust and cargo-fuzz
         timeout-minutes: 5
@@ -3404,9 +3314,7 @@ jobs:
       run:
         working-directory: crates/gateway
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -3522,18 +3430,11 @@ jobs:
       DIAGNOSE: ${{ matrix.diagnose }}
       RETRIES: ${{ matrix.retries }}
     steps: &blueprint-steps
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
-      - name: Cluster
-        timeout-minutes: 15
-        run: bash .github/scripts/cluster.sh kind
+      - *kind
 
       - *download-build
 
@@ -3628,9 +3529,7 @@ jobs:
         if: ${{ failure() && matrix.diagnose }}
         run: bash -c "$DIAGNOSE"
 
-      - name: Cluster state
-        if: ${{ !success() }}
-        run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
+      - *kind-state
 
   blueprints-nightly:
     name: The ${{ matrix.playbook }} blueprint's steps, on kind on the CPU, nightly
@@ -3791,11 +3690,7 @@ jobs:
       # Qwen3-0.6B skipped the requested tool call in 1 of 5 runs.
       MODEL: Qwen3-4B-Instruct-2507-GGUF
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # A pull request's merge and main's head, its first parent, whose images the scan compares.
-          fetch-depth: 2
-          persist-credentials: false
+      - *checkout-base
 
       # The scan builds main's image for a pull request that changes it, and the docker driver can't write an archive.
       - *buildkit
@@ -3841,15 +3736,9 @@ jobs:
       # As the build job's: only runs by people with write access save.
       SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # A pull request's merge and main's head, its first parent, whose images the scan compares.
-          fetch-depth: 2
-          persist-credentials: false
+      - *checkout-base
 
-      - name: BuildKit, as the Release workflow runs it
-        timeout-minutes: 5
-        run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
+      - *buildkit
 
       # Its own prefix, which the build job's restore-keys, buildx-, doesn't match.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -3921,9 +3810,7 @@ jobs:
           kubectl get nodes -o jsonpath='{.items[*].metadata.labels.kubernetes\.io/arch}' | grep -qx arm64
           [ -z "$(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].spec.template.spec.nodeSelector.kubernetes\.io/arch}')" ]
 
-      - name: Cluster state
-        if: ${{ !success() }}
-        run: bash .github/scripts/cluster-state.sh k3s
+      - *k3s-state
 
   checks:
     name: Checks
