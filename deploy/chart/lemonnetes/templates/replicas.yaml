@@ -1,6 +1,5 @@
-{{- /* Each replica engine: a server of its own in a pod of its own, behind a Service of its own, serving one model to
-one label. The pod carries its ModelDeployment's hash, which the Service selects, so a changed engine's Service never
-lists the pod that served the engine it replaces. */}}
+{{- /* Each replica engine: a server of its own in a pod of its own, serving one model to one label, behind a Service
+of its version alone, so a changed engine's ModelDeployment never names a Service that listed the pod it replaces. */}}
 {{- range include "l8s.replicas" . | fromJsonArray }}
 {{- $selector := merge (dict "l8s.lemonade-server.ai/engine" .name) (include "l8s.replicaSelectorLabels" $ | fromYaml) }}
 {{- $devices := dict }}
@@ -15,7 +14,7 @@ lists the pod that served the engine it replaces. */}}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ .service }}
+  name: {{ .deployment }}
   labels:
     {{- include "l8s.chartLabels" $ | nindent 4 }}
     {{- toYaml $selector | nindent 4 }}
@@ -28,7 +27,7 @@ data:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ .service }}
+  name: {{ .deployment }}
   labels:
     {{- include "l8s.chartLabels" $ | nindent 4 }}
     {{- toYaml $selector | nindent 4 }}
@@ -155,7 +154,7 @@ spec:
             readOnly: true
         - name: pins
           configMap:
-            name: {{ .service }}
+            name: {{ .deployment }}
         - name: tmp
           emptyDir:
             sizeLimit: 1Gi

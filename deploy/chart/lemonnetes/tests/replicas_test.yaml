@@ -220,13 +220,6 @@ tests:
         documentSelector:
           path: kind
           value: Service
-      - equal:
-          path: metadata.name
-          value: lemonade-chat-0f20ec7b
-        template: engines.yaml
-        documentSelector:
-          path: kind
-          value: ModelDeployment
 
   - it: makes a retagged engine a new version, whose Service never lists the old pod
     set:
@@ -242,6 +235,37 @@ tests:
         documentSelector:
           path: kind
           value: Service
+      - notEqual:
+          path: metadata.name
+          value: lemonade-replica-chat-0f20ec7b
+        template: replicas.yaml
+        documentSelector:
+          path: kind
+          value: Service
+      - equal:
+          path: metadata.name
+          value: lemonade-replica-chat
+        template: replicas.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: names each version's Service by its version, so a new version's ModelDeployment names a Service with no old pod
+    asserts:
+      - equal:
+          path: metadata.name
+          value: lemonade-replica-chat-0f20ec7b
+        template: replicas.yaml
+        documentSelector:
+          path: kind
+          value: Service
+      - equal:
+          path: spec.engineService.name
+          value: lemonade-replica-chat-0f20ec7b
+        template: engines.yaml
+        documentSelector:
+          path: kind
+          value: ModelDeployment
 
   - it: writes the engine's slots and Service on its ModelDeployment, and the Model's kind and routes
     template: engines.yaml
@@ -253,7 +277,7 @@ tests:
             model: lemonade-qwen3-0.6b-replica-f75d0497
             trustedFor: [finance]
             engineService:
-              name: lemonade-replica-chat
+              name: lemonade-replica-chat-0f20ec7b
             slots: 1
         documentSelector:
           path: kind
@@ -284,7 +308,7 @@ tests:
           value: []
       - equal:
           path: spec.engineService.name
-          value: lemonade-replica-qwen3-0-6b-replica-9541c1
+          value: lemonade-replica-qwen3-0-6b-replica-9541c1-92672595
 
   - it: lets only the gateway reach a replica, and a replica reach nothing
     template: networkpolicy.yaml

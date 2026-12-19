@@ -118,9 +118,9 @@ replica, so values alone say, and l8s.models checks the entries. */}}
 {{- if and .Values.models (eq (int $replicas) (len .Values.models)) }}true{{ end }}
 {{- end }}
 
-{{- /* Each replica engine, as JSON: an engine of a replica model, on node, behind a Service of its own, with its
-ModelDeployment's name, and that name's hash, which its pod carries and its Service selects, so a changed engine's
-Service never lists the pod of the engine it replaces. */}}
+{{- /* Each replica engine, as JSON: an engine of a replica model, on node, with its Deployment's name, its version, a hash
+of its ModelDeployment and registration, which its pod carries, and the Service of that version alone, which selects
+it, so a changed engine's ModelDeployment never names a Service that lists the pod of the engine it replaces. */}}
 {{- define "l8s.replicas" -}}
 {{- $replicas := list }}
 {{- $models := dict }}
@@ -133,13 +133,13 @@ Service never lists the pod of the engine it replaces. */}}
 {{- if or .ctxSize .thinking .hostKind }}
 {{- fail (printf "engine %s serves a replica model, which takes no ctxSize, thinking, or hostKind: its server sets its own context and thinking, and it runs on node" .name) }}
 {{- end }}
-{{- $service := printf "%s-replica-%s" $.Release.Name .name }}
-{{- if gt (len $service) 63 }}
-{{- fail (printf "engine %s's Service would be %s, longer than Kubernetes's 63 characters; use a shorter release or engine name" .name $service) }}
+{{- $deployment := printf "%s-replica-%s" $.Release.Name .name }}
+{{- if gt (len $deployment) 54 }}
+{{- fail (printf "engine %s's Service would be %s and a hash, longer than Kubernetes's 63 characters; use a shorter release or engine name" .name $deployment) }}
 {{- end }}
-{{- $engine := merge (dict "node" $node "service" $service "replica" (get $models .model).replica "checkpoint" (get $models .model).checkpoints.main) (deepCopy .) }}
-{{- $object := include "l8s.deploymentObject" (list $ $engine) }}
-{{- $replicas = append $replicas (merge (dict "object" $object "version" ($object | trunc -8)) $engine) }}
+{{- $engine := merge (dict "node" $node "service" $deployment "replica" (get $models .model).replica "checkpoint" (get $models .model).checkpoints.main) (deepCopy .) }}
+{{- $version := include "l8s.deploymentObject" (list $ $engine) | trunc -8 }}
+{{- $replicas = append $replicas (merge (dict "deployment" $deployment "service" (printf "%s-%s" $deployment $version) "version" $version) $engine) }}
 {{- end }}
 {{- end }}
 {{- toJson $replicas }}
