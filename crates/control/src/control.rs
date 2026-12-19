@@ -134,6 +134,8 @@ struct Request {
     user_uid: Option<String>,
     /// The model the client named, which every deployment it starts on must serve.
     model: Option<String>,
+    /// The gateway's route it came on, which a replica it starts on must serve.
+    route: Option<String>,
     started: Option<Started>,
 }
 
@@ -825,6 +827,7 @@ impl Control {
                 session_uid: holder.session.uid(),
                 user_uid: holder.user.uid(),
                 model: model.map(|m| m.as_str().to_owned()),
+                route: route.map(str::to_owned),
                 started: None,
             },
         );
@@ -981,14 +984,23 @@ impl Control {
             Err(Denial::RequestNotUnstarted)
         } else {
             self.place(&holder, deployment.as_str())
-                .and_then(|(engine, endpoint)| match &open.model {
-                    Some(model) if *model != engine.served => {
-                        Err(Denial::DeploymentServesOtherModel {
-                            model: model.clone(),
-                        })
-                    }
-                    _ => Ok((engine, endpoint)),
-                })
+                .and_then(
+                    |(engine, endpoint)| match (&open.model, &open.route, &engine.routes) {
+                        (Some(model), _, _) if *model != engine.served => {
+                            Err(Denial::DeploymentServesOtherModel {
+                                model: model.clone(),
+                            })
+                        }
+                        (_, Some(route), Some(served)) if !served.contains(route) => {
+                            Err(Denial::RouteNotServed {
+                                model: engine.served.clone(),
+                                route: route.clone(),
+                                served: served.clone(),
+                            })
+                        }
+                        _ => Ok((engine, endpoint)),
+                    },
+                )
                 .inspect(|(engine, _)| {
                     open.started = Some(Started {
                         deployment: engine.name.clone(),

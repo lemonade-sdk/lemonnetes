@@ -1853,3 +1853,35 @@ async fn a_route_a_replica_model_s_engines_don_t_serve_is_refused_ready_or_not()
             .is_ok()
     );
 }
+
+#[tokio::test]
+async fn a_request_waiting_for_a_replica_whose_model_stops_serving_its_route_is_refused_at_dispatch()
+ {
+    let mut world = World::new();
+    with_replica(&mut world);
+    let opened = world
+        .control
+        .open_request(
+            &key_hash("key-a"),
+            Some(&name("Qwen3-0.6B-Replica")),
+            Some("/v1/chat/completions"),
+        )
+        .unwrap();
+    // An upgrade changes the model's routes while the request waits for a slot.
+    let mut replica = model("replica", "Qwen3-0.6B-Replica", &["finance"]);
+    replica.spec.engine = EngineKind::Replica;
+    replica.spec.routes = Some(vec!["/v1/embeddings".to_owned()]);
+    put(&mut world.models, replica);
+    assert_eq!(
+        denial(
+            world
+                .control
+                .dispatch(&key_hash("key-a"), opened.request, &name("engine-replica"))
+        ),
+        Denial::RouteNotServed {
+            model: "Qwen3-0.6B-Replica".to_owned(),
+            route: "/v1/chat/completions".to_owned(),
+            served: vec!["/v1/embeddings".to_owned()],
+        }
+    );
+}
