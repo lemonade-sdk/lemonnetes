@@ -24,10 +24,6 @@ env:
   CARGO_NET_RETRY: "5"
   HELM_VERSION: v4.3.3
   HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
-  NFPM_VERSION: 2.49.2
-  NFPM_SHA256: 494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
-  AH_VERSION: 1.26.0
-  AH_SHA256: d578a922f260aa242708e2ae3281e27642a647144a7873d1e01277d0df8b0766
   SCOOP_INSTALL_COMMIT: e983215f03f87e63e341337fe106fb5fc9c35bd1
   SCOOP_INSTALL_SHA256: 4d2e09ddc6deba5268dc8125f5234c16327cc3f39b104172e91fe3838ac9c639
   IMAGE: ghcr.io/lemonade-sdk/l8s-gateway
@@ -704,11 +700,7 @@ jobs:
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           # The commit's time, so that the tag's run packages the draft's files byte for byte.
           epoch=$(git log -1 --format=%ct)
-          ubuntu=$(grep -om1 'docker.io/library/ubuntu:[^ ]*' .github/pins/Dockerfile)
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/nfpm.tar.gz" \
-            "https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
-          echo "$NFPM_SHA256  $RUNNER_TEMP/nfpm.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/nfpm.tar.gz" -C "$RUNNER_TEMP/bin" nfpm
+          nfpm=$(grep -om1 'docker.io/goreleaser/nfpm:[^ ]*' .github/pins/Dockerfile)
           mkdir "$RUNNER_TEMP/again-packages"
           for arch in amd64 arm64; do
             stage=$RUNNER_TEMP/stage-$arch
@@ -716,18 +708,17 @@ jobs:
             cp "$RUNNER_TEMP/release/l8s-linux-$arch" "$stage/l8s"
             cp LICENSE "$RUNNER_TEMP/image/NOTICES.html" "$RUNNER_TEMP"/release/l8s.{bash,zsh,fish} "$stage/"
             gzip -9nc "$RUNNER_TEMP/release/l8s.1" > "$stage/l8s.1.gz"
-            for format in deb rpm; do
-              (cd "$stage" && SOURCE_DATE_EPOCH=$epoch ARCH=$arch VERSION=$version \
-                nfpm package -f "$GITHUB_WORKSPACE/.github/packaging/nfpm.yaml" -p "$format" -t "$RUNNER_TEMP/release/l8s-linux-$arch.$format")
-            done
             # The tag's run packages on another runner, with another hostname and a checkout at another time.
-            touch "$stage"/*
+            for out in release again-packages; do
+              for format in deb rpm; do
+                docker run --rm --network none --hostname "$out" --user "$(id -u):$(id -g)" \
+                  -v "$GITHUB_WORKSPACE/.github/packaging/nfpm.yaml:/nfpm.yaml:ro" -v "$stage:/stage:ro" -v "$RUNNER_TEMP/$out:/out" -w /stage \
+                  -e SOURCE_DATE_EPOCH="$epoch" -e ARCH="$arch" -e VERSION="$version" \
+                  "$nfpm" package -f /nfpm.yaml -p "$format" -t "/out/l8s-linux-$arch.$format"
+              done
+              touch "$stage"/*
+            done
             for format in deb rpm; do
-              docker run --rm --network none --hostname again --user "$(id -u):$(id -g)" \
-                -v "$RUNNER_TEMP/bin/nfpm:/usr/local/bin/nfpm:ro" -v "$GITHUB_WORKSPACE/.github/packaging/nfpm.yaml:/nfpm.yaml:ro" \
-                -v "$stage:/stage:ro" -v "$RUNNER_TEMP/again-packages:/out" -w /stage \
-                -e SOURCE_DATE_EPOCH="$epoch" -e ARCH="$arch" -e VERSION="$version" \
-                "$ubuntu" nfpm package -f /nfpm.yaml -p "$format" -t "/out/l8s-linux-$arch.$format"
               cmp "$RUNNER_TEMP/again-packages/l8s-linux-$arch.$format" "$RUNNER_TEMP/release/l8s-linux-$arch.$format"
             done
           done
@@ -873,13 +864,10 @@ jobs:
           LEMONADE_DIGEST: ${{ steps.package.outputs.lemonade-digest }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/ah.tar.gz" \
-            "https://github.com/artifacthub/hub/releases/download/v$AH_VERSION/ah_${AH_VERSION}_linux_amd64.tar.gz"
-          echo "$AH_SHA256  $RUNNER_TEMP/ah.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/ah.tar.gz" -C "$RUNNER_TEMP/bin" ah
           mkdir "$RUNNER_TEMP/artifacthub"
           tar -xzf "$RUNNER_TEMP/release/lemonnetes-$VERSION.tgz" -C "$RUNNER_TEMP/artifacthub"
-          ah lint --kind helm --path "$RUNNER_TEMP/artifacthub" | tee "$RUNNER_TEMP/artifacthub.log"
+          docker run --rm --network none -v "$RUNNER_TEMP/artifacthub:/chart:ro" "$(grep -om1 'docker.io/artifacthub/ah:[^ ]*' .github/pins/Dockerfile)" \
+            ah lint --kind helm --path /chart | tee "$RUNNER_TEMP/artifacthub.log"
           grep -qxF '✓ License: Apache-2.0' "$RUNNER_TEMP/artifacthub.log"
           grep -qxF '✓ Pre-release: true' "$RUNNER_TEMP/artifacthub.log"
           grep -qxF '✓ Changes:' "$RUNNER_TEMP/artifacthub.log"
