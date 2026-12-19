@@ -18,9 +18,9 @@ use control::crd::{self, EngineKind, Model, ModelDeployment, Session, Tool, User
 use control::{Agentgateway, Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret, Service};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
-use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
+use k8s_openapi::api::rbac::v1::{ClusterRoleBinding, Role, RoleBinding};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
 use kube::api::{
     ApiResource, DeleteParams, DynamicObject, ListParams, Patch, PatchParams, PostParams,
@@ -2085,6 +2085,54 @@ async fn control_tells_lemonades_pod_of_its_config_map_and_memory_and_resizes_it
     cluster.delete_namespace().await;
 }
 
+/// Control as `account`, started while it can't read Nodes, which it can 3 s later, as a busy API server lists them
+/// last; returned once its caches have synced.
+async fn control_reading_nodes_late(cluster: &Cluster, account: &str) -> (Control, JoinSet<()>) {
+    let bindings = Api::<ClusterRoleBinding>::all(cluster.client.clone());
+    let reads_nodes = bindings
+        .list(&ListParams::default())
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .find(|b| {
+            b.subjects.iter().flatten().any(|s| {
+                s.name == CONTROL_ACCOUNT && s.namespace.as_deref() == Some(&cluster.namespace)
+            })
+        })
+        .unwrap();
+    bindings
+        .delete(&reads_nodes.name_any(), &DeleteParams::default())
+        .await
+        .unwrap();
+    let (control, running) = Control::start(
+        impersonating(cluster.config.clone(), account, &[]),
+        &cluster.namespace,
+        DEFAULT_MAX_SESSION_LIFETIME,
+        None,
+    )
+    .unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    bindings
+        .create(
+            &PostParams::default(),
+            &ClusterRoleBinding {
+                metadata: ObjectMeta {
+                    name: reads_nodes.metadata.name.clone(),
+                    labels: reads_nodes.metadata.labels.clone(),
+                    ..ObjectMeta::default()
+                },
+                ..reads_nodes
+            },
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(SYNC_TIMEOUT, control.synced())
+        .await
+        .expect("control's caches never synced");
+    (control, running)
+}
+
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
 async fn control_asks_once_for_a_resize_past_the_nodes_memory_until_the_need_changes() {
@@ -2115,9 +2163,18 @@ async fn control_asks_once_for_a_resize_past_the_nodes_memory_until_the_need_cha
         )
         .await
         .unwrap();
-    let (control, _running) = cluster
-        .control(impersonating(cluster.config.clone(), &account, &[]))
-        .await;
+    // The Node cache lists last, as on a busy API server: control reads no Node until its binding is back, while the
+    // pod, with its address, and the ConfigMap are already there to step through.
+    tokio::time::timeout(
+        SYNC_TIMEOUT,
+        await_condition(cluster.api::<Pod>(), "lemonade", |p: Option<&Pod>| {
+            p.and_then(|p| p.status.as_ref()?.pod_ip.as_ref()).is_some()
+        }),
+    )
+    .await
+    .expect("the pod never got an address")
+    .unwrap();
+    let (control, _running) = control_reading_nodes_late(&cluster, &account).await;
     let address = tokio::time::timeout(SYNC_TIMEOUT, async {
         loop {
             let pod = cluster.api::<Pod>().get("lemonade").await.unwrap();

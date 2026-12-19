@@ -474,6 +474,28 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- end }}
 {{- end }}
 {{- end }}
+{{- range $lemonade := $lemonades }}
+{{- /* A ROCm engine leaves its GPU local memory to a ROCm or Vulkan process running beside it, as findings.md
+measured for each, and an engine's backend can change as it loads, so engines of different labels on a host need
+amdgpu to run one process at a time and clear that memory between them, whatever their backends. */}}
+{{- $labels := dict }}
+{{- range $lemonade.engines }}
+{{- /* An engine serves the tags it's trusted for that its model is approved for, as control routes it. */}}
+{{- $approved := include "l8s.approvedFor" (list $ .model) | fromJsonArray }}
+{{- $label := list }}
+{{- range .tags | default list }}
+{{- if has . $approved }}
+{{- $label = append $label . }}
+{{- end }}
+{{- end }}
+{{- $_ := set $labels ($label | uniq | sortAlpha | join ",") true }}
+{{- end }}
+{{- $_ := set $lemonade "isolated" (gt (len $labels) 1) }}
+{{- /* The name carries the requirement, so engines that change it restart the pod, which checks it, before any registers. */}}
+{{- if $lemonade.isolated }}
+{{- $_ := set $lemonade "config" (printf "%s-isolated" $lemonade.config) }}
+{{- end }}
+{{- end }}
 {{- toJson $lemonades }}
 {{- end }}
 

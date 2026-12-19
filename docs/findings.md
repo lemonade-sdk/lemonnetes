@@ -196,7 +196,7 @@ Each label gets its own engines, sharing the prompt cache only within the label 
 - **Mechanism:** under Mesa's defaults, a workgroup's on-chip scratch memory, the local data share (LDS), isn't cleared when a program ends, so the next process can read it: the LeftoverLocals pattern (CVE-2023-4969).
 - **Evidence:** a listener read a writer's data in 225 of 446 tries (median 384 KiB per try). With `radv_clear_lds=true` in the writer, it read none in 430; set only in the listener, it read data in 203 of 436. In llama-server b12233, decode with the setting over without, paired within blocks, was 0.9964–1.0045 on Qwen3-4B idle, 0.9945–1.0010 beside section 2's 48 busy agents, 0.9989–1.0018 on Qwen3-30B-A3B idle, and 1.0024–1.0233 beside the agents.
 - **Conditions:** a public proof of concept for CVE-2023-4969, 15 s per case. The cost: 2026-12-01, 3–4 randomized blocks of fresh starts per condition, `-ngl 99 -c 8192 -np 1`.
-- **Limits:** the setting protects only processes that set it, a workstation owner's included. With 3–4 runs the 95% intervals are wide: on Qwen3-30B-A3B beside the agents, decode's runs 0.978–1.031, not excluding a 2% cost, and TTFT's to 1.059; TTFT came sooner with the setting in all 14 block pairs, but the setting also ran first in each. Untested: the kernel's isolation mode, which clears the GPU between processes, and other GPUs; ROCm is next.
+- **Limits:** the setting protects only processes that set it, a workstation owner's included. With 3–4 runs the 95% intervals are wide: on Qwen3-30B-A3B beside the agents, decode's runs 0.978–1.031, not excluding a 2% cost, and TTFT's to 1.059; TTFT came sooner with the setting in all 14 block pairs, but the setting also ran first in each. Untested: other GPUs.
 - **Grade:** one session for the leak; one session with randomized blocks for the cost.
 
 ### On a Strix Halo, llama.cpp and vLLM on ROCm ran in a restricted pod, and a ROCm process left all of its GPU local memory for the next process to read
@@ -230,7 +230,30 @@ Each label gets its own engines, sharing the prompt cache only within the label 
   - `llamacpp`: unsloth's Qwen3-4B-Instruct-2507 Q4_K_M on Lemonade's `rocm-stable` b12223 with TheRock 10.1.0 for gfx1151, with Lemonade's flags `--ctx-size 8192 --jinja --metrics --temp 0.6 --top-p 0.85 --top-k 20 --min-p 0.0 --repeat-penalty 1.0 --parallel 1`.
   - `vllm`: `Qwen/Qwen3.5-0.8B` at FP16, the smallest chat model in Lemonade's vLLM registry, on Lemonade's vLLM 0.20.1 with ROCm 7.12.0 for gfx1151, with `enable_auto_tool_choice`, `tool_call_parser qwen3_coder`, `max_model_len 8192`, `enforce_eager`, `kv_cache_memory_bytes` of 4 GiB, and `enable_prefix_caching`.
   - Requests straight to Lemonade, TTFT at the client to the first streamed event with content. Prefix test: `/v1/chat/completions`, `max_tokens` 32, temperature 0, a new question after the prefix or after a new prefix. Tool test: `max_tokens` 256. The HIP probe built with TheRock 10.1.0's `hipcc --offload-arch=gfx1151 -O2`.
-- **Limits:** one load per recipe, one small model each, one 20 s run per leak case. The chart's security settings, not the chart: no download Job, NetworkPolicy, or AMD device plugin, and llama.cpp without the chart's `--cache-ram 0`. Not checked: a process per registered name for vLLM, and the kernel's isolation mode. Lemonade's two ROCm builds, on gfx1151 only.
+- **Limits:** one load per recipe, one small model each, one 20 s run per leak case. The chart's security settings, not the chart: no download Job, NetworkPolicy, or AMD device plugin, and llama.cpp without the chart's `--cache-ram 0`. Not checked: a process per registered name for vLLM. Lemonade's two ROCm builds, on gfx1151 only.
+- **Grade:** one session.
+
+### On a Strix Halo, amdgpu's `enforce_isolation` kept a ROCm writer's local memory from a reader running beside it, and two engines then took turns
+
+- **Device:** the Strix Halo's GPU (gfx1151, GC 11.5.1) on Linux 7.0.0-43 (Ubuntu), with MEC firmware 34 and MES firmware 134, at or past the versions at which amdgpu runs its cleaner shader on this GPU.
+- **Evidence, the leak:** a HIP writer filled each of 1,024 workgroups' 64 KiB of local memory with a pattern from a random 32-bit value, and a HIP reader, run within the writer's run, counted the words of its own unwritten local memory that matched, 16,777,216 per launch:
+
+| `enforce_isolation` | Reader launches that matched | Words that matched |
+| --- | --- | --- |
+| 0 | 20,000 of 20,000 | 335,544,320,000 of 335,544,320,000 |
+| 1 | 0 of 20,000 | 0 |
+
+- **Evidence, the controls:** with no writer, 0 of 2,000 launches matched at either setting; with the writer ended about 1 s before the reader started, 0 of 6,000.
+- **Evidence, the cost:** decode (`tg128`) in tok/s, the mean of 12 samples on ROCm and 9 on Vulkan:
+
+| Backend | Qwen3-4B alone, 0 → 1 | Two Qwen3-4B engines at once, their total, 0 → 1 |
+| --- | --- | --- |
+| ROCm | 78.0 → 78.5 | 89.4 → 77.2 (−13.6%) |
+| Vulkan | 77.3 → 78.8 | 89.7 → 82.4 (−8.1%) |
+
+- **Alone, no cost:** every change, prefill and Qwen3-0.6B's included, stayed within one standard deviation. Two at once on ROCm decoded no more in total than one alone.
+- **Conditions:** 2026-12-18. The setting written to `/sys/class/drm/card1/device/enforce_isolation` at run time, which took effect at once, without a reboot or a driver reload. Each process in a container of its own with `/dev/kfd` and `/dev/dri`. The probe built with HIP 7.17's `hipcc -O2 --offload-arch=gfx1151`. `llama-bench -p 512 -n 128 -r 3 -ngl 99` on unsloth's Qwen3-0.6B and Qwen3-4B-Instruct-2507, both Q4_0: on ROCm, lemonade-sdk/llamacpp-rocm's b1411 for gfx1151; on Vulkan, ggml-org's b13465 with Mesa 25.2.8 and `radv_clear_lds` unset. The settings alternated within each of 4 pairs of runs on ROCm and 3 on Vulkan, since a CPU-only engine and a container build shared the host's memory bus throughout.
+- **Limits:** one GPU and one kernel. Upstream amdgpu limits MES to one process only at value 1, not at the 2 or 3 the file also takes. No Vulkan probe, so whether the setting also stops Vulkan's leak is untested, and `radv_clear_lds` stays Vulkan's control. Not measured: the cost to a desktop session, which takes turns with the engines too; only an idle login screen ran.
 - **Grade:** one session.
 
 ### On a Strix Halo's GPU, on Vulkan and ROCm, no answer carried another request's secret in 150 runs of 36 concurrent requests, including under llama.cpp issue 25992's conditions

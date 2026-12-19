@@ -28,15 +28,14 @@ RUN apt-get update; \
     apt-get install -y --no-install-recommends curl; \
     rm -rf /var/lib/apt/lists/*
 
-FROM download AS zig-amd64
-RUN curl -fsSL --retry 5 --retry-all-errors -o /zig.tar.xz \
-      https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz; \
-    echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  /zig.tar.xz" | sha256sum -c -
-FROM download AS zig-arm64
-RUN curl -fsSL --retry 5 --retry-all-errors -o /zig.tar.xz \
-      https://ziglang.org/download/0.17.1/zig-aarch64-linux-0.17.1.tar.xz; \
-    echo "a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795  /zig.tar.xz" | sha256sum -c -
-FROM zig-$BUILDARCH AS zig
+FROM download AS zig
+ARG BUILDARCH
+RUN case $BUILDARCH in \
+      amd64) set -- x86_64 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a ;; \
+      arm64) set -- aarch64 a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795 ;; \
+    esac; \
+    curl -fsSL --retry 5 --retry-all-errors -o /zig.tar.xz "https://ziglang.org/download/0.17.1/zig-$1-linux-0.17.1.tar.xz"; \
+    echo "$2  /zig.tar.xz" | sha256sum -c -
 
 FROM rust AS zigbuild
 COPY --from=zig /zig.tar.xz /tmp/
@@ -122,15 +121,15 @@ RUN cargo auditable zigbuild --release --locked --target aarch64-pc-windows-gnul
 FROM scratch AS cli-windows-arm64
 COPY --from=build-windows-arm64 /src/target/aarch64-pc-windows-gnullvm/release/l8s.exe /l8s.exe
 
-FROM download AS about-amd64
-RUN curl -fsSL --retry 5 --retry-all-errors -o /about.tar.gz \
-      https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz; \
-    echo "3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4  /about.tar.gz" | sha256sum -c -
-FROM download AS about-arm64
-RUN curl -fsSL --retry 5 --retry-all-errors -o /about.tar.gz \
-      https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-aarch64-unknown-linux-musl.tar.gz; \
-    echo "eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e  /about.tar.gz" | sha256sum -c -
-FROM about-$BUILDARCH AS about
+FROM download AS about
+ARG BUILDARCH
+RUN case $BUILDARCH in \
+      amd64) set -- x86_64 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4 ;; \
+      arm64) set -- aarch64 eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e ;; \
+    esac; \
+    curl -fsSL --retry 5 --retry-all-errors -o /about.tar.gz \
+      "https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-$1-unknown-linux-musl.tar.gz"; \
+    echo "$2  /about.tar.gz" | sha256sum -c -
 
 # The licenses of the crates in the gateway, the code runner, and the CLIs and of the runtimes linked into them,
 # then Rust's own notices for its standard library, which about.hbs takes as the partial rust-library.

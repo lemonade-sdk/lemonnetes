@@ -496,7 +496,7 @@ jobs:
           source ../.github/scripts/annotate-failures.sh "Licenses, advisories, and sources"
           # cargo-deny clones the advisory database once, without retrying, so the checks run offline on what these tries fetch.
           for try in 1 2 3; do
-            cargo deny fetch all && cargo deny --manifest-path gateway/fuzz/Cargo.toml fetch all && break
+            cargo deny fetch all && cargo deny --manifest-path gateway/fuzz/Cargo.toml fetch index && break
             [ "$try" -lt 3 ] || { echo "::error::cargo-deny couldn't fetch the advisory database and the crates' index in 3 tries"; exit 1; }
             sleep $((try * 10))
           done

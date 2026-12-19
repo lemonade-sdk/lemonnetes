@@ -394,15 +394,9 @@ async fn engines(
         .await
     {
         for pod in listed.items {
-            let wanted = match pod
-                .spec
-                .iter()
-                .flat_map(|s| s.volumes.iter().flatten())
-                .find(|v| v.name == "defaults")
-                .and_then(|v| v.config_map.as_ref())
-            {
-                Some(c) => config_maps
-                    .get_opt(&c.name)
+            let wanted = match control::defaults_of(&pod) {
+                Some(name) => config_maps
+                    .get_opt(name)
                     .await
                     .ok()
                     .flatten()

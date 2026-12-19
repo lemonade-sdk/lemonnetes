@@ -260,11 +260,44 @@ jobs:
           name: ${{ matrix.again && 'again-docs-fetch-image' || 'docs-fetch-image' }}
           path: ${{ matrix.again && format('{0}/image/docs-fetch-digest', runner.temp) || format('{0}/image/', runner.temp) }}
 
+  lemonade-image-arch:
+    name: Build the slim Lemonade image for ${{ matrix.arch }}${{ matrix.again && ', again on another runner' || '' }}
+    # Each architecture on its own, so arm64's Mesa compiles natively rather than under BuildKit's emulator.
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+        again: [false, true]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - *buildkit
+
+      - name: Build the image for ${{ matrix.arch }}
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          docker buildx build --platform "linux/$ARCH" --provenance=false --sbom=false \
+            --output "type=oci,dest=$RUNNER_TEMP/lemonade-$ARCH.tar,rewrite-timestamp=true" deploy/lemonade
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lemonade-image-${{ matrix.arch }}${{ matrix.again && '-again' || '' }}
+          path: ${{ runner.temp }}/lemonade-${{ matrix.arch }}.tar
+          retention-days: 1
+
   lemonade-image:
-    name: Build the slim Lemonade image${{ matrix.again && ', again on another runner' || '' }}
+    name: The slim Lemonade image for amd64 and arm64${{ matrix.again && ', from the other runners' || '' }}
+    needs: lemonade-image-arch
     runs-on: ubuntu-24.04
-    # arm64's stages run under BuildKit's own emulator.
-    timeout-minutes: 75
+    timeout-minutes: 30
     permissions:
       contents: read
     strategy:
@@ -275,18 +308,35 @@ jobs:
         with:
           persist-credentials: false
 
-      - *buildkit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lemonade-image-amd64${{ matrix.again && '-again' || '' }}
+          path: ${{ runner.temp }}/arch
 
-      - name: Build the image for amd64 and arm64
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lemonade-image-arm64${{ matrix.again && '-again' || '' }}
+          path: ${{ runner.temp }}/arch
+
+      - name: One image of the two architectures' builds
         run: |
-          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-          export SOURCE_DATE_EPOCH
-          mkdir "$RUNNER_TEMP/image"
-          docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --sbom=false \
-            --output "type=oci,dest=$RUNNER_TEMP/image/lemonade.tar,rewrite-timestamp=true" deploy/lemonade
-          tar -xOf "$RUNNER_TEMP/image/lemonade.tar" index.json | jq -r '.manifests[0].digest' > "$RUNNER_TEMP/image/lemonade-digest"
+          layout=$RUNNER_TEMP/layout
+          mkdir "$layout" "$RUNNER_TEMP/image"
+          for arch in amd64 arm64; do
+            tar -xf "$RUNNER_TEMP/arch/lemonade-$arch.tar" -C "$layout"
+            tar -xOf "$RUNNER_TEMP/arch/lemonade-$arch.tar" index.json > "$RUNNER_TEMP/arch/$arch.json"
+          done
+          # The index buildx writes for a build of both platforms at once, byte for byte, so its digest is the same.
+          jq -s --indent 2 -j '{schemaVersion: 2, mediaType: "application/vnd.oci.image.index.v1+json",
+            manifests: [.[].manifests[0] | {mediaType, digest, size, platform}]}' "$RUNNER_TEMP/arch/amd64.json" "$RUNNER_TEMP/arch/arm64.json" > "$RUNNER_TEMP/index"
+          digest=sha256:$(sha256sum "$RUNNER_TEMP/index" | cut -d' ' -f1)
+          mv "$RUNNER_TEMP/index" "$layout/blobs/sha256/${digest#sha256:}"
+          jq -cj --arg digest "$digest" --argjson size "$(stat -c %s "$layout/blobs/sha256/${digest#sha256:}")" \
+            '.manifests[0] |= {mediaType: "application/vnd.oci.image.index.v1+json", digest: $digest, size: $size, annotations}' \
+            "$RUNNER_TEMP/arch/amd64.json" > "$layout/index.json"
+          tar -cf "$RUNNER_TEMP/image/lemonade.tar" -C "$layout" oci-layout index.json blobs
+          echo "$digest" > "$RUNNER_TEMP/image/lemonade-digest"
           # An index of exactly the two, whose digest the chart pins and publish attests, with each architecture's.
-          digest=$(cat "$RUNNER_TEMP/image/lemonade-digest")
           tar -xOf "$RUNNER_TEMP/image/lemonade.tar" "blobs/sha256/${digest#sha256:}" |
             jq -e '[.manifests[].platform | "\(.os)/\(.architecture)"] | sort == ["linux/amd64", "linux/arm64"]' > /dev/null
           echo "The slim Lemonade image is $LEMONADE_IMAGE@$digest." | tee -a "$GITHUB_STEP_SUMMARY"
