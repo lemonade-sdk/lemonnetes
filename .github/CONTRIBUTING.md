@@ -310,6 +310,11 @@ You may use AI tools under the same rules, and under [Lemonade's AI content poli
 
 ## Tests
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/ci-map.dark.svg">
+  <img alt="A pull request runs lint, the build, Helm 3's chart check, and the comment check; the install jobs wait for them. On the CPU: 7 jobs on K3s and 7 on Windows, in K3s in WSL2 (read, upgrade, four download jobs, and apps); 3 on several hosts in k3d (tests, upgrade, and apps); and 1 smoke job each on kind, k0s, minikube, RKE2, and kubeadm. Beside them: the release's dry run, and more checks, such as a minute of fuzzing per target, arm64, and the playbooks as written. A pull request merges once Checks and the dry run pass. Nightly, on main: every job on every cluster, the full 7 each, half an hour of fuzzing per target, and the other blueprints; a failure opens an issue labeled nightly, or comments on the open one." src="../docs/assets/ci-map.light.svg" width="720">
+</picture>
+
 A pull request merges once **Checks** and [the release's dry run](#the-releases-dry-run), **Package the chart, and check the release's files**, pass.
 
 A run that fails on its first attempt runs once more on its own, by [retry.yml](workflows/retry.yml): its failed jobs, or the whole run when a job was cancelled or timed out, as a hung checkout is. A job that fails both times has a real failure.
