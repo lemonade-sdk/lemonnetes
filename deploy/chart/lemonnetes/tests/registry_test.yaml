@@ -49,6 +49,15 @@ tests:
     asserts:
       - notFailedTemplate: {}
 
+  - it: leaves a registry that isn't a NodePort on the port its Service names
+    template: registry.yaml
+    set:
+      registry.address: registry.example:5000
+      zot.service.type: ClusterIP
+      zot.service.nodePort: null
+    asserts:
+      - notFailedTemplate: {}
+
   - it: gives the download Job a push password, and zot only its hash
     template: registry.yaml
     asserts:
