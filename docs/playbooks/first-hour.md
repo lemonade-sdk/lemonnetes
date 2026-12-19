@@ -307,6 +307,14 @@ It prints `Closed key ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e
 {"error":{"code":"invalid_api_key","message":"send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key>","type":"l8s"}}
 ```
 
+## Good to know
+
+- **Reboots and updates:** K3s and Lemonnetes start again with the computer, but a port-forward doesn't. To update, put a newer release's `l8s` on your PATH, and run `l8s install` again: a newer CLI installs its own release's chart.
+- **From other computers:** apps must use an address the gateway's certificate names, such as the host's own, or a Tailscale name you add to `tls.dnsNames` ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key)).
+- **Open WebUI's volume** holds its accounts and chats, so back it up. Models download again.
+- **A VM with its GPU passed through,** as on Proxmox, isn't tested.
+- **Coming from Lemonade:** [How it compares with Lemonade on its own](lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own). **From Kubernetes:** [Run it on other distributions](other-distributions.md), and [design.md](../design.md).
+
 ## Where next
 
 - [Serve models](models.md): what fits on your GPU, and the Lemonade features that work.

@@ -7,6 +7,7 @@ This playbook picks up after [Your first hour](first-hour.md). [design.md](../de
 - [Give keys shared tools](shared-tools.md): the code runner and the docs fetcher.
 - [Run it on other distributions and Windows](other-distributions.md).
 - [Connect apps to the gateway](connect-apps.md), [Host agents with Coder](agents-with-coder.md), and [Watch the hosts on a dashboard](dashboards.md).
+- [Run AMD's solution blueprints](blueprints/README.md), and [Run the demo](run-the-demo.md).
 - [Troubleshooting and questions](troubleshooting.md).
 - [Upgrade from v0.1.0](upgrade.md).
 

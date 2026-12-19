@@ -8,116 +8,94 @@
 <h3 align="center">Refreshingly orchestrated local AI</h3>
 
 <p align="center">
-  <a href="https://github.com/lemonade-sdk/lemonnetes/actions/workflows/check.yml"><img alt="Check" src="https://github.com/lemonade-sdk/lemonnetes/actions/workflows/check.yml/badge.svg?branch=main&event=push"></a>
+  <a href="https://discord.gg/Gw8EJc8fXw"><img alt="Discord" src="https://img.shields.io/badge/Discord-7289DA?logo=discord&logoColor=white"></a>
   <a href="https://github.com/lemonade-sdk/lemonnetes/releases"><img alt="Release" src="https://img.shields.io/github/v/release/lemonade-sdk/lemonnetes?include_prereleases"></a>
-  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/lemonade-sdk/lemonnetes"></a>
+  <a href="https://github.com/lemonade-sdk/lemonnetes/actions/workflows/check.yml"><img alt="Check" src="https://github.com/lemonade-sdk/lemonnetes/actions/workflows/check.yml/badge.svg?branch=main&event=push"></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/lemonade-sdk/lemonnetes"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/lemonade-sdk/lemonnetes/badge"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/lemonade-sdk/lemonnetes"></a>
 </p>
+
+<h3 align="center">
+  <a href="docs/playbooks/first-hour.md">Get started</a> |
+  <a href="docs/playbooks/lemonade-on-kubernetes.md">Documentation</a> |
+  <a href="docs/playbooks/blueprints/README.md">Blueprints</a> |
+  <a href="https://discord.gg/Gw8EJc8fXw">Discord</a>
+</h3>
+
+**Your own AI, shared.** alice sets up a Strix Halo in the closet. bob, a teammate, gets a key. Their apps, from Open WebUI to Claude Code, reach the models at one private address, and the models run on the team's own computers.
+
+When the team grows, add another computer with `l8s node add` and `l8s join`. When someone's work is sensitive, give their key a label, and their requests run only on engines of that label, which share no process or cache with other labels' engines.
 
 > [!WARNING]
 > Lemonnetes is a prototype: for homelabs and trying out, not for production. Expect breaking changes between releases.
 
-One private AI endpoint for your team: Lemonade's easy local models, with Kubernetes' controls and scale. It's for a group sharing AI on its own computers, such as a family, a class, a lab, or a team at work.
-
-- **A key per person,** over HTTPS, that apps for OpenAI's and Anthropic's APIs already accept.
-- **Data kept apart by label:** a key labeled, say, `research` reaches only engines of exactly that label, which share no process or cache with another label's engines, and on an AMD GPU never read their leftover GPU scratch memory.
-- **One URL, from one host to several:** start on one Linux or Windows computer, and join more Linux hosts as you grow; the gateway spreads the load.
-- **Agents and tools, self-hosted:** Claude Code in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.
-- **A dashboard** of every host, engine, and request.
-
-Its engines are Lemonade's. On a Strix Halo's GPU, Qwen3-30B-A3B writes 80 tokens a second, one request at a time ([measured](docs/findings.md#on-a-strix-halos-gpu-with-the-engine-alone-qwen3-4b-decodes-at-7019-toks-and-qwen3-30b-a3b-at-8000-toks-after-a-2k-token-prompt-after-a-16k-token-prompt-the-first-token-takes-16157-s-and-19974-s)).
-
-With 62.5 GiB for its GPU, a Strix Halo fits 7 engines of Qwen3-4B-Instruct-2507, or 3 of Qwen3-30B-A3B-Instruct-2507, at 8,192 tokens and 4 slots each, by the chart's [memory check](docs/playbooks/models.md#size-engines).
-
-<!-- A terminal capture: l8s install through the first reply, recorded headless on the release's build. -->
-
-## How it fits together
-
-```mermaid
-flowchart LR
-  apps["Apps"] -->|"a key per person"| gateway["Gateway"]
-  webui["Open WebUI"] --> gateway
-  workspaces["Agents' workspaces"] --> gateway
-  gateway --> tools["Tools"]
-  gateway -->|"exact label"| lemonade["Lemonade engines"]
-  lemonade --> gpu["GPU"]
-```
-
-[design.md](docs/design.md#what-the-first-release-does) has the full picture.
-
-<!-- A dashboard screenshot, recorded headless on the release's build. -->
+<!-- The demo GIF goes here. -->
 
 **Lemonnetes** is said like the end of Kubernetes, and **l8s** is its short form, as k8s is for Kubernetes.
 
-## Getting started for…
+## What you get
 
-<details>
-<summary>People new to computing or AI</summary>
+<table>
+<tr>
+<td width="33%" valign="top"><b>🔑 A key per person</b><br>Over HTTPS, for any app that speaks OpenAI's or Anthropic's API.</td>
+<td width="33%" valign="top"><b>🏷️ Labels that keep data apart</b><br>A <code>research</code> key reaches only <code>research</code> engines. On an AMD GPU, they never read another label's leftover scratch memory.</td>
+<td width="33%" valign="top"><b>🖥️ One host to many</b><br>Start on one Linux or Windows computer, and join more Linux hosts as you grow.</td>
+</tr>
+<tr>
+<td valign="top"><b>🤖 Agents, self-hosted</b><br>Claude Code in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.</td>
+<td valign="top"><b>📊 A dashboard</b><br>Every host, engine, and request, in Prometheus and Perses.</td>
+<td valign="top"><b>🧩 12 blueprints</b><br>Chat, PDF to podcast, agentic RAG, translation, and more, each with a playbook CI runs.</td>
+</tr>
+</table>
 
-An **AI model** is a program that answers questions and writes text in plain language, like the chat assistants on the web. Those run on a company's computers. [Lemonade](https://github.com/lemonade-sdk/lemonade), free software from AMD, runs models on your own computer instead.
+## Built on
 
-Lemonnetes lets a group of people, such as a family, a class, or a team at work, share that computer, or several. Each person gets a **key**, a long secret that works like a password, and every app reaches the models at one web address, its **URL**. A **GPU**, the graphics chip, runs models fast; without one, they run more slowly on the **CPU**, the computer's main chip. Underneath is **Kubernetes**, free software that starts programs, restarts them when they stop, and spreads them across computers. You don't need to know it to try Lemonnetes.
+<p align="center">
+  <a href="https://github.com/lemonade-sdk/lemonade"><img alt="Lemonade" src="https://img.shields.io/badge/Lemonade-engines-FFD43B"></a>
+  <a href="https://k3s.io"><img alt="K3s" src="https://img.shields.io/badge/K3s-cluster-FFC61C?logo=k3s&logoColor=black"></a>
+  <a href="https://kubernetes.io"><img alt="Kubernetes" src="https://img.shields.io/badge/Kubernetes-1.36%2B-326CE5?logo=kubernetes&logoColor=white"></a>
+  <a href="https://helm.sh"><img alt="Helm" src="https://img.shields.io/badge/Helm-chart-0F1689?logo=helm&logoColor=white"></a>
+  <a href="https://rocm.docs.amd.com"><img alt="AMD GPUs" src="https://img.shields.io/badge/AMD-GPUs-ED1C24?logo=amd&logoColor=white"></a>
+</p>
 
-To start, open a **terminal**, the window where you type commands: on Ubuntu, press Ctrl+Alt+T, and on Windows, open PowerShell from the Start menu. Then follow [Your first hour](docs/playbooks/first-hour.md), step by step. It names a few tools: `curl` downloads files, Helm installs software into Kubernetes, K3s is a small Kubernetes, and `sudo` runs a command as the computer's administrator, asking for your password. `alice` is an example person. No question is too basic for the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
-</details>
+## Works with
 
-<details>
-<summary>A homelab</summary>
+<p align="center">
+  <a href="docs/playbooks/connect-apps.md#open-webui" title="Open WebUI"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/open-webui/logo.png" alt="Open WebUI" width="60"></a>&nbsp;&nbsp;
+  <a href="docs/playbooks/agents-with-coder.md" title="Claude Code"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/claude-code/logo.png" alt="Claude Code" width="60"></a>&nbsp;&nbsp;
+  <a href="docs/playbooks/connect-apps.md#n8n" title="n8n"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/n8n/logo.png" alt="n8n" width="60"></a>
+</p>
 
-One Linux box with an AMD GPU is enough: `l8s install` sets up K3s, a small Kubernetes, AMD's GPU device plugin, which hands the GPU to Lemonade, and Lemonnetes. [Your first hour](docs/playbooks/first-hour.md) walks through it.
+Continue, the OpenAI SDKs, and any other app that speaks OpenAI's or Anthropic's API work too, with a key ([Connect apps](docs/playbooks/connect-apps.md)).
 
-- **What fits:** each engine, one model loaded for one set of data tags, keeps a full copy of the model in the GPU's memory (VRAM), plus its KV cache, the model's working memory for the requests it holds. For your GPU, `l8s models catalog` lists the memory an engine of each catalog model takes, and [Size engines](docs/playbooks/models.md#size-engines) explains it.
-- **Chat in the browser:** [Open WebUI](docs/playbooks/connect-apps.md#open-webui) runs in the cluster, where it reaches the gateway, and nothing outside the cluster. Back up its volume, which holds its accounts and chats. Models download again.
-- **From other computers:** apps must use an address the gateway's certificate names, such as the host's own, or a Tailscale name you add to `tls.dnsNames` ([Give each person a key](docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)).
-- **Reboots and updates:** K3s and Lemonnetes start again with the box, but a port-forward doesn't. To update, put a newer release's `l8s` on your PATH, and run `l8s install` again: a newer CLI installs its own release's chart.
-- **When something's wrong:** `l8s status` names the problems it recognizes, each with its fix, and [Troubleshooting](docs/playbooks/troubleshooting.md) covers more. `l8s uninstall` removes Lemonnetes and the K3s that `l8s install` installed ([Uninstall](docs/playbooks/lemonade-on-kubernetes.md#uninstall)).
-- **Proxmox:** a VM with its GPU passed through isn't tested.
+## Getting started
 
-</details>
+1. **Install** on [Linux](docs/playbooks/first-hour.md#on-linux) · [Windows](docs/playbooks/first-hour.md#on-windows) · [your own cluster](docs/playbooks/other-distributions.md)
+2. **Add models** from the catalog: `l8s models catalog`, then `l8s models add Qwen3-0.6B-GGUF`
+3. **Give alice a key:** `l8s user add alice`, then `l8s key create --user alice`
+4. **Connect apps:** `l8s env` for apps on your computer, or `l8s connect` for apps in the cluster
+5. **Grow:** `l8s node add` on the first computer, then `l8s join` on the next ([how](docs/playbooks/several-hosts.md))
 
-<details>
-<summary>Lemonade users</summary>
+[Your first hour](docs/playbooks/first-hour.md) walks through each step, with what you should see.
 
-Lemonnetes runs the same Lemonade server behind a gateway on port 13308, so a Lemonade already on the host keeps its 13305. By default it runs Lemonnetes's slim build of Lemonade's image: the same `lemond` without the compiler, for amd64 and arm64, 67 MB compressed against 268, with 15 HIGH or CRITICAL vulnerability IDs against 586 (Trivy 0.76.2, 2026-12-16; [why](docs/design.md#lemonades-image)). A pod with a vLLM engine, and every pod with `slim: false`, runs Lemonade's own image. Each person gets a key, and each set of data tags gets engines of its own, which share no process and no prompt cache with another's. Lemonade's pod reaches nothing, so in place of `lemonade pull`, `l8s models add` declares models from the chart's catalog, the list of models Lemonnetes knows how to download and check, and downloads them. [How it compares with Lemonade on its own](docs/playbooks/lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own) shows the rest.
-</details>
+## Supported platforms
 
-<details>
-<summary>Kubernetes users</summary>
+| Host | Engines |
+| --- | --- |
+| ![Linux x86-64](https://img.shields.io/badge/Linux-x86--64-FCC624?logo=linux&logoColor=black) | An AMD GPU, with Vulkan or ROCm, or the CPU |
+| ![Linux Arm64](https://img.shields.io/badge/Linux-Arm64-FCC624?logo=linux&logoColor=black) | The CPU, for `llamacpp` models |
+| ![Windows 11](https://img.shields.io/badge/Windows-11-0078D6) | The CPU, in Rancher Desktop, on x64 |
+| ![macOS](https://img.shields.io/badge/macOS-CLI_only-999999?logo=apple&logoColor=white) | None: the CLI manages a cluster elsewhere |
 
-Lemonnetes is a Helm chart, `oci://ghcr.io/lemonade-sdk/charts/lemonnetes`, for Kubernetes 1.36 to 1.37, with a gateway and a CLI in Rust. People and keys are custom resources, Users and Sessions, and an admission policy lets only the `l8s:operators` group create Sessions. The chart's NetworkPolicy lets only the gateway reach Lemonade's pod, and lets the pod reach nothing. The images and charts are signed with cosign ([verify](docs/playbooks/lemonade-on-kubernetes.md#verify-a-release)). `l8s install --no-k3s` installs on the cluster your kubeconfig reaches; [Run it on other distributions](docs/playbooks/other-distributions.md) covers load balancers and installing as a namespace admin, and [design.md](docs/design.md) covers the rest.
-</details>
-
-<details>
-<summary>App builders</summary>
-
-Any app that speaks OpenAI's chat completions or Responses API, or Anthropic's Messages API, needs four things: the gateway's URL, a key from `l8s key create`, a model name, and the gateway's certificate. For an app outside the cluster, `l8s env` prints all but the model name. For an app in the cluster, `l8s connect` sets up its namespace, with a key in a Secret, the certificate in every new pod, and a NetworkPolicy that lets its pods reach only the gateway, cluster DNS, and each other. A key's model list shows only the models its tags may use. [Connect apps](docs/playbooks/connect-apps.md) has the steps.
-</details>
-
-<details>
-<summary>Contributors</summary>
-
-[Issues labeled `good first issue`](https://github.com/lemonade-sdk/lemonnetes/labels/good%20first%20issue) need no GPU, and each has a note on where to start, how to check the result, and whom to ask. Tell us what you run it on in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw). [Your first pull request](.github/CONTRIBUTING.md#your-first-pull-request) walks through one, from a fork to a merge.
-</details>
-
-## Learn more
-
-- [Your first hour](docs/playbooks/first-hour.md): one computer, from the install to two people sharing models.
-- [Run the demo](docs/playbooks/run-the-demo.md): a chat that reads documentation, Claude Code fixing an issue, and the dashboard, on several hosts.
-- Playbooks: [Run Lemonade on Kubernetes](docs/playbooks/lemonade-on-kubernetes.md), [Host agents with Coder](docs/playbooks/agents-with-coder.md), [Connect apps](docs/playbooks/connect-apps.md), [Run AMD's solution blueprints](docs/playbooks/blueprints/README.md), and [Watch the hosts on a dashboard](docs/playbooks/dashboards.md).
-- [How it works, and why](docs/design.md), with the [findings](docs/findings.md) behind it.
-- [How it compares](docs/compare.md) with other ways to serve local models to a group.
-- [Security](docs/security.md): how Lemonnetes keeps people's data apart, and the risks it doesn't close.
-- [Roadmap](ROADMAP.md): what comes after the first release.
+[How it works](docs/design.md) · [How it compares](docs/compare.md) · [Roadmap](ROADMAP.md) · [Security](docs/security.md)
 
 ## Contributing
 
-Bring questions and ideas to an issue or to the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw). [CONTRIBUTING.md](.github/CONTRIBUTING.md) shows how to [run it from a clone](.github/CONTRIBUTING.md#run-it-from-a-clone). Report vulnerabilities as [SECURITY.md](.github/SECURITY.md) says, and follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md). [GOVERNANCE.md](.github/GOVERNANCE.md) says who maintains Lemonnetes and how decisions are made.
+Bring questions and ideas to an issue or to the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw). [Issues labeled `good first issue`](https://github.com/lemonade-sdk/lemonnetes/labels/good%20first%20issue) need no GPU. [CONTRIBUTING.md](.github/CONTRIBUTING.md) shows how to [run it from a clone](.github/CONTRIBUTING.md#run-it-from-a-clone). Report vulnerabilities as [SECURITY.md](.github/SECURITY.md) says, and follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md). [GOVERNANCE.md](.github/GOVERNANCE.md) says who maintains Lemonnetes and how decisions are made.
 
 ## License
 
-Lemonnetes is licensed under the [Apache License 2.0](LICENSE).
-
-[THIRD-PARTY.md](THIRD-PARTY.md) lists the third-party code in what each release publishes, and the licenses of the models the docs use.
+Lemonnetes is licensed under the [Apache License 2.0](LICENSE). [THIRD-PARTY.md](THIRD-PARTY.md) lists the third-party code in what each release publishes, and the licenses of the models the docs use.
 
 <p align="center">
   <img alt="Capt. Lemon, the Lemonnetes captain, waving and steering a ship's wheel" title="Capt. Lemon" src="docs/assets/brand/mascot.svg" width="120">
