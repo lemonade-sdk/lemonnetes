@@ -3751,18 +3751,18 @@ jobs:
               jq -e '.status == "completed" and (.criteria.criteria | length > 0) and .summary.drafts_generated > 0
               and (.emails[0].content | length > 0)' campaign.json
             summary: jq -r '"\(.summary.matched_patients) patients matched, \(.summary.drafts_generated) drafts"' campaign.json
-          # Its leg took 14.5 minutes on a runner.
+          # Qwen3-4B took 32 minutes for one shell's report on a runner.
           - playbook: ai-report-generator
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $report > report.json'
             values: .llm.model
-            # Qwen3-4B took 32 minutes for one shell's report on a runner's 4 cores. The introduction reads the whole draft,
-            # and one of 4,340 tokens failed at the CPU's default ctxSize of 4,096.
-            model: Qwen3-0.6B-GGUF
+            # Qwen3-0.6B's outline sometimes isn't JSON, and the app then fails the report. The introduction reads the whole
+            # draft, and one of 4,340 tokens failed at the CPU's default ctxSize of 4,096.
+            model: Qwen3-4B-Instruct-2507-GGUF
             install: |
-              models: [Qwen3-0.6B-GGUF]
+              models: [Qwen3-4B-Instruct-2507-GGUF]
               engineParallel: 1
               engines:
-                - {name: chat, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 16384}
+                - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 16384}
             check: >-
               jq -e '(.sections | length > 1) and all(.sections[].content; length > 0 and (startswith("*Content generation failed") | not))
               and (.final_report | length > 0)' report.json
