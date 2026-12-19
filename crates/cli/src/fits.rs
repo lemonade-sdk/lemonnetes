@@ -94,8 +94,9 @@ pub fn declared(values: &Value, catalog: &models::Catalog) -> Vec<Declared> {
         .collect()
 }
 
-/// What the download fetches: each model, its size, and the total, of those whose size is known.
-pub fn fetch_line(models: &[Declared]) -> String {
+/// What the download fetches: each model, its size, and `total`, what the files of those whose
+/// size is known take, each file once.
+pub fn fetch_line(models: &[Declared], total: Taken) -> String {
     if models.is_empty() {
         return "the release declares no models, so the download fetches none".to_owned();
     }
@@ -106,11 +107,15 @@ pub fn fetch_line(models: &[Declared]) -> String {
             None => format!("{}, its size unknown", m.name),
         })
         .collect();
-    let total: u64 = models.iter().filter_map(|m| m.mib).sum();
     format!(
-        "the download fetches the files of {}, {} in all, less any the models' volume holds already",
+        "the download fetches the files of {}, {}{} in all, less any the models' volume holds already",
         each.join("; "),
-        progress::bytes(total << 20)
+        if total.at_most.is_some() {
+            "up to "
+        } else {
+            ""
+        },
+        progress::bytes(total.bytes)
     )
 }
 
@@ -648,9 +653,17 @@ impl Fits {
         let (manifests, values) = rendered(&output.stdout)?;
         let catalog = models::catalog(settings)?;
         let declared = declared(&values, &catalog);
-        eprintln!("l8s: {}", fetch_line(&declared));
-        self.check_disk(client.clone(), settings, &manifests, &declared, &catalog)
-            .await?;
+        let total = adding(&files(&manifests), &declared, &BTreeMap::new(), &[]);
+        eprintln!("l8s: {}", fetch_line(&declared, total));
+        self.check_disk(
+            client.clone(),
+            settings,
+            &manifests,
+            &declared,
+            &catalog,
+            total,
+        )
+        .await?;
         let nodes = Api::<Node>::all(client)
             .list(&ListParams::default())
             .await
@@ -665,10 +678,10 @@ impl Fits {
         Ok(())
     }
 
-    /// Refuses `declared`, the models, past the models' volume, the one there or the one in
-    /// `manifests`, where its storage class holds it to its size, or a new volume's past the free
-    /// disk under `disk`; for a volume in use, it notes at most the files the upgrade adds to the
-    /// release's last deployed revision's, whose models `catalog` sizes.
+    /// Refuses `declared`, the models, whose files take `total`, past the models' volume, the one
+    /// there or the one in `manifests`, where its storage class holds it to its size, or a new
+    /// volume's past the free disk under `disk`; for a volume in use, it notes at most the files
+    /// the upgrade adds to the release's last deployed revision's, whose models `catalog` sizes.
     async fn check_disk(
         &self,
         client: Client,
@@ -676,8 +689,8 @@ impl Fits {
         manifests: &[Value],
         declared: &[Declared],
         catalog: &models::Catalog,
+        total: Taken,
     ) -> Result<(), String> {
-        let total = adding(&files(manifests), declared, &BTreeMap::new(), &[]);
         let claims: Api<PersistentVolumeClaim> =
             Api::namespaced(client.clone(), &settings.namespace);
         let existing = claims
@@ -864,12 +877,44 @@ mod tests {
             "Not-In-The-Catalog"
         ]});
         assert_eq!(
-            fetch_line(&declared(&values, &catalog)),
-            "the download fetches the files of Whisper-Tiny 75.0 MiB; Qwen3-1.7B-GGUF 1008.0 MiB; Mine-GGUF 365.0 MiB; Not-In-The-Catalog, its size unknown, 1.4 GiB in all, less any the models' volume holds already"
+            fetch_line(
+                &declared(&values, &catalog),
+                Taken {
+                    bytes: (75 + 1008 + 365) << 20,
+                    at_most: Some(TWICE)
+                }
+            ),
+            "the download fetches the files of Whisper-Tiny 75.0 MiB; Qwen3-1.7B-GGUF 1008.0 MiB; Mine-GGUF 365.0 MiB; Not-In-The-Catalog, its size unknown, up to 1.4 GiB in all, less any the models' volume holds already"
         );
         assert_eq!(
-            fetch_line(&[]),
+            fetch_line(
+                &[],
+                Taken {
+                    bytes: 0,
+                    at_most: None
+                }
+            ),
             "the release declares no models, so the download fetches none"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_download_s_total_counts_files_models_share_once() {
+        let catalog = catalog();
+        // The catalog's Qwen3-0.6B-GGUF, under a name of its own, as the download tests' -Again.
+        let again = serde_json::json!({"name": "Qwen3-0.6B-Again", "recipe": "llamacpp", "weightsMiB": 365,
+            "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 1,
+            "checkpoints": {"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {
+                "Qwen3-0.6B-Q4_0.gguf": "33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb"}}}});
+        let values = serde_json::json!({"models": ["Qwen3-0.6B-GGUF", again]});
+        let set = format!("models={}", values["models"]);
+        let manifests = rendered(&chart(), &["--set-json", &set]);
+        let declared = declared(&values, &catalog);
+        let total = adding(&files(&manifests), &declared, &BTreeMap::new(), &[]);
+        assert_eq!(
+            fetch_line(&declared, total),
+            "the download fetches the files of Qwen3-0.6B-GGUF 365.0 MiB; Qwen3-0.6B-Again 365.0 MiB, 365.0 MiB in all, less any the models' volume holds already"
         );
     }
 
