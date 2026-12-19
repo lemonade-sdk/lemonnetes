@@ -95,15 +95,6 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 - **A DNS allowlist,** with cloud models, or when a review requires it ([proposal](docs/proposals/dns-allowlist.md)).
 - **An outside security review,** before Lemonnetes is more than a prototype.
 
-## Tests and internals
-
-- **Fewer copies:** K3s's server configuration from one source; one map per Tool in place of three; one argument-spelling rule in place of three languages' copies; the APU check read from the kernel, not a copied table; and Helm's own `--rollback-on-failure` and the chart's own names in place of the CLI's copies.
-- **Workspaces' name resolution set by the template,** in place of an admission policy, if Coder's Terraform provider takes the DNS settings.
-- **More tests:** fuzz corpora kept between runs, with input sizes up to each limit; the join token's and policy files' modes, and ufw dropping a pod address from the LAN, on real hosts; placement of connected namespaces on the K3s server; Open WebUI's tool and code switches; the docs fetcher's schemas against its server; refusal tests that don't set internal fields; timing tests that hold on a fast CPU; and Argo CD's `devices: {}` and its sync's timings.
-- **Negative tests of several hosts' policies,** in k3d.
-- **Any CI end-to-end job run locally,** when a CI failure needs a local rerun to find its cause: from one script that CI and a contributor both run.
-- **On a GPU:** engines at the 32,768- and 65,536-token default contexts; encoders, whisper.cpp, and Kokoro; and `gpuMemoryMiB` on a discrete GPU and on a host with two.
-
 ## Docs
 
 - **A docs site,** when the docs outgrow reading them on GitHub: these pages as one site, built with a generator such as MkDocs, showing the latest docs only, with no version picker.
