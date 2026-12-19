@@ -424,8 +424,6 @@ dependencies = [
  "serde",
  "serde-saphyr 3.0.0",
  "serde_json",
- "shuttle",
- "shuttle-parking_lot",
  "tokio",
  "tracing",
  "tracing-subscriber",

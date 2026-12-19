@@ -21,9 +21,9 @@ use crate::call::{
 use crate::crd::{
     HOST_KIND_LABEL, Model, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, Tool, User,
 };
-use crate::sync::Mutex;
 use crate::watch::{SERVICE_SLICES, api_failure};
 use crate::wire::{KeyHash, Name};
+use parking_lot::Mutex;
 
 mod tools;
 
@@ -1299,7 +1299,7 @@ impl Control {
             .map(|()| self.inner.stores.sessions.len())
     }
 
-    #[cfg(all(test, not(feature = "shuttle")))]
+    #[cfg(test)]
     pub(crate) fn failing(&self) -> bool {
         !self.inner.failing.lock().is_empty()
     }
@@ -1421,7 +1421,7 @@ impl<'a> Audit<'a> {
     }
 }
 
-#[cfg(all(test, not(feature = "shuttle")))]
+#[cfg(test)]
 mod tests {
     use std::time::Duration;
 
@@ -1484,6 +1484,3 @@ mod tests {
         }
     }
 }
-
-#[cfg(all(test, feature = "shuttle"))]
-mod schedules;

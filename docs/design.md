@@ -280,7 +280,7 @@ The gateway refuses a key's new requests, and withholds answers not yet streamed
 
 Deleting an engine's ModelDeployment or Model, as an upgrade does, refuses new requests to it at once, and lets its open answers finish, unstreamed ones included, within the gateway's timeouts. An answer already streaming runs to its end, bounded by `max_tokens`; [live cuts](proposals/live-cuts.md) would end it.
 
-Once a watch of the API server has failed for 60 seconds, control refuses everything, within 80 seconds of the API server going silent, so a brief stall isn't an outage. Shuttle tests run control and the gateway's routing under thousands of schedules: every request ends exactly once, and nothing is granted after a revocation.
+Once a watch of the API server has failed for 60 seconds, control refuses everything, within 80 seconds of the API server going silent, so a brief stall isn't an outage. Shuttle tests run the gateway's admission under thousands of schedules: each engine admits its last place once.
 
 ### Audit
 
