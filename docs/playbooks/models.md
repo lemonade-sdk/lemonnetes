@@ -252,6 +252,11 @@ the engines on host host-1 take 119096 MiB of GPU memory, more than its gpuMemor
 
 gpt-oss-120b-mxfp-GGUF alone, for example, takes 64,619 MiB at the defaults, more than a Strix Halo's 64,042. At an `engineParallel` of 3, it takes 63,961.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/gpu-budget.dark.svg">
+  <img alt="gpt-oss-120b-mxfp-GGUF at the defaults, a ctxSize of 16,384 and an engineParallel of 4, takes 60,451 MiB of weights, 2,304 MiB of KV cache per token, 328 MiB of KV cache per slot, and an engineOverheadMiB of 1,536: 64,619 MiB, 577 more than a Strix Halo's gpuMemoryMiB of 64,042. At an engineParallel of 3, its KV cache takes 1,728 and 246 MiB, for 63,961 MiB, 81 under. The axis starts at 58,000 MiB." src="../assets/gpu-budget.light.svg" width="720">
+</picture>
+
 `l8s install` sets `gpuMemoryMiB` from the memory amdgpu's compute driver, KFD, reports ([why](../design.md#engines-sized-under-the-gpus-memory)): an APU's GTT, such as a Strix Halo's 64,042 MiB, or a discrete GPU's VRAM, such as an R9700's 32,624 MiB. With several GPUs, it takes the smallest. After you change the GTT cap (`ttm.pages_limit`) or the BIOS carve-out, run `l8s install` again. On [several hosts](several-hosts.md), set each kind's in its `hostKinds` entry, the least `l8s join` prints among its hosts. On a host joined another way, this prints each KFD node's SIMDs and memory in bytes. A node with SIMDs is a GPU, and its `size_in_bytes` divided by 1,048,576 is its MiB:
 
 ```bash
