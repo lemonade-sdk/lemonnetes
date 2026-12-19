@@ -594,10 +594,13 @@ jobs:
             exit 0
           fi
           git diff "$BASE...HEAD" -- crates/ > "$RUNNER_TEMP/root.diff"
-          if bash .github/scripts/mutants.sh "$SHARD" "$SHARDS" "$BASE" "$RUNNER_TEMP/root.diff"; then
+          if refusal=$(bash .github/scripts/mutants.sh "$SHARD" "$SHARDS" "$BASE" "$RUNNER_TEMP/root.diff"); then
             echo "::error::mutants.sh took a diff with paths from the repository's root"
             exit 1
           fi
+          # Captured, so the refusal this step expects doesn't show as an error annotation.
+          grep -q '^::error title=Mutants::the diff names Rust files' <<< "$refusal" || { echo "$refusal"; exit 1; }
+          echo "mutants.sh refused the diff with paths from the repository's root, as it should."
 
       - name: Mutants
         run: bash .github/scripts/mutants.sh "$SHARD" "$SHARDS" "$BASE"
