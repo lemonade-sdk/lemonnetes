@@ -154,3 +154,28 @@ def test_a_run_too_fast_for_the_clock_has_no_rate_and_counts_in_no_mean() -> Non
         "40.00 tok/s (sd 0.00, 40.00 to 40.00, n=1)",
         "10.00 tok/s (sd 0.00, 10.00 to 10.00, n=1)",
     ]
+
+
+def test_cpu_time_across_a_failed_run_counts_in_no_mean() -> None:
+    sampler = measure_engines.Sampler(measure_engines.Card(None), None)
+    sampler.samples = [
+        (0.0, {"cpu_usec": 0.0}),
+        (1.0, {"cpu_usec": 1e6}),
+        (1.5, {"cpu_usec": 9e6}),
+    ]
+    sampler.exclude(1.1, 1.3)
+    assert sampler.summary()["Pod CPU"] == "1.00 cores mean"
+
+
+@pytest.mark.parametrize("engine", [CONTENT + USAGE], indirect=True)
+def test_the_benchmark_stops_at_a_failed_run_whose_answer_may_still_run(
+    engine: str,
+) -> None:
+    load = measure_engines.Sampler(measure_engines.Card(None), None)
+    prompts = [("short", "prompt", "PLUM-4417"), ("128", "prompt", "PLUM-4417")]
+    results, failures = measure_engines.measure(
+        engine, ssl.create_default_context(), "key", "model", prompts, 3, 8, load, None
+    )
+    assert results == {"short": [], "128": []}
+    assert failures == ["short, warm-up: the stream ended without [DONE]"]
+    assert load.excluded[0][1] == float("inf")

@@ -6,15 +6,17 @@ to the first token, prompt and decode tokens per second, and the pod's major pag
 right answer, and a prompt of each of --lengths tokens, about, with a planted code to recall. The lengths, 256 new
 tokens, and greedy decoding follow Plasm's own gfx1151 benchmark (bench_qwen4.py, on jgmelber/plasm's strix-halo-qwen4
 branch), whose prompts are its own. Each figure is the mean, standard deviation, minimum, and maximum of --runs runs
-after a warm-up, from the runs whose stream ends with [DONE] and no error, the resource readings too; it lists the
-others and exits 1. It prints plain tables, in a fixed order, as findings on one host: the conditions, which it can't
-read, go in --note. Run it on the engine's host, which needs no root: docs/playbooks/plasm.md, Measure it.
+after a warm-up, from the runs whose stream ends with [DONE] and no error, the resource readings too. It stops at a
+failed run, which a replica may go on answering, names why, and exits 1. It prints plain tables, in a fixed order, as
+findings on one host: the conditions, which it can't read, go in --note. Run it on the engine's host, which needs no
+root: docs/playbooks/plasm.md, Measure it.
 """
 
 import argparse
 import datetime
 import http.client
 import json
+import math
 import pathlib
 import platform
 import secrets
@@ -204,12 +206,11 @@ class Sampler:
                 if values
                 else "not exposed"
             )
-        # Over each pair of consecutive samples, both kept, so a failed run's CPU time counts nowhere.
+        # Over each pair of consecutive samples that no failed run overlaps, so its CPU time counts nowhere.
         pairs = [
             (b[0] - a[0], b[1]["cpu_usec"] - a[1]["cpu_usec"])
             for a, b in zip(self.samples, self.samples[1:])
-            if a in kept
-            and b in kept
+            if not any(start <= b[0] and a[0] <= end for start, end in self.excluded)
             and a[1].get("cpu_usec") is not None
             and b[1].get("cpu_usec") is not None
         ]
@@ -359,6 +360,46 @@ def table(rows: list[list[str]]) -> str:
     )
 
 
+def measure(
+    gateway: str,
+    context: ssl.SSLContext,
+    key: str,
+    model: str,
+    prompts: list[tuple[str, str, str]],
+    runs: int,
+    max_tokens: int,
+    load: Sampler,
+    pod: Pod | None,
+) -> tuple[dict[str, list[dict]], list[str]]:
+    """Each prompt's warm-up, then its runs, until a run fails: a replica may go on with a failed answer, which the next
+    run would wait for and share the engine with, so the samples from the failure on count in no figure.
+
+    Returns:
+        Each prompt's runs, and why the failed one failed, if one did.
+    """
+    results = {name: [] for name, _, _ in prompts}
+    for name, prompt, expected in prompts:
+        for run in range(runs + 1):
+            faults = pod.read("pgmajfault") if pod else None
+            started = time.perf_counter()
+            answer = ask(gateway, context, key, model, prompt, max_tokens)
+            if answer["failure"]:
+                load.exclude(started, math.inf)
+                which = f"run {run}" if run else "warm-up"
+                if run:
+                    results[name].append(answer | {"right": False, "faults": None})
+                return results, [f"{name}, {which}: {answer['failure']}"]
+            if not run:
+                continue
+            answer["right"] = expected in answer["text"]
+            after = pod.read("pgmajfault") if pod else None
+            answer["faults"] = (
+                after - faults if faults is not None and after is not None else None
+            )
+            results[name].append(answer)
+    return results, []
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
@@ -426,30 +467,18 @@ def main() -> None:
 
     with Sampler(card, pod) as idle:
         time.sleep(args.idle_seconds)
-    results = {name: [] for name, _, _ in prompts}
-    failures = []
     with Sampler(card, pod) as load:
-        for name, prompt, expected in prompts:
-            started = time.perf_counter()
-            warm = ask(args.gateway, context, key, args.model, prompt, args.max_tokens)
-            if warm["failure"]:
-                load.exclude(started, time.perf_counter())
-                failures.append(f"{name}, warm-up: {warm['failure']}")
-            for run in range(1, args.runs + 1):
-                faults = pod.read("pgmajfault") if pod else None
-                started = time.perf_counter()
-                answer = ask(
-                    args.gateway, context, key, args.model, prompt, args.max_tokens
-                )
-                answer["right"] = expected in answer["text"]
-                after = pod.read("pgmajfault") if pod else None
-                answer["faults"] = (
-                    after - faults if faults is not None and after is not None else None
-                )
-                results[name].append(answer)
-                if answer["failure"]:
-                    load.exclude(started, time.perf_counter())
-                    failures.append(f"{name}, run {run}: {answer['failure']}")
+        results, failures = measure(
+            args.gateway,
+            context,
+            key,
+            args.model,
+            prompts,
+            args.runs,
+            args.max_tokens,
+            load,
+            pod,
+        )
 
     loaded = pod.load_seconds() if pod else None
     print("\nResource use")
@@ -472,9 +501,11 @@ def main() -> None:
     print("\nSpeed, from the runs that ended whole")
     print(table(speed(results)))
     if failures:
-        print("\nFailed runs, in no figure above")
+        print(
+            "\nThe failed run, in no figure above, after which it measured nothing more"
+        )
         print("\n".join(failures))
-        raise SystemExit(f"{len(failures)} runs failed")
+        raise SystemExit("a run failed")
 
 
 if __name__ == "__main__":
