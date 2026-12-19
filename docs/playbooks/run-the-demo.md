@@ -8,6 +8,11 @@ This demo shows one team's private AI on its own hosts:
 
 Every request goes through the gateway, with the person's own key, to Lemonade on the hosts' GPUs, never to a cloud model.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/demo.dark.svg">
+  <img alt="alice's browser opens Open WebUI and the Coder workspace with Claude Code; both call the gateway with alice's key, which has no tags, on /v1 and /mcp. The gateway sends chats to the qwen engine on each GPU host, the K3s server and host-2, and tool calls through agentgateway to the code runner, which runs each call in a sandbox with no network, and the docs fetcher, which reads only kubernetes.io, helm.sh, and docs.github.com. Prometheus reads the hosts and the gateway, and the Perses dashboard draws them." src="../assets/demo.light.svg" width="720">
+</picture>
+
 ## What you need
 
 - **Two or more Linux hosts with AMD GPUs** on one LAN, with the ports open that [Run it on several hosts](several-hosts.md) lists. [One host](#on-one-host) or [the CPU](#on-the-cpu) works too.
