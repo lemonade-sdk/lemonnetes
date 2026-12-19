@@ -2386,11 +2386,12 @@ jobs:
           eval "$(l8s env --shell sh --gateway-url "https://$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}'):13308/v1")"
           echo "$OPENAI_BASE_URL" > "$RUNNER_TEMP/url"
           cp "$L8S_CA" "$RUNNER_TEMP/gateway-ca.crt"
-          # Each line: when the request started and ended, in seconds, and its HTTP status, 000 for none.
+          # Each line: when the request started and ended, in seconds, and its HTTP status, 000 for none. Each waits past
+          # the gateway's 120 s hold, so a request the hold ends shows the gateway's answer, not curl's timeout.
           cat > "$RUNNER_TEMP/requests.sh" <<'EOF'
           while [ ! -e "$RUNNER_TEMP/stop" ]; do
             start=$(date +%s.%N)
-            code=$(curl -s -o /dev/null -w "%{http_code}" -m 120 --cacert "$RUNNER_TEMP/gateway-ca.crt" \
+            code=$(curl -s -o /dev/null -w "%{http_code}" -m 150 --cacert "$RUNNER_TEMP/gateway-ca.crt" \
               -H "Authorization: Bearer $(cat "$RUNNER_TEMP/key")" -H "Content-Type: application/json" \
               -d '{"model": "Qwen3-0.6B", "messages": [{"role": "user", "content": "Say yes."}], "max_tokens": 2}' \
               "$(cat "$RUNNER_TEMP/url")/chat/completions")
