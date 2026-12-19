@@ -1294,7 +1294,10 @@ jobs:
           NEW: ${{ needs.build.outputs.new-cache }}
           OLD: ${{ needs.build.outputs.old-cache }}
         run: |
-          saved=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$NEW&ref=$GITHUB_REF" --jq '[.actions_caches[] | select(.key == env.NEW)] | length')
+          if ! saved=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$NEW&ref=$GITHUB_REF" --jq '[.actions_caches[] | select(.key == env.NEW)] | length'); then
+            echo "::warning::the caches didn't list, so $OLD stays"
+            exit 0
+          fi
           [ "$saved" = 1 ] || { echo "::warning::$NEW isn't saved, so $OLD stays"; exit 0; }
           gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches?key=$OLD&ref=$GITHUB_REF" >/dev/null ||
             echo "::warning::$OLD stays: it isn't this ref's, or another run deleted it"
@@ -3361,7 +3364,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, claude-code]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, prune-build-cache, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, claude-code]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
