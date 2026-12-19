@@ -257,16 +257,17 @@ def ask(
     try:
         with urllib.request.urlopen(request, timeout=1800, context=context) as answer:
             for line in answer:
-                if line.strip() == b"data: [DONE]":
+                if not line.startswith(b"data:"):
+                    continue
+                # SSE's field value, with or without the space after its colon.
+                data = line[5:].strip()
+                if data == b"[DONE]":
                     done = True
                     continue
-                if not line.startswith(b"data: "):
-                    continue
-                event = json.loads(line[6:])
+                event = json.loads(data)
                 if event.get("error") or event.get("type") == "error":
                     failure = (
-                        failure
-                        or f"the engine sent an error event: {line[6:].decode().strip()}"
+                        failure or f"the engine sent an error event: {data.decode()}"
                     )
                 usage = event.get("usage") or usage
                 delta = "".join(

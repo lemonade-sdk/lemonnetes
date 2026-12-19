@@ -179,3 +179,27 @@ def test_the_benchmark_stops_at_a_failed_run_whose_answer_may_still_run(
     assert results == {"short": [], "128": []}
     assert failures == ["short, warm-up: the stream ended without [DONE]"]
     assert load.excluded[0][1] == float("inf")
+
+
+@pytest.mark.parametrize(
+    ("engine", "failure"),
+    [
+        (CONTENT.replace(b"data: ", b"data:") + b"data:[DONE]\n\n", None),
+        (
+            CONTENT + b'data:{"error": {"message": "failed"}}\n\n' + DONE,
+            "the engine sent an error event",
+        ),
+    ],
+    indirect=["engine"],
+)
+def test_a_data_field_counts_with_or_without_its_space(
+    engine: str, failure: str | None
+) -> None:
+    answer = measure_engines.ask(
+        engine, ssl.create_default_context(), "key", "model", "prompt", 8
+    )
+    assert "PLUM-4417" in answer["text"]
+    if failure is None:
+        assert answer["failure"] is None, answer["failure"]
+    else:
+        assert answer["failure"].startswith(failure), answer["failure"]
