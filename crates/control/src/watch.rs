@@ -2,7 +2,6 @@
 //! `Controller`s that write each `ModelDeployment`'s and `Tool`'s verdict into its status; a
 //! writer of agentgateway's configuration; and a sweep of ended sessions.
 
-use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::hash::{BuildHasher, RandomState};
 use std::pin::pin;
@@ -29,14 +28,12 @@ use tokio::time::{Instant, MissedTickBehavior};
 use crate::control::{CONDITION_TYPES, Control, Shown, Stores};
 use crate::crd::{Model, ModelDeployment, ResourceStatus, Session, Tool, User};
 use crate::lemonades;
-use crate::sync::Mutex;
 
 const FIELD_MANAGER: &str = "l8s-control";
 /// Every Service's `EndpointSlices`, whoever keeps them: kube-proxy routes over all of them.
 pub(crate) const SERVICE_SLICES: &str = "kubernetes.io/service-name";
-/// The first retry of a failed status write; each further failure doubles it, up to `MAX_RETRY`.
-const FIRST_RETRY: Duration = Duration::from_secs(5);
-const MAX_RETRY: Duration = Duration::from_secs(300);
+/// How long after a failed status or configuration write control writes it again.
+const RETRY: Duration = Duration::from_secs(30);
 /// The server-side timeout of each watch call: kube's watcher takes a connection that stays
 /// silent 5 s past it for dead.
 const WATCH_TIMEOUT_SECS: u32 = 20;
@@ -339,7 +336,6 @@ async fn judge<K: Judged>(api: Api<K>, control: Control, triggered: mpsc::Receiv
     let context = Arc::new(Context {
         control,
         api: api.clone(),
-        failures: Mutex::default(),
     });
     // Until every cache has listed, a deployment's Model or Node reads as missing.
     context.control.synced().await;
@@ -371,8 +367,6 @@ async fn judge<K: Judged>(api: Api<K>, control: Control, triggered: mpsc::Receiv
 struct Context<K: Judged> {
     control: Control,
     api: Api<K>,
-    /// Consecutive failed status writes, by object UID.
-    failures: Mutex<BTreeMap<String, u32>>,
 }
 
 /// Writes the object's `Accepted` and `Ready` conditions with a server-side apply, unless they
@@ -422,9 +416,6 @@ async fn reconcile<K: Judged>(
             )
             .await?;
     }
-    if let Some(uid) = object.uid() {
-        context.failures.lock().remove(&uid);
-    }
     Ok(Action::await_change())
 }
 
@@ -432,25 +423,13 @@ async fn reconcile<K: Judged>(
     clippy::needless_pass_by_value,
     reason = "the signature kube's Controller calls"
 )]
-fn error_policy<K: Judged>(
-    object: Arc<K>,
-    error: &kube::Error,
-    context: Arc<Context<K>>,
-) -> Action {
-    let uid = object.uid().unwrap_or_default();
-    let failures = {
-        let mut failures = context.failures.lock();
-        let count = failures.entry(uid.clone()).or_default();
-        *count = count.saturating_add(1);
-        *count
-    };
+fn error_policy<K: Judged>(object: Arc<K>, error: &kube::Error, _: Arc<Context<K>>) -> Action {
     tracing::event!(
         tracing::Level::WARN,
-        { l8s.kind = %K::kind(&()), error.r#type = api_failure(error), k8s.object.uid = uid, l8s.failures = failures },
+        { l8s.kind = %K::kind(&()), error.r#type = api_failure(error), k8s.object.uid = object.uid() },
         "writing a status failed"
     );
-    let retry = FIRST_RETRY.saturating_mul(1 << failures.saturating_sub(1).min(16));
-    Action::requeue(retry.min(MAX_RETRY))
+    Action::requeue(RETRY)
 }
 
 /// Where control writes agentgateway's configuration, and what its tools' Services are named under.
@@ -477,7 +456,6 @@ async fn configure_tools(
     } = agentgateway;
     control.synced().await;
     let mut written = None;
-    let mut failures = 0u32;
     loop {
         let wanted = control.tools_config(&cluster_domain).to_string();
         if written.as_ref() != Some(&wanted) {
@@ -494,19 +472,14 @@ async fn configure_tools(
                 )
                 .await
             {
-                Ok(_) => {
-                    written = Some(wanted);
-                    failures = 0;
-                }
+                Ok(_) => written = Some(wanted),
                 Err(error) => {
-                    failures = failures.saturating_add(1);
                     tracing::event!(
                         tracing::Level::WARN,
-                        { error.r#type = api_failure(&error), l8s.failures = failures },
+                        { error.r#type = api_failure(&error) },
                         "writing agentgateway's configuration failed"
                     );
-                    let retry = FIRST_RETRY.saturating_mul(1 << failures.saturating_sub(1).min(16));
-                    tokio::time::sleep(retry.min(MAX_RETRY)).await;
+                    tokio::time::sleep(RETRY).await;
                     continue;
                 }
             }
