@@ -160,7 +160,7 @@ names=$(curl -fsS -G --data-urlencode 'match[]={namespace=~"agents|lemonade-sand
 for name in $names; do
   [[ " $allowed " == *" $name "* ]] || { echo "a series in a person's namespace has the label $name"; exit 1; }
 done
-# The agents playbook's demo, which runs first, leaves its workspace running.
+# A pod in agents, the agents playbook's demo's workspace or, in a job without the demo, a stand-in, counts as agents' work.
 [ -n "$(kubectl -n agents get pods -o name)" ]
 for _ in $(seq 60); do
   answer=$(curl -fsS --data-urlencode 'query=count(container_memory_working_set_bytes{namespace="agents", scope="agents-supervised"})' "$prometheus/query") || answer='{}'
@@ -169,11 +169,11 @@ for _ in $(seq 60); do
 done
 jq -e '.data.result | length == 1' <<< "$answer" >/dev/null || { echo "no workspace counted as agents' work"; exit 1; }
 
-# What each graph shows's port-forward reaches Prometheus, which lists exactly the alerts its table names.
+# What each graph shows's port-forward reaches Prometheus, which lists exactly the alerts its list names.
 python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## What each graph shows" "$RUNNER_TEMP/alerts" --language bash --count 1
 bash "$RUNNER_TEMP/alerts/1.sh" >"$RUNNER_TEMP/port-forward-prometheus.log" 2>&1 &
 prometheus_forward=$!
-documented=$(tr -d '\r' < docs/playbooks/dashboards.md | sed -n 's/^| .\(L8s[A-Za-z]*\). |.*/\1/p' | sort)
+documented=$(tr -d '\r' < docs/playbooks/dashboards.md | sed -n 's/^- \*\*.\(L8s[A-Za-z]*\).:\*\*.*/\1/p' | sort)
 listed=$(curl -fsS --retry 30 --retry-delay 2 --retry-all-errors 'http://localhost:9090/api/v1/rules?type=alert' |
   jq -r '.data.groups[].rules[].name' | tr -d '\r' | grep '^L8s' | sort -u)
 echo "Prometheus lists these alerts: $(tr "\n" " " <<< "$listed")"

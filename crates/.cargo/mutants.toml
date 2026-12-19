@@ -1,0 +1,4 @@
+# Test modules use cfg(all(test, ...)), which cargo-mutants doesn't treat as test code; schedules.rs is the shuttle-only
+# harness, and a schema_name never reaches a generated CRD, since kube inlines subschemas.
+exclude_globs = ["**/schedules.rs"]
+exclude_re = ["tests::", "::schema_name -> "]

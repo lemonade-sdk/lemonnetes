@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 412" width="840" height="412" role="img" aria-labelledby="t d">
+  <title id="t">Several hosts in one K3s cluster</title>
+  <desc id="d">Clients reach only the gateway, on the K3s server, which also runs zot, a registry on TCP port 30500, and the download Job, which fetches from the internet and pushes to zot. Each host, the server included, runs its own Lemonade, which the gateway sends requests to. Hosts pull images from each other through K3s's embedded registry, on TCP ports 5001 and 6443, then from zot. Everything between hosts rides WireGuard, on UDP port 51820.</desc>
+  <defs>
+    <marker id="m-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <marker id="m-key" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#1F2328" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#1F2328">
+    <rect width="840" height="412" rx="18" fill="#FFFDF5"/>
+    <rect x="16" y="54" width="150" height="76" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="28" y="75" font-size="14" font-weight="700">Clients</text>
+    <text x="28" y="92" fill="#57606A">apps and browsers,</text>
+    <text x="28" y="109" fill="#57606A">each with a key</text>
+    <rect x="16" y="300" width="150" height="76" rx="12" fill="#F1F3F5" stroke="#1F2328" stroke-width="2"/>
+    <text x="28" y="321" font-size="14" font-weight="700">The internet</text>
+    <text x="28" y="338" fill="#57606A">Hugging Face</text>
+    <rect x="190" y="16" width="330" height="380" rx="14" fill="#FFFFFF" stroke="#5F86D8" stroke-width="2"/>
+    <text x="202" y="36" font-weight="700">K3s server</text>
+    <rect x="206" y="48" width="140" height="84" rx="12" fill="#FFD43B" stroke="#1F2328" stroke-width="2.5"/>
+    <text x="218" y="69" font-size="14" font-weight="700" fill="#1F2328">Gateway</text>
+    <text x="218" y="86" fill="#1F2328">port 13308, the</text>
+    <text x="218" y="103" fill="#1F2328">only way in</text>
+    <rect x="364" y="48" width="140" height="84" rx="12" fill="#FFF3C4" stroke="#B07A12" stroke-width="2"/>
+    <text x="376" y="69" font-size="14" font-weight="700">Lemonade</text>
+    <text x="376" y="86" fill="#57606A">the server's</text>
+    <text x="376" y="103" fill="#57606A">own engines</text>
+    <rect x="206" y="292" width="140" height="88" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="218" y="313" font-size="14" font-weight="700">Download Job</text>
+    <text x="218" y="330" fill="#57606A">fetches, checks</text>
+    <text x="218" y="347" fill="#57606A">pins, pushes</text>
+    <rect x="364" y="292" width="140" height="88" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="376" y="313" font-size="14" font-weight="700">zot</text>
+    <text x="376" y="330" fill="#57606A">a registry,</text>
+    <text x="376" y="347" fill="#57606A">TCP 30500</text>
+    <path d="M166 92 H202" fill="none" stroke="#1F2328" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
+    <path d="M346 90 H360" fill="none" stroke="#1F2328" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
+    <path d="M166 338 H202" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M346 336 H360" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="530" y="16" width="32" height="380" rx="16" fill="#F2F6FE" stroke="#2B5FD0" stroke-width="1.5"/>
+    <text transform="translate(551 206) rotate(-90)" text-anchor="middle" font-size="12.5" font-weight="700" fill="#2B5FD0">WireGuard, UDP 51820</text>
+    <rect x="572" y="16" width="252" height="184" rx="14" fill="#FFFFFF" stroke="#5F86D8" stroke-width="2"/>
+    <text x="584" y="36" font-weight="700">host-2</text>
+    <rect x="588" y="50" width="220" height="64" rx="12" fill="#FFF3C4" stroke="#B07A12" stroke-width="2"/>
+    <text x="600" y="71" font-size="14" font-weight="700">Lemonade</text>
+    <text x="600" y="88" fill="#57606A">its own engines</text>
+    <rect x="572" y="212" width="252" height="184" rx="14" fill="#FFFFFF" stroke="#5F86D8" stroke-width="2"/>
+    <text x="584" y="232" font-weight="700">host-3</text>
+    <rect x="588" y="246" width="220" height="64" rx="12" fill="#FFF3C4" stroke="#B07A12" stroke-width="2"/>
+    <text x="600" y="267" font-size="14" font-weight="700">Lemonade</text>
+    <text x="600" y="284" fill="#57606A">its own engines</text>
+    <text x="588" y="334" font-size="12.5" fill="#57606A">pulls images from other hosts,</text>
+    <text x="588" y="350" font-size="12.5" fill="#57606A">TCP 5001 and 6443, then</text>
+    <text x="588" y="366" font-size="12.5" fill="#57606A">from zot, TCP 30500</text>
+    <path d="M346 116 H352 Q356 116 356 120 V176 Q356 182 362 182 H654 Q660 182 660 176 V116" fill="none" stroke="#1F2328" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
+    <path d="M660 182 H736 Q742 182 742 188 V242" fill="none" stroke="#1F2328" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
+    <path d="M800 246 V114" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 4" marker-end="url(#m-arrow)"/>
+    <path d="M800 114 V246" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 4" marker-end="url(#m-arrow)"/>
+    <path d="M580 362 H508" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 4" marker-end="url(#m-arrow)"/>
+  </g>
+</svg>

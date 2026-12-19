@@ -1150,7 +1150,7 @@ mod tests {
     #[test]
     fn the_docs_say_what_lemonade_asks_for_on_an_l8s_install_on_the_cpu() {
         let playbook = include_str!("../../../docs/playbooks/lemonade-on-kubernetes.md");
-        let first_hour = include_str!("../../../docs/playbooks/first-hour.md");
+        let quickstart = include_str!("../../../docs/playbooks/quickstart.md");
         let parallel = format!("engineParallel={}", crate::install::CPU_ENGINE_PARALLEL);
         for (doc, section, before, after, models) in [
             (
@@ -1168,7 +1168,7 @@ mod tests {
                 r#"models=["Qwen3-4B-Instruct-2507-GGUF"]"#,
             ),
             (
-                first_hour,
+                quickstart,
                 Some("## 5. Give bob a key with a label"),
                 "Lemonade's pod then asks for ",
                 " MiB of memory",

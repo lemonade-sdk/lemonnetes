@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 384" width="840" height="384" role="img" aria-labelledby="t d">
+  <title id="t">Roadmap items per theme</title>
+  <desc id="d">79 items in 8 themes: the gateway 18, engines and hardware 15, operations 13, tools and agents 11, several hosts 10, Windows 6, tests and internals 5, and docs 1.</desc>
+  <defs>
+
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#1F2328">
+    <rect width="840" height="384" rx="18" fill="#FFFDF5"/>
+    <text x="16" y="26" font-size="13.5" font-weight="700">79 items in 8 themes</text>
+    <path d="M196.0 42 V336" stroke="#E3E6EA" stroke-width="1"/>
+    <text x="196.0" y="354" font-size="12" text-anchor="middle" fill="#57606A">0</text>
+    <path d="M342.0 42 V336" stroke="#E3E6EA" stroke-width="1"/>
+    <text x="342.0" y="354" font-size="12" text-anchor="middle" fill="#57606A">5</text>
+    <path d="M488.0 42 V336" stroke="#E3E6EA" stroke-width="1"/>
+    <text x="488.0" y="354" font-size="12" text-anchor="middle" fill="#57606A">10</text>
+    <path d="M634.0 42 V336" stroke="#E3E6EA" stroke-width="1"/>
+    <text x="634.0" y="354" font-size="12" text-anchor="middle" fill="#57606A">15</text>
+    <path d="M780.0 42 V336" stroke="#E3E6EA" stroke-width="1"/>
+    <text x="780.0" y="354" font-size="12" text-anchor="middle" fill="#57606A">20</text>
+    <text x="16" y="62" font-size="12.5" font-weight="700">The gateway</text>
+    <path d="M196 48 H717.6 Q721.6 48 721.6 52 V62 Q721.6 66 717.6 66 H196 Z" fill="#256abf"/>
+    <text x="727.6" y="61.5" font-size="12.5" font-weight="700">18</text>
+    <text x="16" y="98" font-size="12.5" font-weight="700">Engines and hardware</text>
+    <path d="M196 84 H630.0 Q634.0 84 634.0 88 V98 Q634.0 102 630.0 102 H196 Z" fill="#256abf"/>
+    <text x="640.0" y="97.5" font-size="12.5" font-weight="700">15</text>
+    <text x="16" y="134" font-size="12.5" font-weight="700">Operations</text>
+    <path d="M196 120 H571.6 Q575.6 120 575.6 124 V134 Q575.6 138 571.6 138 H196 Z" fill="#256abf"/>
+    <text x="581.6" y="133.5" font-size="12.5" font-weight="700">13</text>
+    <text x="16" y="170" font-size="12.5" font-weight="700">Tools and agents</text>
+    <path d="M196 156 H513.2 Q517.2 156 517.2 160 V170 Q517.2 174 513.2 174 H196 Z" fill="#256abf"/>
+    <text x="523.2" y="169.5" font-size="12.5" font-weight="700">11</text>
+    <text x="16" y="206" font-size="12.5" font-weight="700">Several hosts</text>
+    <path d="M196 192 H484.0 Q488.0 192 488.0 196 V206 Q488.0 210 484.0 210 H196 Z" fill="#256abf"/>
+    <text x="494.0" y="205.5" font-size="12.5" font-weight="700">10</text>
+    <text x="16" y="242" font-size="12.5" font-weight="700">Windows</text>
+    <path d="M196 228 H367.2 Q371.2 228 371.2 232 V242 Q371.2 246 367.2 246 H196 Z" fill="#256abf"/>
+    <text x="377.2" y="241.5" font-size="12.5" font-weight="700">6</text>
+    <text x="16" y="278" font-size="12.5" font-weight="700">Tests and internals</text>
+    <path d="M196 264 H338.0 Q342.0 264 342.0 268 V278 Q342.0 282 338.0 282 H196 Z" fill="#256abf"/>
+    <text x="348.0" y="277.5" font-size="12.5" font-weight="700">5</text>
+    <text x="16" y="314" font-size="12.5" font-weight="700">Docs</text>
+    <path d="M196 300 H221.2 Q225.2 300 225.2 304 V314 Q225.2 318 221.2 318 H196 Z" fill="#256abf"/>
+    <text x="231.2" y="313.5" font-size="12.5" font-weight="700">1</text>
+    <path d="M196 42 V336" stroke="#57606A" stroke-width="1"/>
+    <text x="780" y="370" font-size="12" text-anchor="end" fill="#57606A">items</text>
+  </g>
+</svg>

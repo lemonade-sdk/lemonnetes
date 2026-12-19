@@ -14,8 +14,8 @@ RUN echo "APT::Snapshot \"$(sed -n 's|^# http://snapshot.debian.org/archive/debi
 # Not FROM rust, whose RUSTUP_TOOLCHAIN would skip rust-toolchain.toml's lint components.
 FROM debian AS test
 # l8s join reads the host's routes with iproute2's ip, and its tests read this one's.
-RUN apt-get update; \
-    apt-get install -y --no-install-recommends iproute2; \
+RUN apt-get -o Acquire::Retries=5 update; \
+    apt-get -o Acquire::Retries=5 install -y --no-install-recommends iproute2; \
     rm -rf /var/lib/apt/lists/*
 
 FROM debian AS rust
@@ -24,8 +24,8 @@ ENV RUSTUP_TOOLCHAIN=$RUST_VERSION
 
 # curl retries a transient error, which ADD's download takes for a digest mismatch.
 FROM debian AS download
-RUN apt-get update; \
-    apt-get install -y --no-install-recommends curl; \
+RUN apt-get -o Acquire::Retries=5 update; \
+    apt-get -o Acquire::Retries=5 install -y --no-install-recommends curl; \
     rm -rf /var/lib/apt/lists/*
 
 FROM download AS zig
@@ -39,8 +39,8 @@ RUN case $BUILDARCH in \
 
 FROM rust AS zigbuild
 COPY --from=zig /zig.tar.xz /tmp/
-RUN apt-get update; \
-    apt-get install -y --no-install-recommends xz-utils; \
+RUN apt-get -o Acquire::Retries=5 update; \
+    apt-get -o Acquire::Retries=5 install -y --no-install-recommends xz-utils; \
     rm -rf /var/lib/apt/lists/*; \
     mkdir /opt/zig; \
     tar -xJf /tmp/zig.tar.xz -C /opt/zig --strip-components=1; \
@@ -89,8 +89,8 @@ COPY --from=build-cli /l8s /l8s
 
 FROM rust AS build-windows
 COPY --from=zigbuild /usr/local/bin/cargo-auditable /usr/local/bin/cargo-chef /usr/local/bin/
-RUN apt-get update; \
-    apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64; \
+RUN apt-get -o Acquire::Retries=5 update; \
+    apt-get -o Acquire::Retries=5 install -y --no-install-recommends gcc-mingw-w64-x86-64; \
     rm -rf /var/lib/apt/lists/*; \
     rustup target add x86_64-pc-windows-gnu
 # Otherwise the executable carries the time it was linked, and symbols named after rustc's random temporary

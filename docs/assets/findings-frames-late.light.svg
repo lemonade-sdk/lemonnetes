@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 196" width="840" height="196" role="img" aria-labelledby="t d">
+  <title id="t">The owner's frames more than 1 ms late</title>
+  <desc id="d">Under 48 busy agents and a decoding engine, 66.4% of the owner's frames finished more than 1 ms late with the default CPU weights, and 3.8% with CPUWeight=10000 on user.slice: 62.4 points fewer, with a 95% confidence interval of 58.6 to 66.2 points.</desc>
+  <defs>
+
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#1F2328">
+    <rect width="840" height="196" rx="18" fill="#FFFDF5"/>
+    <path d="M196.0 16 V102" stroke="#E3E6EA" stroke-width="1"/>
+    <text x="196.0" y="120" font-size="12" text-anchor="middle" fill="#57606A">0%</text>
+    <path d="M308.8 16 V102" stroke="#E3E6EA" stroke-width="1"/>
+    <text x="308.8" y="120" font-size="12" text-anchor="middle" fill="#57606A">20%</text>
+    <path d="M421.6 16 V102" stroke="#E3E6EA" stroke-width="1"/>
+    <text x="421.6" y="120" font-size="12" text-anchor="middle" fill="#57606A">40%</text>
+    <path d="M534.4 16 V102" stroke="#E3E6EA" stroke-width="1"/>
+    <text x="534.4" y="120" font-size="12" text-anchor="middle" fill="#57606A">60%</text>
+    <path d="M647.2 16 V102" stroke="#E3E6EA" stroke-width="1"/>
+    <text x="647.2" y="120" font-size="12" text-anchor="middle" fill="#57606A">80%</text>
+    <path d="M760.0 16 V102" stroke="#E3E6EA" stroke-width="1"/>
+    <text x="760.0" y="120" font-size="12" text-anchor="middle" fill="#57606A">100%</text>
+    <text x="16" y="36" font-size="12.5" font-weight="700">Pods' default weight</text>
+    <text x="16" y="52" font-size="12.5" fill="#57606A">1,250 against 100</text>
+    <path d="M196 22 H566.5 Q570.5 22 570.5 26 V40 Q570.5 44 566.5 44 H196 Z" fill="#256abf"/>
+    <text x="576.5" y="35.5" font-size="12.5" font-weight="700">66.4%</text>
+    <text x="16" y="76" font-size="12.5" font-weight="700">CPUWeight=10000</text>
+    <text x="16" y="92" font-size="12.5" fill="#57606A">on user.slice</text>
+    <path d="M196 62 H213.4 Q217.4 62 217.4 66 V80 Q217.4 84 213.4 84 H196 Z" fill="#256abf"/>
+    <text x="223.4" y="75.5" font-size="12.5" font-weight="700">3.8%</text>
+    <path d="M196 16 V102" stroke="#57606A" stroke-width="1"/>
+    <text x="16" y="142" font-size="12.5" font-weight="700">62.4 points fewer [58.6, 66.2], 95% CI on the difference.</text>
+    <text x="760" y="142" font-size="12" text-anchor="end" fill="#57606A">frames &gt; 1 ms late</text>
+  </g>
+</svg>
