@@ -64,6 +64,11 @@ Most measurements come from one Strix Halo; [What we haven't measured](#what-we-
 
 ### On a Strix Halo's GPU, with the engine alone, Qwen3-4B decodes at 70.19 tok/s and Qwen3-30B-A3B at 80.00 tok/s after a 2K-token prompt; after a 16K-token prompt, the first token takes 16.157 s and 19.974 s
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/findings-engine-alone.dark.svg">
+  <img alt="Decode in tokens per second, median of 10 starts, with 95% confidence intervals, after a 1,995-token and a 16,769-token prompt. Qwen3-4B on Vulkan b12233: 70.19 and 41.11; on ROCm b12223: 64.15 and 33.52. Qwen3-30B-A3B on Vulkan: 80.00 and 51.31; on ROCm: 69.37 and 47.31." src="assets/findings-engine-alone.light.svg" width="720">
+</picture>
+
 - **Evidence:**
 
 | Model and back end | Prompt tokens | Decode, tok/s | TTFT, s | Prefill, tok/s |

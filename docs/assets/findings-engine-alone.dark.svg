@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 314" width="840" height="314" role="img" aria-labelledby="t d">
+  <title id="t">Decode with the engine alone, on a Strix Halo's GPU</title>
+  <desc id="d">Decode in tokens per second, median of 10 starts, with 95% confidence intervals, after a 1,995-token and a 16,769-token prompt. Qwen3-4B on Vulkan b12233: 70.19 and 41.11; on ROCm b12223: 64.15 and 33.52. Qwen3-30B-A3B on Vulkan: 80.00 and 51.31; on ROCm: 69.37 and 47.31.</desc>
+  <defs>
+
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#E6EDF3">
+    <rect width="840" height="314" rx="18" fill="#10151C"/>
+    <rect x="16" y="14" width="12" height="12" rx="3" fill="#3987e5"/>
+    <text x="34" y="24" font-size="12.5">after a 1,995-token prompt</text>
+    <rect x="238" y="14" width="12" height="12" rx="3" fill="#d95926"/>
+    <text x="256" y="24" font-size="12.5">after a 16,769-token prompt</text>
+    <path d="M156.0 40 V270" stroke="#2A313C" stroke-width="1"/>
+    <text x="156.0" y="288" font-size="12" text-anchor="middle" fill="#A1ABB6">0</text>
+    <path d="M223.1 40 V270" stroke="#2A313C" stroke-width="1"/>
+    <text x="223.1" y="288" font-size="12" text-anchor="middle" fill="#A1ABB6">10</text>
+    <path d="M290.2 40 V270" stroke="#2A313C" stroke-width="1"/>
+    <text x="290.2" y="288" font-size="12" text-anchor="middle" fill="#A1ABB6">20</text>
+    <path d="M357.3 40 V270" stroke="#2A313C" stroke-width="1"/>
+    <text x="357.3" y="288" font-size="12" text-anchor="middle" fill="#A1ABB6">30</text>
+    <path d="M424.4 40 V270" stroke="#2A313C" stroke-width="1"/>
+    <text x="424.4" y="288" font-size="12" text-anchor="middle" fill="#A1ABB6">40</text>
+    <path d="M491.6 40 V270" stroke="#2A313C" stroke-width="1"/>
+    <text x="491.6" y="288" font-size="12" text-anchor="middle" fill="#A1ABB6">50</text>
+    <path d="M558.7 40 V270" stroke="#2A313C" stroke-width="1"/>
+    <text x="558.7" y="288" font-size="12" text-anchor="middle" fill="#A1ABB6">60</text>
+    <path d="M625.8 40 V270" stroke="#2A313C" stroke-width="1"/>
+    <text x="625.8" y="288" font-size="12" text-anchor="middle" fill="#A1ABB6">70</text>
+    <path d="M692.9 40 V270" stroke="#2A313C" stroke-width="1"/>
+    <text x="692.9" y="288" font-size="12" text-anchor="middle" fill="#A1ABB6">80</text>
+    <path d="M760.0 40 V270" stroke="#2A313C" stroke-width="1"/>
+    <text x="760.0" y="288" font-size="12" text-anchor="middle" fill="#A1ABB6">90</text>
+    <text x="16" y="60" font-size="12.5" font-weight="700">Qwen3-4B</text>
+    <text x="16" y="76" font-size="12.5" fill="#A1ABB6">Vulkan b12233</text>
+    <path d="M156 46 H623.1 Q627.1 46 627.1 50 V60 Q627.1 64 623.1 64 H156 Z" fill="#3987e5"/>
+    <path d="M625.7 55.0 H627.7 M625.7 50.0 V60.0 M627.7 50.0 V60.0" stroke="#E6EDF3" stroke-width="1.5"/>
+    <text x="633.7" y="59.5" font-size="12.5" font-weight="700">70.19</text>
+    <path d="M156 66 H427.9 Q431.9 66 431.9 70 V80 Q431.9 84 427.9 84 H156 Z" fill="#d95926"/>
+    <path d="M431.4 75.0 H434.2 M431.4 70.0 V80.0 M434.2 70.0 V80.0" stroke="#E6EDF3" stroke-width="1.5"/>
+    <text x="440.2" y="79.5" font-size="12.5" font-weight="700">41.11</text>
+    <text x="16" y="116" font-size="12.5" font-weight="700">Qwen3-4B</text>
+    <text x="16" y="132" font-size="12.5" fill="#A1ABB6">ROCm b12223</text>
+    <path d="M156 102 H582.5 Q586.5 102 586.5 106 V116 Q586.5 120 582.5 120 H156 Z" fill="#3987e5"/>
+    <path d="M586.1 111.0 H586.7 M586.1 106.0 V116.0 M586.7 106.0 V116.0" stroke="#E6EDF3" stroke-width="1.5"/>
+    <text x="592.7" y="115.5" font-size="12.5" font-weight="700">64.15</text>
+    <path d="M156 122 H377.0 Q381.0 122 381.0 126 V136 Q381.0 140 377.0 140 H156 Z" fill="#d95926"/>
+    <path d="M380.8 131.0 H381.0 M380.8 126.0 V136.0 M381.0 126.0 V136.0" stroke="#E6EDF3" stroke-width="1.5"/>
+    <text x="387.0" y="135.5" font-size="12.5" font-weight="700">33.52</text>
+    <text x="16" y="172" font-size="12.5" font-weight="700">Qwen3-30B-A3B</text>
+    <text x="16" y="188" font-size="12.5" fill="#A1ABB6">Vulkan b12233</text>
+    <path d="M156 158 H688.9 Q692.9 158 692.9 162 V172 Q692.9 176 688.9 176 H156 Z" fill="#3987e5"/>
+    <path d="M691.9 167.0 H693.4 M691.9 162.0 V172.0 M693.4 162.0 V172.0" stroke="#E6EDF3" stroke-width="1.5"/>
+    <text x="699.4" y="171.5" font-size="12.5" font-weight="700">80.00</text>
+    <path d="M156 178 H496.3 Q500.3 178 500.3 182 V192 Q500.3 196 496.3 196 H156 Z" fill="#d95926"/>
+    <path d="M499.3 187.0 H502.6 M499.3 182.0 V192.0 M502.6 182.0 V192.0" stroke="#E6EDF3" stroke-width="1.5"/>
+    <text x="508.6" y="191.5" font-size="12.5" font-weight="700">51.31</text>
+    <text x="16" y="228" font-size="12.5" font-weight="700">Qwen3-30B-A3B</text>
+    <text x="16" y="244" font-size="12.5" fill="#A1ABB6">ROCm b12223</text>
+    <path d="M156 214 H617.5 Q621.5 214 621.5 218 V228 Q621.5 232 617.5 232 H156 Z" fill="#3987e5"/>
+    <path d="M620.8 223.0 H622.0 M620.8 218.0 V228.0 M622.0 218.0 V228.0" stroke="#E6EDF3" stroke-width="1.5"/>
+    <text x="628.0" y="227.5" font-size="12.5" font-weight="700">69.37</text>
+    <path d="M156 234 H469.5 Q473.5 234 473.5 238 V248 Q473.5 252 469.5 252 H156 Z" fill="#d95926"/>
+    <path d="M473.1 243.0 H475.0 M473.1 238.0 V248.0 M475.0 238.0 V248.0" stroke="#E6EDF3" stroke-width="1.5"/>
+    <text x="481.0" y="247.5" font-size="12.5" font-weight="700">47.31</text>
+    <path d="M156 40 V270" stroke="#A1ABB6" stroke-width="1"/>
+    <text x="760" y="304" font-size="12" text-anchor="end" fill="#A1ABB6">decode, tok/s, with 95% CIs</text>
+  </g>
+</svg>
