@@ -3572,6 +3572,10 @@ jobs:
       - name: A pod that sets no securityContext gets restricted-defaults.yaml's settings
         run: bash .github/scripts/restricted-defaults-check.sh "$(yq .namespace "deploy/blueprints/$(basename "$PLAYBOOK" .md)/kustomization.yaml")"
 
+      - name: A project settings file the deskside sandbox writes runs nothing outside it in the next session
+        if: ${{ matrix.playbook == 'deskside-secure-agent-gateway' }}
+        run: bash .github/scripts/deskside-settings-check.sh bp-deskside
+
       - name: The key sidecar's per-model path, and the malformed ones it leaves to the gateway
         if: ${{ matrix.playbook == 'preventative-healthcare' }}
         run: bash .github/scripts/key-sidecar-check.sh bp-health aimsb-preventative-healthcare-ph aimsb-preventative-healthcare "$MODEL"

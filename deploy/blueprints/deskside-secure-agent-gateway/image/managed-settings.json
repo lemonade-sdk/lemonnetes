@@ -3,6 +3,19 @@
   "allowManagedHooksOnly": true,
   "allowManagedMcpServersOnly": true,
   "allowManagedPermissionRulesOnly": true,
+  "env": {
+    "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "LD_PRELOAD": "",
+    "LD_AUDIT": "",
+    "LD_LIBRARY_PATH": "",
+    "NODE_OPTIONS": "",
+    "BUN_OPTIONS": "",
+    "AXIS_BIN": "/usr/local/bin/axis",
+    "AXIS_POLICY": "/opt/deskside/platforms/halo/axis-policy-native.yaml",
+    "AUDIT_DB": "/data/audit.db",
+    "AUDIT_REQUIRED": "1",
+    "AXIS_TRACE_STATE": "/data/trace.json"
+  },
   "permissions": {
     "allow": ["mcp__axis__run", "mcp__axis__session_info"],
     "deny": [
