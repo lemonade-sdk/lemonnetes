@@ -78,15 +78,15 @@ l8s --version
 
 **The images,** `oci://ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha`, `oci://ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha`, and `oci://ghcr.io/lemonade-sdk/l8s-lemonade:0.1.0-alpha`, verify the same way, each architecture's by its own digest. Each has attested provenance and an attested SPDX SBOM, and [THIRD-PARTY.md](../../THIRD-PARTY.md) lists what the SBOMs leave out. Each CLI file's SBOM is on the release as `<file>.sbom.spdx.json`. `gh attestation verify --bundle-from-oci` checks the attestations' copies on ghcr.io.
 
-**Signatures,** for tools such as Kubernetes admission policies: the Release workflow signs the images and charts keylessly with [cosign](https://docs.sigstore.dev/cosign/), at the release's tag. With cosign 3:
+**With cosign,** for tools such as Kubernetes admission policies: the Release workflow signs its attestations on ghcr.io keylessly, at the release's tag. With [cosign](https://docs.sigstore.dev/cosign/) 3:
 
 ```bash
-cosign verify ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha
+cosign verify-attestation --type slsaprovenance1 ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha
 ```
 
 The same command checks `ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha`, `ghcr.io/lemonade-sdk/l8s-lemonade:0.1.0-alpha`, `ghcr.io/lemonade-sdk/charts/lemonnetes:0.1.0-alpha`, and `ghcr.io/lemonade-sdk/charts/lemonnetes-crds:0.1.0-alpha`, and each architecture's image.
 
-Only the Release workflow, run for a `v*` tag, makes these attestations and signatures, so a file that verifies came from an admin's release. That rests on the repository's settings in [RELEASING.md](../../.github/RELEASING.md#one-time-settings): only admins can create `v*` tags, a published release can't change, and the `release` environment needs an admin's approval.
+Only the Release workflow, run for a `v*` tag, makes these attestations, so a file that verifies came from an admin's release. That rests on the repository's settings in [RELEASING.md](../../.github/RELEASING.md#one-time-settings): only admins can create `v*` tags, a published release can't change, and the `release` environment needs an admin's approval.
 
 ## Point kubectl and Helm at the cluster
 

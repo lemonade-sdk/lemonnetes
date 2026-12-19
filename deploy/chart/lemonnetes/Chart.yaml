@@ -24,7 +24,7 @@ annotations:
     - kind: added
       description: l8s uninstall, which removes Lemonnetes and the K3s l8s install installed, and sets back the kernel settings l8s changed
     - kind: added
-      description: The CLI as .deb and .rpm packages, and from Homebrew and Scoop, with its completions and manual page; the charts and images signed with cosign; the custom resource definitions as a chart of their own; and l8s install --cpu on Arm Linux hosts
+      description: The CLI as .deb and .rpm packages, and from Homebrew and Scoop, with its completions and manual page; the custom resource definitions as a chart of their own; and l8s install --cpu on Arm Linux hosts
     - kind: changed
       description: "Breaking: Lemonade's pods run Lemonnetes's slim image by default, for amd64 and arm64, except a pod with a vLLM engine; slim: false keeps Lemonade's own image"
     - kind: changed

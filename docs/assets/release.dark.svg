@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 262" width="840" height="262" role="img" aria-labelledby="t d">
   <title id="t">A release, from prepare to manifests</title>
-  <desc id="d">1, prepare: a pull request for the pins Dependabot can't update, then the release pull request, with the version and its changes. 2, merge: the run drafts a pre-release, unless Trivy finds a fixable HIGH or CRITICAL vulnerability, cargo-deny denies something in the crates, or a sources.txt is behind. 3, publish: edit and publish the draft, approve the release environment; the run rebuilds every file from the tag, compares it byte for byte with the draft's, then pushes to ghcr.io, attests, and signs with cosign. 4: merge the manifests pull request, from the manifests-v&lt;version&gt; branch the run pushes.</desc>
+  <desc id="d">1, prepare: a pull request for the pins Dependabot can't update, then the release pull request, with the version and its changes. 2, merge: the run drafts a pre-release, unless Trivy finds a fixable HIGH or CRITICAL vulnerability, cargo-deny denies something in the crates, or a sources.txt is behind. 3, publish: edit and publish the draft, approve the release environment; the run rebuilds every file from the tag, compares it byte for byte with the draft's, then pushes to ghcr.io and attests. 4: merge the manifests pull request, from the manifests-v&lt;version&gt; branch the run pushes.</desc>
   <defs>
     <marker id="m-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
   </defs>
@@ -27,7 +27,7 @@
     <text x="442" y="96" fill="#1F2328">environment; the run</text>
     <text x="442" y="113" fill="#1F2328">rebuilds, compares byte</text>
     <text x="442" y="130" fill="#1F2328">for byte, pushes,</text>
-    <text x="442" y="147" fill="#1F2328">attests, and signs</text>
+    <text x="442" y="147" fill="#1F2328">and attests</text>
     <circle cx="450" cy="40" r="10.5" fill="#1F2328"/>
     <text x="450" y="44.3" font-size="12" font-weight="700" text-anchor="middle" fill="#FFD43B">3</text>
     <path d="M411 99 H426" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
