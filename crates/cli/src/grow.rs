@@ -816,12 +816,12 @@ mod tests {
         let (values, registry) = server_values("host-1", Some(&given), None).unwrap();
         assert_eq!(registry, None);
         assert!(!values.contains_key("registry"), "{values:?}");
-        let text = crate::registry::registries_yaml("server.example.lan:30500");
+        let text = crate::registry::registries_yaml("server.example.lan:30050");
         let (values, registry) = server_values("host-1", Some(&given), Some(&text)).unwrap();
-        assert_eq!(registry.as_deref(), Some("server.example.lan:30500"));
+        assert_eq!(registry.as_deref(), Some("server.example.lan:30050"));
         assert_eq!(
             values.get("registry"),
-            Some(&json!({"address": "server.example.lan:30500", "clients": ["192.0.2.0/24"]}))
+            Some(&json!({"address": "server.example.lan:30050", "clients": ["192.0.2.0/24"]}))
         );
     }
 
@@ -829,10 +829,10 @@ mod tests {
     fn the_registry_s_clients_come_from_values_before_its_address_s_network() {
         let given = json!(["192.0.2.0/24"]);
         assert_eq!(
-            registry_values("server.example.lan:30500", Some(&given)).unwrap(),
-            json!({"address": "server.example.lan:30500", "clients": ["192.0.2.0/24"]})
+            registry_values("server.example.lan:30050", Some(&given)).unwrap(),
+            json!({"address": "server.example.lan:30050", "clients": ["192.0.2.0/24"]})
         );
-        let refused = registry_values("server.example.lan:30500", None).unwrap_err();
+        let refused = registry_values("server.example.lan:30050", None).unwrap_err();
         assert!(refused.contains("set registry.clients"), "{refused}");
     }
 

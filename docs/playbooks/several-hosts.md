@@ -4,7 +4,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
 **Join only hosts whose owners you'd trust with every label.** Every host's Lemonade takes the same two keys, so root on any joined host holds the keys to every host's Lemonade, kept from the others' only by NetworkPolicy: treat it as reaching every label served anywhere. A key per trust group is on the [roadmap](../../ROADMAP.md#several-hosts).
 
-- **Requirements:** K3s v1.37.2, which CI tests, on IPv4. Every host needs `curl`, the CLI, as in the README's [Try it](../../README.md#try-it), and WireGuard in its kernel, as in Linux 5.6 and later, and the K3s server also Helm. Between the hosts, open TCP ports 6443 (the API server, and on every host the embedded registry), 10250 (the kubelet), 5001 (the embedded registry), and 30500 (zot), and UDP port 51820 (WireGuard, which encrypts what crosses the LAN, prompts included). With ufw on, also let in the pods' and Services' networks, 198.18.0.0/16 and 198.19.0.0/17, as [K3s's requirements](https://docs.k3s.io/installation/requirements) say. `l8s join` lets in those networks, and the ports but 30500 from the LAN it shares with the K3s server, on each host it joins.
+- **Requirements:** K3s v1.37.2, which CI tests, on IPv4. Every host needs `curl`, the CLI, as in the README's [Try it](../../README.md#try-it), and WireGuard in its kernel, as in Linux 5.6 and later, and the K3s server also Helm. Between the hosts, open TCP ports 6443 (the API server, and on every host the embedded registry), 10250 (the kubelet), 5001 (the embedded registry), and 30050 (zot), and UDP port 51820 (WireGuard, which encrypts what crosses the LAN, prompts included). With ufw on, also let in the pods' and Services' networks, 198.18.0.0/16 and 198.19.0.0/17, as [K3s's requirements](https://docs.k3s.io/installation/requirements) say. `l8s join` lets in those networks, and the ports but 30050 from the LAN it shares with the K3s server, on each host it joins.
 - **Clocks that agree:** sync every host's clock through NTP, or a time server on one host, such as chrony with `local stratum 10`, which `l8s join --time-server` points the others' timesyncd at. Logs and the dashboard compare times across hosts, and the join token lasts 30 minutes.
 - **Models and backends:** hosts serve models from Hugging Face on x86-64 hosts, as CI runs them; every host shares the server's architecture, and Arm hosts are untested: `llamacpp` ones, for chat, embeddings, and reranking, and `whispercpp`, `kokoro`, and `sd-cpp` ones, for transcription, speech, and images. Each host runs them on its kind's backend, `vulkan`, `cpu`, or `rocm`, so a model can't set its own in `recipeOptions`. The download Job installs Vulkan and CPU builds on the K3s server. A `<backend>_bin` in `settings.llamacpp`, `settings.whispercpp`, `settings.sdcpp`, or `settings.kokoro` names its build's image: a release, such as llama.cpp's `b6500`, or `builtin`, not `latest` or a path. CI serves every recipe but `sd-cpp` across hosts, on the CPU.
 - **ROCm builds:** a ROCm build carries ROCm's runtime for one GPU family, so each `rocm` kind names its family, such as `gfx1100` for a Radeon Pro W7900. When no host of a family runs every build its engines need for this Lemonade version, about once per upgrade, a Job builds them from Lemonade's stable ROCm channel (`rocm_channel`) on the family's first host by Node name, stopping its Lemonade and taking about 26 GB of its disk for llama.cpp's build and runtime. If values name the wrong family, the Job stops and names the right one. The Job holds a password that writes every family's ROCm builds, which every ROCm host runs, so trust the first host of each family, by Node name, with every tag a ROCm host serves. As one image, `gfx1100`'s 13.1 GB llama.cpp build and runtime took 129 s to first reach each ROCm host over 1 GbE ([findings](../findings.md#9-what-does-serving-from-several-hosts-take)); whisper.cpp's and stable-diffusion.cpp's ROCm builds aren't tested on hosts.
@@ -31,7 +31,7 @@ Several hosts form one K3s cluster behind one gateway. Each runs its own Lemonad
 
    On a server that serves alone, `l8s node add` first switches it to several hosts, before it prints the command, so the guards that keep keys on the server are on before any host joins. It takes two upgrades: the first runs the registry, zot, on the server; the second labels the server a host too, and its download Job packs the server's models into zot while its Lemonade serves, before Helm replaces that Lemonade with its host's own, which mounts them from zot. Models, keys, and Users stay, and the server stays trusted for the tags of the engines it served alone, so it serves them still. Requests pause twice: while the first upgrade restarts the server's Lemonade, as every one-host upgrade does, and while its host's Lemonade loads its models; on a ROCm server, the first pause lasts through its build. In one test on a CPU, requests failed for 21 s, and then one got no answer for 120 s ([findings](../findings.md#on-the-strix-halos-cpu-switching-a-host-that-served-alone-to-several-took-124-s-requests-failed-for-21-s-and-one-got-no-answer-for-120-s)). Hosts added later, and removed, pause nothing.
 
-   To have no pause at all, install with `l8s install --several-hosts`, which serves as the first of several hosts from the start. It costs a second copy of the models, in the registry; the registry's memory; its port, 30500, open to the LAN; and a certificate that lasts 825 days, after which you sign a new one with the CA in `~/.config/l8s`. On a server that already serves alone, `l8s install --several-hosts` switches it now, with the two pauses: it says so and asks first, or with `--yes`, doesn't.
+   To have no pause at all, install with `l8s install --several-hosts`, which serves as the first of several hosts from the start. It costs a second copy of the models, in the registry; the registry's memory; its port, 30050, open to the LAN; and a certificate that lasts 825 days, after which you sign a new one with the CA in `~/.config/l8s`. On a server that already serves alone, `l8s install --several-hosts` switches it now, with the two pauses: it says so and asks first, or with `--yes`, doesn't.
 
 3. To issue keys, a cluster admin acts as a member of `l8s:operators` ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 4):
 
@@ -100,9 +100,9 @@ To set up K3s and the chart yourself, as with Helm alone:
    sudo tee /etc/rancher/k3s/registries.yaml >/dev/null <<EOF
    mirrors:
      "*":
-     "$server:30500":
+     "$server:30050":
    configs:
-     "$server:30500":
+     "$server:30050":
        tls:
          ca_file: /etc/rancher/k3s/l8s-registry-ca.crt
    EOF
@@ -233,7 +233,7 @@ To set up K3s and the chart yourself, as with Helm alone:
    ```yaml
    node: host-1  # the K3s server's node, where the gateway, zot, and the download Job run
    registry:
-     address: server.example.lan:30500
+     address: server.example.lan:30050
      clients: [192.168.1.0/24]  # the hosts' addresses
    zot:
      enabled: true

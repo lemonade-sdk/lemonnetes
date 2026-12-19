@@ -604,14 +604,14 @@ tests:
           content:
             name: model-0
             image:
-              reference: registry.example:30500/l8s/models/ggml-org/gemma-3-4b-it-gguf:6176ede393d7d06d2a32cc165763981377c151f3e0ea1ddc957c404ee2118597
+              reference: registry.example:30050/l8s/models/ggml-org/gemma-3-4b-it-gguf:6176ede393d7d06d2a32cc165763981377c151f3e0ea1ddc957c404ee2118597
               pullPolicy: IfNotPresent
       - contains:
           path: spec.template.spec.volumes
           content:
             name: build-llamacpp
             image:
-              reference: registry.example:30500/l8s/builds/llamacpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              reference: registry.example:30050/l8s/builds/llamacpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
@@ -783,7 +783,7 @@ tests:
           content:
             name: build-kokoro
             image:
-              reference: registry.example:30500/l8s/builds/kokoro/cpu:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              reference: registry.example:30050/l8s/builds/kokoro/cpu:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
         documentSelector:
           path: metadata.name
@@ -793,7 +793,7 @@ tests:
           content:
             name: build-llamacpp
             image:
-              reference: registry.example:30500/l8s/builds/llamacpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              reference: registry.example:30050/l8s/builds/llamacpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
         documentSelector:
           path: metadata.name
@@ -803,7 +803,7 @@ tests:
           content:
             name: build-sd-cpp
             image:
-              reference: registry.example:30500/l8s/builds/sd-cpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              reference: registry.example:30050/l8s/builds/sd-cpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
         documentSelector:
           path: metadata.name
@@ -813,7 +813,7 @@ tests:
           content:
             name: build-whispercpp
             image:
-              reference: registry.example:30500/l8s/builds/whispercpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              reference: registry.example:30050/l8s/builds/whispercpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
         documentSelector:
           path: metadata.name
@@ -833,7 +833,7 @@ tests:
           content:
             name: build-kokoro
             image:
-              reference: registry.example:30500/l8s/builds/kokoro/cpu:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              reference: registry.example:30050/l8s/builds/kokoro/cpu:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
         documentSelector:
           path: metadata.name
@@ -843,7 +843,7 @@ tests:
           content:
             name: build-llamacpp
             image:
-              reference: registry.example:30500/l8s/builds/llamacpp/cpu:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              reference: registry.example:30050/l8s/builds/llamacpp/cpu:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
         documentSelector:
           path: metadata.name
@@ -893,14 +893,14 @@ tests:
           content:
             name: build-sd-cpp
             image:
-              reference: registry.example:30500/l8s/builds/sd-cpp/vulkan:c1fe0bfd941cfe736f0295b8ecaae5af2964ee2be91e0bac4a0931d3487349c1
+              reference: registry.example:30050/l8s/builds/sd-cpp/vulkan:c1fe0bfd941cfe736f0295b8ecaae5af2964ee2be91e0bac4a0931d3487349c1
               pullPolicy: IfNotPresent
       - contains:
           path: spec.template.spec.volumes
           content:
             name: build-whispercpp
             image:
-              reference: registry.example:30500/l8s/builds/whispercpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              reference: registry.example:30050/l8s/builds/whispercpp/vulkan:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
 
   - it: runs the scale and registry-status Jobs, which hold tokens, on the server

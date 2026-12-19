@@ -1890,7 +1890,7 @@ mod tests {
             };
             run_as_root(
                 &root,
-                &registries_steps(&existing, "server.example.lan:30500").unwrap(),
+                &registries_steps(&existing, "server.example.lan:30050").unwrap(),
             );
             assert_ne!(fs::read_to_string(&registries).ok().as_deref(), before);
             if let Some(since) = since {

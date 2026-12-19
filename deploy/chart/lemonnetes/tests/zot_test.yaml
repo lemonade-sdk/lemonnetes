@@ -3,6 +3,7 @@ templates:
   - charts/zot/templates/configmap.yaml
   - charts/zot/templates/statefulset.yaml
   - charts/zot/templates/serviceaccount.yaml
+  - charts/zot/templates/service.yaml
   - charts/zot/templates/tests/test-connection.yaml
   - charts/zot/templates/tests/test-connection-fails.yaml
 release:
@@ -75,3 +76,11 @@ tests:
       - hasDocuments:
           count: 0
         template: charts/zot/templates/tests/test-connection-fails.yaml
+
+  - it: serves zot on node port 30050, in the band Kubernetes leaves to fixed node ports, so no random one takes it first
+    template: charts/zot/templates/service.yaml
+    asserts:
+      - equal:
+          path: spec.ports[0].nodePort
+          value: 30050
+
