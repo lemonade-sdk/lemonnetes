@@ -1,0 +1,18 @@
+ Lemonnetes  2 hosts  2 engines                03:47:22 UTC
+ Qwen3.6-35B-A3B public  ○○
+ Qwen3-0.6B      finance ●○○○ 16 tok/s
+ 03:47:20 alice finance ━━━▶ Qwen3-0.6B ✓ 0.1s
+ 03:47:20 alice finance ━━━▶ Qwen3-0.6B ✓ 0.3s
+ 03:47:20 alice finance ━━━▶ Qwen3-0.6B ✓ 0.4s
+ 03:47:20 alice finance ━━━▶ Qwen3-0.6B ✓ 0.4s
+ 03:47:21 bob   legal    ✗ no engine at the key's tags
+ 03:47:21 ?     key      ✗ unknown key
+ 03:47:21 alice public   ✗ no engine at the key's tags
+ 03:47:21 alice finance ━●━▶ Qwen3-0.6B
+
+
+
+
+ host-1         ▅▅                         GPU 37.0 / 62.5G
+ l8s-watch-cont ▁█                       no GPU, 4 requests
+ [f] all  [l] all  [h] all  [p] pause  [q] quit

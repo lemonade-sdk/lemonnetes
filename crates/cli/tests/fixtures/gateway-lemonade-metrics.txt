@@ -1,0 +1,137 @@
+# HELP lemonade_cache_tokens_total Cumulative prompt tokens served from backend prefix caches.
+# TYPE lemonade_cache_tokens_total counter
+lemonade_cache_tokens_total{engine_service="lemonade-lemonade"} 44
+# HELP lemonade_cpu_usage_percent System CPU utilization percentage.
+# TYPE lemonade_cpu_usage_percent gauge
+lemonade_cpu_usage_percent{engine_service="lemonade-lemonade"} 79.234195556509604
+# HELP lemonade_gpu_usage_percent Primary GPU utilization percentage.
+# TYPE lemonade_gpu_usage_percent gauge
+lemonade_gpu_usage_percent{engine_service="lemonade-lemonade"} 0
+# HELP lemonade_input_tokens_total Cumulative input tokens observed by Lemonade.
+# TYPE lemonade_input_tokens_total counter
+lemonade_input_tokens_total{engine_service="lemonade-lemonade"} 171
+# HELP lemonade_llamacpp_n_busy_slots_per_decode Average number of busy slots per llama_decode() call
+# TYPE lemonade_llamacpp_n_busy_slots_per_decode gauge
+lemonade_llamacpp_n_busy_slots_per_decode{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 2.11047
+# HELP lemonade_llamacpp_n_decode_total Total number of llama_decode() calls, excluding speculative decoding and multimodal decoding
+# TYPE lemonade_llamacpp_n_decode_total counter
+lemonade_llamacpp_n_decode_total{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 688
+# HELP lemonade_llamacpp_n_tokens_max Largest observed sequence length (prompt + generation)
+# TYPE lemonade_llamacpp_n_tokens_max counter
+lemonade_llamacpp_n_tokens_max{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 321
+# HELP lemonade_llamacpp_predicted_tokens_seconds Average generation throughput in tokens/s
+# TYPE lemonade_llamacpp_predicted_tokens_seconds gauge
+lemonade_llamacpp_predicted_tokens_seconds{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 0
+# HELP lemonade_llamacpp_prompt_seconds_total Total time spent processing prompts
+# TYPE lemonade_llamacpp_prompt_seconds_total counter
+lemonade_llamacpp_prompt_seconds_total{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 5.50566
+# HELP lemonade_llamacpp_prompt_tokens_cached_total Number of prompt tokens reused from the cache
+# TYPE lemonade_llamacpp_prompt_tokens_cached_total counter
+lemonade_llamacpp_prompt_tokens_cached_total{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 47
+# HELP lemonade_llamacpp_prompt_tokens_seconds Average prompt throughput in tokens/s
+# TYPE lemonade_llamacpp_prompt_tokens_seconds gauge
+lemonade_llamacpp_prompt_tokens_seconds{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 0
+# HELP lemonade_llamacpp_prompt_tokens_total Number of prompt tokens processed, excluding cached tokens
+# TYPE lemonade_llamacpp_prompt_tokens_total counter
+lemonade_llamacpp_prompt_tokens_total{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 189
+# HELP lemonade_llamacpp_requests_deferred Number of requests deferred
+# TYPE lemonade_llamacpp_requests_deferred gauge
+lemonade_llamacpp_requests_deferred{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 0
+# HELP lemonade_llamacpp_requests_processing Number of requests processing
+# TYPE lemonade_llamacpp_requests_processing gauge
+lemonade_llamacpp_requests_processing{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 0
+# HELP lemonade_llamacpp_spec_decode_num_accepted_tokens_total Speculative: Total draft tokens accepted by the target model
+# TYPE lemonade_llamacpp_spec_decode_num_accepted_tokens_total counter
+lemonade_llamacpp_spec_decode_num_accepted_tokens_total{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 0
+# HELP lemonade_llamacpp_spec_decode_num_draft_tokens_total Speculative: Total draft tokens generated
+# TYPE lemonade_llamacpp_spec_decode_num_draft_tokens_total counter
+lemonade_llamacpp_spec_decode_num_draft_tokens_total{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 0
+# HELP lemonade_llamacpp_spec_decode_num_drafts_total Speculative: Total speculative decoding verification steps
+# TYPE lemonade_llamacpp_spec_decode_num_drafts_total counter
+lemonade_llamacpp_spec_decode_num_drafts_total{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 0
+# HELP lemonade_llamacpp_tokens_predicted_seconds_total Total time spent generating tokens
+# TYPE lemonade_llamacpp_tokens_predicted_seconds_total counter
+lemonade_llamacpp_tokens_predicted_seconds_total{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 142.847
+# HELP lemonade_llamacpp_tokens_predicted_total Number of generation tokens processed
+# TYPE lemonade_llamacpp_tokens_predicted_total counter
+lemonade_llamacpp_tokens_predicted_total{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 1452
+# HELP lemonade_loaded_models Number of models currently loaded in Lemonade.
+# TYPE lemonade_loaded_models gauge
+lemonade_loaded_models{engine_service="lemonade-lemonade"} 1
+# HELP lemonade_max_loaded_models Configured loaded model limit per model type.
+# TYPE lemonade_max_loaded_models gauge
+lemonade_max_loaded_models{engine_service="lemonade-lemonade",type="classification"} 1
+lemonade_max_loaded_models{engine_service="lemonade-lemonade",type="embedding"} 1
+lemonade_max_loaded_models{engine_service="lemonade-lemonade",type="image"} 1
+lemonade_max_loaded_models{engine_service="lemonade-lemonade",type="llm"} 1
+lemonade_max_loaded_models{engine_service="lemonade-lemonade",type="reranking"} 1
+lemonade_max_loaded_models{engine_service="lemonade-lemonade",type="transcription"} 1
+lemonade_max_loaded_models{engine_service="lemonade-lemonade",type="tts"} 1
+# HELP lemonade_memory_used_gb System memory usage in GiB.
+# TYPE lemonade_memory_used_gb gauge
+lemonade_memory_used_gb{engine_service="lemonade-lemonade"} 95.200000000000003
+# HELP lemonade_model_cache_tokens Latest prompt tokens served from the backend prefix cache for a model.
+# TYPE lemonade_model_cache_tokens gauge
+lemonade_model_cache_tokens{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 4
+# HELP lemonade_model_cache_tokens_total Cumulative prompt tokens served from the backend prefix cache for a model.
+# TYPE lemonade_model_cache_tokens_total counter
+lemonade_model_cache_tokens_total{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 44
+# HELP lemonade_model_info Metadata for each Lemonade model observed by this process.
+# TYPE lemonade_model_info gauge
+lemonade_model_info{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 1
+# HELP lemonade_model_input_tokens Latest input token count reported by a model.
+# TYPE lemonade_model_input_tokens gauge
+lemonade_model_input_tokens{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 18
+# HELP lemonade_model_input_tokens_total Cumulative input tokens observed for a model.
+# TYPE lemonade_model_input_tokens_total counter
+lemonade_model_input_tokens_total{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 171
+# HELP lemonade_model_loaded Whether this model is currently loaded in Lemonade.
+# TYPE lemonade_model_loaded gauge
+lemonade_model_loaded{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 1
+# HELP lemonade_model_output_tokens Latest output token count reported by a model.
+# TYPE lemonade_model_output_tokens gauge
+lemonade_model_output_tokens{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 300
+# HELP lemonade_model_output_tokens_total Cumulative output tokens observed for a model.
+# TYPE lemonade_model_output_tokens_total counter
+lemonade_model_output_tokens_total{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 1418
+# HELP lemonade_model_prompt_tokens Latest prompt token count reported by a model.
+# TYPE lemonade_model_prompt_tokens gauge
+lemonade_model_prompt_tokens{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 22
+# HELP lemonade_model_prompt_tokens_total Cumulative prompt tokens observed for a model.
+# TYPE lemonade_model_prompt_tokens_total counter
+lemonade_model_prompt_tokens_total{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 215
+# HELP lemonade_model_requests_total Cumulative inference requests observed for a model.
+# TYPE lemonade_model_requests_total counter
+lemonade_model_requests_total{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 8
+# HELP lemonade_model_time_to_first_token_seconds Latest time to first token reported by a model; when the latest request's backend reports no timing, no sample is emitted and the series goes stale.
+# TYPE lemonade_model_time_to_first_token_seconds gauge
+lemonade_model_time_to_first_token_seconds{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 0.26241199999999998
+# HELP lemonade_model_tokens_per_second Latest generation throughput reported by a model; when the latest request's backend reports no timing, no sample is emitted and the series goes stale.
+# TYPE lemonade_model_tokens_per_second gauge
+lemonade_model_tokens_per_second{engine_service="lemonade-lemonade",device="cpu",model_name="lemonade-finance-5304c89c",recipe="llamacpp",type="llm"} 15.563827229441472
+# HELP lemonade_npu_usage_percent NPU utilization percentage.
+# TYPE lemonade_npu_usage_percent gauge
+# HELP lemonade_output_tokens_total Cumulative output tokens observed by Lemonade.
+# TYPE lemonade_output_tokens_total counter
+lemonade_output_tokens_total{engine_service="lemonade-lemonade"} 1418
+# HELP lemonade_prompt_tokens_total Cumulative prompt tokens observed by Lemonade.
+# TYPE lemonade_prompt_tokens_total counter
+lemonade_prompt_tokens_total{engine_service="lemonade-lemonade"} 215
+# HELP lemonade_requests_total Cumulative inference requests observed by Lemonade.
+# TYPE lemonade_requests_total counter
+lemonade_requests_total{engine_service="lemonade-lemonade"} 8
+# HELP lemonade_routing_decisions_total Cumulative collection.router routing decisions.
+# TYPE lemonade_routing_decisions_total counter
+lemonade_routing_decisions_total{engine_service="lemonade-lemonade"} 0
+# HELP lemonade_routing_switches_total Cumulative routing decisions that changed a conversation's routed model.
+# TYPE lemonade_routing_switches_total counter
+lemonade_routing_switches_total{engine_service="lemonade-lemonade"} 0
+# HELP lemonade_server_info Lemonade server build information.
+# TYPE lemonade_server_info gauge
+lemonade_server_info{engine_service="lemonade-lemonade",version="2026.50.10"} 1
+# HELP lemonade_server_up Whether the Lemonade server is running.
+# TYPE lemonade_server_up gauge
+lemonade_server_up{engine_service="lemonade-lemonade"} 1
+# HELP lemonade_vram_used_gb Primary GPU memory usage in GiB.
+# TYPE lemonade_vram_used_gb gauge
+lemonade_vram_used_gb{engine_service="lemonade-lemonade"} 32.508693695068359

@@ -12,13 +12,14 @@ use control::crd::{ModelDeployment, User};
 use futures::{AsyncBufReadExt, TryStreamExt};
 use k8s_openapi::api::core::v1::{Node, Pod};
 use k8s_openapi::jiff::Timestamp;
+use k8s_openapi::jiff::tz::TimeZone;
 use kube::api::{ListParams, LogParams};
 use kube::{Api, Client, ResourceExt};
 use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot};
 
 use crate::config::Settings;
-use crate::live::{self, Card, Lemonade, Queue};
+use crate::live::{self, Card, Lemonade, Queue, Speed};
 use crate::status;
 
 /// How often the hosts, engines, and people are read again.
@@ -200,10 +201,10 @@ impl Row {
     }
 
     /// The line `l8s watch --plain` prints once it ends.
-    pub fn plain(&self, people: &BTreeMap<String, String>) -> String {
+    pub fn plain(&self, people: &BTreeMap<String, String>, zone: &TimeZone) -> String {
         let at = self.ended.as_ref().map_or_else(
             || "?".to_owned(),
-            |(at, _)| at.strftime("%H:%M:%S").to_string(),
+            |(at, _)| at.to_zoned(zone.clone()).strftime("%H:%M:%S").to_string(),
         );
         let route = match (&self.engine, &self.host) {
             (Some(engine), Some(host)) => format!(" -> {engine}@{host}"),
@@ -385,17 +386,55 @@ impl Trace {
     }
 }
 
-/// A host, as `l8s status` lists it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A host, as `l8s status` lists it, with its GPU use as its Lemonade reports it.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Host {
     pub name: String,
     pub ready: bool,
     /// Its GPUs, or why they're unknown.
     pub cards: Result<Vec<Card>, String>,
+    /// Its GPUs' use, in percent.
+    pub busy: Option<f64>,
 }
 
-/// An engine, as `l8s status` lists it, with its requests from the gateway's metrics.
-#[derive(Debug, Clone, PartialEq, Eq)]
+impl Host {
+    /// Each of `nodes`, with its GPUs as `l8s status` reads them, and its GPU use from `busy`, by
+    /// the engine Service of an engine on it.
+    async fn read(
+        client: Client,
+        nodes: &[Node],
+        lemonades: &BTreeMap<String, Result<Lemonade, String>>,
+        (engines, busy): (&[Engine], &BTreeMap<String, f64>),
+        problems: &mut Vec<String>,
+    ) -> Vec<Self> {
+        let mut hosts = Vec::new();
+        for node in nodes {
+            let name = node.name_any();
+            let cards = status::gpu_cards(client.clone(), &name, lemonades)
+                .await
+                .map(|(cards, _)| cards)
+                .map_err(|e| e.unwrap_or_else(|| "unknown".to_owned()));
+            if let Some(Err(e)) = lemonades.get(&name) {
+                problems.push(format!("Lemonade on {name}: unknown, {e}"));
+            }
+            let busy = engines
+                .iter()
+                .filter(|e| e.host == name)
+                .find_map(|e| busy.get(e.service.as_ref()?).copied());
+            hosts.push(Host {
+                ready: crate::plan::is_ready(node),
+                cards,
+                busy,
+                name,
+            });
+        }
+        hosts
+    }
+}
+
+/// An engine, as `l8s status` lists it, with its requests from the gateway's metrics, and its
+/// latest answer's speed from its Lemonade's.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Engine {
     pub host: String,
     pub model: String,
@@ -403,6 +442,8 @@ pub struct Engine {
     pub ready: bool,
     pub slots: Option<u64>,
     pub queue: Option<Queue>,
+    pub speed: Option<Speed>,
+    service: Option<String>,
 }
 
 impl Engine {
@@ -410,7 +451,7 @@ impl Engine {
         engine: ModelDeployment,
         served: &BTreeMap<String, String>,
         lemonades: &BTreeMap<String, Result<Lemonade, String>>,
-        queues: &BTreeMap<String, Queue>,
+        (queues, speeds): (&BTreeMap<String, Queue>, &BTreeMap<String, Speed>),
     ) -> Self {
         let name = engine.name_any();
         let slots = lemonades
@@ -430,6 +471,8 @@ impl Engine {
             } else {
                 engine.spec.trusted_for.join(",")
             },
+            speed: speeds.get(&name).copied(),
+            service: engine.spec.engine_service.map(|s| s.name),
             host: engine.spec.node,
             slots,
         }
@@ -437,7 +480,7 @@ impl Engine {
 }
 
 /// What a refresh read: the hosts, the engines, the people by UID, and why any is unknown.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
     pub hosts: Vec<Host>,
     pub engines: Vec<Engine>,
@@ -467,9 +510,10 @@ impl Snapshot {
         let running = ListParams::default()
             .labels(&settings.selector("gateway"))
             .fields("status.phase=Running");
-        let (lemonades, queues, engines, users, gateways) = tokio::join!(
+        let (lemonades, queues, relayed, engines, users, gateways) = tokio::join!(
             live::lemonades(client.clone(), settings),
             live::queues(client.clone(), settings),
+            live::gateway_metrics(client.clone(), settings, "/metrics/lemonade"),
             status::declared_engines(client.clone(), settings),
             users.list(&everyone),
             pods.list(&running),
@@ -478,38 +522,35 @@ impl Snapshot {
             problems.push(format!("GPU memory: unknown, {e}"));
             BTreeMap::new()
         });
-        let mut hosts = Vec::new();
-        for node in &nodes {
-            let name = node.name_any();
-            let cards = status::gpu_cards(client.clone(), &name, &lemonades)
-                .await
-                .map_err(|e| e.unwrap_or_else(|| "unknown".to_owned()));
-            if let Some(Err(e)) = lemonades.get(&name) {
-                problems.push(format!("Lemonade on {name}: unknown, {e}"));
-            }
-            hosts.push(Host {
-                ready: crate::plan::is_ready(node),
-                cards: match cards {
-                    Ok((cards, _)) => Ok(cards),
-                    Err(e) => Err(e),
-                },
-                name,
-            });
-        }
         let queues = queues.unwrap_or_else(|e| {
             problems.push(format!("Requests: unknown, {e}"));
             BTreeMap::new()
         });
-        let engines = match engines {
+        let (speeds, busy) = relayed.map_or_else(
+            |e| {
+                problems.push(format!("Engines' speed: unknown, {e}"));
+                (BTreeMap::new(), BTreeMap::new())
+            },
+            |text| live::parse_lemonade_metrics(&text),
+        );
+        let engines: Vec<Engine> = match engines {
             Ok((engines, served)) => engines
                 .into_iter()
-                .map(|engine| Engine::of(engine, &served, &lemonades, &queues))
+                .map(|engine| Engine::of(engine, &served, &lemonades, (&queues, &speeds)))
                 .collect(),
             Err(e) => {
                 problems.push(format!("Engines: unknown, {e}"));
                 Vec::new()
             }
         };
+        let hosts = Host::read(
+            client.clone(),
+            &nodes,
+            &lemonades,
+            (&engines, &busy),
+            &mut problems,
+        )
+        .await;
         let people = users.map_or_else(
             |e| {
                 problems.push(format!("People: unknown, listing Users: {e}"));
@@ -597,6 +638,7 @@ struct Watcher {
     following: BTreeSet<String>,
     started: Timestamp,
     plain: bool,
+    zone: TimeZone,
     app: screen::App,
 }
 
@@ -626,7 +668,7 @@ impl Watcher {
                 if let Some(row) = self.app.trace.take(&pod, &text)
                     && self.plain
                 {
-                    println!("{}", row.plain(&self.app.snapshot.people));
+                    println!("{}", row.plain(&self.app.snapshot.people, &self.zone));
                 }
             }
             Message::Followed { pod, error } => {
@@ -651,8 +693,20 @@ impl Watcher {
     }
 }
 
-/// Runs `l8s watch`: full-screen in a terminal unless `plain`, else a line per request as it ends.
-pub async fn watch(client: Client, settings: &Settings, plain: bool) -> Result<(), String> {
+/// How `l8s watch` shows what it sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    /// The full screen, or the compact one in a small terminal.
+    Screen,
+    /// The compact screen at any size.
+    Compact,
+    /// A line per request as it ends.
+    Plain,
+}
+
+/// Runs `l8s watch`: on the screen in a terminal, as `look` asks, else a line per request as it
+/// ends.
+pub async fn watch(client: Client, settings: &Settings, look: Look) -> Result<(), String> {
     let (sender, mut receiver) = mpsc::unbounded_channel();
     let started = Timestamp::now();
     let first = Snapshot::read(client.clone(), settings).await;
@@ -663,14 +717,17 @@ pub async fn watch(client: Client, settings: &Settings, plain: bool) -> Result<(
         ));
     }
     let gateways = first.gateways.clone();
+    let zone = TimeZone::try_system().unwrap_or(TimeZone::UTC);
     let mut watcher = Watcher {
         pods: Api::namespaced(client.clone(), &settings.namespace),
         sender: sender.clone(),
         following: BTreeSet::new(),
         started,
-        plain: plain || !std::io::stdout().is_terminal(),
-        app: screen::App::new(first, started),
+        plain: look == Look::Plain || !std::io::stdout().is_terminal(),
+        app: screen::App::new(first, zone.clone(), started),
+        zone,
     };
+    watcher.app.compact = look == Look::Compact;
     let streams: Vec<_> = gateways
         .iter()
         .map(|pod| watcher.follow(pod, None))
@@ -761,7 +818,7 @@ mod tests {
         let lines: Vec<String> = LOG
             .lines()
             .filter_map(|line| trace.take("lemonade-gateway-0", line))
-            .map(|row| row.plain(&people()))
+            .map(|row| row.plain(&people(), &TimeZone::UTC))
             .collect();
         crate::plan::golden("watch-plain", &(lines.join("\n") + "\n"));
         assert_eq!(trace.rows().count(), lines.len());
@@ -788,7 +845,7 @@ mod tests {
         let lost: Vec<String> = trace
             .rows()
             .filter(|row| row.ended.as_ref().is_some_and(|(_, o)| *o == Outcome::Lost))
-            .map(|row| row.plain(&people()))
+            .map(|row| row.plain(&people(), &TimeZone::UTC))
             .collect();
         assert_eq!(lost.len(), 3);
         assert!(
@@ -806,7 +863,7 @@ mod tests {
             .unwrap();
         let row = trace.take("lemonade-gateway-0", ended).unwrap();
         assert_eq!(
-            row.plain(&BTreeMap::new()),
+            row.plain(&BTreeMap::new(), &TimeZone::UTC),
             "03:47:20  user aae58171  a request -> lemonade-finance-5304c89c  completed"
         );
         assert_eq!(trace.take("lemonade-gateway-0", "not JSON"), None);

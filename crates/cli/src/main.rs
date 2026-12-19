@@ -255,11 +255,11 @@ enum Command {
         host: Option<String>,
     },
     /// Watch each request through the gateway as it starts and ends, from its audit log, with each
-    /// engine's slots, busy and free, and each host's GPU memory, live.
+    /// engine's slots, busy and free, and speed, and each host's GPU use and memory, live.
     ///
-    /// Full-screen in a terminal: f, l, and h show one person's, label's, or host's requests, p
-    /// pauses, and q quits. Without a terminal, or with --plain, prints a line per request as it
-    /// ends.
+    /// Full-screen in a terminal, and compact in one smaller than 100 by 30: f, l, and h show one
+    /// person's, label's, or host's requests, p pauses, and q quits. Without a terminal, or with
+    /// --plain, prints a line per request as it ends.
     Watch(Watch),
 }
 
@@ -332,13 +332,21 @@ impl Text {
 #[derive(Args)]
 struct Watch {
     /// Print a line per request as it ends, rather than the full screen.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "compact")]
     plain: bool,
+    /// Draw the compact screen, for a corner of a video, at any size.
+    #[arg(long)]
+    compact: bool,
 }
 
 impl Watch {
     async fn run(self, settings: &Settings) -> Result<(), String> {
-        watch::watch(settings.client(false).await?, settings, self.plain).await
+        let look = match (self.plain, self.compact) {
+            (true, _) => watch::Look::Plain,
+            (false, true) => watch::Look::Compact,
+            (false, false) => watch::Look::Screen,
+        };
+        watch::watch(settings.client(false).await?, settings, look).await
     }
 }
 
