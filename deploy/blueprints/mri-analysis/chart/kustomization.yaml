@@ -1,0 +1,17 @@
+helmGlobals:
+  chartHome: charts
+helmCharts:
+  - name: aimsb-mri-analysis
+    releaseName: mri
+    namespace: bp-mri
+    valuesFile: values.yaml
+patches:
+  - target: {kind: Deployment, name: aimsb-mri-analysis-mri}
+    patch: |-
+      - op: add
+        path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
+        value: "true"
+      # The chart's helper reserves at least 4 GiB and a CPU; the app's measured peak was 207 MiB.
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}

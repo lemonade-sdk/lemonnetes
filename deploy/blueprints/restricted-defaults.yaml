@@ -1,0 +1,97 @@
+# In a namespace labeled l8s.lemonade-server.ai/blueprint=true, each new pod gets what restricted Pod Security
+# requires where it sets nothing: non-root, uid and gid 1000, RuntimeDefault seccomp, no privilege escalation, and no
+# capabilities. A value the pod sets stays its own, so a pod restricted refuses is still refused.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: l8s-blueprint-restricted-defaults
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+  matchConditions:
+    # A Windows pod may not set runAsUser, runAsGroup, seccomp, capabilities, or allowPrivilegeEscalation, so it's left as it is.
+    - name: linux
+      expression: "!has(object.spec.os) || object.spec.os.name != 'windows'"
+  failurePolicy: Fail
+  reinvocationPolicy: IfNeeded
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          has(object.spec.securityContext) && has(object.spec.securityContext.runAsNonRoot) ? Object{} :
+          Object{spec: Object.spec{securityContext: Object.spec.securityContext{runAsNonRoot: true}}}
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          has(object.spec.securityContext) && has(object.spec.securityContext.runAsUser) ? Object{} :
+          Object{spec: Object.spec{securityContext: Object.spec.securityContext{runAsUser: 1000}}}
+    # Without it, a uid the image's /etc/passwd doesn't name runs in group 0, root's.
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          has(object.spec.securityContext) && has(object.spec.securityContext.runAsGroup) ? Object{} :
+          Object{spec: Object.spec{securityContext: Object.spec.securityContext{runAsGroup: 1000}}}
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          has(object.spec.securityContext) && has(object.spec.securityContext.seccompProfile) ? Object{} :
+          Object{spec: Object.spec{securityContext: Object.spec.securityContext{
+            seccompProfile: Object.spec.securityContext.seccompProfile{type: "RuntimeDefault"}}}}
+    # capabilities.drop is an atomic list, which an ApplyConfiguration can't set, so a JSON patch adds it.
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          object.spec.containers.filter(c, !has(c.securityContext) || !has(c.securityContext.capabilities) ||
+            !has(c.securityContext.capabilities.drop)).map(c,
+            !has(c.securityContext) ?
+              JSONPatch{op: "add", path: "/spec/containers/" + string(object.spec.containers.indexOf(c)) + "/securityContext",
+                value: {"capabilities": {"drop": ["ALL"]}}} :
+            !has(c.securityContext.capabilities) ?
+              JSONPatch{op: "add", path: "/spec/containers/" + string(object.spec.containers.indexOf(c)) + "/securityContext/capabilities",
+                value: {"drop": ["ALL"]}} :
+              JSONPatch{op: "add", path: "/spec/containers/" + string(object.spec.containers.indexOf(c)) + "/securityContext/capabilities/drop",
+                value: ["ALL"]})
+    - patchType: JSONPatch
+      jsonPatch:
+        expression: >-
+          !has(object.spec.initContainers) ? [] :
+          object.spec.initContainers.filter(c, !has(c.securityContext) || !has(c.securityContext.capabilities) ||
+            !has(c.securityContext.capabilities.drop)).map(c,
+            !has(c.securityContext) ?
+              JSONPatch{op: "add", path: "/spec/initContainers/" + string(object.spec.initContainers.indexOf(c)) + "/securityContext",
+                value: {"capabilities": {"drop": ["ALL"]}}} :
+            !has(c.securityContext.capabilities) ?
+              JSONPatch{op: "add", path: "/spec/initContainers/" + string(object.spec.initContainers.indexOf(c)) + "/securityContext/capabilities",
+                value: {"drop": ["ALL"]}} :
+              JSONPatch{op: "add", path: "/spec/initContainers/" + string(object.spec.initContainers.indexOf(c)) + "/securityContext/capabilities/drop",
+                value: ["ALL"]})
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{containers: object.spec.containers.filter(c, !has(c.securityContext) ||
+            !has(c.securityContext.allowPrivilegeEscalation)).map(c, Object.spec.containers{
+              name: c.name,
+              securityContext: Object.spec.containers.securityContext{allowPrivilegeEscalation: false}})}}
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          !has(object.spec.initContainers) ? Object{} :
+          Object{spec: Object.spec{initContainers: object.spec.initContainers.filter(c, !has(c.securityContext) ||
+            !has(c.securityContext.allowPrivilegeEscalation)).map(c, Object.spec.initContainers{
+              name: c.name,
+              securityContext: Object.spec.initContainers.securityContext{allowPrivilegeEscalation: false}})}}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: l8s-blueprint-restricted-defaults
+spec:
+  policyName: l8s-blueprint-restricted-defaults
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        l8s.lemonade-server.ai/blueprint: "true"

@@ -1,0 +1,37 @@
+imagePullPolicy: IfNotPresent
+uiImage:
+  tag: "0.3.0@sha256:1d91cd18970166cd93d6bf29b839a4e11248437d53f54fc38b16a7a962a643dc"
+storage:
+  ephemeral:
+    storageClassName: local-path
+  appStorage:
+    storageClassName: local-path
+    accessModes: [ReadWriteOnce]
+livenessProbe: null
+pythonServices:
+  app:
+    imagePullPolicy: Never
+    env:
+      APP_API_KEY: l8s-key-sidecar
+      APP_TTS_API_KEY: l8s-key-sidecar
+      APP_TTS_MODEL: kokoro-v1
+      APP_TTS_VOICE_1_DEFAULT: Onyx
+      APP_TTS_VOICE_2_DEFAULT: Echo
+  celery-worker:
+    imagePullPolicy: Never
+    env:
+      HF_HOME: /tmp/storage/huggingface
+      HF_HUB_OFFLINE: "1"
+  frontend:
+    env:
+      DEFAULT_VOICE_SPEAKER_1: Onyx
+      DEFAULT_VOICE_SPEAKER_2: Echo
+infraServices:
+  redis:
+    image: redis:8.4-alpine@sha256:0c0e8ac24792a847348f32f0f319315f450ce05b497cc5ca73aaaa60021e3b45
+    command: ["redis-server", "--appendonly", "no", "--save", ""]
+llm:
+  existingService: http://127.0.0.1:13309
+  model: Qwen3-VL-8B-Instruct-GGUF
+qwen-tts:
+  existingService: http://127.0.0.1:13309

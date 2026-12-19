@@ -1,0 +1,24 @@
+helmGlobals:
+  chartHome: charts
+helmCharts:
+  - name: aimsb-preventative-healthcare
+    releaseName: ph
+    namespace: bp-health
+    valuesFile: values.yaml
+images:
+  - name: curlimages/curl
+    newTag: 8.18.0@sha256:d94d07ba9e7d6de898b6d96c1a072f6f8266c687af78a74f380087a0addf5d17
+patches:
+  - target: {kind: Deployment, name: aimsb-preventative-healthcare-ph}
+    patch: |-
+      - op: add
+        path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
+        value: "true"
+      # AutoGen writes its cache in the working directory, which uid 1000 can't write beside the code.
+      - op: add
+        path: /spec/template/spec/containers/0/workingDir
+        value: /tmp
+      # The chart's helper reserves at least 4 GiB and a CPU; the app's measured peak was 122 MiB.
+      - op: replace
+        path: /spec/template/spec/containers/0/resources
+        value: {requests: {cpu: 100m, memory: 256Mi}, limits: {memory: 1Gi}}

@@ -1,0 +1,3 @@
+namespace: bp-testing
+resources: [chart]
+components: [../key-sidecar, ../amd64]
