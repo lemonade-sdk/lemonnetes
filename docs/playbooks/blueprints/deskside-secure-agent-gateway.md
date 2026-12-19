@@ -43,13 +43,13 @@ You need Docker with Buildx, `kubectl`, `jq`, and the `l8s` CLI. Run these in a 
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-deskside-secure-agent-gateway.tar,rewrite-timestamp=true,name=l8s-bp-deskside-secure-agent-gateway:3.0.3 deploy/blueprints/deskside-secure-agent-gateway/image
-   tar -xOf l8s-bp-deskside-secure-agent-gateway.tar index.json | jq -e '.manifests[0].digest == "sha256:3ec9d3a7c1d57bff9c68a599597daf9e2b68761c2c14e75070062d610ed2defb"'
+   tar -xOf l8s-bp-deskside-secure-agent-gateway.tar index.json | jq -e '.manifests[0].digest == "sha256:79719f6aa993726452f91ae9c0348b5b0d29afc14785fbc24740c4a4f8ac51fb"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-deskside-secure-agent-gateway.tar,rewrite-timestamp=true,name=l8s-bp-deskside-secure-agent-gateway:3.0.3 deploy/blueprints/deskside-secure-agent-gateway/image
-   if ((tar -xOf l8s-bp-deskside-secure-agent-gateway.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:3ec9d3a7c1d57bff9c68a599597daf9e2b68761c2c14e75070062d610ed2defb") { throw "l8s-bp-deskside-secure-agent-gateway.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-deskside-secure-agent-gateway.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:79719f6aa993726452f91ae9c0348b5b0d29afc14785fbc24740c4a4f8ac51fb") { throw "l8s-bp-deskside-secure-agent-gateway.tar isn't the image this playbook names" }
    ```
 
    A first build downloads the 305 MiB Rust image, the 80 MiB Node image, Claude Code's 183 MiB, about 100 MB of Debian packages, AXIS's Rust crates, and the npm packages. It writes a 493 MiB archive, and took 235 seconds here, with the two images already pulled.
@@ -68,7 +68,7 @@ You need Docker with Buildx, `kubectl`, `jq`, and the `l8s` CLI. Run these in a 
 
 - **The image,** `l8s-bp-deskside-secure-agent-gateway:3.0.3`, which step 2 builds, with `imagePullPolicy: Never`. AMD publishes none. It holds AMD's proxy and connector from the blueprint's commit, with a patch so that `AUDIT_REQUIRED=1`, which the folder sets, refuses a call the audit can't record, under [Check that the audit fails closed](#check-that-the-audit-fails-closed); their npm packages from its lockfiles, with the fixed versions of six that had high or critical vulnerabilities, within the blueprint's own version ranges; AXIS, built from the commit the blueprint pins; and Claude Code, checked by its SHA-256.
 - **Claude Code's tools:** managed settings, which the agent can't change, give it only the connector's tools, `run` and `session_info`, and deny every built-in one, such as Bash, Read, Write, and WebFetch. So every command it runs goes through AXIS, without AMD's command-line flags.
-- **Its environment:** the managed settings also fix the session's key, proxy, and telemetry helpers, its `PATH`, `NODE_OPTIONS`, and `LD_PRELOAD`, and the connector's `AXIS_BIN`, `AXIS_POLICY`, and audit settings, and start the connector as `/usr/local/bin/node`. A command in the sandbox can write a project settings file into the workspace, and a project settings file's `env` would otherwise reach the next session's connector, which runs outside AXIS.
+- **Its environment:** the managed settings also fix the session's `ANTHROPIC_BASE_URL` at the inference proxy, its key, proxy, and telemetry helpers, its `PATH`, `NODE_OPTIONS`, and `LD_PRELOAD`, and the connector's `AXIS_BIN`, `AXIS_POLICY`, and audit settings, allow only the custom endpoint as a provider, and start the connector as `/usr/local/bin/node`. A command in the sandbox can write a project settings file into the workspace, and a project settings file's `env` would otherwise reach the next session's connector, which runs outside AXIS.
 - **AXIS's policy:** AMD's own for an unprivileged machine, [axis-policy-native.yaml](https://github.com/amd-enterprise-ai/solution-blueprints/blob/bb233d0cc997c3da39fd8f5d1263103f2140c466/platform-blueprints/deskside-secure-agent-gateway/stack/platforms/halo/axis-policy-native.yaml): a command reads the system's folders, writes only the workspace and its own temporary folder, and opens no network socket.
 - **The proxy's settings:** `LEMON_UPSTREAM` is the key sidecar; `LEMON_ROUTER=off`, so it consults no router; no frontier key; and `GPU_TELEMETRY=off`. The gateway serves `/v1/messages`, so the proxy forwards Claude Code's requests unchanged, without its translation to chat completions.
 - **One volume,** 5 GiB from `local-path`, at `/data`: the audit database, Claude Code's home folder, and the workspace, `/data/work`. A command in the sandbox reaches only the workspace.
