@@ -1951,9 +1951,13 @@ fn chart_steps(
         set("devices", json!({"amd.com/gpu": 0}));
         set("backend", json!("cpu"));
     }
-    // A file, not --set-json, so the values files given after it can still set engineParallel.
+    // A file, not --set-json, so the values files given after it can still set engineParallel; one
+    // for each release, as another's install may run at once. A namespace's name holds no dot.
     let cpu = cpu.then(|| {
-        let path = installed.dirs.cache.join("cpu-values.json");
+        let path = installed.dirs.cache.join(format!(
+            "cpu-values.{}.{}.json",
+            installed.namespace, installed.release
+        ));
         steps.push(Step::CpuSlots(path.clone()));
         path
     });
@@ -4857,7 +4861,10 @@ mod tests {
         };
         let settings = linux_settings(released());
         let steps = plan(&linux(), &options, &settings, None).unwrap().0.0;
-        let cpu = settings.dirs.cache.join("cpu-values.json");
+        let cpu = settings
+            .dirs
+            .cache
+            .join("cpu-values.lemonade.lemonade.json");
         assert!(
             steps
                 .iter()
@@ -4888,6 +4895,17 @@ mod tests {
             !gpu.iter()
                 .any(|step| matches!(step, Step::CpuSlots(path) if *path == cpu))
         );
+        // Another release's install, which may run at once, writes a file of its own.
+        let other = Settings {
+            release: "other".to_owned(),
+            ..settings.clone()
+        };
+        let theirs = plan(&linux(), &options, &other, None).unwrap().0.0;
+        let theirs = theirs.iter().find_map(|step| match step {
+            Step::CpuSlots(path) => Some(path),
+            _ => None,
+        });
+        assert!(theirs.is_some_and(|path| *path != cpu), "{theirs:?}");
     }
 
     #[cfg(unix)]
@@ -6055,7 +6073,10 @@ mod tests {
             cpu: true,
             ..Options::default()
         };
-        let cpu = installed.dirs.cache.join("cpu-values.json");
+        let cpu = installed
+            .dirs
+            .cache
+            .join(format!("cpu-values.default.{}.json", installed.release));
         // The step that writes the CPU's values, as l8s install --cpu plans it.
         let slots = Plan(
             plan(&linux(), &options, &installed, None)
