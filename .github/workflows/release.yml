@@ -652,7 +652,7 @@ jobs:
             cmp "$file" "$RUNNER_TEMP/release/$(basename "$file")"
           done
 
-      - name: An SBOM for each CLI, from the crates cargo-auditable recorded, to attach to the release and attest
+      - name: An SBOM for each CLI, from the crates cargo-auditable recorded, to attach to the release
         run: |
           mkdir "$RUNNER_TEMP/syft"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
@@ -1011,7 +1011,6 @@ jobs:
           path: |
             ${{ runner.temp }}/release/
             ${{ runner.temp }}/notes/
-            ${{ runner.temp }}/sbom/
 
   package-managers:
     name: Install the CLI with ${{ matrix.manager }} on ${{ matrix.runner }}, from the manifests the release's pull request writes
@@ -1357,42 +1356,6 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: ${{ runner.temp }}/release/SHA256SUMS
-
-      - name: Attest the CLI's SBOM for Linux on amd64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/release/l8s-linux-amd64
-          sbom-path: ${{ runner.temp }}/sbom/l8s-linux-amd64.sbom.spdx.json
-
-      - name: Attest the CLI's SBOM for Linux on arm64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/release/l8s-linux-arm64
-          sbom-path: ${{ runner.temp }}/sbom/l8s-linux-arm64.sbom.spdx.json
-
-      - name: Attest the CLI's SBOM for macOS on amd64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/release/l8s-macos-amd64
-          sbom-path: ${{ runner.temp }}/sbom/l8s-macos-amd64.sbom.spdx.json
-
-      - name: Attest the CLI's SBOM for macOS on arm64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/release/l8s-macos-arm64
-          sbom-path: ${{ runner.temp }}/sbom/l8s-macos-arm64.sbom.spdx.json
-
-      - name: Attest the CLI's SBOM for Windows on amd64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/release/l8s-windows-amd64.exe
-          sbom-path: ${{ runner.temp }}/sbom/l8s-windows-amd64.exe.sbom.spdx.json
-
-      - name: Attest the CLI's SBOM for Windows on arm64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/release/l8s-windows-arm64.exe
-          sbom-path: ${{ runner.temp }}/sbom/l8s-windows-arm64.exe.sbom.spdx.json
 
       - name: Attest the chart on ghcr.io
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
