@@ -41,7 +41,7 @@ Each blueprint's folder in [deploy/blueprints](../../../deploy/blueprints) rende
 
 ## Set up a namespace
 
-Every playbook starts here: you make the blueprint's namespace, give it bob's key, and lock its network down. You need the `l8s` CLI, `kubectl`, Helm, `jq`, and a clone of the repository at the release's tag, with every step run from its root. The chart's admission policy, which gives pods the gateway's certificate, needs Kubernetes 1.36 or later.
+Every playbook starts here: you make the blueprint's namespace, give it bob's key, and lock its network down. You need the `l8s` CLI, `kubectl`, Helm 3.17.0 or later, which pulls charts by digest, `jq`, and a clone of the repository at the release's tag, with every step run from its root. The chart's admission policy, which gives pods the gateway's certificate, needs Kubernetes 1.36 or later.
 
 The playbook's first step names the namespace in `ns`, or `$ns` in PowerShell. Then, in the same shell, run these lines, which work in either shell:
 
