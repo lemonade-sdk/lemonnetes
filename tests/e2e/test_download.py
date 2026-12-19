@@ -1663,36 +1663,39 @@ def test_removing_an_engine_waits_for_its_answers(
             Load(gateway, finance_key, model, threads=4, name="remove") as load,
             concurrent.futures.ThreadPoolExecutor(5) as pool,
         ):
-            # Two chains of each kind, half a link apart, so one of each is open when the deployment goes.
-            chains = {True: [], False: []}
-            for _ in range(2):
-                for stream, futures in chains.items():
-                    futures.append(
-                        pool.submit(
-                            chained, gateway, legal_key, model, stream, removing
+            try:
+                # Two chains of each kind, half a link apart, so one of each is open when the deployment goes.
+                chains = {True: [], False: []}
+                for _ in range(2):
+                    for stream, futures in chains.items():
+                        futures.append(
+                            pool.submit(
+                                chained, gateway, legal_key, model, stream, removing
+                            )
                         )
-                    )
-                time.sleep(2)
-            started = present = time.monotonic()
-            upgrading = pool.submit(
-                upgrade_models, tmp_path, installed["models"], installed["engines"]
-            )
-            while True:
-                looked = time.monotonic()
-                if not kubectl(
-                    "get",
-                    "modeldeployments",
-                    "--ignore-not-found",
-                    "-o",
-                    "name",
-                    removed,
-                ):
-                    break
-                present = looked
-                assert not upgrading.done(), upgrading.result().stderr
-                time.sleep(0.5)
-            gone = time.monotonic()
-            removing.set()
+                    time.sleep(2)
+                started = present = time.monotonic()
+                upgrading = pool.submit(
+                    upgrade_models, tmp_path, installed["models"], installed["engines"]
+                )
+                while True:
+                    looked = time.monotonic()
+                    if not kubectl(
+                        "get",
+                        "modeldeployments",
+                        "--ignore-not-found",
+                        "-o",
+                        "name",
+                        removed,
+                    ):
+                        break
+                    present = looked
+                    assert not upgrading.done(), upgrading.result().stderr
+                    time.sleep(0.5)
+                gone = time.monotonic()
+            finally:
+                # The chains ask until this is set, so the pool's shutdown would wait on them past a failure.
+                removing.set()
             cut = upgrading.result()
             assert cut.returncode == 0, cut.stderr
             measured = f"the deployment deleted {gone - started:.0f} s into the upgrade"
