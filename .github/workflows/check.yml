@@ -3910,6 +3910,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A pull request's merge and main's head, its first parent, whose images the scan compares.
+          fetch-depth: 2
           persist-credentials: false
 
       - name: BuildKit, as the Release workflow runs it
@@ -3965,6 +3967,8 @@ jobs:
             echo "::error::The slim Lemonade image has $(tail -n +2 <<< "$found" | paste -sd ' ')"
             exit 1
           fi
+
+      - *scan
 
       - name: K3s
         timeout-minutes: 15
