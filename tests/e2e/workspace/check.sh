@@ -22,11 +22,11 @@ summary=$(printf '%s\n' "$stream" | sed -n 's/^data: //p' | jq -s -c '{
   text: map(select(.type == "content_block_delta" and .delta.type == "text_delta") | .delta.text) | join(""),
   blocks: map(select(.type == "content_block_start") | .content_block.type),
   model: map(select(.type == "message_start") | .message.model) | first,
-  output_tokens: map(select(.type == "message_delta") | .usage.output_tokens) | last,
   stop_reason: map(select(.type == "message_delta") | .delta.stop_reason) | last,
   events: map(.type) | unique
 }')
 echo "$summary"
 # Any text or tool call passes, in the gateway's name for the model: what a small model says isn't this check's.
+# Lemonade's Messages API reports 0 output tokens, so the count proves nothing.
 printf '%s' "$summary" | jq -e --arg model "$ANTHROPIC_MODEL" '((.text | test("\\S")) or any(.blocks[]; . == "tool_use"))
-  and .model == $model and .output_tokens > 0 and any(.events[]; . == "message_stop")' >/dev/null
+  and .model == $model and any(.events[]; . == "message_stop")' >/dev/null
