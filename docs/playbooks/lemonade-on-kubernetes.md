@@ -99,17 +99,10 @@ export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
 
 Both run the same Lemonade server. Lemonade's Linux package runs it as `lemond`, a systemd service, at `localhost:13305` with no key by default. Lemonnetes runs it on K3s, behind a gateway:
 
-```mermaid
-flowchart TB
-  apps["Apps on any computer"] -->|"HTTPS on port 13308, a key per person"| gateway["Gateway: checks the key, routes by its tags"]
-  gateway --> pod["Lemonade's own image: non-root, read-only root filesystem, no capabilities"]
-  policy["NetworkPolicy: only the gateway gets in, nothing gets out"] -.- pod
-  volume[("Volume lemonade-models: models, backends, and config")] --- pod
-  job["Download Job: declared models and engine builds, from the internet"] -->|"beside Lemonade, or while it's stopped"| volume
-  secret["Secret: Lemonade's key, for the gateway, and an admin key"] --- pod
-  plugin["AMD's GPU device plugin"] -->|"amd.com/gpu"| pod
-  pod --- gpu["GPU"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/lemonade-on-kubernetes.dark.svg">
+  <img alt="Apps on any computer reach the gateway over HTTPS on port 13308, each with a person's key; the gateway checks the key and routes by its tags to Lemonade's pod, which runs the slim image or Lemonade's own, non-root, with a read-only root filesystem and no capabilities. A NetworkPolicy lets only the gateway in and nothing out. The pod mounts the volume lemonade-models, with models, backends, and config, which the download Job fills from the internet, beside Lemonade or while it's stopped; a Secret holds Lemonade's key, for the gateway, and an admin key; AMD's GPU device plugin gives the pod amd.com/gpu, the GPU." src="../assets/lemonade-on-kubernetes.light.svg" width="720">
+</picture>
 
 ## Change a setting
 
