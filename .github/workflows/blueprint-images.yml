@@ -40,6 +40,7 @@ jobs:
           persist-credentials: false
 
       - name: BuildKit
+        timeout-minutes: 5
         run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
 
       - name: Build the image for amd64, the only platform AMD's blueprint images are built for

@@ -43,7 +43,7 @@ It keeps its files, including Coder's password, in `.demo`, so only you should r
 3. Installs PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder 2.40.2, with path-based apps off, since their scripts could call Coder's API as whoever views them. [postgres.yaml](../../deploy/coder/postgres.yaml) is a 1 GiB trial database; for a team, put a backed-up one's URL in the `coder-db` Secret's `url`.
 4. Copies the gateway's certificate into `agents`, and gives alice a Lemonnetes User.
 5. Makes alice Coder's first admin, issues alice's key into the Secret named for alice's Coder user ID, and pushes the [template](../../deploy/coder/template/main.tf) with the engine's `ctxSize` as `context_tokens`, without which Claude Code assumes 1,000,000 tokens.
-6. Creates or updates alice's workspace, `demo`, and checks the wiring: Claude Code answers "pong", the managed settings are read-only, and the workspace reaches the gateway, but not the internet or Lemonade's pod:
+6. Creates or updates alice's workspace, `demo`, and checks the wiring: Claude Code gets an answer through the gateway, the managed settings are read-only, and the workspace reaches the gateway, but not the internet or Lemonade's pod:
 
    ```text
    From the workspace, the gateway answers 200, the internet 000, and Lemonade's pods 000, where 000 is no answer.

@@ -490,6 +490,7 @@ jobs:
           key: rust-${{ hashFiles('crates/rust-toolchain.toml', 'crates/Cargo.lock') }}
 
       - name: Toolchain, cargo-deny, and cargo-about
+        timeout-minutes: 5
         run: |
           rustup toolchain install
           mkdir -p "$RUNNER_TEMP/bin"
@@ -576,6 +577,7 @@ jobs:
           key: rust-${{ hashFiles('crates/rust-toolchain.toml', 'crates/Cargo.lock') }}
 
       - name: Toolchain and cargo-mutants
+        timeout-minutes: 5
         working-directory: crates
         run: |
           rustup toolchain install
@@ -585,6 +587,15 @@ jobs:
           echo "dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e  $RUNNER_TEMP/cargo-mutants.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/cargo-mutants.tar.gz" -C "$RUNNER_TEMP/bin" cargo-mutants
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: mutants.sh's tests, with this job's cargo-mutants, none of them skipped
+        if: matrix.shard == 0
+        timeout-minutes: 5
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider -rs tests/test_mutants.py | tee "$RUNNER_TEMP/mutants-tests.txt"
+          ! grep -q '^SKIPPED' "$RUNNER_TEMP/mutants-tests.txt"
 
       - name: The guard refuses a diff with paths from the repository's root, which would select no mutant and pass
         if: env.BASE && matrix.shard == 0
@@ -702,6 +713,7 @@ jobs:
           checksum-policy: required
 
       - name: Base chart, the latest release's
+        timeout-minutes: 5
         id: base
         env:
           CHART: deploy/chart/lemonnetes
@@ -1106,6 +1118,7 @@ jobs:
 
       - &buildkit
         name: BuildKit, as the Release workflow runs it
+        timeout-minutes: 5
         run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
 
       - &buildx-cache
@@ -1499,7 +1512,8 @@ jobs:
           persist-credentials: false
 
       - name: K3s in a WSL2 distro, at the version l8s install installs on Linux
-        timeout-minutes: 15
+        # Room for start-wsl-k3s.ps1's two 240 s attempts at the node, though the step takes about a minute.
+        timeout-minutes: 10
         env:
           UBUNTU_WSL_URL: https://cloud-images.ubuntu.com/wsl/releases/24.04/20240423/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz
           UBUNTU_WSL_SHA256: 8251e27ffff381a4af5f41dcb94d867de3e0d9774a9241908ab34555d99315ea
@@ -1510,6 +1524,7 @@ jobs:
       - *download-build
 
       - name: Load the images into K3s, and put the CLI with the job's others
+        timeout-minutes: 5
         run: |
           source .github/scripts/annotate-failures.sh "Load the images into K3s"
           cat > "$RUNNER_TEMP/load-images.ps1" <<'EOF'
@@ -1716,6 +1731,7 @@ jobs:
 
       - &rancher-desktop-download
         name: Download Rancher Desktop
+        timeout-minutes: 5
         run: |
           source .github/scripts/annotate-failures.sh "Download Rancher Desktop"
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o rancher-desktop.msi \
@@ -1725,6 +1741,7 @@ jobs:
 
       - &rancher-desktop-install
         name: Install Rancher Desktop
+        timeout-minutes: 5
         run: |
           source .github/scripts/annotate-failures.sh "Install Rancher Desktop"
           cat > "$RUNNER_TEMP/install-rancher-desktop.ps1" <<'EOF'
@@ -2187,6 +2204,7 @@ jobs:
           bash .github/scripts/cluster.sh "$FLAVOR"
 
       - name: On kind, a proxy, which the download Job then reaches the internet through, and only it
+        timeout-minutes: 5
         if: matrix.flavor == 'kind'
         run: |
           printf 'http_port 3128\nhttp_access allow all\ncache deny all\n' > "$RUNNER_TEMP/squid.conf"
@@ -2750,6 +2768,7 @@ jobs:
       - *download-build
 
       - name: Four hosts, Ubuntu with systemd and sudo in containers, the K3s server named server.example.lan
+        timeout-minutes: 10
         run: |
           source .github/scripts/annotate-failures.sh "Four hosts in containers"
           # Packages come from a fixed Ubuntu snapshot, so the build doesn't fail on a mirror whose index names a file it
@@ -3396,6 +3415,7 @@ jobs:
           persist-credentials: false
 
       - name: The pinned nightly Rust and cargo-fuzz
+        timeout-minutes: 5
         run: |
           rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
           mkdir -p "$RUNNER_TEMP/bin"
@@ -3596,6 +3616,7 @@ jobs:
           l8s user add bob
 
       - name: BuildKit, for a playbook that builds its blueprint's image
+        timeout-minutes: 5
         if: >-
           ${{ hashFiles(format('deploy/blueprints/{0}/image/Dockerfile', matrix.playbook)) != ''
           || hashFiles(format('deploy/blueprints/{0}/image/*/Dockerfile', matrix.playbook)) != '' }}
@@ -3834,13 +3855,16 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      # The scan builds main's image for a pull request that changes it, and the docker driver can't write an archive.
+      - *buildkit
+
       - name: The workspace image, and Lemonade on the CPU with the test model
         timeout-minutes: 15
         run: |
           source .github/scripts/annotate-failures.sh "The workspace image and Lemonade"
-          docker build -t l8s-claude-code deploy/coder/claude-code
           mkdir "$RUNNER_TEMP/build"
-          docker save -o "$RUNNER_TEMP/build/claude-code.tar" l8s-claude-code
+          docker buildx build -t l8s-claude-code --output "type=docker,dest=$RUNNER_TEMP/build/claude-code.tar" deploy/coder/claude-code
+          docker load -i "$RUNNER_TEMP/build/claude-code.tar"
           bash .github/scripts/docker-network.sh l8s-claude-code
           docker run -d --name lemonade --network l8s-claude-code -p 127.0.0.1:13305:13305 -e LEMONADE_API_KEY=l8s-ci \
             "$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)" ./lemond --host 0.0.0.0 --no-broadcast
@@ -3883,6 +3907,7 @@ jobs:
           persist-credentials: false
 
       - name: BuildKit, as the Release workflow runs it
+        timeout-minutes: 5
         run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
 
       # Its own prefix, which the build job's restore-keys, buildx-, doesn't match.
