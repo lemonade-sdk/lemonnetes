@@ -111,7 +111,7 @@ jobs:
           latest=
           released=
           pinned=
-          [ "$EVENT" = pull_request ] || latest=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
+          [ "$EVENT" = pull_request ] || latest=$(bash .github/scripts/retry.sh gh release list --exclude-drafts --limit 1 --json tagName --jq '.[].tagName')
           if [ -n "$latest" ]; then
             values=$(bash .github/scripts/retry.sh helm show values oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "${latest#v}")
             released=$(grep -oE 'ghcr\.io/lemonade-sdk/l8s-(gateway|docs-fetch):[^ ]+' <<< "$values")
@@ -235,7 +235,7 @@ jobs:
           # A scan that failed wrote nothing, and leaves the issue as it is.
           [ "$(find "$RUNNER_TEMP/findings" -name '*.json' | wc -l)" = "$(jq length <<< "$IMAGES")" ]
           today=$(date -u +%F)
-          issue=$(gh issue list --label image-scan --state open --json number,body --jq '.[0] // {}')
+          issue=$(bash .github/scripts/retry.sh gh issue list --label image-scan --state open --json number,body --jq '.[0] // {}')
           previous=$(jq -r '.body // ""' <<< "$issue" | tr -d '\r' | sed -n 's/^<!-- findings: \(.*\) -->$/\1/p')
           # A finding is its image's repository, its ID, and its package, so a bump that keeps it keeps its listed date.
           key='def key: [(.image | sub("@sha256:[0-9a-f]{64}$"; "") | sub(":[^:/]+$"; "")), .id, .package];'
