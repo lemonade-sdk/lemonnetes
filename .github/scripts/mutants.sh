@@ -39,25 +39,4 @@ case $status in
     ;;
 esac
 
-results=$out/mutants.out
-missed=$(cat "$results/missed.txt" 2>/dev/null || true)
-{
-  echo "### Mutants, shard $shard of $shards"
-  for outcome in caught missed timeout unviable; do
-    echo "- $outcome: $(cat "$results/$outcome.txt" 2>/dev/null | grep -c . || true)"
-  done
-  if [ -n "$missed" ]; then
-    echo
-    echo "Missed, so no test fails when this code changes:"
-    echo '```'
-    echo "$missed"
-    echo '```'
-  fi
-} >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
-# Each missed mutant, as file:line:column: what changed.
-while IFS= read -r line; do
-  [ -n "$line" ] || continue
-  file=${line%%:*}
-  rest=${line#*:}
-  echo "::warning file=crates/$file,line=${rest%%:*},title=Mutant missed::${line//%/%25}"
-done <<< "$missed"
+bash "$root/.github/scripts/mutants-report.sh" "$out/mutants.out" "$shard" "$shards"

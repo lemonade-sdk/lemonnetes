@@ -1,4 +1,5 @@
-"""mutants.sh's guard, which refuses a diff whose paths cargo-mutants would match to no Rust under crates/."""
+"""mutants.sh's guard, which refuses a diff whose paths cargo-mutants would match to no Rust under crates/, and its report,
+which lists each mutant no test caught."""
 
 import os
 import pathlib
@@ -8,6 +9,7 @@ import pytest
 from test_redact import BASH
 
 SCRIPT = pathlib.Path(__file__).parent.parent / ".github" / "scripts" / "mutants.sh"
+REPORT = SCRIPT.with_name("mutants-report.sh")
 REFUSED = "::error title=Mutants::the diff names Rust files"
 pytestmark = pytest.mark.skipif(
     BASH is None,
@@ -92,3 +94,29 @@ def test_a_diff_with_paths_from_the_root_is_refused(repo):
     root.write_text(git(repo, "diff", "base...HEAD", "--", "crates/"))
 
     assert REFUSED in guard(repo, root)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "title"), [("missed", "Mutant missed"), ("timeout", "Mutant timed out")]
+)
+def test_each_mutant_missed_or_timed_out_is_listed_and_annotated(
+    tmp_path, outcome, title
+):
+    out = tmp_path / "mutants.out"
+    out.mkdir()
+    line = "gateway/src/fields.rs:12:5: replace parse -> u8 with 0"
+    (out / f"{outcome}.txt").write_text(line + "\n")
+    summary = tmp_path / "summary.md"
+    reported = subprocess.run(
+        [BASH, str(REPORT), str(out), "0", "4"],
+        env={**os.environ, "GITHUB_STEP_SUMMARY": str(summary)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+    assert line in summary.read_text(), summary.read_text()
+    assert (
+        f"::warning file=crates/gateway/src/fields.rs,line=12,title={title}::{line}"
+        in reported.stdout
+    ), reported.stdout
