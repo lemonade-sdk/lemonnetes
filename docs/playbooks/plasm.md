@@ -82,9 +82,13 @@ kubectl -n lemonade get l8smodel -o go-template='{{range .items}}{{if eq .spec.e
     repo=${checkpoint%%:*}
     file=$dir/.cache/huggingface/hub/models--${repo//\//--}/snapshots/$revision/$path
     if sudo test -f "$file" && echo "$sha256  $file" | sudo sha256sum --check --quiet; then continue; fi
-    curl -fL --retry 5 -o "$HOME/l8s-model-file" "https://huggingface.co/$repo/resolve/$revision/$path"
-    echo "$sha256  $HOME/l8s-model-file" | sha256sum --check
-    sudo install -D -m 644 "$HOME/l8s-model-file" "$file"
+    if ! { curl -fL --retry 5 -o "$HOME/l8s-model-file" "https://huggingface.co/$repo/resolve/$revision/$path" &&
+      echo "$sha256  $HOME/l8s-model-file" | sha256sum --check &&
+      sudo install -D -m 644 "$HOME/l8s-model-file" "$file"; }; then
+      rm -f "$HOME/l8s-model-file"
+      echo "l8s: $path didn't download or doesn't match its SHA-256; stopped" >&2
+      exit 1
+    fi
     rm "$HOME/l8s-model-file"
   done
 ```
@@ -122,9 +126,8 @@ curl --cacert "$L8S_CA" https://localhost:13308/v1/chat/completions -H "Authoriz
 [measure-engines.py](../../.github/scripts/measure-engines.py) measures one engine through the gateway, on its own host, for findings on one host rather than a comparison: GPU memory, GPU busy, and package power from the GPU's sysfs, the pod's CPU and memory from its cgroup, at idle and under load, its load time, and then time to first token, prompt and decode tokens per second, and the pod's major page faults, for a short prompt and prompts of about 128, 1,024, 4,096, and 16,000 tokens, one request at a time, 256 new tokens each, over 5 runs. A run that fails, by an error, a broken stream or connection, or an end without `[DONE]`, counts in no figure, its resource readings included, and ends the measuring, since a replica may go on answering it: the table counts it as failed, the script names why and exits 1. The lengths and the new tokens follow Plasm's own gfx1151 benchmark, so the numbers sit beside its own; the prompts are the script's. Run it on the host, with a key the engine serves; `--note` records what it can't read, such as the versions:
 
 ```bash
-printf '%s' "$L8S_KEY" > key.txt
 pod=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=replica -o jsonpath='{.items[0].metadata.name}')
-python3 -I .github/scripts/measure-engines.py --gateway https://localhost:13308 --ca "$L8S_CA" --key-file key.txt --model Qwen4-35B-A3B-Plasm --pod "lemonade/$pod" --card /sys/class/drm/card1/device --note "Plasm, MAX_SEQ 16384"
+python3 -I .github/scripts/measure-engines.py --gateway https://localhost:13308 --ca "$L8S_CA" --key-file <(printf '%s' "$L8S_KEY") --model Qwen4-35B-A3B-Plasm --pod "lemonade/$pod" --card /sys/class/drm/card1/device --note "Plasm, MAX_SEQ 16384"
 ```
 
 The same model on Lemonade's llama.cpp is the same files declared as a Lemonade model, in a release of its own, installed once the Plasm release is uninstalled with `helm -n lemonade uninstall lemonade`, which keeps the models' volume.
