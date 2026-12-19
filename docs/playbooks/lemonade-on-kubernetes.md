@@ -119,8 +119,6 @@ backend: rocm
 l8s install --values rocm.yaml
 ```
 
-On ROCm, an engine leaves its GPU local memory for the next process on the GPU to read. On Vulkan, the chart's `radv_clear_lds=true` clears it ([security.md](../security.md#threats)).
-
 Other common settings:
 
 | Setting | Example | Good to know |
