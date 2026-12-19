@@ -2376,7 +2376,7 @@ jobs:
           kubectl cordon k3d-l8s-server-0
           sed '/name: CODER_TELEMETRY_ENABLE$/{n;s/value: "false"$/value: "true"/}' deploy/coder/values.yaml > "$RUNNER_TEMP/coder-telemetry.yaml"
           grep -qx '      value: "true"' "$RUNNER_TEMP/coder-telemetry.yaml"
-          helm upgrade coder .demo/coder-chart.tgz --namespace coder --reuse-values -f "$RUNNER_TEMP/coder-telemetry.yaml"
+          helm upgrade coder oci://ghcr.io/coder/chart/coder@sha256:d93cbbbe80f5a317e53c97d578c2460ae81e30e56ff0a874f67c4b3f51e7ff43 --namespace coder --reuse-values -f "$RUNNER_TEMP/coder-telemetry.yaml"
           kubectl -n coder rollout status deploy/coder --timeout=10m
           kubectl uncordon k3d-l8s-server-0
           pod=$(kubectl -n coder get pods -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' |

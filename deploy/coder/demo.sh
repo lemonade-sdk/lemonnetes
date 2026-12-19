@@ -269,8 +269,8 @@ if [ -n "$server" ]; then
     : > .demo/key-exposed
   fi
 fi
-curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o .demo/coder-chart.tgz https://helm.coder.com/v2/coder_helm_2.40.2.tgz
-echo "bba93565fd7e55e64a258f61c419145fa07851853d19f5bf6d95bd4d7b2e20a2  .demo/coder-chart.tgz" | sha256sum -c -
+# Coder's chart 2.40.2, its image's version in values.yaml.
+coder_chart=oci://ghcr.io/coder/chart/coder@sha256:d93cbbbe80f5a317e53c97d578c2460ae81e30e56ff0a874f67c4b3f51e7ff43
 kubectl create namespace coder --dry-run=client -o yaml | kubectl apply -f -
 kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted l8s.lemonade-server.ai/on-server=true --overwrite
 # Secrets reach kubectl on stdin, not in its arguments, which any user on the host can list.
@@ -296,11 +296,11 @@ kubectl create --dry-run=client -o json -f deploy/coder/agents.yaml |
 # Coder's DERP client looks up its access URL's IPv6 address alone, which cluster DNS's empty answer sends on to the
 # host's search domains, so its pod finds the name in /etc/hosts, from a Service made before the pod.
 if ! kubectl -n coder get service coder >/dev/null 2>&1; then
-  helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml --set coder.replicaCount=0 \
+  helm upgrade --install coder "$coder_chart" --namespace coder -f deploy/coder/values.yaml --set coder.replicaCount=0 \
     --labels l8s.lemonade-server.ai/demo=true
 fi
 coder_ip=$(kubectl -n coder get service coder -o jsonpath='{.spec.clusterIP}')
-helm upgrade --install coder .demo/coder-chart.tgz --namespace coder -f deploy/coder/values.yaml --labels l8s.lemonade-server.ai/demo=true \
+helm upgrade --install coder "$coder_chart" --namespace coder -f deploy/coder/values.yaml --labels l8s.lemonade-server.ai/demo=true \
   --set-json "coder.hostAliases=[{\"ip\": \"$coder_ip\", \"hostnames\": [\"coder.coder.svc\"]}]"
 kubectl -n coder rollout status deploy/postgres --timeout=5m
 kubectl -n coder rollout status deploy/coder --timeout=5m
