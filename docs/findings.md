@@ -1,18 +1,22 @@
 # What we measured, and how far to trust it
 
-This page lists the measurements Lemonnetes's design rests on, grouped by the question each answers: ours, an earlier private prototype's, and published studies'. Each finding gives its evidence, device, conditions, limits, and grade.
+The measurements Lemonnetes's design rests on, for anyone checking the evidence: ours, an earlier private prototype's, and published studies', grouped by the question each answers. Each finding gives its device, evidence, conditions, limits, and grade.
 
-## In short
+## At a glance
 
-- **[Can one host serve a team's models?](#1-can-one-host-serve-a-teams-models)** On a Strix Halo's GPU, alone, Qwen3-4B decodes at 70.19 tok/s and Qwen3-30B-A3B at 80.00 after a 2K-token prompt (replicated); Lemonade's default context fills the GPU's 62.5 GiB (one session).
-- **[What happens when agents and people share one host?](#2-what-happens-when-agents-and-people-share-one-host)** On a Strix Halo, 48 busy agents cut decode to 0.506–0.740 of the engine alone; an engine CPU weight of 10,000 and a 16-CPU agent cap won back 1.229 times (replicated).
-- **[What does keeping labels apart cost?](#3-what-does-keeping-labels-apart-cost)** On a Strix Halo's GPU, a shared engine read a correct guess at another person's 2K-token prompt in 28.0–41.1 ms, a wrong one in 931–1,152 ms; an engine per label costs a weight copy (3,645 MiB for Qwen3-4B) and a GPU share (43.3 tok/s each for two, 75.1 for one) (one session).
-- **[What does Kubernetes see, and miss, of a host's GPU and NPU?](#4-what-does-kubernetes-see-and-miss-of-a-hosts-gpu-and-npu)** On a Strix Halo, an engine's 40,155 MiB of GTT raised its pod's `memory.current` 158 MiB; past the GTT cap, an engine spilled silently, at 36.9 tok/s against 67.0 (one session).
-- **[What does hosting an agent cost?](#5-what-does-hosting-an-agent-cost)** On a Strix Halo's GPU, Claude Code in a Coder workspace, through the gateway, on Qwen3.6-35B-A3B, passed 15 of 15 tasks at four engine settings without compacting, with 97.6–98.3% of later prompts cached (one session, randomized).
-- **[Does a workstation's owner notice?](#6-does-a-workstations-owner-notice)** On a Strix Halo beside 48 busy agents and an engine, 66.4% of a synthetic desktop's frames ran over 1 ms late, and 3.8% with `CPUWeight=10000` on the owner's session (replicated).
-- **[What do real chat and agent workloads look like?](#7-what-do-real-chat-and-agent-workloads-look-like)** Coding-agent sessions leave the model idle 71.4% to 97.1% of the time, and agent calls carry 56,210 to 122,100 prompt tokens at the median, mostly repeated (published, cloud APIs).
-- **[What does Lemonnetes add, or cost, compared with running Lemonade alone?](#8-what-does-lemonnetes-add-or-cost-compared-with-running-lemonade-alone)** On a Strix Halo's GPU, the gateway added 0.7 ms at the median to a streamed first event, TLS included (one session); keys per person and engines per label are design, checked by tests.
-- **[What does serving from several hosts take?](#9-what-does-serving-from-several-hosts-take)** Over 1 GbE, a 2.5 GB model reached three hosts at once in 66 s from the registry, and one host in 24 s from another; twelve sessions stayed on their hosts, 97.2–97.6% of later prompts cached (one session).
+The headline findings, each with its grade. Every question's section below lists all of its findings.
+
+- **[Speed alone](#on-a-strix-halos-gpu-with-the-engine-alone-qwen3-4b-decodes-at-7019-toks-and-qwen3-30b-a3b-at-8000-toks-after-a-2k-token-prompt-after-a-16k-token-prompt-the-first-token-takes-16157-s-and-19974-s):** on a Strix Halo's GPU, Qwen3-4B decodes at 70.19 tok/s and Qwen3-30B-A3B at 80.00 after a 2K-token prompt. *Replicated.*
+- **[GPU memory](#on-a-strix-halo-the-gpus-memory-is-system-memory-capped-at-625-gib-and-lemonades-default-context-fills-it):** GTT is capped at 62.5 GiB, and Lemonade's default context fills it. *One session.*
+- **[Busy agents](#busy-agents-slow-the-engine-even-when-they-move-no-memory-and-more-when-they-do):** 48 busy agents cut decode to 0.506–0.740 of the engine alone; an engine CPU weight of 10,000 and a 16-CPU agent cap [won back](#cpu-priority-for-the-engine-and-a-cpu-cap-on-the-agents-recover-part-of-the-loss-at-a-cost-to-the-agents) 1.229 times. *Replicated.*
+- **[Prompts told by timing](#a-shared-engine-tells-one-person-whether-another-person-sent-a-given-prompt):** a shared engine read a correct guess at another person's prompt in 28.0–41.1 ms, a wrong one in 931–1,152 ms. *One session.*
+- **[An engine per label](#each-labels-engine-holds-its-own-copy-of-the-models-weights):** a second copy of the weights, 3,645 MiB for Qwen3-4B. *One session.*
+- **[GPU memory Kubernetes misses](#on-a-strix-halo-kubernetes-doesnt-see-the-gpus-memory):** an engine's 40,155 MiB of GTT raised its pod's `memory.current` 158 MiB. *One session.*
+- **[Claude Code through the gateway](#through-the-gateway-on-a-strix-halos-gpu-with-claude-codes-answers-capped-qwen36-35b-a3b-passed-15-of-15-tasks-at-each-of-four-settings-and-never-compacted-in-60-runs):** on Qwen3.6-35B-A3B, 15 of 15 tasks at each of four settings, with no compaction in 60 runs. *One session, randomized.*
+- **[The owner's desktop](#under-busy-agents-and-an-engine-664-of-the-owners-frames-ran-more-than-1-ms-late-until-the-owners-session-got-a-higher-cpu-weight):** 66.4% of a synthetic desktop's frames ran over 1 ms late beside busy agents, and 3.8% with `CPUWeight=10000` on the owner's session. *Replicated.*
+- **[Agent workloads](#agent-calls-carry-56210-to-122100-prompt-tokens-at-the-median-and-most-of-each-prompt-repeats-the-previous-calls):** agent calls carry 56,210 to 122,100 prompt tokens at the median, most repeated from the previous call. *Published.*
+- **[The gateway's cost](#on-a-strix-halos-gpu-the-gateway-added-07-ms-at-the-median-to-a-streamed-requests-first-event-tls-handshake-included):** 0.7 ms at the median to a streamed first event, TLS handshake included. *One session.*
+- **[Several hosts](#over-1-gbe-a-25-gb-model-reached-three-hosts-in-66-s-at-once-from-the-registry-and-a-host-in-24-s-from-another-host):** over 1 GbE, a 2.5 GB model reached three hosts at once in 66 s. *One session.*
 
 Most measurements come from one Strix Halo; [What we haven't measured](#what-we-havent-measured) lists the gaps. [design.md](design.md) applies these findings, and roadmap items' measurements live with their [proposals](../ROADMAP.md).
 
@@ -326,8 +330,8 @@ Each label gets its own engines, sharing the prompt cache only within the label 
 ### Kubernetes bills a shared model file's page cache to the first pod that reads it, and keeps counting it after the pods are gone
 
 - **Device:** a Strix Halo host's NVMe drive and page cache.
-- **Evidence:** two pods read the same 2,382 MiB file: the first's cgroup was charged 2,388 MiB, the second's 0.4 MiB (n = 5), and the second read took 0.076 s against 0.666 s from the drive. The kubelet's `memory.available` fell 2,364 MiB and stayed 2,367 MiB lower after both pods were deleted; the host's available memory didn't fall.
 - **Mechanism:** the kubelet's working set is `memory.current` minus `inactive_file`, and with the multi-generational LRU, fresh pages count as active. A deleted pod's charge moves to the parent slice, not to the pod still using the pages ([Kubernetes issue 43916](https://github.com/kubernetes/kubernetes/issues/43916), open).
+- **Evidence:** two pods read the same 2,382 MiB file: the first's cgroup was charged 2,388 MiB, the second's 0.4 MiB (n = 5), and the second read took 0.076 s against 0.666 s from the drive. The kubelet's `memory.available` fell 2,364 MiB and stayed 2,367 MiB lower after both pods were deleted; the host's available memory didn't fall.
 - **Conditions:** pods with a 64 MiB request and 4 GiB limit; cgroup v2 with the multi-generational LRU on; the reader mapped the file and touched every 4 KiB page, as llama.cpp's loader does.
 - **Limits:** one file size; no run with the LRU off; how long the count lasts wasn't measured.
 - **Grade:** one session.
