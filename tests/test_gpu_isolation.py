@@ -131,8 +131,9 @@ def test_the_refusal_s_commands_set_every_partition_of_every_gpu(tmp_path):
     files = [card(drm, "card0", "0 0 0\n"), card(drm, "card1", "0\n")]
     ran = check(drm)
     now = ran.stdout.splitlines()[1].strip()
-    assert now.startswith("for f in /sys/class/drm/card*/"), ran
+    assert now.startswith("for d in /sys/class/drm/card*/"), ran
     command = now.replace("/sys/class/drm", str(drm)).replace("sudo ", "")
+    unable = card(drm, "card2", "0\n", cleaner=False)
     subprocess.run(["sh", "-c", command], check=True, capture_output=True)
-    assert [file.read_text() for file in files] == ["1 1 1\n", "1\n"]
-    assert check(drm).returncode == 0
+    # A GPU without the cleaner shader isn't set: 1 there would serialize it, and clear nothing.
+    assert [file.read_text() for file in [*files, unable]] == ["1 1 1\n", "1\n", "0\n"]

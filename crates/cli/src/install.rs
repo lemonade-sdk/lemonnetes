@@ -193,7 +193,7 @@ const NOT_HERE: &str = "--no-gpu-isolation sets up amdgpu on the Linux host l8s 
 /// The rule's file, which l8s install and join write there, and which l8s removes only as it wrote it:
 /// amdgpu takes one value per partition of a GPU, so the rule writes back what the GPU reports with
 /// each value 1.
-pub const GPU_ISOLATION_UDEV: &str = "# l8s install or l8s join wrote this file, and l8s uninstall removes it.\nACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", TEST==\"enforce_isolation\", PROGRAM==\"/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation\", ATTR{enforce_isolation}=\"%c\"\n";
+pub const GPU_ISOLATION_UDEV: &str = "# l8s install or l8s join wrote this file, and l8s uninstall removes it.\nACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", TEST==\"enforce_isolation\", TEST==\"run_cleaner_shader\", PROGRAM==\"/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation\", ATTR{enforce_isolation}=\"%c\"\n";
 
 /// Whether amdgpu runs one GPU process at a time on each of this host's GPUs that can, and clears
 /// the GPU's local memory between them, which `ROCm` leaves for any process running beside it.
@@ -206,10 +206,11 @@ pub enum GpuIsolation {
 
 impl GpuIsolation {
     /// The steps that turn it on for each of `gpus` that can isolate, writing the udev rule that
-    /// sets each to 1 as it binds, and 1 now; or off, where `ours`, the rule l8s wrote, is here, 0
-    /// now, then the rule removed, which marks the reset unfinished until each write succeeds. A GPU
-    /// whose setting can't be read stops the reset, keeping the rule for a later run.
-    pub fn steps(self, gpus: &[AmdGpu], ours: bool) -> Result<Vec<Step>, String> {
+    /// sets each to 1 as it binds, unless a file l8s didn't write holds its place (`rule`), and 1
+    /// now; or off, where the rule l8s wrote is here, 0 now, then the rule removed, which marks the
+    /// reset unfinished until each write succeeds. A GPU whose setting can't be read stops the
+    /// reset, keeping the rule for a later run.
+    pub fn steps(self, gpus: &[AmdGpu], rule: GpuRule) -> Result<Vec<Step>, String> {
         let write = |value: &'static str, partitions: usize, gpu: &AmdGpu| {
             let text = vec![value; partitions].join(" ");
             let mut run = Run::root(["tee".to_owned(), gpu.isolation().display().to_string()]);
@@ -231,16 +232,20 @@ impl GpuIsolation {
                 if able.is_empty() {
                     return Ok(Vec::new());
                 }
-                Ok(std::iter::once(root_file(
-                    GPU_ISOLATION_RULE,
-                    "0644",
-                    GPU_ISOLATION_UDEV,
-                    "a udev rule that sets amdgpu's enforce_isolation to 1, on each of a GPU's partitions, as it binds",
-                ))
-                .chain(able)
-                .collect())
+                Ok((rule != GpuRule::Foreign)
+                    .then(|| {
+                        root_file(
+                            GPU_ISOLATION_RULE,
+                            "0644",
+                            GPU_ISOLATION_UDEV,
+                            "a udev rule that sets amdgpu's enforce_isolation to 1, on each of a GPU's partitions, as it binds",
+                        )
+                    })
+                    .into_iter()
+                    .chain(able)
+                    .collect())
             }
-            GpuIsolation::Off if ours => {
+            GpuIsolation::Off if rule == GpuRule::Ours => {
                 let mut steps = Vec::new();
                 for gpu in gpus {
                     match &gpu.partitions {
@@ -262,11 +267,25 @@ impl GpuIsolation {
     }
 }
 
-/// Whether the udev rule under `root` is the one l8s writes, so l8s may remove it: never one an
-/// admin wrote.
-pub fn gpu_isolation_ours(root: &Path) -> bool {
-    fs::read_to_string(root.join(GPU_ISOLATION_RULE.trim_start_matches('/')))
-        .is_ok_and(|text| text == GPU_ISOLATION_UDEV)
+/// What holds l8s's udev rule's place under a host's root.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum GpuRule {
+    #[default]
+    Absent,
+    /// The rule l8s writes, as it wrote it, which l8s may remove.
+    Ours,
+    /// A file l8s didn't write, or can't read, which l8s leaves as it is.
+    Foreign,
+}
+
+impl GpuRule {
+    pub fn at(root: &Path) -> Self {
+        match fs::read_to_string(root.join(GPU_ISOLATION_RULE.trim_start_matches('/'))) {
+            Ok(text) if text == GPU_ISOLATION_UDEV => GpuRule::Ours,
+            Err(e) if e.kind() == ErrorKind::NotFound => GpuRule::Absent,
+            _ => GpuRule::Foreign,
+        }
+    }
 }
 
 /// What l8s says of `gpus` that can't isolate, if any.
@@ -364,12 +383,12 @@ pub fn running(pods: &[Pod]) -> Vec<String> {
 }
 
 /// What `left_steps` reads of a host: its name, as K3s annotates its Node with it, its sysfs, and
-/// whether the udev rule l8s wrote is here.
+/// what holds the place of the udev rule l8s writes.
 #[derive(Debug, Clone)]
 pub struct Here {
     pub hostname: String,
     pub sysfs: PathBuf,
-    pub ours: bool,
+    pub rule: GpuRule,
 }
 
 impl Here {
@@ -380,7 +399,7 @@ impl Here {
                 .trim()
                 .to_owned(),
             sysfs: PathBuf::from("/sys"),
-            ours: gpu_isolation_ours(Path::new("/")),
+            rule: GpuRule::at(Path::new("/")),
         })
     }
 }
@@ -389,7 +408,7 @@ impl Here {
 /// it on; or why it stays: a Lemonade pod, of any release, still runs on its Node, or the cluster
 /// can't say which Node is this host's, or what runs there.
 pub async fn left_steps(client: &Client, here: &Here) -> Result<Vec<Step>, String> {
-    if !here.ours {
+    if here.rule != GpuRule::Ours {
         return Ok(Vec::new());
     }
     let cant =
@@ -415,7 +434,7 @@ pub async fn left_steps(client: &Client, here: &Here) -> Result<Vec<Step>, Strin
             lemonades.join(", ")
         ));
     }
-    GpuIsolation::Off.steps(&AmdGpu::all(&here.sysfs), true)
+    GpuIsolation::Off.steps(&AmdGpu::all(&here.sysfs), GpuRule::Ours)
 }
 
 /// Runs this host's `left_steps`, or says why it keeps its GPU isolation.
@@ -628,8 +647,8 @@ pub struct Host {
     pub panic_unit: bool,
     /// This host's amdgpu GPUs.
     pub gpus: Vec<AmdGpu>,
-    /// The udev rule l8s writes for GPU isolation is here, as l8s wrote it.
-    pub gpu_isolation_ours: bool,
+    /// What holds the place of the udev rule l8s writes for GPU isolation.
+    pub gpu_isolation_rule: GpuRule,
     /// The kernel's settings the kubelet changes, before any l8s install or join here changed them.
     pub kernel_before: Option<String>,
     /// The GPU memory engines may take, in MiB, for the chart's `gpuMemoryMiB`.
@@ -1171,7 +1190,11 @@ impl Host {
             render_gid,
             panic_unit: os == Os::Linux && panic_unit_here(),
             gpus,
-            gpu_isolation_ours: os == Os::Linux && gpu_isolation_ours(Path::new("/")),
+            gpu_isolation_rule: if os == Os::Linux {
+                GpuRule::at(Path::new("/"))
+            } else {
+                GpuRule::Absent
+            },
             kernel_before: (os == Os::Linux)
                 .then(|| kernel_before(Path::new("/")))
                 .flatten(),
@@ -1608,7 +1631,7 @@ fn before_k3s(
     steps.extend(
         options
             .gpu_isolation
-            .steps(&host.gpus, host.gpu_isolation_ours)?,
+            .steps(&host.gpus, host.gpu_isolation_rule)?,
     );
     Ok(steps)
 }
@@ -2715,7 +2738,7 @@ mod tests {
             render_gid: Some(992),
             panic_unit: false,
             gpus: Vec::new(),
-            gpu_isolation_ours: false,
+            gpu_isolation_rule: GpuRule::Absent,
             kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             gpu_memory_mib: Some(64_042),
@@ -2785,7 +2808,7 @@ mod tests {
             "{planned}"
         );
         let off = Host {
-            gpu_isolation_ours: true,
+            gpu_isolation_rule: GpuRule::Ours,
             ..host
         };
         let undone = plan(
@@ -2950,7 +2973,7 @@ mod tests {
         };
         let isolation = |n: u8| card(n).join("enforce_isolation").display().to_string();
         assert_eq!(
-            shown(GpuIsolation::On.steps(&gpus, false)),
+            shown(GpuIsolation::On.steps(&gpus, GpuRule::Absent)),
             Ok(vec![
                 format!(
                     "sudo install -D -m 0644 /dev/stdin {GPU_ISOLATION_RULE} < [a udev rule that sets amdgpu's enforce_isolation to 1, on each of a GPU's partitions, as it binds]"
@@ -2965,18 +2988,25 @@ mod tests {
         );
         assert_eq!(gpu_isolation_note(&gpus[..1]), None);
         assert_eq!(
-            shown(GpuIsolation::On.steps(&gpus[1..], false)),
+            shown(GpuIsolation::On.steps(&gpus[1..], GpuRule::Absent)),
             Ok(Vec::new())
         );
         assert_eq!(
-            shown(GpuIsolation::Off.steps(&gpus, true)),
+            shown(GpuIsolation::Off.steps(&gpus, GpuRule::Ours)),
             Ok(vec![
                 format!("sudo tee {} < [0 0]", isolation(0)),
                 format!("sudo tee {} < [0]", isolation(3)),
                 format!("sudo rm -f {GPU_ISOLATION_RULE}"),
             ])
         );
-        assert_eq!(shown(GpuIsolation::Off.steps(&gpus, false)), Ok(Vec::new()));
+        for rule in [GpuRule::Absent, GpuRule::Foreign] {
+            assert_eq!(shown(GpuIsolation::Off.steps(&gpus, rule)), Ok(Vec::new()));
+        }
+        // A file l8s didn't write in the rule's place stays as it is.
+        assert_eq!(
+            shown(GpuIsolation::On.steps(&gpus, GpuRule::Foreign)),
+            Ok(vec![format!("sudo tee {} < [1 1]", isolation(0))])
+        );
         // A setting that can't be read keeps the rule, for a run that can reset it.
         let unreadable = [AmdGpu {
             partitions: Some(Err("Permission denied".to_owned())),
@@ -2984,7 +3014,7 @@ mod tests {
         }];
         assert!(
             GpuIsolation::Off
-                .steps(&unreadable, true)
+                .steps(&unreadable, GpuRule::Ours)
                 .unwrap_err()
                 .contains("l8s keeps")
         );
@@ -2996,11 +3026,11 @@ mod tests {
         let root = std::env::temp_dir().join(format!("l8s-rule-{}", std::process::id()));
         let rule = root.join(GPU_ISOLATION_RULE.trim_start_matches('/'));
         fs::create_dir_all(rule.parent().unwrap()).unwrap();
-        assert!(!gpu_isolation_ours(&root));
+        assert_eq!(GpuRule::at(&root), GpuRule::Absent);
         fs::write(&rule, GPU_ISOLATION_UDEV.lines().nth(1).unwrap()).unwrap();
-        assert!(!gpu_isolation_ours(&root));
+        assert_eq!(GpuRule::at(&root), GpuRule::Foreign);
         fs::write(&rule, GPU_ISOLATION_UDEV).unwrap();
-        assert!(gpu_isolation_ours(&root));
+        assert_eq!(GpuRule::at(&root), GpuRule::Ours);
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -3153,7 +3183,7 @@ mod tests {
         let here = Here {
             hostname: hostname.clone(),
             sysfs: sysfs(&root, &[("card1", "amdgpu", Some("1\n"), true)]),
-            ours: true,
+            rule: GpuRule::Ours,
         };
         let shown = |steps: Result<Vec<Step>, String>| {
             steps.map(|steps| steps.iter().map(ToString::to_string).collect::<Vec<_>>())
@@ -3205,7 +3235,7 @@ mod tests {
                 left_steps(
                     &client,
                     &Here {
-                        ours: false,
+                        rule: GpuRule::Foreign,
                         ..here
                     }
                 )
@@ -4414,7 +4444,7 @@ mod tests {
             render_gid: None,
             panic_unit: false,
             gpus: Vec::new(),
-            gpu_isolation_ours: false,
+            gpu_isolation_rule: GpuRule::Absent,
             kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             gpu_memory_mib: None,
@@ -4693,7 +4723,7 @@ mod tests {
             render_gid: None,
             panic_unit: false,
             gpus: Vec::new(),
-            gpu_isolation_ours: false,
+            gpu_isolation_rule: GpuRule::Absent,
             kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             gpu_memory_mib: None,
