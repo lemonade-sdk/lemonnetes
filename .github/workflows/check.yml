@@ -588,6 +588,15 @@ jobs:
           tar -xzf "$RUNNER_TEMP/cargo-mutants.tar.gz" -C "$RUNNER_TEMP/bin" cargo-mutants
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      - name: mutants.sh's tests, with this job's cargo-mutants, none of them skipped
+        if: matrix.shard == 0
+        timeout-minutes: 5
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider -rs tests/test_mutants.py | tee "$RUNNER_TEMP/mutants-tests.txt"
+          ! grep -q '^SKIPPED' "$RUNNER_TEMP/mutants-tests.txt"
+
       - name: The guard refuses a diff with paths from the repository's root, which would select no mutant and pass
         if: env.BASE && matrix.shard == 0
         run: |
