@@ -32,7 +32,7 @@ The run builds every file again from the tag, and stops unless each matches the 
 
 Check: the run passes. On the first release, ghcr.io creates the packages private, so make them public next: in the organization's **Packages**, open **charts/lemonnetes**, then **Package settings → Change visibility → Public**, which can't be undone, and do the same for **charts/lemonnetes-crds**, **l8s-gateway**, **l8s-docs-fetch**, and **l8s-lemonade**. Then, on a computer that isn't logged in to ghcr.io:
 
-- the README's download URLs answer, as `curl -fsSIL -o /dev/null https://github.com/lemonade-sdk/lemonnetes/releases/download/v<version>/l8s-linux-amd64` and the same for `l8s-linux-amd64.deb`, `l8s-linux-amd64.rpm`, and `l8s-windows-amd64.exe` show, since they return 404 until the release is published;
+- [Your first hour](../docs/playbooks/first-hour.md)'s download URLs answer, as `curl -fsSIL -o /dev/null https://github.com/lemonade-sdk/lemonnetes/releases/download/v<version>/l8s-linux-amd64` and the same for `l8s-linux-amd64.deb`, `l8s-linux-amd64.rpm`, and `l8s-windows-amd64.exe` show, since they return 404 until the release is published;
 - `docker pull ghcr.io/lemonade-sdk/l8s-gateway:<version>`, `docker pull ghcr.io/lemonade-sdk/l8s-docs-fetch:<version>`, and `docker pull ghcr.io/lemonade-sdk/l8s-lemonade:<version>` work;
 - and [Verify a release](../docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) succeeds, its `gh attestation verify` and its `cosign verify` alike.
 

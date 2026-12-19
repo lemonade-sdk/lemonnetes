@@ -1034,7 +1034,7 @@ jobs:
 
           The images and the charts are also signed with cosign, keylessly, by this workflow at this tag: \`cosign verify $IMAGE:$VERSION --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v$VERSION\`, and the same for \`$FETCH_IMAGE:$VERSION\`, \`$LEMONADE_IMAGE:$VERSION\`, \`ghcr.io/lemonade-sdk/charts/lemonnetes:$VERSION\`, and \`ghcr.io/lemonade-sdk/charts/lemonnetes-crds:$VERSION\`.
 
-          Then install the file you verified with the README's [Try it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/README.md#try-it) steps, adding \`--chart lemonnetes-$VERSION.tgz\` to \`l8s install\`.
+          Then install the file you verified as [Your first hour](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/playbooks/first-hour.md#1-install) does, adding \`--chart lemonnetes-$VERSION.tgz\` to \`l8s install\`.
 
           For Helm alone, \`lemonnetes-crds-$VERSION.tgz\`, also at \`oci://ghcr.io/lemonade-sdk/charts/lemonnetes-crds\`, holds the custom resource definitions as a chart of their own, which \`helm upgrade\` updates and \`helm uninstall\` keeps.
 

@@ -22,7 +22,7 @@ With `KUBECONFIG` [pointed at the cluster](lemonade-on-kubernetes.md#point-kubec
 helm -n lemonade get values lemonade
 ```
 
-Write the renamed `models`, and `engines` with each engine's `model` renamed if it lists any, in a new file, `upgrade.yaml`. For the README's install:
+Write the renamed `models`, and `engines` with each engine's `model` renamed if it lists any, in a new file, `upgrade.yaml`. For Your first hour's install:
 
 ```yaml
 models: [Qwen3-4B-Instruct-2507-GGUF]

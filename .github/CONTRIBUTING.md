@@ -160,9 +160,9 @@ The other Linux jobs on one host run every engine's tests.
 
 More jobs run install steps as written, with the pull request's chart, on the CPU, each checking the model's answer:
 
-- the README's [Try it](../README.md#try-it): its Linux steps on K3s, and its Windows steps in PowerShell in Rancher Desktop, with the build job's image and CLI;
-- after Try it on K3s, [Lemonade on Kubernetes](../docs/playbooks/lemonade-on-kubernetes.md)'s steps: alice's finance key lists and answers, Issue new keys refuses Lemonade's old `api-key`, and Run it without the gateway lists models, with the models playbook's pin lookup, matching its pin, and the troubleshooting playbook's checks;
-- after Try it on Windows, [Give each person a key](../docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)'s check and [Run it without the gateway](../docs/playbooks/lemonade-on-kubernetes.md#run-it-without-the-gateway)'s steps;
+- [Your first hour](../docs/playbooks/first-hour.md)'s install and hello: its Linux steps on K3s, and its Windows steps in PowerShell in Rancher Desktop, with the build job's image and CLI;
+- after that install on K3s, [Lemonade on Kubernetes](../docs/playbooks/lemonade-on-kubernetes.md)'s steps: alice's finance key lists and answers, Issue new keys refuses Lemonade's old `api-key`, and Run it without the gateway lists models, with the models playbook's pin lookup, matching its pin, and the troubleshooting playbook's checks;
+- after that install on Windows, [Give each person a key](../docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)'s check and [Run it without the gateway](../docs/playbooks/lemonade-on-kubernetes.md#run-it-without-the-gateway)'s steps;
 - [Run it from a clone](#run-it-from-a-clone)'s Windows steps, in Rancher Desktop, in a clone of the commit, in the nightly run only, since it builds the gateway and the CLI uncached;
 - the [demo playbook](../docs/playbooks/run-the-demo.md)'s steps, on kind: Open WebUI's answer, a program the code runner runs through `/mcp` with a person's key, and `demo.sh` reaching the gateway from its workspace. Then the [agents playbook](../docs/playbooks/agents-with-coder.md)'s Give a person an agent, whose key works until it's closed, and Uninstall.
 - the [upgrade playbook](../docs/playbooks/upgrade.md#upgrade-in-place)'s in-place steps, in PowerShell in Rancher Desktop, from the latest release's README install, while the playbook upgrades from that release: the answer comes with a key issued before the upgrade.
@@ -173,7 +173,7 @@ Another runs the [several-hosts playbook](../docs/playbooks/several-hosts.md)'s 
 
 The blueprints job runs each [blueprint playbook](../docs/playbooks/blueprints/README.md#the-blueprints)'s steps as written, on kind, one playbook per runner, with a catalog model small enough for the CPU in place of the playbook's, and checks what the blueprint makes through the gateway with bob's key. It runs them in bash, removes the blueprint as the README says, then runs them again in PowerShell 7 on Linux, with the same check: Windows PowerShell 5.1 doesn't run them. [blueprint-blocks.sh](scripts/blueprint-blocks.sh) extracts each playbook's blocks with docs-blocks.py. A pull request runs the legs that took about 10 minutes or less on a runner, MRI analysis, agentic RAG, AutoGen Studio, and chat; the other eight run nightly, each with its time in the job.
 
-A pull request has no release to download, so the README's jobs put its own CLI where the download would leave it. They install its chart in place of the release's, packaged with its gateway's image pinned like the release's. The jobs that run a playbook's commands use its chart and CLI too.
+A pull request has no release to download, so the jobs that install as Your first hour does put its own CLI where the download would leave it. They install its chart in place of the release's, packaged with its gateway's image pinned like the release's. The jobs that run a playbook's commands use its chart and CLI too.
 
 ### The build, and its cache
 
@@ -184,7 +184,7 @@ One job builds the images the other jobs load, and the CLI for Linux and Windows
 - A run started by hand on a branch saves layers that only that branch's later runs read.
 - The release's builds use no cache.
 
-The jobs that install, but the README's Linux one, start once the build, lint, the chart on Helm 3, and the comment check have passed, so a pull request that fails those starts no cluster.
+The jobs that install, but Your first hour's Linux one, start once the build, lint, the chart on Helm 3, and the comment check have passed, so a pull request that fails those starts no cluster.
 
 ### The release's dry run
 
@@ -281,7 +281,7 @@ helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-val
 
 The end-to-end tests in [`tests/e2e`](../tests/e2e) unload every model, so use a test install. Each test has 10 minutes. Past that, pytest prints every thread's stack and ends the run. In GitHub Actions, the first 10 failures and timeouts, and the command that fails a step of the end-to-end action, also show as errors on the run's page, which anyone can read signed out, with anything like a key redacted.
 
-To test the README's install on a GPU, port-forward to Lemonade's pod as below, and pass the backend and the model:
+To test Your first hour's install on a GPU, port-forward to Lemonade's pod as below, and pass the backend and the model:
 
 ```bash
 .venv/bin/pytest tests --backend vulkan --model Qwen3-4B-Instruct-2507-GGUF
@@ -416,7 +416,7 @@ CI runs the end-to-end tests only on the CPU. When you change the chart, state t
 | Dependabot | The actions; the test requirements and the docs fetcher's; the Rust crates and the toolchain in rust-toolchain.toml; the base images of the Dockerfiles in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; Open WebUI's image in [its values](../deploy/open-webui/values.yaml); Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), its tag and digest together, with the catalog, which the [Catalog](workflows/catalog.yml) workflow writes again on Dependabot's pull request, as [the catalog's push](#the-catalogs-push) says; the images CI, the release, and the scan run, in [the pins file](pins/Dockerfile), with kind's, K3s's, and k0s's held to patch releases; and the agents template's Terraform providers |
 | Hand, in [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml) | Every version and commit but the actions', such as Helm, ruff, cargo-deny, and the schema catalog's |
 | Hand, in [release.yml](workflows/release.yml) | Helm, Xcode, cargo-deny, as check.yml pins it, nfpm, the cosign that cosign-installer installs, Artifact Hub's ah, and krew and Scoop's installer, which the package-managers job installs |
-| Hand, in [install.rs](../crates/cli/src/install.rs) | `HELM_MINIMUM`, the oldest Helm `l8s` takes and the chart's Helm 3 job runs: raise it, and the requirements in the README and [the playbook](../docs/playbooks/lemonade-on-kubernetes.md#requirements), when `l8s` or the chart needs a newer Helm |
+| Hand, in [install.rs](../crates/cli/src/install.rs) | `HELM_MINIMUM`, the oldest Helm `l8s` takes and the chart's Helm 3 job runs: raise it, and the requirements in [Your first hour](../docs/playbooks/first-hour.md) and [the playbook](../docs/playbooks/lemonade-on-kubernetes.md#requirements), when `l8s` or the chart needs a newer Helm |
 | Hand, in the gateway's [Dockerfile](../crates/Dockerfile) | Rust's version, in the base image and `RUSTUP_TOOLCHAIN`, with each Dependabot bump of rust-toolchain.toml, which Checks holds them to; zig, cargo-zigbuild, cargo-auditable, which the macOS build also installs, and cargo-about |
 | Hand, in the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile) | Helm, typos, Claude Code, and the Debian snapshot, which the [test workspace's](../tests/e2e/workspace/Dockerfile) matches: a later date brings Debian's security updates |
 | Dependabot, then hand | zot's chart: Dependabot bumps [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml) and Chart.lock, then `helm dependency update deploy/chart/lemonnetes` on its branch writes the archive in `charts/`, which the lint job checks, and its version goes in [about.hbs](../crates/about.hbs). Coder's image: Dependabot bumps it in [the pins file](pins/Dockerfile), then a person sets its tag and digest in [deploy/coder/values.yaml](../deploy/coder/values.yaml), which the lint job holds to the pin, and the Coder chart of the same version in [demo.sh](../deploy/coder/demo.sh), on its branch |
