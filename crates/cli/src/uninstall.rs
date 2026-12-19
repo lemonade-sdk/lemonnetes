@@ -990,10 +990,14 @@ pub async fn delete_keys(client: Client, namespace: &str, release: &str) -> Resu
 /// its root CA's config map and its default service account.
 pub async fn delete_namespace(client: Client, name: &str) -> Result<(), String> {
     // Every kind the cluster serves in a namespace, so anything of anyone's keeps it; one that
-    // can't be listed keeps it too.
-    let discovery = Discovery::new(client.clone()).run().await.map_err(|e| {
-        format!("finding the kinds the cluster serves, to tell whether {name} is empty: {e}")
-    })?;
+    // can't be listed keeps it too. Aggregated discovery reads them all at once, so no group can go
+    // between listing it and reading its kinds.
+    let discovery = Discovery::new(client.clone())
+        .run_aggregated()
+        .await
+        .map_err(|e| {
+            format!("finding the kinds the cluster serves, to tell whether {name} is empty: {e}")
+        })?;
     let mut left = Vec::new();
     for group in discovery.groups() {
         for (kind, capabilities) in group.recommended_resources() {
@@ -1442,6 +1446,59 @@ mod tests {
         delete_namespace(client.clone(), &empty).await.unwrap();
         let going = namespaces.get_opt(&empty).await.unwrap();
         assert!(going.is_none_or(|n| n.metadata.deletion_timestamp.is_some()));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_namespace_s_kinds_are_read_while_a_definition_comes_and_goes() {
+        let path = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        let client = Client::try_from(config).unwrap();
+        let group = format!("l8s-race-{}.example.com", std::process::id());
+        let definition_name = format!("races.{group}");
+        let definitions: Api<CustomResourceDefinition> = Api::all(client.clone());
+        let definition: CustomResourceDefinition = serde_json::from_value(serde_json::json!({
+            "metadata": {"name": definition_name},
+            "spec": {
+                "group": group,
+                "scope": "Namespaced",
+                "names": {"plural": "races", "kind": "Race"},
+                "versions": [{"name": "v1", "served": true, "storage": true, "schema": {"openAPIV3Schema": {"type": "object"}}}]
+            }
+        }))
+        .unwrap();
+        // As another install, or another test, adds and removes its kinds while uninstall reads them.
+        let churn = tokio::spawn({
+            let (definitions, definition_name) = (definitions.clone(), definition_name.clone());
+            async move {
+                loop {
+                    let _ = definitions
+                        .create(&kube::api::PostParams::default(), &definition)
+                        .await;
+                    let _ = definitions
+                        .delete(&definition_name, &DeleteParams::default())
+                        .await;
+                }
+            }
+        });
+        let name = format!("l8s-uninstall-race-{}", std::process::id());
+        let mut failed = Vec::new();
+        for _ in 0..40 {
+            if let Err(e) = delete_namespace(client.clone(), &name).await {
+                failed.push(e);
+            }
+        }
+        churn.abort();
+        let _ = definitions
+            .delete(&definition_name, &DeleteParams::default())
+            .await;
+        assert!(failed.is_empty(), "{} of 40: {failed:?}", failed.len());
     }
 
     #[tokio::test(flavor = "current_thread")]
