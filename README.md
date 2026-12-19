@@ -52,6 +52,13 @@ One private AI endpoint for a group: Lemonade's local models, with Kubernetes' c
   <img alt="alice's apps, with a key for research, and bob's browser, through Open WebUI and a Coder workspace holding a public key, reach the gateway on the K3s server. The gateway sends MCP calls to the tools and each request only to Lemonade engines of its key's exact label: the server's research and public engines, or host-2's public engine. Prometheus and Perses chart every host and the gateway." src="docs/assets/architecture.light.svg" width="720">
 </picture>
 
+What's Lemonnetes's own, and what you can swap or leave out:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/layers.dark.svg">
+  <img alt="Lemonnetes's layers, from the bottom: hardware, with AMD GPUs and CPUs, and the NPU planned; Kubernetes, K3s or any Kubernetes 1.36 or 1.37, with AMD's device plugin or another, and DRA planned; engines, Lemonade in its slim image or its own, with replica engines such as Plasm coming; the core, which isn't swappable: the gateway, control, the custom resources, the l8s CLI, and the Helm chart; optional tools over MCP; and apps and agents, any client with a key, and optional Open WebUI, Coder, and blueprints. Beside them, optional Prometheus and Perses, or your own Prometheus." src="docs/assets/layers.light.svg" width="720">
+</picture>
+
 ## Built on
 
 <p align="center">
