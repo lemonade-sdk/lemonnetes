@@ -99,34 +99,13 @@ Any app that speaks OpenAI's chat completions or Responses API, or Anthropic's M
 [Issues labeled `good first issue`](https://github.com/lemonade-sdk/lemonnetes/labels/good%20first%20issue) need no GPU, and each has a note on where to start, how to check the result, and whom to ask. Tell us what you run it on in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw). [Your first pull request](.github/CONTRIBUTING.md#your-first-pull-request) walks through one, from a fork to a merge.
 </details>
 
-## How it compares
-
-How Lemonnetes compares with other ways to serve local models to a group. Other projects' cells come from their own docs; a dash marks what we didn't find there.
-
-| | Lemonnetes | Lemonade on its own | Ollama with Open WebUI | vLLM with LiteLLM | Lemonade Nexus |
-| --- | --- | --- | --- | --- | --- |
-| **Keys** | One per person, with a label and expiry | Two per server: regular and admin | Open WebUI: one per account; Ollama: none | LiteLLM: per person or team, with budgets | An Ed25519 identity per server and client |
-| **Who may use which model** | Only engines of exactly the key's label | — | Open WebUI: models shared with groups or people | LiteLLM: a model list per key | — |
-| **Several machines, one URL** | Hosts join one cluster; the gateway spreads requests | — | Open WebUI: several Ollama servers, picked at random | vLLM: data parallel; LiteLLM: load balancing | An encrypted peer-to-peer mesh, with relays |
-| **Hardware** | Lemonade's; tested on AMD GPUs and CPUs | CPU, Vulkan, ROCm, CUDA, Metal, and NPU | NVIDIA, AMD with ROCm, Apple's Metal, and Vulkan | NVIDIA, AMD with ROCm, Intel, Apple Silicon, and CPUs | Linux servers; clients on desktop and mobile |
-| **Agents and tools** | Claude Code workspaces; sandboxed MCP tools per label | `lemonade launch claude`; models as MCP tools | `ollama launch`; Open WebUI's tools and MCP | LiteLLM: an MCP gateway per key; vLLM: tool calling | — |
-
-Related projects:
-
-- [Lemonade Nexus](https://github.com/lemonade-sdk/lemonade-nexus): lemonade-sdk's self-hosted mesh VPN; Lemonnetes joins machines into one Kubernetes cluster instead.
-- [Spur](https://github.com/ROCm/spur): ROCm's Slurm-compatible job scheduler in Rust; Lemonnetes serves models through Kubernetes, not jobs.
-- [llm-d](https://github.com/llm-d/llm-d): a CNCF sandbox stack routing requests across vLLM and SGLang replicas; Lemonnetes runs Lemonade's engines.
-- [E2B](https://github.com/e2b-dev/E2B): sandboxes for AI-generated code, in its cloud or yours; a layer below Lemonnetes's tools.
-- [agent-sandbox](https://github.com/kubernetes-sigs/agent-sandbox): Kubernetes SIG Apps' isolated pods for agents, which Lemonnetes's code runner uses.
-- [LLMKube](https://github.com/defilantech/LLMKube): a Kubernetes operator deploying local models, Macs included; Lemonnetes adds a key per person and engines per label.
-- [Darkbloom](https://docs.darkbloom.dev): Eigen Labs' paid network, where owners' Macs (and, in a demo, Ryzen AI Halos) serve paying users through Darkbloom's coordinator, which sees each request in plaintext; Lemonnetes serves a team's own machines, with no third party in the request path.
-
 ## Learn more
 
 - [Your first hour](docs/playbooks/first-hour.md): one computer, from the install to two people sharing models.
 - [Run the demo](docs/playbooks/run-the-demo.md): a chat that reads documentation, Claude Code fixing an issue, and the dashboard, on several hosts.
 - Playbooks: [Run Lemonade on Kubernetes](docs/playbooks/lemonade-on-kubernetes.md), [Host agents with Coder](docs/playbooks/agents-with-coder.md), [Connect apps](docs/playbooks/connect-apps.md), [Run AMD's solution blueprints](docs/playbooks/blueprints/README.md), and [Watch the hosts on a dashboard](docs/playbooks/dashboards.md).
 - [How it works, and why](docs/design.md), with the [findings](docs/findings.md) behind it.
+- [How it compares](docs/compare.md) with other ways to serve local models to a group.
 - [Security](docs/security.md): how Lemonnetes keeps people's data apart, and the risks it doesn't close.
 - [Roadmap](ROADMAP.md): what comes after the first release.
 
