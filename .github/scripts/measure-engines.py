@@ -6,12 +6,14 @@ to the first token, prompt and decode tokens per second, and the pod's major pag
 right answer, and a prompt of each of --lengths tokens, about, with a planted code to recall. The lengths, 256 new
 tokens, and greedy decoding follow Plasm's own gfx1151 benchmark (bench_qwen4.py, on jgmelber/plasm's strix-halo-qwen4
 branch), whose prompts are its own. Each figure is the mean, standard deviation, minimum, and maximum of --runs runs
-after a warm-up. It prints plain tables, in a fixed order, as findings on one host: the conditions, which it can't read, go in
---note. Run it on the engine's host, which needs no root: docs/playbooks/plasm.md, Measure it.
+after a warm-up, from the runs whose stream ends with [DONE] and no error; it lists the others and exits 1. It prints
+plain tables, in a fixed order, as findings on one host: the conditions, which it can't read, go in --note. Run it on
+the engine's host, which needs no root: docs/playbooks/plasm.md, Measure it.
 """
 
 import argparse
 import datetime
+import http.client
 import json
 import pathlib
 import platform
@@ -21,6 +23,7 @@ import statistics
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from typing import Self
 
@@ -214,7 +217,8 @@ def ask(
     prompt: str,
     max_tokens: int,
 ) -> dict:
-    """One streamed chat request, timed: to the first content, and to the end."""
+    """One streamed chat request, timed: to the first content, and to the end, with why it failed, if it did: an
+    HTTP error, an error event, or a stream that ended without [DONE]."""
     body = {
         "model": model,
         # A prompt of its own from its first token, so no engine's prompt cache serves any of it.
@@ -235,19 +239,35 @@ def ask(
         headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
     )
     sent, first, text, usage = time.monotonic(), None, "", {}
-    with urllib.request.urlopen(request, timeout=1800, context=context) as answer:
-        for line in answer:
-            if not line.startswith(b"data: ") or line.strip() == b"data: [DONE]":
-                continue
-            event = json.loads(line[6:])
-            usage = event.get("usage") or usage
-            delta = "".join(
-                c.get("delta", {}).get("content") or ""
-                for c in event.get("choices", [])
-            )
-            if delta and first is None:
-                first = time.monotonic()
-            text += delta
+    done, failure = False, None
+    try:
+        with urllib.request.urlopen(request, timeout=1800, context=context) as answer:
+            for line in answer:
+                if line.strip() == b"data: [DONE]":
+                    done = True
+                    continue
+                if not line.startswith(b"data: "):
+                    continue
+                event = json.loads(line[6:])
+                if event.get("error") or event.get("type") == "error":
+                    failure = (
+                        failure
+                        or f"the engine sent an error event: {line[6:].decode().strip()}"
+                    )
+                usage = event.get("usage") or usage
+                delta = "".join(
+                    c.get("delta", {}).get("content") or ""
+                    for c in event.get("choices", [])
+                )
+                if delta and first is None:
+                    first = time.monotonic()
+                text += delta
+    except urllib.error.HTTPError as error:
+        failure = f"HTTP {error.code}: {error.read().decode(errors='replace').strip()}"
+    except http.client.IncompleteRead as error:
+        failure = f"the stream broke: {error!r}"
+    if failure is None and not done:
+        failure = "the stream ended without [DONE]"
     ended = time.monotonic()
     first = first or ended
     completion = usage.get("completion_tokens", 0)
@@ -259,12 +279,56 @@ def ask(
         if completion > 1 and ended > first
         else 0.0,
         "prompt_tokens": usage.get("prompt_tokens", 0),
+        "failure": failure,
     }
 
 
 def spread(values: list[float], unit: str) -> str:
     deviation = statistics.stdev(values) if len(values) > 1 else 0.0
     return f"{statistics.mean(values):.2f} {unit} (sd {deviation:.2f}, {min(values):.2f} to {max(values):.2f}, n={len(values)})"
+
+
+def speed(results: dict[str, list[dict]]) -> list[list[str]]:
+    """The speed table's rows: each figure from the runs that ended whole, and how many didn't."""
+    rows = [
+        [
+            "Prompt",
+            "Prompt tokens",
+            "Right",
+            "Failed",
+            "Time to first token",
+            "Prompt tok/s",
+            "Decode tok/s",
+            "Major faults",
+        ]
+    ]
+    for name, answers in results.items():
+        measured = [a for a in answers if a["failure"] is None]
+        figures = [
+            spread([a[k] for a in measured], unit) if measured else "none"
+            for k, unit in [
+                ("ttft", "s"),
+                ("prompt_tps", "tok/s"),
+                ("decode_tps", "tok/s"),
+            ]
+        ]
+        if not measured:
+            faults = "none"
+        elif all(a["faults"] is not None for a in measured):
+            faults = spread([a["faults"] for a in measured], "faults")
+        else:
+            faults = "not exposed"
+        rows.append(
+            [
+                name,
+                str(measured[0]["prompt_tokens"]) if measured else "none",
+                f"{sum(a['right'] for a in measured)}/{len(measured)}",
+                f"{len(answers) - len(measured)}/{len(answers)}",
+                *figures,
+                faults,
+            ]
+        )
+    return rows
 
 
 def table(rows: list[list[str]]) -> str:
@@ -343,10 +407,13 @@ def main() -> None:
     with Sampler(card, pod) as idle:
         time.sleep(args.idle_seconds)
     results = {name: [] for name, _, _ in prompts}
+    failures = []
     with Sampler(card, pod) as load:
         for name, prompt, expected in prompts:
-            ask(args.gateway, context, key, args.model, prompt, args.max_tokens)
-            for _ in range(args.runs):
+            warm = ask(args.gateway, context, key, args.model, prompt, args.max_tokens)
+            if warm["failure"]:
+                failures.append(f"{name}, warm-up: {warm['failure']}")
+            for run in range(1, args.runs + 1):
                 faults = pod.read("pgmajfault") if pod else None
                 answer = ask(
                     args.gateway, context, key, args.model, prompt, args.max_tokens
@@ -357,6 +424,8 @@ def main() -> None:
                     after - faults if faults is not None and after is not None else None
                 )
                 results[name].append(answer)
+                if answer["failure"]:
+                    failures.append(f"{name}, run {run}: {answer['failure']}")
 
     loaded = pod.load_seconds() if pod else None
     print("\nResource use")
@@ -370,33 +439,12 @@ def main() -> None:
         ]
     )
     print(table(rows))
-    print("\nSpeed")
-    rows = [
-        [
-            "Prompt",
-            "Prompt tokens",
-            "Right",
-            "Time to first token",
-            "Prompt tok/s",
-            "Decode tok/s",
-            "Major faults",
-        ]
-    ]
-    for name, answers in results.items():
-        rows.append(
-            [
-                name,
-                str(answers[0]["prompt_tokens"]),
-                f"{sum(a['right'] for a in answers)}/{len(answers)}",
-                spread([a["ttft"] for a in answers], "s"),
-                spread([a["prompt_tps"] for a in answers], "tok/s"),
-                spread([a["decode_tps"] for a in answers], "tok/s"),
-                spread([a["faults"] for a in answers], "faults")
-                if all(a["faults"] is not None for a in answers)
-                else "not exposed",
-            ]
-        )
-    print(table(rows))
+    print("\nSpeed, from the runs that ended whole")
+    print(table(speed(results)))
+    if failures:
+        print("\nFailed runs, in no figure above")
+        print("\n".join(failures))
+        raise SystemExit(f"{len(failures)} runs failed")
 
 
 if __name__ == "__main__":

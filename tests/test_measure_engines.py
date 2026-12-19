@@ -1,0 +1,103 @@
+"""How measure-engines.py counts a streamed answer: a run counts only if its stream ends with [DONE] and no error."""
+
+import http.server
+import importlib.util
+import pathlib
+import ssl
+import threading
+from collections.abc import Iterator
+
+import pytest
+
+SCRIPT = (
+    pathlib.Path(__file__).parent.parent / ".github" / "scripts" / "measure-engines.py"
+)
+SPEC = importlib.util.spec_from_file_location("measure_engines", SCRIPT)
+measure_engines = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(measure_engines)
+
+CONTENT = b'data: {"choices": [{"delta": {"content": "PLUM-4417"}}]}\n\n'
+USAGE = (
+    b'data: {"choices": [], "usage": {"prompt_tokens": 40, "completion_tokens": 3}}\n\n'
+)
+DONE = b"data: [DONE]\n\n"
+
+
+@pytest.fixture
+def engine(request: pytest.FixtureRequest) -> Iterator[str]:
+    """A server that answers every chat request with the stream `request.param`."""
+
+    class Streams(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(request.param)
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Streams)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_port}"
+    server.shutdown()
+    thread.join()
+
+
+@pytest.mark.parametrize(
+    ("engine", "failure"),
+    [
+        (CONTENT + USAGE + DONE, None),
+        (CONTENT + USAGE, "the stream ended without [DONE]"),
+        (
+            CONTENT
+            + b'data: {"error": {"code": 500, "message": "failed", "type": "server_error"}}\n\n'
+            + DONE,
+            "the engine sent an error event",
+        ),
+        (
+            CONTENT
+            + b'event: error\ndata: {"type": "error", "error": {"type": "api_error"}}\n\n'
+            + DONE,
+            "the engine sent an error event",
+        ),
+    ],
+    indirect=["engine"],
+)
+def test_a_run_counts_only_once_its_stream_ends_with_done_and_no_error(
+    engine: str, failure: str | None
+) -> None:
+    answer = measure_engines.ask(
+        engine, ssl.create_default_context(), "key", "model", "prompt", 8
+    )
+    assert "PLUM-4417" in answer["text"]
+    if failure is None:
+        assert answer["failure"] is None
+    else:
+        assert answer["failure"].startswith(failure), answer["failure"]
+
+
+def test_a_failed_run_shows_in_the_table_and_in_no_figure() -> None:
+    measured = {
+        "prompt_tokens": 40,
+        "right": True,
+        "ttft": 1.0,
+        "prompt_tps": 40.0,
+        "decode_tps": 10.0,
+        "faults": None,
+        "failure": None,
+    }
+    failed = {
+        **measured,
+        "ttft": 100.0,
+        "failure": "the stream ended without [DONE]",
+    }
+    rows = measure_engines.speed({"short": [measured, failed]})
+    assert rows[0][2:4] == ["Right", "Failed"]
+    short = rows[1]
+    assert short[2:4] == ["1/1", "1/2"]
+    assert short[4].startswith("1.00 s (sd 0.00, 1.00 to 1.00, n=1)"), short
+    every = measure_engines.speed({"short": [failed]})[1]
+    assert every[2:] == ["0/0", "1/1", "none", "none", "none", "none"], every
