@@ -1337,27 +1337,34 @@ jobs:
   # Each build cache is about 3.5 GB, and the repository's caches get 10 GB before GitHub evicts the least recently used.
   # Deleting takes actions: write, so it's a job of its own, which runs no code of the branch's.
   prune-build-cache:
-    name: Delete the build cache the build job's new one replaces
-    needs: build
-    if: contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) && needs.build.outputs.old-cache != '' && needs.build.outputs.old-cache != needs.build.outputs.new-cache
+    name: Delete the build caches the build jobs' new ones replace
+    needs: [build, e2e-arm64]
+    if: ${{ !cancelled() && contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       actions: write
     steps:
-      - name: Once the new cache is listed, delete the one the build restored, by its exact key, in this run's ref only
+      - name: Once each new cache is listed, delete the one its job restored, by its exact key, in this run's ref only
         env:
           GH_TOKEN: ${{ github.token }}
-          NEW: ${{ needs.build.outputs.new-cache }}
-          OLD: ${{ needs.build.outputs.old-cache }}
+          CACHES: >-
+            ${{ needs.build.outputs.old-cache || '-' }} ${{ needs.build.outputs.new-cache || '-' }}
+            ${{ needs.e2e-arm64.outputs.old-cache || '-' }} ${{ needs.e2e-arm64.outputs.new-cache || '-' }}
         run: |
-          if ! saved=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$NEW&ref=$GITHUB_REF" --jq '[.actions_caches[] | select(.key == env.NEW)] | length'); then
-            echo "::warning::the caches didn't list, so $OLD stays"
-            exit 0
-          fi
-          [ "$saved" = 1 ] || { echo "::warning::$NEW isn't saved, so $OLD stays"; exit 0; }
-          gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches?key=$OLD&ref=$GITHUB_REF" >/dev/null ||
-            echo "::warning::$OLD stays: it isn't this ref's, or another run deleted it"
+          read -ra caches <<< "$CACHES"
+          for ((i = 0; i < ${#caches[@]}; i += 2)); do
+            old=${caches[i]} new=${caches[i + 1]}
+            # A job that restored nothing, or its own key, has nothing to replace; one that saved nothing finds its key unlisted.
+            [ "$old" != - ] && [ "$old" != "$new" ] || continue
+            if ! saved=$(NEW=$new gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$new&ref=$GITHUB_REF" --jq '[.actions_caches[] | select(.key == env.NEW)] | length'); then
+              echo "::warning::the caches didn't list, so $old stays"
+              continue
+            fi
+            [ "$saved" = 1 ] || { echo "::warning::$new isn't saved, so $old stays"; continue; }
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches?key=$old&ref=$GITHUB_REF" >/dev/null ||
+              echo "::warning::$old stays: it isn't this ref's, or another run deleted it"
+          done
 
   e2e-windows:
     name: End-to-end on Windows, on K3s in WSL2 (${{ matrix.shard }})
@@ -3367,6 +3374,13 @@ jobs:
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
+    outputs:
+      # For prune-build-cache, as the build job's.
+      old-cache: ${{ steps.arm64-cache.outputs.cache-matched-key }}
+      new-cache: arm64-buildx-${{ github.sha }}
+    env:
+      # As the build job's: only runs by people with write access save.
+      SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -3375,16 +3389,45 @@ jobs:
       - name: BuildKit, as the Release workflow runs it
         run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
 
+      # Its own prefix, which the build job's restore-keys, buildx-, doesn't match.
+      - id: arm64-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: arm64-buildx-${{ github.sha }}
+          restore-keys: arm64-buildx-
+
       - name: The gateway's, the docs fetcher's, and the slim Lemonade images, and the CLI, for arm64, where the end-to-end action finds the build job's
         run: |
           out=$RUNNER_TEMP/build
           mkdir -p "$out"
-          docker buildx build -t l8s-gateway:ci --output "type=docker,dest=$out/gateway.tar" crates
-          docker buildx build -t l8s-docs-fetch:ci --output "type=docker,dest=$out/docs-fetch.tar" deploy/docs-fetch
-          docker buildx build -t l8s-lemonade:ci --output "type=docker,dest=$out/lemonade.tar" deploy/lemonade
-          docker buildx build --target cli --output "type=local,dest=$out" crates
+          build() {
+            local name=$1
+            shift
+            local cache=(--cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/$name")
+            if [ "$SAVE_CACHE" = true ]; then
+              cache+=(--cache-to "type=local,dest=$RUNNER_TEMP/buildx-cache-new/$name,mode=max")
+            fi
+            docker buildx build "${cache[@]}" "$@"
+          }
+          build gateway -t l8s-gateway:ci --output "type=docker,dest=$out/gateway.tar" crates
+          build docs-fetch -t l8s-docs-fetch:ci --output "type=docker,dest=$out/docs-fetch.tar" deploy/docs-fetch
+          build lemonade -t l8s-lemonade:ci --output "type=docker,dest=$out/lemonade.tar" deploy/lemonade
+          build cli --target cli --output "type=local,dest=$out" crates
           file "$out/l8s" | grep -q 'ARM aarch64'
           echo "::notice title=timing::build took $SECONDS s"
+
+      - name: This build's cache, in place of the one it read
+        if: env.SAVE_CACHE == 'true'
+        run: |
+          rm -rf "$RUNNER_TEMP/buildx-cache"
+          mv "$RUNNER_TEMP/buildx-cache-new" "$RUNNER_TEMP/buildx-cache"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.SAVE_CACHE == 'true'
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: arm64-buildx-${{ github.sha }}
 
       - name: No compiler, linker, or apt in the slim Lemonade image on arm64, as the Release workflow checks on amd64
         run: |
