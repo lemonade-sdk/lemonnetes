@@ -101,6 +101,11 @@ Lemonade downloads a repository as its `main` branch stands, and can't fetch an 
 
 A download Job runs at every install, upgrade, and rollback. Only it, the ROCm build Jobs on several hosts, and the [docs fetcher](shared-tools.md) reach the internet.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/download-flow.dark.svg">
+  <img alt="An install or upgrade runs five steps. 1: Lemonade stops, draining its answers, only for new auto, rocm, cuda, or flm builds. 2: the download Job, fetching from the internet, downloads the models the volume lacks, installs new builds beside the running ones, and checks the pins. 3: Helm applies the release. 4: Lemonade restarts once, after a drain, if builds changed. 5: with the gateway, Lemonade's register container checks each model's pins, then registers it. On a first install with Helm 3, or with several hosts, the Job runs after Helm applies." src="../assets/download-flow.light.svg" width="720">
+</picture>
+
 1. **Lemonade may stop,** draining its open answers, if new engine builds need its devices to install ([Engine builds, by backend](#engine-builds-by-backend)).
 2. **The download Job** downloads the models the volume lacks, installs new engine builds beside the running ones, and checks that each pinned model has exactly its pinned files. It deletes a model you no longer declare at the next upgrade, once its engines have stopped.
 3. **Helm applies the release.** With Helm 4, `--wait` waits until each engine serves. Helm 3's doesn't, so check `l8s status` after it. On several hosts, or with Helm 3, install without `--wait` ([Troubleshooting](troubleshooting.md)).
