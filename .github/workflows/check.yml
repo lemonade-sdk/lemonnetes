@@ -678,7 +678,9 @@ jobs:
       - &download-build
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: build
+          # The build job's targets' artifacts, build-images, build-cli, and build-cli-windows, in one folder.
+          pattern: build-*
+          merge-multiple: true
           path: ${{ runner.temp }}/build
 
       - name: Install the base chart, upgrade to this one, and run the end-to-end tests
@@ -1033,12 +1035,17 @@ jobs:
         run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
 
       - &buildx-cache
-        id: buildx-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/buildx-cache
           key: buildx-${{ github.sha }}
           restore-keys: buildx-
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: cli-buildx-${{ github.sha }}
+          restore-keys: cli-buildx-
 
       - name: The host before Try it, which l8s uninstall leaves it as again
         run: bash .github/scripts/host-state.sh > "$RUNNER_TEMP/host-before.txt"
@@ -1236,26 +1243,35 @@ jobs:
         run: KUBECONFIG=~/.config/l8s/kubeconfig bash .github/scripts/cluster-state.sh k3s
 
   build:
-    name: The gateway's, the docs fetcher's, and the slim Lemonade images, and the CLI for Linux and Windows
+    name: The ${{ matrix.target }} for every job that installs Lemonnetes
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    outputs:
-      # For prune-build-cache: the cache the build restored, and the one it saves.
-      old-cache: ${{ steps.buildx-cache.outputs.cache-matched-key }}
-      new-cache: buildx-${{ github.sha }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each on its own runner, as the CPU-bound builds were one after another in one job.
+        target: [images, cli, cli-windows]
     env:
       # Only runs by people with write access save; pull requests and anything else only read.
       SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
+      TARGET: ${{ matrix.target }}
+      # Each target's own cache. The images' keeps buildx-, a prefix none of the others' keys start with.
+      CACHE: ${{ matrix.target == 'images' && 'buildx' || format('{0}-buildx', matrix.target) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # A pull request's merge and main's head, its first parent, whose images the scan compares.
-          fetch-depth: 2
           persist-credentials: false
 
       - *buildkit
 
-      - *buildx-cache
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: ${{ env.CACHE }}-${{ github.sha }}
+          # The CLIs' layers were in buildx-'s before they had caches of their own.
+          restore-keys: |
+            ${{ env.CACHE }}-
+            buildx-
 
       - name: Build them once, for every job that installs Lemonnetes
         run: |
@@ -1270,15 +1286,60 @@ jobs:
             fi
             docker buildx build "${cache[@]}" "$@"
           }
-          build gateway -t l8s-gateway:ci --output "type=docker,dest=$out/gateway.tar" crates
-          build docs-fetch -t l8s-docs-fetch:ci --output "type=docker,dest=$out/docs-fetch.tar" deploy/docs-fetch
-          build lemonade -t l8s-lemonade:ci --platform linux/amd64 --output "type=docker,dest=$out/lemonade.tar" deploy/lemonade
-          # For demo.sh on Windows, where nothing builds Linux images.
-          build workspace -t l8s-workspace:ci --output "type=docker,dest=$out/workspace.tar" tests/e2e/workspace
-          build cli --target cli --output "type=local,dest=$out" crates
-          build cli-windows --target cli-windows --build-arg "L8S_VERSION=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)" \
-            --output "type=local,dest=$out" crates
+          case $TARGET in
+            images)
+              build gateway -t l8s-gateway:ci --output "type=docker,dest=$out/gateway.tar" crates
+              build docs-fetch -t l8s-docs-fetch:ci --output "type=docker,dest=$out/docs-fetch.tar" deploy/docs-fetch
+              build lemonade -t l8s-lemonade:ci --platform linux/amd64 --output "type=docker,dest=$out/lemonade.tar" deploy/lemonade
+              # For demo.sh on Windows, where nothing builds Linux images.
+              build workspace -t l8s-workspace:ci --output "type=docker,dest=$out/workspace.tar" tests/e2e/workspace
+              ;;
+            cli) build cli --target cli --output "type=local,dest=$out" crates ;;
+            cli-windows)
+              build cli-windows --target cli-windows --build-arg "L8S_VERSION=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)" \
+                --output "type=local,dest=$out" crates
+              ;;
+          esac
           echo "::notice title=timing::build took $SECONDS s"
+
+      - name: This build's cache, in place of the one it read
+        if: env.SAVE_CACHE == 'true'
+        run: |
+          rm -rf "$RUNNER_TEMP/buildx-cache"
+          mv "$RUNNER_TEMP/buildx-cache-new" "$RUNNER_TEMP/buildx-cache"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.SAVE_CACHE == 'true'
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: ${{ env.CACHE }}-${{ github.sha }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.target }}
+          path: ${{ runner.temp }}/build
+          retention-days: 1
+
+  scan-images:
+    name: The images CI builds, by Trivy
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # A pull request's merge and main's head, its first parent, whose images the scan compares.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - *buildkit
+
+      - *buildx-cache
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-images
+          path: ${{ runner.temp }}/build
 
       # The images the chart's scan leaves out, since the repository builds them. A pull request fails on what it adds to
       # one, against main's build of it; main's pushes and the nightly run fail on every finding.
@@ -1307,7 +1368,7 @@ jobs:
                 mkdir -p "$RUNNER_TEMP/base"
                 git archive HEAD^1 "${context[$name]}" | tar -x -C "$RUNNER_TEMP/base"
                 base=$RUNNER_TEMP/base/$name.tar
-                # From main's build cache, which the build job restores; where there's none, buildx warns and builds it all.
+                # From main's build cache, which this job restores; where there's none, buildx warns and builds it all.
                 docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/$name" --output "type=docker,dest=$base" \
                   "$RUNNER_TEMP/base/${context[$name]}"
               fi
@@ -1316,28 +1377,10 @@ jobs:
           done
           [ -z "$failed" ] || { echo "::error::Trivy found a HIGH or CRITICAL vulnerability with a fix that this change adds to:$failed"; exit 1; }
 
-      - name: This build's cache, in place of the one it read
-        if: env.SAVE_CACHE == 'true'
-        run: |
-          rm -rf "$RUNNER_TEMP/buildx-cache"
-          mv "$RUNNER_TEMP/buildx-cache-new" "$RUNNER_TEMP/buildx-cache"
-
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: env.SAVE_CACHE == 'true'
-        with:
-          path: ${{ runner.temp }}/buildx-cache
-          key: buildx-${{ github.sha }}
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: build
-          path: ${{ runner.temp }}/build
-          retention-days: 1
-
-  # Each build cache is about 3.5 GB, and the repository's caches get 10 GB before GitHub evicts the least recently used.
+  # Each build cache is about 4 GB, and the repository's caches get 10 GB before GitHub evicts the least recently used.
   # Deleting takes actions: write, so it's a job of its own, which runs no code of the branch's.
   prune-build-cache:
-    name: Delete the build caches the build jobs' new ones replace
+    name: Delete the build caches older than the ones this run saved
     needs: [build, e2e-arm64]
     if: ${{ !cancelled() && contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
     runs-on: ubuntu-24.04
@@ -1345,25 +1388,22 @@ jobs:
     permissions:
       actions: write
     steps:
-      - name: Once each new cache is listed, delete the one its job restored, by its exact key, in this run's ref only
+      - name: Once each cache this run saved is listed, delete the ones of its kind made before it, in this run's ref only
         env:
           GH_TOKEN: ${{ github.token }}
-          CACHES: >-
-            ${{ needs.build.outputs.old-cache || '-' }} ${{ needs.build.outputs.new-cache || '-' }}
-            ${{ needs.e2e-arm64.outputs.old-cache || '-' }} ${{ needs.e2e-arm64.outputs.new-cache || '-' }}
         run: |
-          read -ra caches <<< "$CACHES"
-          for ((i = 0; i < ${#caches[@]}; i += 2)); do
-            old=${caches[i]} new=${caches[i + 1]}
-            # A job that restored nothing, or its own key, has nothing to replace; one that saved nothing finds its key unlisted.
-            [ "$old" != - ] && [ "$old" != "$new" ] || continue
-            if ! saved=$(NEW=$new gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$new&ref=$GITHUB_REF" --jq '[.actions_caches[] | select(.key == env.NEW)] | length'); then
-              echo "::warning::the caches didn't list, so $old stays"
+          # Only older ones, so two pushes' runs at once leave the newer cache whichever deletes first.
+          for prefix in buildx- cli-buildx- cli-windows-buildx- arm64-buildx-; do
+            if ! listed=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=$prefix&ref=$GITHUB_REF&per_page=100"); then
+              echo "::warning::the caches didn't list, so the older $prefix ones stay"
               continue
             fi
-            [ "$saved" = 1 ] || { echo "::warning::$new isn't saved, so $old stays"; continue; }
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches?key=$old&ref=$GITHUB_REF" >/dev/null ||
-              echo "::warning::$old stays: it isn't this ref's, or another run deleted it"
+            created=$(NEW="$prefix$GITHUB_SHA" jq -r '.actions_caches[] | select(.key == env.NEW) | .created_at' <<< "$listed")
+            [ -n "$created" ] || { echo "::warning::$prefix$GITHUB_SHA isn't saved, so the older $prefix ones stay"; continue; }
+            for old in $(CREATED=$created jq -r '.actions_caches[] | select(.created_at < env.CREATED) | .key' <<< "$listed"); do
+              gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches?key=$old&ref=$GITHUB_REF" >/dev/null ||
+                echo "::warning::$old stays: another run deleted it, or it isn't this ref's"
+            done
           done
 
   e2e-windows:
@@ -3374,10 +3414,6 @@ jobs:
     if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
-    outputs:
-      # For prune-build-cache, as the build job's.
-      old-cache: ${{ steps.arm64-cache.outputs.cache-matched-key }}
-      new-cache: arm64-buildx-${{ github.sha }}
     env:
       # As the build job's: only runs by people with write access save.
       SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
@@ -3390,8 +3426,7 @@ jobs:
         run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
 
       # Its own prefix, which the build job's restore-keys, buildx-, doesn't match.
-      - id: arm64-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/buildx-cache
           key: arm64-buildx-${{ github.sha }}
@@ -3465,7 +3500,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, prune-build-cache, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, claude-code, mutants]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, prune-build-cache, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, claude-code, mutants]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
