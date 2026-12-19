@@ -360,11 +360,20 @@ for attempt in 1 2 3; do
 done
 
 echo "== alice's workspace, demo"
-if "$coder" show demo >/dev/null 2>&1; then
-  "$coder" update demo --yes --use-parameter-defaults
-else
-  "$coder" create --template claude-code demo --yes --use-parameter-defaults
-fi
+# Each build's terraform init downloads the providers, as the template's push does. A create that fails at its dry run
+# makes no workspace, and one that fails at its build leaves a failed build, which start runs again.
+for attempt in 1 2 3; do
+  if ! "$coder" show demo >/dev/null 2>&1; then
+    "$coder" create --template claude-code demo --yes --use-parameter-defaults && break
+  elif [ "$attempt" = 1 ]; then
+    "$coder" update demo --yes --use-parameter-defaults && break
+  else
+    "$coder" start demo --yes && break
+  fi
+  [ "$attempt" -lt 3 ] || { echo "Coder didn't build demo in 3 tries; their output, above, says why" >&2; exit 1; }
+  echo "== demo's build $attempt of 3 failed; trying again in 15 s"
+  sleep 15
+done
 
 echo "== Waiting up to 5 minutes for demo's agent to connect to Coder"
 agent=
