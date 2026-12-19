@@ -6,7 +6,9 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
+use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::{
+    CustomResourceDefinition, JSONSchemaProps, JSONSchemaPropsOrArray, JSONSchemaPropsOrBool,
+};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 use kube::core::CustomResourceExt;
 use kube::{CustomResource, KubeSchema};
@@ -203,7 +205,6 @@ pub struct Sampling {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_p: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(range(max = u32::MAX))]
     pub top_k: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_p: Option<f64>,
@@ -513,6 +514,44 @@ pub fn definitions() -> Vec<CustomResourceDefinition> {
             "helm.sh/resource-policy".to_owned(),
             "keep".to_owned(),
         )]));
+        for version in &mut definition.spec.versions {
+            if let Some(schema) = version
+                .schema
+                .as_mut()
+                .and_then(|s| s.open_api_v3_schema.as_mut())
+            {
+                bound_integers(schema);
+            }
+        }
     }
     definitions
+}
+
+/// Bounds each integer in `schema` by its Rust type, as its format names it, so the API server,
+/// which ignores those formats, refuses a value that would fail control's whole list of its kind.
+fn bound_integers(schema: &mut JSONSchemaProps) {
+    let range = match schema.format.as_deref() {
+        Some("uint8") => Some((0.0, f64::from(u8::MAX))),
+        Some("uint16") => Some((0.0, f64::from(u16::MAX))),
+        Some("uint32") => Some((0.0, f64::from(u32::MAX))),
+        Some("int8") => Some((f64::from(i8::MIN), f64::from(i8::MAX))),
+        Some("int16") => Some((f64::from(i16::MIN), f64::from(i16::MAX))),
+        Some("int32") => Some((f64::from(i32::MIN), f64::from(i32::MAX))),
+        _ => None,
+    };
+    if let Some((low, high)) = range {
+        schema.minimum = Some(schema.minimum.map_or(low, |m| m.max(low)));
+        schema.maximum = Some(schema.maximum.map_or(high, |m| m.min(high)));
+    }
+    for property in schema.properties.iter_mut().flat_map(BTreeMap::values_mut) {
+        bound_integers(property);
+    }
+    match &mut schema.items {
+        Some(JSONSchemaPropsOrArray::Schema(item)) => bound_integers(item),
+        Some(JSONSchemaPropsOrArray::Schemas(items)) => items.iter_mut().for_each(bound_integers),
+        None => {}
+    }
+    if let Some(JSONSchemaPropsOrBool::Schema(values)) = &mut schema.additional_properties {
+        bound_integers(values);
+    }
 }
