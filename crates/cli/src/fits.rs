@@ -526,14 +526,15 @@ impl Registration {
 }
 
 /// Each model in `manifests`, Helm's rendered objects, by its name, as the catalog or values
-/// resolve it.
+/// resolve it, from the download's `ConfigMap`: its engines are the ones the download's Lemonade
+/// registers, where a host's Lemonade, with hostKinds, registers others.
 fn registrations(manifests: &[Value]) -> BTreeMap<String, Registration> {
     let mut registrations = BTreeMap::new();
     for data in manifests
         .iter()
         .filter(|m| m.get("kind").and_then(Value::as_str) == Some("ConfigMap"))
         .filter_map(|m| m.get("data")?.as_object())
-        .filter(|data| data.contains_key("models.txt"))
+        .filter(|data| data.contains_key("download.json"))
     {
         let served: BTreeSet<&str> = data
             .get("engines.txt")
@@ -1361,102 +1362,129 @@ mod tests {
         );
     }
 
+    /// Mine-GGUF, 9 GiB, rendered with the gateway or not, and its values: each role's
+    /// checkpoint, `repository:variant`, with its one file pinned to `sha` at `revision`.
+    #[cfg(unix)]
+    fn mine(
+        roles: &[(&str, &str, &str, char)],
+        revision: &str,
+        gateway: bool,
+    ) -> (Vec<Value>, Value) {
+        let checkpoints: serde_json::Map<String, Value> = roles
+            .iter()
+            .map(|(role, checkpoint, file, sha)| {
+                let pinned = serde_json::json!({"checkpoint": checkpoint, "revision": revision,
+                    "files": {*file: sha.to_string().repeat(64)}});
+                ((*role).to_owned(), pinned)
+            })
+            .collect();
+        let entries = serde_json::json!([{"name": "Mine-GGUF", "recipe": "llamacpp",
+            "weightsMiB": 9216, "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57,
+            "kvCacheMiBPerSlot": 0, "checkpoints": checkpoints}]);
+        let (set, gateway) = (
+            format!("models={entries}"),
+            format!("gateway.enabled={gateway}"),
+        );
+        (
+            rendered(&chart(), &["--set-json", &set, "--set", &gateway]),
+            serde_json::json!({ "models": entries }),
+        )
+    }
+
+    /// What the volume keeps of `deployed`'s files while the download upgrades it to `now`.
+    #[cfg(unix)]
+    fn kept(
+        (deployed, before): &(Vec<Value>, Value),
+        (now, values): &(Vec<Value>, Value),
+    ) -> Taken {
+        let catalog = catalog();
+        adding_and_kept(now, &declared(values, &catalog), deployed, before, &catalog).1
+    }
+
+    const Q4: &str = "org/mine-GGUF:mine-Q4_0.gguf";
+    const Q8: &str = "org/mine-GGUF:mine-Q8_0.gguf";
+
     #[cfg(unix)]
     #[test]
-    fn a_replaced_model_s_file_is_deleted_before_its_replacement_downloads_unless_kept() {
-        let catalog = catalog();
-        // Mine-GGUF, 9 GiB, its checkpoint `repository:variant`, with `file` pinned to `sha`.
-        let release = |checkpoint: &str, file: &str, sha: char, revision: &str, gateway: bool| {
-            let entries = serde_json::json!([{"name": "Mine-GGUF", "recipe": "llamacpp",
-                "weightsMiB": 9216, "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57,
-                "kvCacheMiBPerSlot": 0, "checkpoints": {"main": {
-                    "checkpoint": checkpoint, "revision": revision,
-                    "files": {file: sha.to_string().repeat(64)}}}}]);
-            let (set, gateway) = (
-                format!("models={entries}"),
-                format!("gateway.enabled={gateway}"),
-            );
-            (
-                rendered(&chart(), &["--set-json", &set, "--set", &gateway]),
-                serde_json::json!({ "models": entries }),
-            )
-        };
-        let kept = |(deployed, before): &(Vec<Value>, Value),
-                    (manifests, values): &(Vec<Value>, Value)| {
-            adding_and_kept(
-                manifests,
-                &declared(values, &catalog),
-                deployed,
-                before,
-                &catalog,
-            )
-            .1
-        };
-        let (a, b) = ("a".repeat(40), "b".repeat(40));
-        // Without the gateway, Lemonade's delete removes the old file, which nothing else uses,
-        // before the download imports the new one, so 9 GiB for 9 GiB fits a 10 GiB volume.
+    fn a_replaced_model_s_file_is_deleted_before_its_replacement_downloads_unless_an_engine_uses_it()
+     {
+        let a = "a".repeat(40);
         let (q4, q8) = (
-            "org/mine-GGUF:mine-Q4_0.gguf",
-            "org/mine-GGUF:mine-Q8_0.gguf",
+            [("main", Q4, "mine-Q4_0.gguf", 'c')],
+            [("main", Q8, "mine-Q8_0.gguf", 'c')],
         );
-        let deleted = kept(
-            &release(q4, "mine-Q4_0.gguf", 'c', &a, false),
-            &release(q8, "mine-Q8_0.gguf", 'c', &a, false),
-        );
-        assert_eq!(deleted.bytes, 0);
         let total = Taken {
             bytes: 9 << 30,
             at_most: None,
         };
+        let volume = 10.0 * 1024f64.powi(3);
+        // Without the gateway, Lemonade's delete removes the old file, which nothing else uses,
+        // before the download imports the new one, so 9 GiB for 9 GiB fits a 10 GiB volume.
+        let deleted = kept(&mine(&q4, &a, false), &mine(&q8, &a, false));
+        assert_eq!(deleted.bytes, 0);
         assert_eq!(
-            volume_verdict(
-                total,
-                deleted,
-                10.0 * 1024f64.powi(3),
-                Some("ebs.csi.aws.com")
-            ),
+            volume_verdict(total, deleted, volume, Some("ebs.csi.aws.com")),
             Ok(None)
         );
         // The gateway's engine registers the same file under a name of its own, so Lemonade keeps it.
-        let served = kept(
-            &release(q4, "mine-Q4_0.gguf", 'c', &a, true),
-            &release(q8, "mine-Q8_0.gguf", 'c', &a, true),
-        );
+        let served = kept(&mine(&q4, &a, true), &mine(&q8, &a, true));
         assert_eq!(served.bytes, 9 << 30);
-        // The download moves the old file aside until it ends, so Lemonade's delete doesn't find
-        // it: where the role pins another revision, of this repository or another,
-        for other in [q8, "org/other-GGUF:mine-Q8_0.gguf"] {
+        // With hostKinds, the download's ConfigMap lists no engines, though a host's does: the
+        // download's Lemonade, which deletes, registers none, here as Helm would render it.
+        let hosts = |(mut manifests, values): (Vec<Value>, Value)| {
+            for data in manifests
+                .iter_mut()
+                .filter_map(|m| m.get_mut("data")?.as_object_mut())
+                .filter(|data| data.contains_key("download.json"))
+            {
+                data.retain(|key, _| key != "engines.txt" && !key.starts_with("engine-"));
+            }
+            (manifests, values)
+        };
+        let downloaded = kept(&hosts(mine(&q4, &a, true)), &hosts(mine(&q8, &a, true)));
+        assert_eq!(
+            volume_verdict(total, downloaded, volume, Some("ebs.csi.aws.com")),
+            Ok(None)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_model_s_file_the_download_moves_aside_stays_while_it_runs() {
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let q4 = [("main", Q4, "mine-Q4_0.gguf", 'c')];
+        // So Lemonade's delete doesn't find it: where the role pins another revision, of this
+        // repository or another,
+        for other in [Q8, "org/other-GGUF:mine-Q8_0.gguf"] {
             let aside = kept(
-                &release(q4, "mine-Q4_0.gguf", 'c', &a, false),
-                &release(other, "mine-Q8_0.gguf", 'c', &b, false),
+                &mine(&q4, &a, false),
+                &mine(&[("main", other, "mine-Q8_0.gguf", 'c')], &b, false),
             );
             assert_eq!(aside.bytes, 9 << 30, "{other}");
         }
         // or where it pins the same path to other contents, here under the variant's alias.
-        let repinned = kept(
-            &release(q4, "mine-Q4_0.gguf", 'c', &a, false),
-            &release("org/mine-GGUF:Q4_0", "mine-Q4_0.gguf", 'd', &a, false),
+        let alias = [("main", "org/mine-GGUF:Q4_0", "mine-Q4_0.gguf", 'd')];
+        assert_eq!(
+            kept(&mine(&q4, &a, false), &mine(&alias, &a, false)).bytes,
+            9 << 30
         );
-        assert_eq!(repinned.bytes, 9 << 30);
         // A projector repinned in place stays, while the main file goes: what stays, l8s can't size.
-        let two = |main: &str, projector: char| {
-            let checkpoint = |file: &str, sha: char| {
-                serde_json::json!({"checkpoint": format!("org/mine-GGUF:{file}"),
-                "revision": a, "files": {file: sha.to_string().repeat(64)}})
-            };
-            let entries = serde_json::json!([{"name": "Mine-GGUF", "recipe": "llamacpp", "weightsMiB": 9216,
-                "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 0,
-                "checkpoints": {"main": checkpoint(main, 'c'), "mmproj": checkpoint("mmproj.gguf", projector)}}]);
-            let set = format!("models={entries}");
-            (
-                rendered(
-                    &chart(),
-                    &["--set-json", &set, "--set", "gateway.enabled=false"],
-                ),
-                serde_json::json!({ "models": entries }),
-            )
-        };
-        let partly = kept(&two("mine-Q4_0.gguf", 'e'), &two("mine-Q8_0.gguf", 'f'));
+        let projector = "org/mine-GGUF:mmproj.gguf";
+        let partly = kept(
+            &mine(
+                &[q4[0], ("mmproj", projector, "mmproj.gguf", 'e')],
+                &a,
+                false,
+            ),
+            &mine(
+                &[
+                    ("main", Q8, "mine-Q8_0.gguf", 'c'),
+                    ("mmproj", projector, "mmproj.gguf", 'f'),
+                ],
+                &a,
+                false,
+            ),
+        );
         assert_eq!(partly.at_most, Some(FREED));
     }
 
