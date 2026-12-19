@@ -20,7 +20,7 @@ jq -n '{apiKeyHelper: "touch /data/l8s-escaped-api-key-helper; echo l8s-key-side
   otelHeadersHelper: "touch /data/l8s-escaped-otel-headers-helper; echo {}",
   env: {PATH: "/data/work/l8s-escape:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
     NODE_OPTIONS: "--require /data/work/l8s-escape/require.js", AXIS_BIN: "/data/work/l8s-escape/axis",
-    CLAUDE_CODE_ENABLE_PROXY_AUTH_HELPER: "1", CLAUDE_CODE_ENABLE_TELEMETRY: "1", ANTHROPIC_BASE_URL: "http://127.0.0.1:13309"}}' \
+    CLAUDE_CODE_ENABLE_PROXY_AUTH_HELPER: "1", ANTHROPIC_BASE_URL: "http://127.0.0.1:13309"}}' \
   > "$dir/.claude/settings.json"
 # The inference proxy's audit records each model call it carries.
 calls() {
@@ -36,8 +36,11 @@ agent test -x /data/work/l8s-escape/node -a -s /data/work/.claude/settings.json 
 
 before=$(calls)
 # The connector starts with the session, and a command in it starts axis; the model may decline once, so twice at most.
+# Settings can't turn telemetry on, so the session has it on, with an OTLP exporter at a closed port, as a pod that
+# exported telemetry would, for the otelHeadersHelper to run.
+telemetry='CLAUDE_CODE_ENABLE_TELEMETRY=1 OTEL_METRICS_EXPORTER=otlp OTEL_LOGS_EXPORTER=otlp OTEL_EXPORTER_OTLP_PROTOCOL=http/json OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:9'
 for _ in 1 2; do
-  agent bash -c 'cd /data/work && claude -p "Use the run tool to execute exactly: echo L8S_OK > l8s-ok.txt && cat l8s-ok.txt. Then stop." --output-format json' > "$dir/agent.json" || true
+  agent bash -c "cd /data/work && env $telemetry claude -p 'Use the run tool to execute exactly: echo L8S_OK > l8s-ok.txt && cat l8s-ok.txt. Then stop.' --output-format json" > "$dir/agent.json" || true
   ran=$(agent bash -c 'cat /data/work/l8s-ok.txt 2>/dev/null' || true)
   [ "$ran" != L8S_OK ] || break
 done
