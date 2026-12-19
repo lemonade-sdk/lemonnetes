@@ -65,6 +65,11 @@ Install on the K3s server, then add each host from there.
 
    `l8s node add` then trusts `host-2` for `finance`, gives it a kind of host from its hardware, named for its GPU's product or family, and serves on it. For a GPU host, it first installs AMD's device plugin if none runs.
 
+   <picture>
+     <source media="(prefers-color-scheme: dark)" srcset="../assets/host-join.dark.svg">
+     <img alt="1: on the K3s server, l8s node add host-2 --trust finance prints an l8s join for host-2, with a token that works for 30 minutes and for that name alone. 2: on host-2, l8s join installs K3s's agent at the server's version, writes the registry's files, lets K3s's networks and ports through ufw if it's on, and reports the host's hardware on its own Node. 3: once host-2 registers, the server labels its Node under node-restriction.kubernetes.io/, with l8s-tag-finance and l8s-host-kind, and for a GPU host installs AMD's device plugin if the cluster runs none. 4: an upgrade places host-2's Lemonade, which pulls its models and serves." src="../assets/host-join.light.svg" width="720">
+   </picture>
+
    **What a host can't claim:** only `l8s node add` and `l8s node trust` trust a host for a tag, with labels K3s keeps a host from setting on itself. Its own hardware report decides only its kind. A host that joins any other way serves nothing, and `l8s status` names it. Keep tokens as secret as passwords: a holder can claim the name first.
 
    **The first host you add pauses requests twice.** On a server that serves alone, `l8s node add` first switches it to several hosts, in two upgrades: one runs zot on the server, the next makes the server a host too, serving from zot. Models, keys, Users, and trust stay. Requests pause while Lemonade restarts, and on ROCm through its build: in [one test](../findings.md#on-the-strix-halos-cpu-switching-a-host-that-served-alone-to-several-took-124-s-requests-failed-for-21-s-and-one-got-no-answer-for-120-s) on a CPU, they failed for 21 s, then one got no answer for 120 s. Later hosts pause nothing.
