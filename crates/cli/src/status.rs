@@ -14,6 +14,7 @@ use k8s_openapi::api::core::v1::{ConfigMap, Node, Pod, Secret, Service};
 use k8s_openapi::jiff::Timestamp;
 use kube::api::{ListParams, LogParams};
 use kube::{Api, Client, ResourceExt};
+use policy::Label;
 use tokio::net::TcpListener;
 use x509_cert::der::Decode;
 
@@ -351,10 +352,6 @@ async fn engines(
     queues: &Result<BTreeMap<String, Queue>, String>,
 ) -> Result<(String, bool), String> {
     let (engines, models) = declared_engines(client.clone(), settings).await?;
-    let served = models
-        .into_iter()
-        .map(|(name, model)| (name, model.spec.name))
-        .collect();
     if engines.is_empty() {
         return Ok((String::new(), true));
     }
@@ -388,7 +385,7 @@ async fn engines(
             }
         }
     }
-    Ok(engine_table(&engines, &served, lemonades, queues, &short))
+    Ok(engine_table(&engines, &models, lemonades, queues, &short))
 }
 
 /// The engines the install declares, and its Models, by their objects' names.
@@ -443,13 +440,28 @@ pub fn short_of_memory_to_register(pod: &Pod, wanted: Option<u64>) -> Option<Str
     ))
 }
 
-/// The engines' table, each on its host, from their `ModelDeployments` and the served names of
-/// their Models, with each one's context, slots, and load from its host's Lemonade, and its
+/// The tags of the keys `engine` serves, as control labels them: its trustedFor met with its
+/// `model`'s approvedFor, in ascending order, or public for none.
+pub fn engine_tags(engine: &ModelDeployment, model: Option<&Model>) -> String {
+    let trusted = Label::new(&engine.spec.trusted_for);
+    let label = match model {
+        Some(model) => trusted.meet(&Label::new(&model.spec.approved_for)),
+        None => trusted,
+    }
+    .to_string();
+    if label.is_empty() {
+        "public".to_owned()
+    } else {
+        label
+    }
+}
+
+/// The engines' table, each on its host, from their `ModelDeployments` and their Models, with each one's context, slots, and load from its host's Lemonade, and its
 /// requests from the gateway; then why any of those is unknown; and whether every engine is
 /// ready.
 fn engine_table(
     engines: &[ModelDeployment],
-    served: &BTreeMap<String, String>,
+    models: &BTreeMap<String, Model>,
     lemonades: &BTreeMap<String, Result<Lemonade, String>>,
     queues: &Result<BTreeMap<String, Queue>, String>,
     short: &BTreeMap<String, String>,
@@ -500,15 +512,10 @@ fn engine_table(
         rows.push([
             name,
             engine.spec.node.clone(),
-            served
+            models
                 .get(&engine.spec.model)
-                .unwrap_or(&engine.spec.model)
-                .clone(),
-            if engine.spec.trusted_for.is_empty() {
-                "public".to_owned()
-            } else {
-                engine.spec.trusted_for.join(",")
-            },
+                .map_or_else(|| engine.spec.model.clone(), |m| m.spec.name.clone()),
+            engine_tags(engine, models.get(&engine.spec.model)),
             known(registered.and_then(|r| r.context)),
             registered
                 .map_or("?", |r| if r.loaded { "yes" } else { "no" })
@@ -1449,6 +1456,49 @@ mod tests {
         );
     }
 
+    fn model(approved_for: &[&str]) -> Model {
+        serde_json::from_value(serde_json::json!({
+            "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+            "kind": "Model",
+            "metadata": {"name": "qwen-model"},
+            "spec": {"name": "Qwen3.6-35B-A3B", "recipe": "llamacpp", "checkpoints": {}, "approvedFor": approved_for}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn an_engine_s_tags_are_the_label_control_serves_it_at() {
+        let tags = |trusted_for: &[&str], approved_for: &[&str]| {
+            let engine: ModelDeployment = serde_json::from_value(serde_json::json!({
+                "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+                "kind": "ModelDeployment",
+                "metadata": {"name": "lemonade-qwen-1"},
+                "spec": {"node": "host-1", "model": "qwen-model", "trustedFor": trusted_for}
+            }))
+            .unwrap();
+            let models = BTreeMap::from([("qwen-model".to_owned(), model(approved_for))]);
+            let (listed, _) = engine_table(
+                &[engine],
+                &models,
+                &BTreeMap::new(),
+                &Ok(BTreeMap::new()),
+                &BTreeMap::new(),
+            );
+            let row = listed.lines().nth(1).unwrap().to_owned();
+            assert!(
+                row.starts_with("lemonade-qwen-1  host-1  Qwen3.6-35B-A3B  "),
+                "{row}"
+            );
+            row.split_whitespace().nth(3).unwrap().to_owned()
+        };
+        assert_eq!(
+            tags(&["legal", "finance"], &["finance", "legal"]),
+            "finance,legal"
+        );
+        assert_eq!(tags(&["legal", "finance"], &["finance"]), "finance");
+        assert_eq!(tags(&["finance"], &["legal"]), "public");
+    }
+
     #[test]
     fn each_engine_is_listed_on_its_host() {
         let engine = |name: &str, node: &str, ready: &str| -> ModelDeployment {
@@ -1464,7 +1514,7 @@ mod tests {
             }))
             .unwrap()
         };
-        let served = BTreeMap::from([("qwen-model".to_owned(), "Qwen3.6-35B-A3B".to_owned())]);
+        let models = BTreeMap::from([("qwen-model".to_owned(), model(&[]))]);
         let engines = [
             engine("lemonade-qwen-1", "host-1", "True"),
             engine("lemonade-qwen-2", "host-5", "False"),
@@ -1499,7 +1549,7 @@ mod tests {
             },
         )]));
         let (listed, ready) =
-            engine_table(&engines, &served, &lemonades, &queues, &BTreeMap::new());
+            engine_table(&engines, &models, &lemonades, &queues, &BTreeMap::new());
         assert!(!ready);
         assert_eq!(
             listed,
@@ -1509,7 +1559,7 @@ mod tests {
         );
         let (listed, _) = engine_table(
             &engines,
-            &served,
+            &models,
             &BTreeMap::new(),
             &Err("the gateway isn't running".to_owned()),
             &BTreeMap::new(),

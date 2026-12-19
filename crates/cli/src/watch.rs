@@ -15,7 +15,6 @@ use k8s_openapi::jiff::Timestamp;
 use k8s_openapi::jiff::tz::TimeZone;
 use kube::api::{ListParams, LogParams};
 use kube::{Api, Client, ResourceExt};
-use policy::Label;
 use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot};
 
@@ -460,22 +459,12 @@ impl Engine {
         let name = engine.name_any();
         let queue = queues.get(&name).copied();
         let model = models.get(&engine.spec.model);
-        let trusted = Label::new(&engine.spec.trusted_for);
-        let label = match model {
-            Some(model) => trusted.meet(&Label::new(&model.spec.approved_for)),
-            None => trusted,
-        }
-        .to_string();
         Self {
             slots: queue.and_then(|q| q.slots),
             queue,
             ready: status::condition(engine.status.as_ref(), "Ready").is_ok(),
             model: model.map_or_else(|| engine.spec.model.clone(), |m| m.spec.name.clone()),
-            tags: if label.is_empty() {
-                "public".to_owned()
-            } else {
-                label
-            },
+            tags: status::engine_tags(&engine, model),
             speed: speeds.get(&name).copied(),
             service: engine.spec.engine_service.map(|s| s.name),
             host: engine.spec.node,
