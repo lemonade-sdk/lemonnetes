@@ -503,6 +503,11 @@ Each label gets its own engines, sharing the prompt cache only within the label 
 
 ### Under busy agents and an engine, 66.4% of the owner's frames ran more than 1 ms late, until the owner's session got a higher CPU weight
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/findings-frames-late.dark.svg">
+  <img alt="Under 48 busy agents and a decoding engine, 66.4% of the owner's frames finished more than 1 ms late with the default CPU weights, and 3.8% with CPUWeight=10000 on user.slice: 62.4 points fewer, with a 95% confidence interval of 58.6 to 66.2 points." src="assets/findings-frames-late.light.svg" width="720">
+</picture>
+
 - **Device:** the Strix Halo's CPU for the owner's probe and the agents, its GPU for the engine.
 - **Mechanism:** the kubelet gives all pods (`kubepods.slice`) a CPU weight of 1,250, against 100 for the owner's session (`user.slice`), so under contention pods outweigh the owner 12.5 to 1. That weight scales with allocatable CPU at 1,024 shares per CPU, so `systemReserved.cpu` brings it under 100 only at 2.5 allocatable CPUs or fewer (derived). Upstream: [kubernetes issue 139790](https://github.com/kubernetes/kubernetes/issues/139790), its fix open on 2026-12-01.
 - **Evidence:** a probe in the owner's session looped frames (sleep 16 ms, compute 4 ms) beside 48 busy agents and a constantly decoding engine. Over 5 randomized blocks, 66.4% of frames finished more than 1 ms late (median 2.10 ms, 99th percentile 4.43 ms). With `CPUWeight=10000` on `user.slice`, 3.8% did: 62.4 points fewer [−66.2, −58.6], Holm-corrected p = 1.7 × 10⁻⁵; the median was 0.11 ms and the 99th percentile 3.10 ms, 0.698 of before [0.634, 0.769]. In an earlier session, the worst frame went from 45.5 to 4.1 ms late, and the engine decoded at 44.8 tok/s with the weight against 43.8 without.
