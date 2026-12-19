@@ -13,11 +13,19 @@ RUN sed -i "/^# http:\/\/snapshot/{s/^# /URIs: /;n;d}" /etc/apt/sources.list.d/d
     apt-get install -y --no-install-recommends ca-certificates curl git gcc libc6-dev binutils make xz-utils zstd python3 python3-numpy; \
     rm -rf /var/lib/apt/lists/*
 # AMD's LLVM 23, which Plasm's README names, for its native gfx1151 kernels, which LLVM's own releases refuse in
-# gfx11's 16-bit forms. Its assembler, disassembler, linker, and the libraries they load come from TheRock's release
-# for gfx1151, in this stage alone.
-RUN curl -fsSL --retry 5 --retry-all-errors -o /therock.tar.gz \
-      https://repo.amd.com/rocm/tarball/therock-dist-linux-gfx1151-7.14.1.tar.gz; \
-    echo "c40e8f2bd6630a7d11557c762b99c6fa8afb04c9bd0e51ed1675ee1ca24afb00  /therock.tar.gz" | sha256sum -c -; \
+# gfx11's 16-bit forms. Its assembler, disassembler, linker, and the libraries they load come from TheRock's build
+# for gfx1151, in this stage alone: the first of these that answers with its SHA-256. repo.amd.com refuses GitHub's
+# runners (403), and TheRock's public bucket holds no 7.14.1; the two build the same engine, byte for byte.
+RUN for source in \
+      "0a724aed8cd30c410bc9a70f216c921d9e135ffc0b64317b9d4ef8b9ad2a877b https://therock-nightly-tarball.s3.amazonaws.com/therock-dist-linux-gfx1151-7.14.0a20260612.tar.gz" \
+      "c40e8f2bd6630a7d11557c762b99c6fa8afb04c9bd0e51ed1675ee1ca24afb00 https://repo.amd.com/rocm/tarball/therock-dist-linux-gfx1151-7.14.1.tar.gz"; do \
+      if curl -fsSL --retry 3 --retry-all-errors -o /therock.tar.gz "${source#* }" && \
+        echo "${source%% *}  /therock.tar.gz" | sha256sum -c -; then \
+        break; \
+      fi; \
+      rm -f /therock.tar.gz; \
+    done; \
+    [ -e /therock.tar.gz ] || { echo "no source gave TheRock's tarball with its SHA-256" >&2; exit 1; }; \
     mkdir /therock; \
     tar -xzf /therock.tar.gz -C /therock ./lib/llvm/bin/llvm-mc ./lib/llvm/bin/llvm-objdump ./lib/llvm/bin/lld \
       ./lib/llvm/bin/ld.lld ./lib/llvm/lib/libLLVM.so.23.0git ./lib/rocm_sysdeps/lib/librocm_sysdeps_z.so.1 \

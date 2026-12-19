@@ -17,7 +17,7 @@ What runs where, on one host:
 
 ## Build the image
 
-The image builds Plasm from source at the commit its [Dockerfile](../../deploy/plasm/Dockerfile) pins, on the CPU, with the toolchain Plasm's gfx1151 kernels need, each checked by SHA-256: LLVM 23.1.8 for their translation from Plasm's gfx1201 kernels, AMD's LLVM 23 from TheRock 7.14.1 for the native ones, and NASM 3.01, and carries only Plasm's engine, front, and tokenizer, and llama.cpp's Unicode tables. The context, 16,384 positions, is fixed at build, as far as Plasm measured its output against llama.cpp's; `--build-arg MAX_SEQ=<a multiple of 1024>` builds another.
+The image builds Plasm from source at the commit its [Dockerfile](../../deploy/plasm/Dockerfile) pins, on the CPU, with the toolchain Plasm's gfx1151 kernels need, each checked by SHA-256: LLVM 23.1.8 for their translation from Plasm's gfx1201 kernels, AMD's LLVM 23 from TheRock for the native ones, and NASM 3.01, and carries only Plasm's engine, front, and tokenizer, and llama.cpp's Unicode tables. TheRock's comes from its 7.14.0a20260612 nightly in its public bucket, or else its 7.14.1 release from repo.amd.com, which refuses some networks, such as GitHub's runners; the two build the same engine, byte for byte. The context, 16,384 positions, is fixed at build, as far as Plasm measured its output against llama.cpp's; `--build-arg MAX_SEQ=<a multiple of 1024>` builds another.
 
 ```bash
 docker build -t l8s-plasm:dev deploy/plasm
