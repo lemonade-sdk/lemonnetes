@@ -125,10 +125,7 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/
 ### The workflows and scripts
 
 ```bash
-actionlint=$(pin docker.io/rhysd/actionlint:)
-docker run --rm -v "$PWD:/repo" -w /repo "$actionlint" -color
-docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck "$actionlint" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh tests/e2e/workspace/*.sh
-docker run --rm -v "$PWD:/repo:ro" -w /repo "$(pin ghcr.io/zizmorcore/zizmor:)" --offline .
+bash .github/scripts/workflows-check.sh
 ```
 
 ### The Rust crates
