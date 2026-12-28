@@ -84,7 +84,7 @@ impl File {
     }
 }
 
-/// l8s's own directories: XDG's on Linux and macOS, `%APPDATA%` and `%LOCALAPPDATA%` on Windows.
+/// l8s's own directories: XDG's on Linux and macOS, `%LOCALAPPDATA%` on Windows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dirs {
     pub config: PathBuf,
@@ -109,8 +109,15 @@ impl Dirs {
             });
         }
         let base = etcetera::choose_base_strategy().map_err(|e| e.to_string())?;
+        // Windows's %APPDATA% roams with a domain profile, and l8s's keys and kubeconfig mustn't,
+        // so there both are in %LOCALAPPDATA%.
+        let config = if cfg!(windows) {
+            base.cache_dir()
+        } else {
+            base.config_dir()
+        };
         Ok(Self {
-            config: base.config_dir().join("l8s"),
+            config: config.join("l8s"),
             cache: base.cache_dir().join("l8s"),
         })
     }
@@ -388,6 +395,19 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Only Windows has the roaming profile this keeps l8s's keys out of.
+    #[cfg(windows)]
+    #[test]
+    fn windows_keeps_l8s_s_keys_and_config_in_the_local_profile() {
+        let dirs = Dirs::of_user().unwrap();
+        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap();
+        assert_eq!(dirs.config, local.join("l8s"));
+        assert_eq!(
+            dirs.keys("lemonade"),
+            local.join("l8s").join("keys").join("lemonade")
+        );
+    }
 
     fn dirs() -> Dirs {
         Dirs {

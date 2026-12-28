@@ -19,7 +19,7 @@ fn env_sets_nothing_in_powershell_without_a_key_but_still_prints_sh_s_lines() {
             .env_remove("L8S_KEY")
             .env("XDG_CONFIG_HOME", &empty)
             .env("XDG_CACHE_HOME", &empty)
-            .env("APPDATA", &empty)
+            .env("LOCALAPPDATA", &empty)
             .output()
             .unwrap()
     };
@@ -54,7 +54,7 @@ fn env_gives_the_mcp_url_beside_v1_even_after_a_trailing_slash() {
         .env_remove("L8S_KEY")
         .env("XDG_CONFIG_HOME", &empty)
         .env("XDG_CACHE_HOME", &empty)
-        .env("APPDATA", &empty)
+        .env("LOCALAPPDATA", &empty)
         .output()
         .unwrap();
     assert!(sh.status.success());
@@ -77,7 +77,7 @@ fn chat_asks_nothing_without_a_key() {
         .env_remove("L8S_KEY")
         .env("XDG_CONFIG_HOME", &empty)
         .env("XDG_CACHE_HOME", &empty)
-        .env("APPDATA", &empty)
+        .env("LOCALAPPDATA", &empty)
         .output()
         .unwrap();
     assert!(!chat.status.success());

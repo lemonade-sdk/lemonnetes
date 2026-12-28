@@ -57,8 +57,7 @@ fn a_malformed_config_json_leaves_the_completions_and_the_manual_page() {
             .args(args)
             .env("XDG_CONFIG_HOME", dir.join("config"))
             .env("XDG_CACHE_HOME", dir.join("cache"))
-            .env("APPDATA", dir.join("config"))
-            .env("LOCALAPPDATA", dir.join("cache"))
+            .env("LOCALAPPDATA", dir.join("config"))
             .output()
             .unwrap()
     };

@@ -17,7 +17,7 @@ fn l8s(config: &Path, args: &[&str], key: Option<&str>) -> Output {
         ])
         .env("XDG_CONFIG_HOME", config)
         .env("XDG_CACHE_HOME", config)
-        .env("APPDATA", config)
+        .env("LOCALAPPDATA", config)
         .env_remove("L8S_NAMESPACE");
     match key {
         Some(key) => command.env("L8S_KEY", key),

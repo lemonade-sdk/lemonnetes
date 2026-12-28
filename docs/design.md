@@ -82,7 +82,7 @@ A host routes its pods', Services', and Docker networks' addresses to them, so a
 
 ### One CLI over K3s's installer, Helm, and the Kubernetes API
 
-`l8s` runs one host's steps and reimplements nothing it wraps; `--dry-run` prints every step. Settings come from flags, then `L8S_` variables, then `config.json` in the XDG config directory, or `%APPDATA%` on Windows, where `install` records its kubeconfig and context so later commands reach that cluster.
+`l8s` runs one host's steps and reimplements nothing it wraps; `--dry-run` prints every step. Settings come from flags, then `L8S_` variables, then `config.json` in the XDG config directory, or `%LOCALAPPDATA%` on Windows, where `install` records its kubeconfig and context so later commands reach that cluster.
 
 - **`install`,** on Linux, installs K3s, pinned by SHA-256, with WireGuard between hosts and K3s's CIS hardening ([which](security.md#the-clusters-own-hardening)), and gives the chart the GPU's memory from sysfs ([why](#engines-sized-under-the-gpus-memory)). On Windows, it starts Rancher Desktop's Kubernetes with `rdctl`. Then it applies the chart's CRDs, which Helm installs only once, AMD's device plugin through Helm, and the chart. First, it renders the upgrade with Helm's server-side dry run, says what the download fetches, and stops if the models outgrow their volume, or a new volume's free disk on the K3s it installed, or if Lemonade's memory request outgrows every Node its pod may run on. It sets amdgpu's `enforce_isolation` on each GPU that can ([why](#the-back-end-and-gpu-local-memory-cleared)), unless `--no-gpu-isolation`.
 - **`node add`, `node token`, and `join`** join a host, with a token that pins the cluster's CA.

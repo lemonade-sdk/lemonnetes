@@ -34,7 +34,7 @@ fn the_kubeconfig_install_records_is_used_without_a_home_directory() {
         .env("USERPROFILE", "")
         .env("XDG_CONFIG_HOME", dir.join("config"))
         .env("XDG_CACHE_HOME", dir.join("cache"))
-        .env("APPDATA", dir.join("config"))
+        .env("LOCALAPPDATA", dir.join("config"))
         .env_remove("KUBECONFIG")
         .env_remove("L8S_KUBECONFIG")
         .env_remove("L8S_CONTEXT")

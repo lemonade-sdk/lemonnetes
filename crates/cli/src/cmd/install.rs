@@ -3765,7 +3765,7 @@ mod tests {
         };
         let settings = settings(
             local_chart(),
-            "C:/Users/alice/AppData/Roaming/l8s",
+            "C:/Users/alice/AppData/Local/l8s",
             // Backslashes, as on Windows, so a path l8s quotes for a shell is quoted on every OS.
             r"C:\Users\alice\AppData\Local\l8s",
         );
@@ -4042,7 +4042,7 @@ mod tests {
         };
         let settings = settings(
             Flags::default(),
-            "C:/Users/alice/AppData/Roaming/l8s",
+            "C:/Users/alice/AppData/Local/l8s",
             r"C:\Users\alice\AppData\Local\l8s",
         );
         let planned = plan(&host, &options, &settings, Some("0.1.0-alpha"))

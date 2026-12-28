@@ -48,7 +48,7 @@ fn status(dir: &Path, server: &str, proxy: u16) -> String {
         .env_remove("no_proxy")
         .env("XDG_CONFIG_HOME", dir.join("config"))
         .env("XDG_CACHE_HOME", dir.join("cache"))
-        .env("APPDATA", dir.join("config"))
+        .env("LOCALAPPDATA", dir.join("config"))
         .output()
         .unwrap();
     assert!(!output.status.success());

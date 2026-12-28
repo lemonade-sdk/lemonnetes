@@ -17,8 +17,7 @@ fn a_missing_or_unreachable_cluster_is_named_with_what_to_do() {
             .env("HOME", &dir)
             .env("XDG_CONFIG_HOME", dir.join("config"))
             .env("XDG_CACHE_HOME", dir.join("cache"))
-            .env("APPDATA", dir.join("config"))
-            .env("LOCALAPPDATA", dir.join("cache"))
+            .env("LOCALAPPDATA", dir.join("config"))
             .env_remove("KUBERNETES_SERVICE_HOST")
             .output()
             .unwrap();

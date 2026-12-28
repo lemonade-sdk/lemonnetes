@@ -24,7 +24,7 @@ fn an_exported_l8s_ca_doesnt_stop_env_from_reading_the_gateway_s_certificate() {
         .env("L8S_KUBECONFIG", &kubeconfig)
         .env("L8S_CA", dir.join("stale.pem"))
         .env("XDG_CONFIG_HOME", dir.join("config"))
-        .env("APPDATA", dir.join("config"))
+        .env("LOCALAPPDATA", dir.join("config"))
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
