@@ -71,6 +71,18 @@ jobs:
       - name: Python format
         run: ruff format --check
 
+      - name: Each trivyignore.yaml entry says why it's accepted, and expires within 45 days
+        run: |
+          # A month for an upstream's next release, with two weeks' slack, before someone checks the risk again.
+          errors=$(docker run --rm -i "$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)" -o=json -I=0 \
+            < .github/trivyignore.yaml | jq -r --arg latest "$(date -u -d '+45 days' +%F)" '.[][] | (.id // "An entry") as $id |
+            if (.statement | type) != "string" or (.statement | test("\\S") | not) then "\($id) has no statement"
+            elif (.expired_at | type) != "string" or ((try (.expired_at | strptime("%Y-%m-%d") | mktime | strftime("%F"))
+              catch "") != .expired_at) then "\($id) has no expired_at date, as YYYY-MM-DD"
+            elif .expired_at > $latest then "\($id) expires on \(.expired_at), after \($latest)"
+            else empty end')
+          [ -z "$errors" ] || { sed 's/^/::error file=.github\/trivyignore.yaml::/' <<< "$errors"; exit 1; }
+
       - name: Lemonnetes's Lemonade image builds from the image values.yaml pins, as Dependabot bumps both, and lemond from that release
         run: |
           pinned=$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)
