@@ -346,6 +346,22 @@ jobs:
             python3 -I .github/scripts/catalog-pins.py
           fi
 
+      # A replaced release asset fails it: on a pull request that changes Lemonade's image or the pins, and on main's
+      # and nightly runs, so no other pull request fails from upstream drift.
+      - name: The engine builds' pins match GitHub's digests and the builds Lemonade selects
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT" = pull_request ] &&
+            git diff --quiet "origin/$BASE_REF...HEAD" -- .github/scripts/engine-pins.py deploy/lemonade/engine-pins.json &&
+            ! grep -q '^[-+]image: ' < <(git diff "origin/$BASE_REF...HEAD" -- deploy/chart/lemonnetes/values.yaml); then
+            echo "This pull request changes neither Lemonade's image nor the engine pins."
+            exit 0
+          fi
+          python3 -I .github/scripts/engine-pins.py --check
+
   cli-windows:
     name: CLI tests on ${{ matrix.runner }}
     runs-on: ${{ matrix.runner }}
@@ -1419,6 +1435,28 @@ jobs:
             .github/scripts/new-findings.sh "$image" ${base:+"$base"} || failed+=" $name"
           done
           [ -z "$failed" ] || { echo "::error::Trivy found a HIGH or CRITICAL vulnerability with a fix that this change adds to:$failed"; exit 1; }
+
+  engine-pins:
+    name: The slim Lemonade image refuses an engine build that differs from its pin
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-images
+          path: ${{ runner.temp }}/build
+
+      - name: A replaced build, whose bytes and GitHub digest both changed, is refused; the pinned build installs
+        run: |
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
+          L8S_LEMONADE_IMAGE=l8s-lemonade:ci "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider -rs tests/unit/test_engine_pins.py
 
   # Each build cache is about 4 GB, and the repository's caches get 10 GB before GitHub evicts the least recently used.
   # Deleting takes actions: write, so it's a job of its own, which runs no code of the branch's.
@@ -3793,7 +3831,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, engine-pins, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

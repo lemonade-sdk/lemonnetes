@@ -52,7 +52,9 @@ fn each_streamed_event_names_only_the_model_the_client_asked_for_and_is_otherwis
 #[test]
 fn no_answer_says_how_much_of_its_prompt_was_cached_or_how_long_it_took() {
     let progress = r#"{"total":2093,"cache":2092,"processed":2093,"time_ms":17}"#;
-    // Each answer's `$t` stands for llama-server's timings and `$p` for its prompt progress.
+    let context = r#"{"last_prompt_tokens":2093,"evaluated_prompt_tokens":1,"cached_prompt_tokens":2092,"uncached_prompt_tokens":1,"slot_id":0,"retained_context_tokens":2096,"capacity_tokens":8192}"#;
+    // Each answer's `$t` stands for llama-server's timings, `$p` for its prompt progress, and `$c`
+    // for Lemonade's context counts, as it adds them to a chat completion's last chunk.
     for (answer, given) in [
         (
             r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"}}],"model":"user.engine","object":"chat.completion","usage":{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096,"prompt_tokens_details":{"cached_tokens":2092}},"timings":$t}"#,
@@ -61,6 +63,10 @@ fn no_answer_says_how_much_of_its_prompt_was_cached_or_how_long_it_took() {
         (
             r#"{"choices":[{"index":0,"delta":{"content":"h"}}],"model":"user.engine","object":"chat.completion.chunk","timings":$t,"prompt_progress":$p}"#,
             r#"{"choices":[{"index":0,"delta":{"content":"h"}}],"model":"Qwen3-0.6B","object":"chat.completion.chunk"}"#,
+        ),
+        (
+            r#"{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"model":"user.engine","object":"chat.completion.chunk","timings":$t,"x_lemonade_context":$c}"#,
+            r#"{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"model":"Qwen3-0.6B","object":"chat.completion.chunk"}"#,
         ),
         (
             r#"{"id":"resp_1","model":"user.engine","object":"response","output":[],"status":"completed","usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096,"input_tokens_details":{"cached_tokens":2092}}}"#,
@@ -83,7 +89,10 @@ fn no_answer_says_how_much_of_its_prompt_was_cached_or_how_long_it_took() {
             r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}"#,
         ),
     ] {
-        let answer = answer.replace("$t", TIMINGS).replace("$p", progress);
+        let answer = answer
+            .replace("$t", TIMINGS)
+            .replace("$p", progress)
+            .replace("$c", context);
         let sent = for_client(answer.as_bytes(), "Qwen3-0.6B").unwrap();
         assert_eq!(sent.as_deref(), Some(given), "{answer}");
     }

@@ -9,9 +9,10 @@ use serde_json::value::RawValue;
 use crate::fields::{object, top_level};
 
 /// An answer's fields that say how much of its prompt the engine's cache served or how long its
-/// parts took: llama-server's `timings`, which holds `cache_n`, and the `prompt_progress` it sends
-/// with `return_progress`, which holds `cache`.
-const CACHE_FIELDS: [&str; 2] = ["timings", "prompt_progress"];
+/// parts took: llama-server's `timings`, which holds `cache_n`, the `prompt_progress` it sends
+/// with `return_progress`, which holds `cache`, and Lemonade's `x_lemonade_context`, which holds
+/// `cached_prompt_tokens`.
+const CACHE_FIELDS: [&str; 3] = ["timings", "prompt_progress", "x_lemonade_context"];
 
 /// The fields of an answer's `usage` that count its prompt's cached tokens.
 const CACHE_USAGE: [&str; 4] = [

@@ -161,7 +161,7 @@ pub fn for_engine(
             .filter(|_| route != Route::Messages)
             .and_then(|value| serde_json::from_str::<TemplateArguments>(value).ok())
             .and_then(|kwargs| kwargs.enable_thinking);
-        // Lemonade v2026.50.10 turns a chat request's thinking off for its own enable_thinking,
+        // Lemonade v2026.52.0 turns a chat request's thinking off for its own enable_thinking,
         // else thinking, of false (thinking_controls.cpp), and llama-server for an effort of
         // none or off, over the template switch (server-common.cpp).
         let flag =
