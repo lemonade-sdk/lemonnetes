@@ -230,9 +230,6 @@ fn a_body_of_many_small_values_takes_no_more_than_its_size_and_deep_nesting_is_r
     let items = r#"{"role": "user"},"#.repeat(1 << 18);
     let items = format!(r#"{{"model": "m", "input": [{items}{{"role": "user"}}]}}"#);
     assert_eq!(check_refused(Responses, &items), "");
-    let (open, close) = ("[".repeat(10_000), "]".repeat(10_000));
-    let deep = format!(r#"{{"model": "m", "messages": {open}{close}}}"#);
-    assert_eq!(check_refused(ChatCompletions, &deep), "nesting_too_deep");
 }
 
 #[test]

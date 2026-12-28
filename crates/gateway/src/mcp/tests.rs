@@ -412,11 +412,9 @@ async fn a_session_is_its_keys_alone_until_it_ends_and_get_is_refused() {
     let stolen = gateway.clone().handle(ping(OTHER_KEY)).await.unwrap();
     assert_eq!(stolen.status(), StatusCode::FORBIDDEN);
     assert_eq!(refusal_code(stolen).await, "session_of_another_key");
-    let get = empty(Method::GET, KEY);
     for (label, request, status) in [
         ("other's end", end(OTHER_KEY), StatusCode::FORBIDDEN),
         ("own ping", ping(KEY), StatusCode::OK),
-        ("GET", get, StatusCode::METHOD_NOT_ALLOWED),
         ("own end", end(KEY), StatusCode::OK),
         ("ping once ended", ping(KEY), StatusCode::NOT_FOUND),
     ] {

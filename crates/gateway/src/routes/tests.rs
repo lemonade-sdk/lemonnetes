@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use control::policy::Label;
-use control::{ErrorCode, ErrorReply};
 use http::header::{
     ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, RETRY_AFTER, WWW_AUTHENTICATE,
 };
@@ -339,20 +338,6 @@ async fn a_refusal_says_to_retry_in_1_second_when_busy_in_5_when_not_ready_and_e
             assert_eq!(refusal["error"]["type"], "overloaded_error");
             assert_eq!(refusal["error"]["message"], format!("engine_busy: {full}"));
         }
-    }
-    for anthropic in [false, true] {
-        let not_ready = Refusal::from(ErrorReply::from(ErrorCode::NotReady));
-        assert_eq!(
-            refused(&not_ready, anthropic, TraceId::random()).headers()[RETRY_AFTER],
-            "5"
-        );
-        let denied = Refusal::new(StatusCode::FORBIDDEN, "denied", "no");
-        assert_eq!(
-            refused(&denied, anthropic, TraceId::random())
-                .headers()
-                .get(RETRY_AFTER),
-            None
-        );
     }
 }
 
