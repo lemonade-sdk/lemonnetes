@@ -648,7 +648,7 @@ impl App {
 fn wire_label(row: &Row) -> String {
     match (&row.asked, row.tags()) {
         (Asked::Key, _) => "key".to_owned(),
-        (Asked::Tool(_) | Asked::Tools, Some(tags)) => format!("/mcp {tags}"),
+        (Asked::Tool(_) | Asked::Tools | Asked::Unmatched, Some(tags)) => format!("/mcp {tags}"),
         (_, Some(tags)) => tags.to_owned(),
         (_, None) => "?".to_owned(),
     }

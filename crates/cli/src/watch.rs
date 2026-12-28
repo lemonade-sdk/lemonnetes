@@ -60,8 +60,10 @@ struct Fields {
     denial: Option<String>,
     #[serde(rename = "user.id")]
     user: Option<String>,
-    #[serde(rename = "gen_ai.conversation.id")]
-    session: Option<String>,
+    #[serde(rename = "mcp.session.id")]
+    mcp_session: Option<String>,
+    #[serde(rename = "jsonrpc.request.id")]
+    call: Option<String>,
     #[serde(rename = "l8s.label")]
     label: Option<String>,
     #[serde(rename = "l8s.request")]
@@ -89,6 +91,9 @@ pub enum Asked {
     Models,
     /// A tool, by its Tool's name, through `/mcp`.
     Tool(String),
+    /// A tool call turned away for its key's calls running, whose decision has no line with its
+    /// MCP session and JSON-RPC id.
+    Unmatched,
     /// The list of tools.
     Tools,
     /// Anything, with a key the gateway didn't take.
@@ -120,7 +125,8 @@ pub struct Row {
     /// When it opened, unless it never did, or the watch began after.
     opened: Option<Timestamp>,
     user: Option<String>,
-    session: Option<String>,
+    /// A tool call's MCP session and JSON-RPC id, once its line names both.
+    call: Option<(String, String)>,
     label: Option<String>,
     asked: Asked,
     engine: Option<String>,
@@ -139,7 +145,7 @@ impl Row {
             request: fields.request,
             opened: Some(at),
             user: fields.user.clone(),
-            session: fields.session.clone(),
+            call: fields.mcp_session.clone().zip(fields.call.clone()),
             label: fields.label.clone(),
             asked,
             engine: fields.engine.clone(),
@@ -206,6 +212,7 @@ impl Row {
             Asked::Model(None) => "any model".to_owned(),
             Asked::Models => "the models".to_owned(),
             Asked::Tool(tool) => format!("tool {tool}"),
+            Asked::Unmatched => "an unmatched tool call".to_owned(),
             Asked::Tools => "the tools".to_owned(),
             Asked::Key => "a key".to_owned(),
         }
@@ -339,19 +346,22 @@ impl Trace {
             }
             "request_failed" => self.end(pod, at, fields, Outcome::Failed(fields.error.clone())),
             "request_refused" if fields.request.is_some() => self.end(pod, at, fields, refused()),
-            "request_refused" => {
-                if fields.denial.as_deref() == Some("too_many_tool_calls")
-                    && let Some(call) = self.rows.iter_mut().rev().find(|row| {
-                        row.pod == pod
-                            && row.ended.is_none()
-                            && matches!(row.asked, Asked::Tool(_))
-                            && row.session.is_some()
-                            && row.session == fields.session
-                    })
-                {
-                    call.ended = Some((at, refused()));
-                    return Some(call.clone());
+            "request_refused" if fields.denial.as_deref() == Some("too_many_tool_calls") => {
+                let call = fields.mcp_session.clone().zip(fields.call.clone());
+                let decided = self.rows.iter_mut().rev().find(|row| {
+                    row.pod == pod
+                        && call.is_some()
+                        && row.call == call
+                        && matches!(row.asked, Asked::Tool(_))
+                        && matches!(row.ended, None | Some((_, Outcome::Allowed)))
+                });
+                if let Some(decided) = decided {
+                    decided.ended = Some((at, refused()));
+                    return Some(decided.clone());
                 }
+                Some(self.push(Row::new(pod, at, fields, Asked::Unmatched).settled(at, refused())))
+            }
+            "request_refused" => {
                 let mut row = Row::new(pod, at, fields, Asked::Model(None));
                 row.opened = None;
                 Some(self.push(row.settled(at, refused())))
@@ -426,8 +436,9 @@ impl Trace {
     }
 
     /// Settles as allowed each tool call still open that its pod's log had shown by the last
-    /// refresh, since the gateway writes a call's refusal for its key's load right after letting it
-    /// through, and returns them.
+    /// refresh, and returns them: the gateway writes a call's refusal for its key's load right after
+    /// its decision, naming it by its MCP session and JSON-RPC id, though other requests' lines can
+    /// come between.
     fn admit(&mut self) -> Vec<Row> {
         let mut admitted = Vec::new();
         for row in &mut self.rows {
@@ -1172,9 +1183,8 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn a_tool_call_turned_away_for_its_key_s_load_shows_once_as_refused() {
+    async fn a_refusal_for_its_key_s_load_marks_the_call_its_mcp_session_and_id_name() {
         let pod = "lemonade-gateway-0";
-        let unreachable = kube::Config::new("http://127.0.0.1:1".parse().unwrap());
         let started = Timestamp::from_second(1_797_652_000).unwrap();
         let listed = || Snapshot {
             hosts: Vec::new(),
@@ -1183,79 +1193,95 @@ mod tests {
             problems: Vec::new(),
             gateways: Ok(BTreeSet::from([pod.to_owned()])),
         };
-        let mut watcher = Watcher {
-            pods: Api::namespaced(Client::try_from(unreachable).unwrap(), "lemonade"),
-            sender: mpsc::unbounded_channel().0,
-            following: BTreeSet::from([pod.to_owned()]),
-            started,
-            plain: false,
-            zone: TimeZone::UTC,
-            app: screen::App::new(listed(), TimeZone::UTC),
-        };
-        let audit = |at: &str, session: &str, action: &str, reason: Option<&str>| {
-            let mut fields = serde_json::json!({
-                "event.name": "l8s.decision",
-                "l8s.action": action,
-                "l8s.decision": if reason.is_some() { "forbid" } else { "allow" },
-                "user.id": "aae58171-e659-4133-98d0-5cc7376fb90f",
-                "gen_ai.conversation.id": session,
-                "l8s.label": "finance",
-            });
-            if let Some(reason) = reason {
-                fields["l8s.reason"] = reason.into();
-            } else {
-                fields["gen_ai.tool.name"] = "runner".into();
-            }
-            let line = serde_json::json!({
-                "timestamp": format!("2026-12-19T03:48:{at}Z"),
+        let audit = |tool: Option<&str>, session: &str, id: Option<&str>| {
+            serde_json::json!({
+                "timestamp": "2026-12-19T03:48:00.000100Z",
                 "level": "INFO",
-                "fields": fields,
+                "fields": {
+                    "event.name": "l8s.decision",
+                    "l8s.action": if tool.is_some() { "tool_call" } else { "request_refused" },
+                    "l8s.decision": if tool.is_some() { "allow" } else { "forbid" },
+                    "l8s.reason": tool.is_none().then_some("too_many_tool_calls"),
+                    "user.id": "aae58171-e659-4133-98d0-5cc7376fb90f",
+                    "l8s.label": "finance",
+                    "gen_ai.tool.name": tool,
+                    "mcp.session.id": session,
+                    "jsonrpc.request.id": id,
+                },
                 "target": "audit",
-            });
-            Message::Line {
-                pod: pod.to_owned(),
-                text: line.to_string(),
-            }
+            })
+            .to_string()
         };
-        let busy = "4865b5df-ed8e-4287-9ad3-a035242eabf5";
-        let free = "6aeb907b-f985-4382-90a2-5eaca0b60a2c";
-        for line in [
-            audit("00.000100", busy, "tool_call", None),
-            audit("00.000200", free, "tool_call", None),
-            audit(
-                "00.000300",
-                busy,
-                "request_refused",
-                Some("too_many_tool_calls"),
+        let (one, other) = ("1a2b", "3c4d");
+        let refused = "refused: too many tool calls";
+        for (lines, shown) in [
+            (
+                [
+                    audit(Some("runner"), one, Some("1")),
+                    audit(Some("search"), one, Some("2")),
+                    audit(None, one, Some("1")),
+                ],
+                vec![
+                    format!("tool runner  {refused}"),
+                    "tool search  allowed".to_owned(),
+                ],
+            ),
+            (
+                [
+                    audit(Some("runner"), one, Some("3")),
+                    audit(Some("search"), other, Some("3")),
+                    audit(None, one, Some("3")),
+                ],
+                vec![
+                    format!("tool runner  {refused}"),
+                    "tool search  allowed".to_owned(),
+                ],
+            ),
+            (
+                [
+                    audit(Some("runner"), one, None),
+                    audit(Some("search"), other, Some("4")),
+                    audit(None, one, None),
+                ],
+                vec![
+                    "tool runner  allowed".to_owned(),
+                    "tool search  allowed".to_owned(),
+                    format!("an unmatched tool call  {refused}"),
+                ],
             ),
         ] {
-            assert!(!watcher.handle(line));
-        }
-        let open = |watcher: &Watcher| {
-            watcher
+            let unreachable = kube::Config::new("http://127.0.0.1:1".parse().unwrap());
+            let mut watcher = Watcher {
+                pods: Api::namespaced(Client::try_from(unreachable).unwrap(), "lemonade"),
+                sender: mpsc::unbounded_channel().0,
+                following: BTreeSet::from([pod.to_owned()]),
+                started,
+                plain: false,
+                zone: TimeZone::UTC,
+                app: screen::App::new(listed(), TimeZone::UTC),
+            };
+            for (n, text) in lines.into_iter().enumerate() {
+                let text = text.replace(".000100Z", &format!(".00010{n}Z"));
+                assert!(!watcher.handle(Message::Line {
+                    pod: pod.to_owned(),
+                    text,
+                }));
+            }
+            for _ in 0..2 {
+                assert!(!watcher.handle(Message::Snapshot(Box::new(listed()), started)));
+            }
+            let rows: Vec<String> = watcher
                 .app
                 .trace
                 .rows()
-                .filter(|row| row.ended.is_none())
-                .count()
-        };
-        assert!(!watcher.handle(Message::Snapshot(Box::new(listed()), started)));
-        assert_eq!(open(&watcher), 1);
-        assert!(!watcher.handle(Message::Snapshot(Box::new(listed()), started)));
-        assert_eq!(open(&watcher), 0);
-        let shown: Vec<String> = watcher
-            .app
-            .trace
-            .rows()
-            .map(|row| row.plain(&people(), &TimeZone::UTC))
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                "03:48:00  alice  finance  tool runner  refused: too many tool calls",
-                "03:48:00  alice  finance  tool runner  allowed",
-            ]
-        );
+                .map(|row| row.plain(&people(), &TimeZone::UTC))
+                .collect();
+            let want: Vec<String> = shown
+                .iter()
+                .map(|shown| format!("03:48:00  alice  finance  {shown}"))
+                .collect();
+            assert_eq!(rows, want);
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
