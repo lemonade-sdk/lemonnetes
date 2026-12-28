@@ -27,9 +27,13 @@ fn l8s_runs_the_helm_l8s_helm_names_and_fetches_none() {
         .any(|entry| entry.file_name().to_string_lossy().starts_with("helm-"));
     fs::remove_dir_all(&dir).unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
-    // Helm's own refusal of the unreachable registry shows that Helm ran.
+    // Helm's own refusal of the unreachable registry shows that Helm ran. The command quotes a
+    // Windows path, for its backslashes.
+    let ran = stderr.lines().next().unwrap_or_default();
     assert!(
-        stderr.starts_with(&format!("l8s: {} pull {chart} ", helm.display()))
+        ran.starts_with("l8s: ")
+            && ran.contains(&helm.display().to_string())
+            && ran.contains(&format!(" pull {chart} "))
             && stderr.contains("Error: "),
         "{stderr}"
     );
