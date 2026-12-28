@@ -152,7 +152,7 @@ fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Re
 
 /// The key `headers` carry: a bearer token, or the x-api-key Anthropic's clients send unless given
 /// one.
-pub fn key(headers: &HeaderMap) -> Option<KeyHash> {
+fn key(headers: &HeaderMap) -> Option<KeyHash> {
     headers
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())

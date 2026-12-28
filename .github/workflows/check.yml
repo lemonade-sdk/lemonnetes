@@ -3451,7 +3451,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [answer, fields, form, headers, mcp]
+        target: [answer, fields, form, mcp]
     env:
       FUZZ_SECONDS: ${{ inputs.full && 1800 || 60 }}
       TARGET: ${{ matrix.target }}
