@@ -226,32 +226,92 @@ def ask_for_secret(
     return headers, "".join(block.get("text", "") for block in message["content"])
 
 
-@pytest.mark.smoke
-def test_a_key_gets_an_answer_on_its_label(gateway, model, keys):
-    status, chat, headers = gateway.call(
-        "/v1/chat/completions", {"model": model, **ANSWER}, key=keys["finance"]
+# A request of each route, the Messages API's as Claude Code sends it.
+ASKED = {
+    "/v1/chat/completions": ANSWER,
+    "/v1/responses": {
+        "input": ANSWER["messages"][0]["content"],
+        "max_output_tokens": 32,
+        "reasoning": {"effort": "none"},
+    },
+    "/v1/messages": {
+        **MESSAGE,
+        "system": [
+            {
+                "type": "text",
+                "text": "Be brief.",
+                "cache_control": {"type": "ephemeral"},
+            }
+        ],
+        "thinking": {"type": "enabled", "budget_tokens": 1024},
+        "metadata": {"user_id": "alice"},
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "streamed", [pytest.param(False, marks=pytest.mark.smoke), True]
+)
+@pytest.mark.parametrize("path", list(ASKED))
+def test_each_route_answers_with_its_label_naming_only_the_model_asked_for(
+    gateway, model, keys, path, streamed
+):
+    request = gateway.request(
+        path, {"model": model, **ASKED[path], "stream": streamed}, key=keys["finance"]
     )
-    assert status == 200, chat
-    assert chat["choices"][0]["message"]["content"].strip(), chat
-    assert chat["model"] == model, chat
+    status, headers, answer = gateway.send(request, timeout=600)
+    assert status == 200, answer[:500]
     assert label(headers) == {
         "version": 1,
         "confidentiality": ["finance"],
         "integrity": "untrusted",
     }
-
-
-def test_an_answer_streams_to_its_end_with_its_label(gateway, model, keys):
-    headers, events, _, _ = stream(gateway, {"model": model, **ANSWER}, keys["finance"])
-    assert headers["Content-Type"].startswith("text/event-stream")
-    assert label(headers)["confidentiality"] == ["finance"]
-    assert events[-1] == "[DONE]", events
-    text = "".join(
-        choice["delta"].get("content") or ""
-        for event in events[:-1]
-        for choice in event["choices"]
-    )
-    assert text.strip(), events
+    assert b"user.lemonade-" not in answer and b".gguf" not in answer, answer
+    if streamed:
+        assert headers["Content-Type"].startswith("text/event-stream")
+        events = [event for _, event in server_sent(answer.splitlines())]
+        named = [
+            carrier["model"]
+            for event in events
+            if event != "[DONE]"
+            for carrier in (event, event.get("message"), event.get("response"))
+            if isinstance(carrier, dict) and "model" in carrier
+        ]
+        if path == "/v1/messages":
+            assert (events[0]["type"], events[-1]["type"]) == (
+                "message_start",
+                "message_stop",
+            ), events
+            text = "".join(
+                e["delta"].get("text", "")
+                for e in events
+                if e["type"] == "content_block_delta"
+            )
+        elif path == "/v1/responses":
+            text = "".join(
+                e["delta"]
+                for e in events
+                if e != "[DONE]" and e["type"] == "response.output_text.delta"
+            )
+        else:
+            assert events[-1] == "[DONE]", events
+            text = "".join(
+                c["delta"].get("content") or ""
+                for e in events[:-1]
+                for c in e["choices"]
+            )
+    else:
+        answered = json.loads(answer)
+        named = [answered["model"]]
+        if path == "/v1/messages":
+            assert answered["type"] == "message", answered
+            text = answered["content"][0]["text"]
+        elif path == "/v1/responses":
+            text = responses_text(answered)
+        else:
+            text = answered["choices"][0]["message"]["content"]
+    assert text.strip(), answer
+    assert named and set(named) == {model}, named
 
 
 @pytest.mark.parametrize(
@@ -308,111 +368,6 @@ def test_a_thinking_model_thinks_only_for_a_request_that_asks(
     else:
         reasoned = bool(answer["choices"][0]["message"].get("reasoning_content"))
     assert reasoned == thinks, answer
-
-
-@pytest.mark.smoke
-def test_the_responses_api_answers_too(gateway, model, keys):
-    status, response, headers = gateway.call(
-        "/v1/responses",
-        {
-            "model": model,
-            "input": ANSWER["messages"][0]["content"],
-            "max_output_tokens": 32,
-            "reasoning": {"effort": "none"},
-        },
-        key=keys["finance"],
-    )
-    assert status == 200, response
-    assert responses_text(response).strip(), response
-    assert response["model"] == model, response
-    assert label(headers)["confidentiality"] == ["finance"]
-
-
-@pytest.mark.parametrize(
-    ("path", "body"),
-    [
-        ("/v1/chat/completions", ANSWER),
-        ("/v1/messages", MESSAGE),
-        (
-            "/v1/responses",
-            {
-                "input": ANSWER["messages"][0]["content"],
-                "max_output_tokens": 32,
-                "reasoning": {"effort": "none"},
-            },
-        ),
-    ],
-)
-def test_a_streamed_answer_names_only_the_model_asked_for(
-    gateway, model, keys, path, body
-):
-    request = gateway.request(
-        path, {"model": model, **body, "stream": True}, key=keys["finance"]
-    )
-    with urllib.request.urlopen(
-        request, timeout=600, context=gateway.context
-    ) as answer:
-        streamed = answer.read()
-    named = [
-        carrier["model"]
-        for _, event in server_sent(streamed.splitlines())
-        if event != "[DONE]"
-        for carrier in (event, event.get("message"), event.get("response"))
-        if isinstance(carrier, dict) and "model" in carrier
-    ]
-    assert named, streamed
-    assert set(named) == {model}, named
-    assert b"user.lemonade-" not in streamed, streamed
-    assert b".gguf" not in streamed, streamed
-
-
-@pytest.mark.smoke
-def test_the_messages_api_answers_with_what_claude_code_sends(gateway, model, keys):
-    status, message, headers = gateway.call(
-        "/v1/messages",
-        {
-            "model": model,
-            **MESSAGE,
-            "system": [
-                {
-                    "type": "text",
-                    "text": "Be brief.",
-                    "cache_control": {"type": "ephemeral"},
-                }
-            ],
-            "thinking": {"type": "enabled", "budget_tokens": 1024},
-            "metadata": {"user_id": "alice"},
-        },
-        key=keys["finance"],
-    )
-    assert status == 200, message
-    assert message["type"] == "message", message
-    assert message["content"][0]["text"].strip(), message
-    assert message["model"] == model, message
-    assert label(headers)["confidentiality"] == ["finance"]
-
-
-def test_a_messages_api_answer_streams_to_message_stop_with_its_label(
-    gateway, model, keys
-):
-    request = gateway.request(
-        "/v1/messages", {"model": model, **MESSAGE, "stream": True}, key=keys["finance"]
-    )
-    with urllib.request.urlopen(
-        request, timeout=600, context=gateway.context
-    ) as answer:
-        headers = answer.headers
-        events = [event for _, event in server_sent(answer)]
-    assert headers["Content-Type"].startswith("text/event-stream")
-    assert label(headers)["confidentiality"] == ["finance"]
-    assert events[0]["type"] == "message_start", events
-    assert events[-1]["type"] == "message_stop", events
-    text = "".join(
-        event["delta"].get("text", "")
-        for event in events
-        if event["type"] == "content_block_delta"
-    )
-    assert text.strip(), events
 
 
 def test_the_messages_api_calls_a_tool_and_answers_from_its_result(
