@@ -11,8 +11,8 @@ import shutil
 import subprocess
 
 import pytest
+from conftest import ROOT
 
-ROOT = pathlib.Path(__file__).parent.parent
 TEMPLATES = ROOT / "deploy" / "chart" / "lemonnetes" / "templates"
 SYSTEM_INFO = (
     pathlib.Path(__file__).parent / "fixtures" / "system-info-strix-halo.json"

@@ -367,19 +367,23 @@ runs:
         export OPENAI_BASE_URL=http://localhost:13308/v1
         OPENAI_API_KEY=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
         export OPENAI_API_KEY
+        # The tests that need no cluster run once per OS: here on Windows, and in Check's lint job on Linux.
+        if [ "$RUNNER_OS" = Windows ]; then
+          python -m pytest tests/unit
+        fi
         # The Service is the gateway's, so each host's Lemonade is reached on its pod.
         for target in $(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o name); do
           kubectl -n lemonade port-forward "$target" 13308:13305 >"$RUNNER_TEMP/port-forward.log" 2>&1 &
           forward=$!
           curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:13308/live ||
             { echo "$target didn't answer through the port-forward"; exit 1; }
-          python -m pytest tests --backend cpu --model Qwen3-0.6B
+          python -m pytest tests/e2e/test_lemonade.py --backend cpu --model Qwen3-0.6B
           kill "$forward"
           wait "$forward" || true
         done
 
     - name: End-to-end tests through the gateway, with people and keys from l8s
-      if: contains(fromJSON('["all", "smoke", "read", "upgrade"]'), inputs.suites)
+      if: contains(fromJSON('["all", "smoke", "read"]'), inputs.suites) || inputs.suites == 'upgrade' && inputs.hosts == 'true'
       shell: bash
       env:
         LOAD_BALANCER: ${{ inputs.load-balancer }}
@@ -454,14 +458,14 @@ runs:
           files+=(tests/e2e/test_hosts.py)
           options+=(--hosts)
         fi
+        # Without several hosts, the upgrade suite's tests are test_updates.py's, which the download step runs.
         case $SUITES in
-          all) [ "$HOSTS" = true ] || options+=(--upgrades) ;;
           smoke) markers="smoke${markers:+ and $markers}" ;;
           upgrade)
             tools=()
             options+=(--upgrades)
             markers="upgrades${markers:+ and $markers}"
-            [ "$HOSTS" != true ] || files=(tests/e2e/test_hosts.py)
+            files=(tests/e2e/test_hosts.py)
             ;;
         esac
         # The tools' tests reach neither Lemonade nor its engines, and an upgrade restarts only Lemonade, so they run
@@ -515,10 +519,11 @@ runs:
         kubectl rollout status deployment lemonade-gateway --namespace lemonade --timeout 5m
 
     - name: The download Job and updates under load, which restart Lemonade only for its settings and builds and drop no request; a wrong pin fails the upgrade, and Lemonade keeps serving
-      if: inputs.hosts != 'true' && (inputs.suites == 'all' || startsWith(inputs.suites, 'download-'))
+      if: inputs.hosts != 'true' && (contains(fromJSON('["all", "upgrade"]'), inputs.suites) || startsWith(inputs.suites, 'download-'))
       shell: bash
       env:
         LOAD_BALANCER: ${{ inputs.load-balancer }}
+        SLOW: ${{ inputs.slow }}
         SUITES: ${{ inputs.suites }}
       run: |
         source .github/scripts/annotate-failures.sh "download tests"
@@ -526,7 +531,8 @@ runs:
         kubectl -n lemonade get user alice >/dev/null 2>&1 || l8s user add alice --clearance finance,legal
         KEY_FINANCE=$(l8s key create --user alice --label finance --expires 2h)
         KEY_LEGAL=$(l8s key create --user alice --label legal --expires 2h)
-        export KEY_FINANCE KEY_LEGAL
+        KEY_FINANCE_LEGAL=$(l8s key create --user alice --label finance,legal --expires 2h)
+        export KEY_FINANCE KEY_LEGAL KEY_FINANCE_LEGAL
         if [ "$LOAD_BALANCER" = true ]; then
           kubectl -n lemonade wait --for=jsonpath='{.status.loadBalancer.ingress}' svc/lemonade --timeout=2m
           eval "$(l8s env --shell sh)"
@@ -540,9 +546,26 @@ runs:
         curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/readyz" ||
           { echo "the gateway didn't become ready at $url"; exit 1; }
         # One shard's tests, by their marker; pytest fails a shard whose marker selects none.
-        markers=()
-        [ "$SUITES" = all ] || markers=(-m "${SUITES//-/_}")
-        python -m pytest tests/e2e/test_download.py --upgrades --gateway "$url" "${markers[@]}" --durations=20
+        case $SUITES in
+          all) shard="" ;;
+          upgrade) shard=gateway_upgrade ;;
+          *) shard=${SUITES//-/_} ;;
+        esac
+        # Every update test's node ID and this shard's, for Checks, which fails unless each ran in exactly one shard.
+        mkdir -p "$RUNNER_TEMP/update-ids"
+        python -m pytest tests/e2e/test_updates.py --collect-only -q -p no:cacheprovider | grep '::' > "$RUNNER_TEMP/update-ids/all.txt"
+        python -m pytest tests/e2e/test_updates.py --collect-only -q -p no:cacheprovider ${shard:+-m "$shard"} | grep '::' > "$RUNNER_TEMP/update-ids/shard.txt"
+        markers=$shard
+        [ "$SLOW" = true ] || markers="${markers:+$markers and }not slow"
+        python -m pytest tests/e2e/test_updates.py --upgrades --gateway "$url" -m "$markers" --durations=20
+
+    - name: The update tests this shard ran, for Checks' test that each ran in exactly one shard
+      if: inputs.hosts != 'true' && (contains(fromJSON('["all", "upgrade"]'), inputs.suites) || startsWith(inputs.suites, 'download-')) && !cancelled()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: update-ids--${{ github.job }}-${{ inputs.flavor }}--${{ inputs.suites }}--${{ github.run_attempt }}
+        path: ${{ runner.temp }}/update-ids
+        if-no-files-found: error
 
     - name: The node's memory and CPU, when a step before failed
       if: failure()

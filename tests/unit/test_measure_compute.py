@@ -6,10 +6,9 @@ import pathlib
 import re
 
 import pytest
+from conftest import ROOT
 
-SCRIPT = (
-    pathlib.Path(__file__).parent.parent / ".github" / "scripts" / "measure-compute.py"
-)
+SCRIPT = ROOT / ".github" / "scripts" / "measure-compute.py"
 SPEC = importlib.util.spec_from_file_location("measure_compute", SCRIPT)
 measure_compute = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(measure_compute)

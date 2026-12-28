@@ -286,6 +286,10 @@ def check(read):
             if name == "powershell" or (name == "bash" and docs):
                 blocks[f"{path}:{number}"] = (path, heading, name, lines)
     run, errors = extracted(read)
+    if not blocks:
+        errors.append(
+            "found no bash or PowerShell block in the repository's Markdown, so nothing was checked"
+        )
     exempt = set()
     with open(EXEMPT, "rb") as file:
         listed = tomllib.load(file)
