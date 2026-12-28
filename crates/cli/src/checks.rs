@@ -20,7 +20,6 @@ use serde_json::Value;
 use crate::config::Settings;
 use crate::install::check_helm_version;
 use crate::plan::is_ready;
-use crate::redact::redact;
 use crate::status::why_not_ready;
 
 const TROUBLESHOOTING: &str = "docs/playbooks/troubleshooting.md";
@@ -432,31 +431,18 @@ pub fn podless(
     Some(Problem::new(with_advice(&text, namespace, Some(otherwise))))
 }
 
-/// The line of a failed Job's `log` that says why: the last of l8s's own, with the line before it
-/// when it points there, else the last line.
+/// The last of l8s's own lines in a failed Job's `log`, which the chart writes and which hold no
+/// credential, unlike Lemonade's or curl's.
 pub fn why_failed(log: &str) -> Option<String> {
     // Progress bars redraw with carriage returns.
-    let lines: Vec<&str> = log
-        .split(['\n', '\r'])
+    log.split(['\n', '\r'])
         .map(str::trim_end)
-        .filter(|l| !l.is_empty())
-        .collect();
-    let Some(at) = lines.iter().rposition(|l| l.starts_with("l8s: ")) else {
-        return lines.last().map(|l| (*l).to_owned());
-    };
-    let own = lines.get(at)?;
-    let before = at
-        .checked_sub(1)
-        .and_then(|i| lines.get(i))
-        .filter(|_| own.contains("gives above"));
-    Some(match before {
-        Some(before) => format!("{before}; {own}"),
-        None => (*own).to_owned(),
-    })
+        .rfind(|l| l.starts_with("l8s: "))
+        .map(str::to_owned)
 }
 
-/// A failed Job's problem: when it failed, and the line of its `log` that says why, masked, since
-/// people paste this into issues and a proxy's URL in a log can hold its password; then what to do.
+/// A failed Job's problem: when it failed, l8s's own line of its `log` that says why, and what to
+/// do; the log itself may hold a proxy's password, so it's shown only by command.
 pub fn job_problem(
     name: &str,
     failed_at: Option<Timestamp>,
@@ -466,17 +452,14 @@ pub fn job_problem(
     let when = failed_at.map_or(String::new(), |t| {
         format!(" at {}", t.strftime("%Y-%m-%d %H:%M UTC"))
     });
-    let line = log.and_then(why_failed).map(|line| redact(&line));
-    let fix = if line
-        .as_deref()
-        .is_some_and(|l| l.contains("Couldn't resolve host"))
-    {
+    let line = log.and_then(why_failed);
+    let fix = if log.is_some_and(|l| l.contains("Couldn't resolve host")) {
         format!(
             "pods can't resolve names, even if the host can ({TROUBLESHOOTING}, \"The download Job fails with \"Couldn't resolve host name\"\")"
         )
     } else if name.ends_with("-download") || name.contains("-build-") {
         format!(
-            "fix the values and upgrade again, or roll back ({TROUBLESHOOTING}, \"An install, upgrade, or rollback fails on a hook\")"
+            "kubectl -n {namespace} logs job/{name} shows why; fix the values and upgrade again, or roll back ({TROUBLESHOOTING}, \"An install, upgrade, or rollback fails on a hook\")"
         )
     } else {
         format!("kubectl -n {namespace} logs job/{name} shows its log")
@@ -1007,22 +990,16 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_job_s_reason_is_its_last_l8s_line_with_lemonade_s_before_it() {
-        let log = "Downloading model\nError: 404 Not Found: no such file\nl8s: Qwen didn't import, for the reason Lemonade gives above. Check its entry in models.\n";
+    fn a_failed_job_s_reason_is_its_last_l8s_line_alone() {
+        let log = "Downloading model\nError: 404 at http://alice:hunter2@proxy\nl8s: Qwen didn't import, for the reason Lemonade gives above.\n";
         assert_eq!(
             why_failed(log).unwrap(),
-            "Error: 404 Not Found: no such file; l8s: Qwen didn't import, for the reason Lemonade gives above. Check its entry in models."
+            "l8s: Qwen didn't import, for the reason Lemonade gives above."
         );
         assert_eq!(
-            why_failed("curl: (6) Couldn't resolve host name\nl8s: Lemonade didn't start\n")
-                .unwrap(),
-            "l8s: Lemonade didn't start"
+            why_failed("one\ncurl: (6) Couldn't resolve host name\n\n"),
+            None
         );
-        assert_eq!(
-            why_failed("one\ncurl: (6) Couldn't resolve host name\n\n").unwrap(),
-            "curl: (6) Couldn't resolve host name"
-        );
-        assert_eq!(why_failed(""), None);
         assert_eq!(
             why_failed("10%\r50%\r100%\rl8s: Lemonade didn't start\n").unwrap(),
             "l8s: Lemonade didn't start"
@@ -1237,13 +1214,14 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_job_says_when_and_why_with_passwords_and_keys_masked() {
+    fn a_failed_job_says_when_and_why_but_never_another_program_s_line() {
         let at = Timestamp::from_second(1_797_422_400).unwrap();
-        let log = "Downloading\ncurl: (56) CONNECT via http://alice:hunter2@proxy.example:3128 failed: l8s-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n";
+        let log =
+            "Downloading\ncurl: (56) CONNECT via http://alice:hunter2@proxy.example:3128 failed\n";
         assert_eq!(
             job_problem("lemonade-download", Some(at), Some(log), "lemonade").text,
             format!(
-                "Job lemonade-download failed at {}: curl: (56) CONNECT via http://<redacted>@proxy.example:3128 failed: <redacted>; fix the values and upgrade again, or roll back (docs/playbooks/troubleshooting.md, \"An install, upgrade, or rollback fails on a hook\")",
+                "Job lemonade-download failed at {}; kubectl -n lemonade logs job/lemonade-download shows why; fix the values and upgrade again, or roll back (docs/playbooks/troubleshooting.md, \"An install, upgrade, or rollback fails on a hook\")",
                 at.strftime("%Y-%m-%d %H:%M UTC")
             )
         );

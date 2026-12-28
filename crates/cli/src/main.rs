@@ -30,7 +30,6 @@ mod node;
 mod people;
 mod plan;
 mod progress;
-mod redact;
 mod registry;
 mod status;
 #[cfg(test)]
