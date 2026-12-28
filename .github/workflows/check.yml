@@ -3367,9 +3367,11 @@ jobs:
           key: fuzz-build-${{ env.FUZZ_TOOLCHAIN }}-${{ hashFiles('crates/gateway/fuzz/Cargo.lock') }}
           restore-keys: ${{ github.event_name == 'pull_request' && format('fuzz-build-{0}-', env.FUZZ_TOOLCHAIN) || '' }}
 
-      - name: The pinned nightly Rust and cargo-fuzz
+      - name: The pinned Rust, the pinned nightly, and cargo-fuzz
         timeout-minutes: 5
         run: |
+          # The targets' format check runs the pinned Rust's cargo fmt.
+          rustup toolchain install
           rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
           mkdir -p "$RUNNER_TEMP/bin"
           bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/rust-fuzz/cargo-fuzz/releases/download/0.13.2/cargo-fuzz-0.13.2-x86_64-unknown-linux-musl.tar.gz \
