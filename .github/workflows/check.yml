@@ -3269,11 +3269,23 @@ jobs:
     env:
       # cargo-fuzz needs a nightly Rust for its sanitizers.
       FUZZ_TOOLCHAIN: nightly-2026-12-01
+      SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
     defaults:
       run:
         working-directory: crates/gateway
     steps:
       - *checkout
+
+      # The targets' dependencies as main's last build compiled them; only main saves, as with the Rust job's cache.
+      - id: fuzz-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &fuzz-paths |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            crates/gateway/fuzz/target/
+          key: fuzz-build-${{ env.FUZZ_TOOLCHAIN }}-${{ hashFiles('crates/gateway/fuzz/Cargo.lock') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('fuzz-build-{0}-', env.FUZZ_TOOLCHAIN) || '' }}
 
       - name: The pinned nightly Rust and cargo-fuzz
         timeout-minutes: 5
@@ -3294,8 +3306,17 @@ jobs:
           # cargo-fuzz's own build targets musl, which its sanitizers don't take.
           cargo "+$FUZZ_TOOLCHAIN" fuzz build --target x86_64-unknown-linux-gnu
           mkdir "$RUNNER_TEMP/fuzz-targets"
-          find fuzz/target/x86_64-unknown-linux-gnu/release -maxdepth 1 -type f -executable -exec cp -t "$RUNNER_TEMP/fuzz-targets" {} +
+          # The targets by name, so one the cache holds from an older build doesn't come along.
+          for target in $(cargo "+$FUZZ_TOOLCHAIN" fuzz list); do
+            cp "fuzz/target/x86_64-unknown-linux-gnu/release/$target" "$RUNNER_TEMP/fuzz-targets/"
+          done
           ls -l "$RUNNER_TEMP/fuzz-targets"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.SAVE_CACHE == 'true' && steps.fuzz-cache.outputs.cache-hit != 'true'
+        with:
+          path: *fuzz-paths
+          key: ${{ steps.fuzz-cache.outputs.cache-primary-key }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
