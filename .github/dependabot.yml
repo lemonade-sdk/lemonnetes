@@ -1,54 +1,97 @@
 version: 2
-# The Rust toolchain and the images that build with it move in one pull request, since CI requires they agree.
+# One weekly pull request for each group, and one for each of the last three entries. The Rust toolchain and the image
+# that builds with it move in one pull request of their own, since CI requires they agree, and a new Rust's image comes
+# out days after it.
 multi-ecosystem-groups:
+  dependencies:
+    schedule:
+      interval: weekly
   rust:
     schedule:
       interval: weekly
 
+# Dependabot leaves an open pull request's branch alone, since each rebase reruns all of CI; `@dependabot rebase` asks
+# for one.
 updates:
   - package-ecosystem: github-actions
     directories:
       - /
       - /.github/actions/e2e-cpu
-    schedule:
-      interval: weekly
+    multi-ecosystem-group: dependencies
+    patterns: ["*"]
+    rebase-strategy: disabled
     cooldown:
       default-days: 7
-    groups:
-      actions:
-        patterns: ["*"]
 
   - package-ecosystem: pip
-    directory: /tests
-    schedule:
-      interval: weekly
+    directories:
+      - /tests
+      - /deploy/docs-fetch
+    multi-ecosystem-group: dependencies
+    patterns: ["*"]
+    rebase-strategy: disabled
     cooldown:
       default-days: 7
-    groups:
-      test-requirements:
-        patterns: ["*"]
-
-  - package-ecosystem: pip
-    directory: /deploy/docs-fetch
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      docs-fetch:
-        patterns: ["*"]
 
   - package-ecosystem: cargo
     directories:
       - /crates
       - /crates/gateway/fuzz
-    schedule:
-      interval: weekly
+    multi-ecosystem-group: dependencies
+    patterns: ["*"]
+    rebase-strategy: disabled
     cooldown:
       default-days: 7
-    groups:
-      crates:
-        patterns: ["*"]
+
+  - package-ecosystem: rust-toolchain
+    directory: /crates
+    multi-ecosystem-group: rust
+    patterns: ["*"]
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: docker
+    directory: /crates
+    multi-ecosystem-group: rust
+    patterns: ["*"]
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: docker
+    directories:
+      - /deploy/coder
+      - /deploy/coder/claude-code
+      - /deploy/docs-fetch
+      - /deploy/open-webui
+      - /tests/e2e/workspace
+      - /.github/pins
+    multi-ecosystem-group: dependencies
+    patterns: ["*"]
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
+    ignore:
+      # A Postgres major version can't read the previous one's data directory, so Coder's database moves by hand.
+      - dependency-name: library/postgres
+        update-types: ["version-update:semver-major"]
+      # kind stays on the oldest Kubernetes the chart supports, and K3s and k0s on the minor version the
+      # CLI installs; a K3s patch bump goes into the CLI's K3S_VERSION and the playbooks too, by hand.
+      - dependency-name: kindest/node
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: rancher/k3s
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: k0sproject/k0s
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  - package-ecosystem: terraform
+    directory: /deploy/coder/template
+    multi-ecosystem-group: dependencies
+    patterns: ["*"]
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
 
   # Lemonade's image in values.yaml and the one deploy/lemonade builds from, in one pull request, as CI requires.
   - package-ecosystem: docker
@@ -57,6 +100,7 @@ updates:
       - /deploy/lemonade
     schedule:
       interval: weekly
+    rebase-strategy: disabled
     cooldown:
       default-days: 7
     groups:
@@ -71,36 +115,11 @@ updates:
     directory: /deploy/chart/lemonnetes
     schedule:
       interval: weekly
+    rebase-strategy: disabled
     cooldown:
       default-days: 7
     allow:
       - dependency-name: zot
-
-  - package-ecosystem: docker
-    directory: /crates
-    multi-ecosystem-group: rust
-    patterns: ["*"]
-    cooldown:
-      default-days: 7
-
-  - package-ecosystem: docker
-    directories:
-      - /deploy/coder
-      - /deploy/coder/claude-code
-      - /deploy/docs-fetch
-      - /deploy/open-webui
-      - /tests/e2e/workspace
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      images:
-        patterns: ["*"]
-    # A Postgres major version can't read the previous one's data directory, so Coder's database moves by hand.
-    ignore:
-      - dependency-name: library/postgres
-        update-types: ["version-update:semver-major"]
 
   # Each blueprint image's base stays on the version its requirements, lockfiles, Playwright, AXIS, or AMD's chart
   # expect, so only the tag's digest moves.
@@ -116,6 +135,7 @@ updates:
       - /deploy/blueprints/pdf-to-podcast/image
     schedule:
       interval: weekly
+    rebase-strategy: disabled
     cooldown:
       default-days: 7
     groups:
@@ -124,36 +144,3 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
-
-  - package-ecosystem: docker
-    directory: /.github/pins
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      pins:
-        patterns: ["*"]
-    # kind stays on the oldest Kubernetes the chart supports, and K3s and k0s on the minor version the
-    # CLI installs; a K3s patch bump goes into the CLI's K3S_VERSION and the playbooks too, by hand.
-    ignore:
-      - dependency-name: kindest/node
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
-      - dependency-name: rancher/k3s
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
-      - dependency-name: k0sproject/k0s
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
-
-  - package-ecosystem: rust-toolchain
-    directory: /crates
-    multi-ecosystem-group: rust
-    patterns: ["*"]
-    cooldown:
-      default-days: 7
-
-  - package-ecosystem: terraform
-    directory: /deploy/coder/template
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
