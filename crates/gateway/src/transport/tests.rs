@@ -8,7 +8,6 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use hyper_util::server::graceful::GracefulShutdown;
 use rustls::pki_types::pem::PemObject;
-use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::Instant;
 use tokio_rustls::client::TlsStream;
@@ -174,8 +173,8 @@ async fn the_readmes_hello_is_answered_after_a_slow_load_in_many_small_writes() 
 }
 
 #[test]
-fn a_header_line_that_isnt_http_is_answered_with_an_empty_400_and_logged_at_warn_with_why() {
-    let lines = logged(|log| async move {
+fn a_header_line_that_isnt_http_is_answered_with_an_empty_400_and_writes_no_log_line() {
+    let lines = logged(|_| async move {
         // A carriage return left at the key's end, and a UTF-8 byte order mark before the line.
         for header in [
             format!("Authorization: Bearer {KEY}\r\r\n"),
@@ -185,7 +184,7 @@ fn a_header_line_that_isnt_http_is_answered_with_an_empty_400_and_logged_at_warn
             let gateway = world.gateway(config());
             let head =
                 format!("Host: localhost:13308\r\n{header}Content-Type: application/json\r\n");
-            let (mut client, _graceful) = client(&gateway, IDLE, &head, CHAT).await;
+            let (mut client, graceful) = client(&gateway, IDLE, &head, CHAT).await;
             let mut given = String::new();
             client.read_to_string(&mut given).await.unwrap();
             assert!(
@@ -195,32 +194,10 @@ fn a_header_line_that_isnt_http_is_answered_with_an_empty_400_and_logged_at_warn
                     && given.ends_with("\r\n\r\n"),
                 "{given}"
             );
-        }
-        let lines = || {
-            String::from_utf8_lossy(&log.0.lock().unwrap())
-                .lines()
-                .count()
-        };
-        for _ in 0..100 {
-            if lines() >= 2 {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            graceful.shutdown().await;
         }
     });
-    assert!(!lines.contains(KEY), "{lines}");
-    let warned: Vec<Value> = lines
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .filter(|line: &Value| line["level"] == "WARN")
-        .collect();
-    assert_eq!(warned.len(), 2, "{lines}");
-    for line in warned {
-        assert_eq!(
-            line["fields"]["error"], "invalid HTTP header parsed",
-            "{line}"
-        );
-    }
+    assert_eq!(lines, "");
 }
 
 #[tokio::test]

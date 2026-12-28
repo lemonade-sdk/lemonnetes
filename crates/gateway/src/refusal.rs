@@ -84,7 +84,7 @@ impl Refusal {
                 )
             );
         if unauthenticated {
-            tracing::info!(reason = reason.unwrap_or("unknown_key"), "refused a key");
+            tracing::debug!(reason = reason.unwrap_or("unknown_key"), "refused a key");
             return Self::invalid_key();
         }
         if matches!(reply.denial, Some(Denial::WatchFailing)) {

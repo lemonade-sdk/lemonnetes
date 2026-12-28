@@ -52,7 +52,7 @@ pub async fn serve_tls(
         .header_read_timeout(HEADER_TIMEOUT)
         .serve_connection(TokioIo::new(tls), service);
     match watcher.watch(connection).await {
-        Err(error) if error.is_parse() => tracing::warn!(
+        Err(error) if error.is_parse() => tracing::debug!(
             %error,
             "closed a connection whose request wasn't readable HTTP"
         ),

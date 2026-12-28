@@ -226,6 +226,18 @@ async fn an_unknown_key_is_refused_before_its_body_is_read_unlabeled_and_closing
     assert_eq!(refusal["error"]["code"], "invalid_api_key");
 }
 
+#[test]
+fn callers_without_a_valid_key_write_no_log_line_however_often_they_try() {
+    let text = logged(|_| async {
+        let gateway = World::alice().0.gateway(config());
+        for key in ["l8s-unknown"; 100] {
+            let (status, _) = called(&gateway, post(CHAT_PATH, key, CHAT)).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+        }
+    });
+    assert_eq!(text, "");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_refusal_says_to_retry_in_1_second_when_busy_in_5_when_not_ready_and_else_nothing() {
     let unready = World::unlisted().gateway(config());
