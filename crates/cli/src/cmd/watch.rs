@@ -104,6 +104,9 @@ pub enum Outcome {
     Completed,
     /// Its engine answered, and the gateway held the answer back, for this reason.
     Withheld(String),
+    /// Its answer went out as it streamed, and the gateway refused it as it ended, for this reason,
+    /// as for a key closed while it streamed.
+    Delivered(String),
     /// Its engine, or its client, ended it, with the kind of error the engine reported, if any.
     Failed(Option<String>),
     /// Refused, for this reason's code.
@@ -191,6 +194,7 @@ impl Row {
         Some(match outcome {
             Outcome::Completed => format!("completed{took}"),
             Outcome::Withheld(reason) => format!("answer withheld: {}", words(reason)),
+            Outcome::Delivered(reason) => format!("answer sent, then refused: {}", words(reason)),
             Outcome::Failed(error) => match (&self.denied, error) {
                 (Some(denied), _) => format!("refused: {}", words(denied)),
                 (None, Some(error)) => format!("failed{took}: {error}"),
@@ -324,10 +328,11 @@ impl Trace {
                 None
             }
             "request_completed" => {
-                let outcome = if fields.answer.as_deref() == Some("withheld") {
-                    Outcome::Withheld(fields.denial.clone().unwrap_or_default())
-                } else {
-                    Outcome::Completed
+                let denial = || fields.denial.clone().unwrap_or_default();
+                let outcome = match fields.answer.as_deref() {
+                    Some("withheld") => Outcome::Withheld(denial()),
+                    _ if forbidden => Outcome::Delivered(denial()),
+                    _ => Outcome::Completed,
                 };
                 self.end(pod, at, fields, outcome)
             }
@@ -1301,6 +1306,29 @@ mod tests {
             .is_ok();
         reading.abort();
         assert!(all, "only {} of 3 hosts read at once", *asks.borrow());
+    }
+
+    #[test]
+    fn a_stream_whose_key_closed_as_it_went_out_shows_as_refused_after_it_was_sent() {
+        let lines: Vec<&str> = LOG.lines().take(3).collect();
+        let mut closed: serde_json::Value = serde_json::from_str(lines[2]).unwrap();
+        let fields = &mut closed["fields"];
+        fields["l8s.decision"] = "forbid".into();
+        fields["l8s.reason"] = "session_closed".into();
+        fields["l8s.answer"] = "delivered".into();
+        let closed = closed.to_string();
+        let mut trace = Trace::default();
+        let ended: Vec<String> = [lines[0], lines[1], &closed]
+            .into_iter()
+            .flat_map(|line| trace.take("lemonade-gateway-0", line))
+            .map(|row| row.plain(&people(), &TimeZone::UTC))
+            .collect();
+        assert_eq!(
+            ended,
+            [
+                "03:47:20  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  answer sent, then refused: closed key"
+            ]
+        );
     }
 
     #[test]

@@ -561,6 +561,17 @@ impl App {
                             .bold(),
                     );
                 }
+                Outcome::Delivered(reason) => {
+                    routed(&mut spans, Span::from(format!("{wire}▶")));
+                    spans.push(
+                        Span::from(format!(
+                            " ✗ answer sent, then refused: {}",
+                            super::words(reason)
+                        ))
+                        .red()
+                        .bold(),
+                    );
+                }
                 Outcome::Failed(error) => {
                     routed(&mut spans, Span::from(format!("{wire}▶")));
                     let why = match (&row.denied, error) {
