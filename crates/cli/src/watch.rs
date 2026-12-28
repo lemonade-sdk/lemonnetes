@@ -470,11 +470,16 @@ impl Host {
         (engines, busy): (&[Engine], &BTreeMap<String, f64>),
         problems: &mut Vec<String>,
     ) -> Vec<Self> {
+        let names: Vec<String> = nodes.iter().map(ResourceExt::name_any).collect();
+        let read = futures::future::join_all(
+            names
+                .iter()
+                .map(|name| status::gpu_cards(client.clone(), name, lemonades)),
+        )
+        .await;
         let mut hosts = Vec::new();
-        for node in nodes {
-            let name = node.name_any();
-            let cards = status::gpu_cards(client.clone(), &name, lemonades)
-                .await
+        for ((node, name), cards) in nodes.iter().zip(names).zip(read) {
+            let cards = cards
                 .map(|(cards, _)| cards)
                 .map_err(|e| e.unwrap_or_else(|| "unknown".to_owned()));
             if let Some(Err(e)) = lemonades.get(&name) {
@@ -1220,6 +1225,37 @@ mod tests {
                 "03:48:00  alice  finance  tool runner  allowed",
             ]
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn hosts_are_read_at_once_so_one_that_never_answers_holds_up_no_other() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", silent.local_addr().unwrap());
+        let (asked, mut asks) = tokio::sync::watch::channel(0);
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((connection, _)) = silent.accept().await {
+                held.push(connection);
+                asked.send_replace(held.len());
+            }
+        });
+        let client = Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap();
+        let nodes: Vec<Node> = ["host-1", "host-2", "host-3"]
+            .into_iter()
+            .map(|name| {
+                serde_json::from_value(serde_json::json!({"metadata": {"name": name}})).unwrap()
+            })
+            .collect();
+        let reading = tokio::spawn(async move {
+            let (lemonades, busy) = (BTreeMap::new(), BTreeMap::new());
+            Host::read(client, &nodes, &lemonades, (&[], &busy), &mut Vec::new()).await
+        });
+        let all = asks.wait_for(|asked| *asked == 3);
+        let all = tokio::time::timeout(Duration::from_secs(10), all)
+            .await
+            .is_ok();
+        reading.abort();
+        assert!(all, "only {} of 3 hosts read at once", *asks.borrow());
     }
 
     #[test]
