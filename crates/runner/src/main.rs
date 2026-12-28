@@ -208,9 +208,7 @@ async fn run() -> Result<(), String> {
                         .timer(TokioTimer::new())
                         .header_read_timeout(HEADER_TIMEOUT)
                         .serve_connection(TokioIo::new(stream), service);
-                    if let Err(error) = watcher.watch(connection).await {
-                        tracing::debug!(%error, "a connection ended with an error");
-                    }
+                    _ = watcher.watch(connection).await;
                 });
             }
             _ = terminate.recv() => break,

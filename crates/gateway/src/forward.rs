@@ -36,20 +36,15 @@ pub(crate) struct Opened {
 impl Opened {
     pub(crate) fn refuse(mut self, refusal: Refusal) -> Refusal {
         self.open = false;
-        if let Err(reply) = self
+        _ = self
             .control
-            .refuse_request(&self.key, self.request, refusal.code)
-        {
-            tracing::debug!(code = ?reply.code, "a refused request was already ended");
-        }
+            .refuse_request(&self.key, self.request, refusal.code);
         refusal.audited()
     }
 
     fn fail(mut self, error: Option<&str>) {
         self.open = false;
-        if let Err(reply) = self.control.fail_request(&self.key, self.request, error) {
-            tracing::debug!(code = ?reply.code, "a failed request was already ended");
-        }
+        _ = self.control.fail_request(&self.key, self.request, error);
     }
 
     /// Refuses if the request's session may no longer use what it ran on.
@@ -63,10 +58,8 @@ impl Opened {
 
 impl Drop for Opened {
     fn drop(&mut self) {
-        if self.open
-            && let Err(reply) = self.control.fail_request(&self.key, self.request, None)
-        {
-            tracing::debug!(code = ?reply.code, "a failed request was already ended");
+        if self.open {
+            _ = self.control.fail_request(&self.key, self.request, None);
         }
     }
 }
@@ -276,13 +269,7 @@ impl Gateway {
                     }
                     (true, true) => match guard.complete(Answer::Sent) {
                         Ok(()) => ("ok", Ok(())),
-                        Err(refusal) => {
-                            tracing::debug!(
-                                code = refusal.code,
-                                "an answer ended after its request no longer passed"
-                            );
-                            (refusal.code, Err(refusal.code))
-                        }
+                        Err(refusal) => (refusal.code, Err(refusal.code)),
                     },
                 };
                 metrics.request(route.as_str(), &tags, outcome);

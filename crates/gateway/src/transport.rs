@@ -51,14 +51,7 @@ pub async fn serve_tls(
         .timer(TokioTimer::new())
         .header_read_timeout(HEADER_TIMEOUT)
         .serve_connection(TokioIo::new(tls), service);
-    match watcher.watch(connection).await {
-        Err(error) if error.is_parse() => tracing::debug!(
-            %error,
-            "closed a connection whose request wasn't readable HTTP"
-        ),
-        Err(error) => tracing::debug!(%error, "a connection ended with an error"),
-        Ok(()) => {}
-    }
+    _ = watcher.watch(connection).await;
 }
 
 const RELOAD_EVERY: Duration = Duration::from_secs(30);

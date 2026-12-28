@@ -191,12 +191,9 @@ async fn run() -> Result<(), String> {
                     continue;
                 };
                 let Some(admitted) = sources.admit(peer.ip()) else {
-                    tracing::debug!(source = %peer.ip(), "closed a connection past its source's share");
                     continue;
                 };
-                if let Err(error) = stream.set_nodelay(true) {
-                    tracing::debug!(%error, "kept Nagle's algorithm on a connection");
-                }
+                _ = stream.set_nodelay(true);
                 let acceptor = acceptor.clone();
                 let gateway = gateway.clone();
                 let watcher = graceful.watcher();
@@ -249,9 +246,7 @@ where
                 .header_read_timeout(HEADER_TIMEOUT)
                 .keep_alive(false)
                 .serve_connection(TokioIo::new(stream), service);
-            if let Err(error) = connection.await {
-                tracing::debug!(%error, "a plain HTTP connection ended with an error");
-            }
+            _ = connection.await;
         });
     }
 }

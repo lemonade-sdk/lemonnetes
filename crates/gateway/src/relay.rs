@@ -121,14 +121,7 @@ impl Gateway {
         let services = self.control.engine_services().unwrap_or_default();
         let scraped =
             futures::future::join_all(services.iter().map(|(service, endpoint)| async move {
-                let Some(endpoint) = endpoint else {
-                    tracing::debug!(service, "no ready endpoint to read Lemonade's metrics from");
-                    return None;
-                };
-                let Some(body) = self.ask(endpoint, "/metrics").await else {
-                    tracing::debug!(service, "couldn't read Lemonade's metrics");
-                    return None;
-                };
+                let body = self.ask(endpoint.as_ref()?, "/metrics").await?;
                 String::from_utf8(body.into())
                     .ok()
                     .map(|text| (service.as_str(), text))
