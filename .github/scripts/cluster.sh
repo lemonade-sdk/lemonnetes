@@ -46,16 +46,11 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
   echo "KUBECONFIG=$kubeconfig" >> "$GITHUB_ENV"
 fi
 
-fetch() {
-  curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$3" "$1"
-  echo "$2  $3" | sha256sum -c -
-}
-
 case "$flavor" in
   k3s)
     version=$(cli_pin K3S_VERSION)
     sha256=$(cli_pin K3S_INSTALL_SH_SHA256)
-    fetch "https://raw.githubusercontent.com/k3s-io/k3s/$version/install.sh" "$sha256" "$RUNNER_TEMP/k3s-install.sh"
+    bash "$(dirname "$0")/fetch.sh" "https://raw.githubusercontent.com/k3s-io/k3s/$version/install.sh" "$sha256" "$RUNNER_TEMP/k3s-install.sh"
     kernel_settings
     sudo install -d -m 700 /var/lib/rancher/k3s/server /var/lib/rancher/k3s/server/logs
     sudo install -m 600 "$k3s/audit.yaml" "$(k3s_file audit-policy-file)"
@@ -65,7 +60,7 @@ case "$flavor" in
     (umask 077 && sudo k3s kubectl config view --raw | tee "$kubeconfig" >/dev/null)
     ;;
   kind)
-    fetch https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 \
+    bash "$(dirname "$0")/fetch.sh" https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64 \
       aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d "$bin/kind"
     chmod +x "$bin/kind"
     bash "$(dirname "$0")/docker-network.sh" l8s-kind
@@ -85,7 +80,7 @@ case "$flavor" in
     sed -i "s#server: https://.*#server: https://$api#" "$kubeconfig"
     ;;
   minikube)
-    fetch https://github.com/kubernetes/minikube/releases/download/v1.39.0/minikube-linux-amd64 \
+    bash "$(dirname "$0")/fetch.sh" https://github.com/kubernetes/minikube/releases/download/v1.39.0/minikube-linux-amd64 \
       b738496da01be06bbaf80c688f57ce25acd3849fbb518155f3a88e03ef555aa4 "$bin/minikube"
     chmod +x "$bin/minikube"
     # minikube's default node, 2 CPUs and a quarter of the runner's memory, is smaller than the whole
@@ -96,7 +91,7 @@ case "$flavor" in
     minikube start --driver=docker --network=minikube --cni=calico --kubernetes-version=v1.37.0 --cpus=max --memory=max --wait=all
     ;;
   rke2)
-    fetch "https://raw.githubusercontent.com/rancher/rke2/v1.37.2+rke2r1/install.sh" \
+    bash "$(dirname "$0")/fetch.sh" "https://raw.githubusercontent.com/rancher/rke2/v1.37.2+rke2r1/install.sh" \
       42983c86d1da64a92061d83afb57630cedd69241989f1b0673f3db6c3d92ee6b "$RUNNER_TEMP/rke2-install.sh"
     sudo CURL_HOME="$(cd "$(dirname "$0")/../curl" && pwd)" INSTALL_RKE2_VERSION=v1.37.2+rke2r1 sh "$RUNNER_TEMP/rke2-install.sh"
     # RKE2's control plane requests 2,176 MiB of memory by default, which leaves a 16 GB runner no room to grow Lemonade's.
@@ -108,8 +103,8 @@ case "$flavor" in
     (umask 077 && sudo cat /etc/rancher/rke2/rke2.yaml | tee "$kubeconfig" >/dev/null)
     ;;
   kubeadm)
-    fetch https://pkgs.k8s.io/core:/stable:/v1.37/deb/Release.key \
-      7627818cf7bae52f9008c93e8b1f961f53dea11d40891778de216fb1b43be54d "$RUNNER_TEMP/kubernetes.asc"
+    bash "$(dirname "$0")/fetch.sh" https://pkgs.k8s.io/core:/stable:/v1.37/deb/Release.key \
+      63eefeef53f8cdf335fea58407ddfc47b2405eefb470f22ea157f7f1c0822f53 "$RUNNER_TEMP/kubernetes.asc"
     sudo install -m 644 "$RUNNER_TEMP/kubernetes.asc" /etc/apt/keyrings/
     echo "deb [signed-by=/etc/apt/keyrings/kubernetes.asc] https://pkgs.k8s.io/core:/stable:/v1.37/deb/ /" |
       sudo tee /etc/apt/sources.list.d/kubernetes.list >/dev/null
@@ -123,13 +118,13 @@ case "$flavor" in
     sudo kubeadm init --kubernetes-version=v1.37.2 --pod-network-cidr=10.244.0.0/16
     (umask 077 && sudo cat /etc/kubernetes/admin.conf | tee "$kubeconfig" >/dev/null)
     kubectl taint nodes --all node-role.kubernetes.io/control-plane-
-    fetch https://helm.cilium.io/cilium-1.20.5.tgz \
+    bash "$(dirname "$0")/fetch.sh" https://helm.cilium.io/cilium-1.20.5.tgz \
       0c7592eb75179ecf46dd3ec22145916f0164c4401214ea15afb5b230b1d11a21 "$RUNNER_TEMP/cilium.tgz"
     helm install cilium "$RUNNER_TEMP/cilium.tgz" --namespace kube-system \
       --set ipam.mode=kubernetes --set operator.replicas=1 --set "policyCIDRMatchMode={nodes}" --wait --timeout 5m
     ;;
   k3d)
-    fetch https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64 \
+    bash "$(dirname "$0")/fetch.sh" https://github.com/k3d-io/k3d/releases/download/v5.9.0/k3d-linux-amd64 \
       06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0 "$bin/k3d"
     chmod +x "$bin/k3d"
     # Each node is a host to the chart. K3s's embedded registry lets each pull images from the others;
@@ -177,7 +172,7 @@ esac
 # k0s, RKE2, and kubeadm ship no default storage class; Rancher's local-path provisioner is the one K3s bundles.
 if [ "$flavor" = k0s ] || [ "$flavor" = rke2 ] || [ "$flavor" = kubeadm ]; then
   manifest=$RUNNER_TEMP/local-path-storage.yaml
-  fetch https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.37/deploy/local-path-storage.yaml \
+  bash "$(dirname "$0")/fetch.sh" https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.37/deploy/local-path-storage.yaml \
     9781b39c24f3f651bd6d6e41b561e04e4904bbdb6d4f8c7a6009df3a702dcd65 "$manifest"
   sed -i -e 's#image: docker.io/rancher/local-path-provisioner:v0.0.37$#&@sha256:e757967a5ec338f6a9b371c5a9688bedaa8c3578ea3dd4db329ea0084be0a86f#' \
     -e "s#image: docker.io/library/busybox\$#image: $(pin docker.io/library/busybox:)#" "$manifest"

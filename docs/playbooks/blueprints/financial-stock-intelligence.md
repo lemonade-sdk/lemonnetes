@@ -23,24 +23,11 @@ Checked with its chart 0.6.1, from the commit [Run AMD's solution blueprints](RE
    $ns = "bp-stocks"
    ```
 
-2. Download the blueprint's chart into its folder, check its SHA-256, and unpack it:
+2. Download the blueprint's chart by its digest, and unpack it beside its kustomization. The same lines run in either shell:
 
    ```bash
-   cd deploy/blueprints/financial-stock-intelligence/chart
-   mkdir -p charts
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-financial-stock-intelligence --version 0.6.1 -d charts
-   echo "bed0dfcb1ed5d02c727ec0d9b5f3db32833ff1b8de73882f6120756d6e1a4f10  charts/aimsb-financial-stock-intelligence-0.6.1.tgz" | sha256sum -c &&
-   tar -xzf charts/aimsb-financial-stock-intelligence-0.6.1.tgz -C charts
-   cd - >/dev/null
-   ```
-
-   ```powershell
-   Push-Location deploy/blueprints/financial-stock-intelligence/chart
-   New-Item -ItemType Directory -Force charts | Out-Null
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-financial-stock-intelligence --version 0.6.1 -d charts
-   if ((Get-FileHash charts/aimsb-financial-stock-intelligence-0.6.1.tgz).Hash -ne "bed0dfcb1ed5d02c727ec0d9b5f3db32833ff1b8de73882f6120756d6e1a4f10") { throw "aimsb-financial-stock-intelligence-0.6.1.tgz doesn't match its SHA-256" }
-   tar -xzf charts/aimsb-financial-stock-intelligence-0.6.1.tgz -C charts
-   Pop-Location
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-financial-stock-intelligence@sha256:0ffc80d7e35e700b6a4a8f2f411641d0f23cd9d86295be9a56198ac20a630566 -d deploy/blueprints/financial-stock-intelligence/chart
+   tar -xzf deploy/blueprints/financial-stock-intelligence/chart/aimsb-financial-stock-intelligence@sha256-0ffc80d7e35e700b6a4a8f2f411641d0f23cd9d86295be9a56198ac20a630566.tgz -C deploy/blueprints/financial-stock-intelligence/chart
    ```
 
 3. Build the blueprint's image from [its Dockerfile](../../../deploy/blueprints/financial-stock-intelligence/image/Dockerfile), and check that it's the image this playbook was checked with. bash prints `true`. Then load it into your cluster, as [Build a blueprint's image](README.md#build-a-blueprints-image) says:

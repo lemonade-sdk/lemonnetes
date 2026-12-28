@@ -1,12 +1,13 @@
 //! The gateway's metrics on a port of their own, which never name a person, key, session,
 //! prompt, or answer, nor in a label a request, and Lemonade's own beside them, relayed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 use control::TraceId;
 use http::{Method, Request, Response, StatusCode};
+use parking_lot::Mutex;
 use prometheus_client::encoding::EncodeLabelSet;
 use prometheus_client::encoding::text::encode;
 use prometheus_client::metrics::counter::Counter;
@@ -84,9 +85,13 @@ struct Trace {
 
 type Linked = HistogramWithExemplars<Trace>;
 
+/// An engine at a scrape: the tags of the keys it serves, once control reports it, its slots, but
+/// none once control no longer serves it and it holds no request, its requests running and waiting,
+/// and its oldest waiting request's wait for a slot.
 pub struct EngineLoad<'a> {
     pub name: &'a str,
     pub tags: Option<&'a str>,
+    pub slots: Option<usize>,
     pub running: usize,
     pub waiting: usize,
     pub longest_wait: Duration,
@@ -94,6 +99,9 @@ pub struct EngineLoad<'a> {
 
 pub struct Scrape<'a> {
     pub engines: &'a [EngineLoad<'a>],
+    /// Whether `engines` holds every engine control serves, so one no longer among those with slots
+    /// is gone; not while control can't decide.
+    pub engines_known: bool,
     /// Control's counts, `None` while it can't decide.
     pub users: Option<usize>,
     pub sessions: Option<usize>,
@@ -108,6 +116,9 @@ pub struct Metrics {
     requests: Family<Answered, Counter>,
     first_token: Family<Client, Linked, fn() -> Linked>,
     engine_requests: Family<Engine, Gauge>,
+    engine_slots: Family<EngineName, Gauge>,
+    /// The engines `engine_slots` reports.
+    slotted: Mutex<BTreeSet<String>>,
     engine_wait: Family<EngineName, Histogram, fn() -> Histogram>,
     longest_wait: Family<EngineName, Gauge<f64, AtomicU64>>,
     duration: Family<RouteName, Linked, fn() -> Linked>,
@@ -134,6 +145,8 @@ impl Default for Metrics {
             requests: Family::default(),
             first_token,
             engine_requests: Family::default(),
+            engine_slots: Family::default(),
+            slotted: Mutex::default(),
             engine_wait: Family::new_with_constructor(|| Histogram::new(ENGINE_WAIT_BUCKETS)),
             longest_wait: Family::default(),
             duration: Family::new_with_constructor(|| Linked::new(DURATION_BUCKETS.into_iter())),
@@ -174,6 +187,11 @@ impl Metrics {
             "engine_requests",
             "Requests each engine is running, and those waiting for it",
             self.engine_requests.clone(),
+        );
+        registry.register(
+            "engine_slots",
+            "Slots each engine has: the requests the gateway runs on it at once",
+            self.engine_slots.clone(),
         );
         registry.register_with_unit(
             "engine_wait",
@@ -291,10 +309,38 @@ impl Metrics {
         );
     }
 
+    /// Sets the slots of each of `engines` that has them, and once `engines_known`, stops reporting
+    /// those of an engine gone.
+    fn report_slots(&self, engines: &[EngineLoad], engines_known: bool) {
+        let mut slotted = self.slotted.lock();
+        let mut reported = BTreeSet::new();
+        for engine in engines {
+            if let Some(slots) = engine.slots {
+                self.engine_slots
+                    .get_or_create(&EngineName {
+                        engine: engine.name.to_owned(),
+                    })
+                    .set(i64::try_from(slots).unwrap_or(i64::MAX));
+                reported.insert(engine.name.to_owned());
+            }
+        }
+        if engines_known {
+            for gone in slotted.difference(&reported) {
+                self.engine_slots.remove(&EngineName {
+                    engine: gone.clone(),
+                });
+            }
+            *slotted = reported;
+        } else {
+            slotted.extend(reported);
+        }
+    }
+
     /// An engine's series start at zero, so a rate counts its first requests too.
     pub fn encode(&self, scrape: &Scrape) -> String {
         let Scrape {
             engines,
+            engines_known,
             users,
             sessions,
             control_current,
@@ -332,6 +378,7 @@ impl Metrics {
                 family.clear();
             }
         }
+        self.report_slots(engines, engines_known);
         for engine in engines {
             for (state, count) in [("running", engine.running), ("waiting", engine.waiting)] {
                 self.engine_requests
@@ -384,9 +431,9 @@ impl Gateway {
             (&Method::GET, "/metrics/lemonade") => return self.lemonade_metrics().await,
             _ => return full(StatusCode::NOT_FOUND, "text/plain", "not found"),
         }
-        let reported: BTreeMap<String, String> = self
-            .control
-            .engine_labels()
+        let labels = self.control.engine_labels();
+        let engines_known = labels.is_some();
+        let reported: BTreeMap<String, String> = labels
             .unwrap_or_default()
             .iter()
             .map(|(engine, label)| (engine.clone(), label.to_string()))
@@ -407,6 +454,8 @@ impl Gateway {
             .map(|(engine, (running, waiting))| EngineLoad {
                 name: engine,
                 tags: reported.get(engine).map(String::as_str),
+                slots: (!engines_known || reported.contains_key(engine) || running + waiting > 0)
+                    .then_some(self.config.engine_parallel),
                 running: *running,
                 waiting: *waiting,
                 longest_wait: waits.get(engine).map_or(Duration::ZERO, |w| w.longest(now)),
@@ -415,6 +464,7 @@ impl Gateway {
         drop(waits);
         let text = self.metrics.encode(&Scrape {
             engines: &engines,
+            engines_known,
             users: self.control.users(),
             sessions: self.control.sessions(),
             control_current: self.control.current().is_ok(),

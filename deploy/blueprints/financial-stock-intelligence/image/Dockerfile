@@ -3,7 +3,7 @@
 # l8s-bp-financial-stock-intelligence:0.6.1.
 # requirements.txt is the one in the blueprint's chart 0.6.1, which its playbook unpacks, moved past its pins only as
 # far as constraints.txt needs, since uv keeps the versions it finds in the file it writes:
-#   grep -v '^#' ../chart/charts/aimsb-financial-stock-intelligence/src/requirements.txt > requirements.txt
+#   grep -v '^#' ../chart/aimsb-financial-stock-intelligence/src/requirements.txt > requirements.txt
 #   sed 's/==/>=/' requirements.txt | uv pip compile - --constraint constraints.txt --universal --python-version 3.12 --generate-hashes
 #     --no-header --no-annotate -o requirements.txt
 FROM docker.io/library/python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016

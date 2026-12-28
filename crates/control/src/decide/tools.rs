@@ -14,6 +14,15 @@ use crate::wire::{KeyHash, Name, TraceId};
 /// The header agentgateway reads a session's tags from: sorted, comma-separated, and empty for
 /// public data. The gateway sets it, and drops any a client sent.
 pub const TAGS_HEADER: &str = "l8s-tags";
+/// A `tools/call` as its MCP session names it, for its audit lines: its session by the hash of
+/// the session's ID, never the ID, which lets the key's holder use the session; and its JSON-RPC
+/// id, which MCP keeps unique in a session.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ToolCall<'a> {
+    pub mcp_session: Option<&'a str>,
+    pub request: Option<&'a str>,
+}
+
 /// The port agentgateway serves MCP on.
 const AGENTGATEWAY_PORT: u16 = 3000;
 
@@ -58,19 +67,22 @@ impl Control {
         Ok(holder.label)
     }
 
-    /// Whether `key`'s session may call the Tool `tool`'s server's tool `name` now, audited: its
-    /// label within its person's clearance, and the Tool served, naming `name`, and approved for
-    /// each of its tags. Returns the label.
+    /// Whether `key`'s session may make `call` of the Tool `tool`'s server's tool `name` now,
+    /// audited: its label within its person's clearance, and the Tool served, naming `name`, and
+    /// approved for each of its tags. Returns the label.
     pub fn check_tool(
         &self,
         key: &KeyHash,
         trace_id: TraceId,
         tool: &Name,
         name: &str,
+        call: ToolCall<'_>,
     ) -> Result<Label, ErrorReply> {
         let holder = self.holder(key)?;
         let audit = Audit {
             tool: Some(tool.as_str()),
+            mcp_session: call.mcp_session,
+            jsonrpc_request: call.request,
             ..Audit::of("tool_call", &holder, trace_id)
         };
         let decided =
@@ -98,6 +110,25 @@ impl Control {
                 audit.write(Err(&denial));
                 Err(denial.into())
             }
+        }
+    }
+
+    /// Records that `key`'s `call`, decided, was refused with `code` for the key's calls running,
+    /// naming it as its decision did.
+    pub fn refused_tool_call(
+        &self,
+        key: &KeyHash,
+        trace_id: TraceId,
+        call: ToolCall<'_>,
+        code: &'static str,
+    ) {
+        if let Ok(holder) = self.holder(key) {
+            Audit {
+                mcp_session: call.mcp_session,
+                jsonrpc_request: call.request,
+                ..Audit::of("request_refused", &holder, trace_id)
+            }
+            .write_reason(Some(code));
         }
     }
 
@@ -224,6 +255,7 @@ mod tests {
     use kube::{Api, Client, Config, Resource};
     use serde_json::json;
 
+    use super::ToolCall;
     use crate::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User, UserSpec};
     use crate::facts::{Control, Stores};
     use crate::wire::{KeyHash, Name, TraceId};
@@ -321,6 +353,7 @@ mod tests {
                 TraceId::random(),
                 &Name::new(tool).unwrap(),
                 "run",
+                ToolCall::default(),
             )
             .err()
             .map(|reply| reply.denial.unwrap())
@@ -361,6 +394,7 @@ mod tests {
                     TraceId::random(),
                     &Name::new("runner").unwrap(),
                     name,
+                    ToolCall::default(),
                 )
                 .err()
                 .map(|reply| reply.denial.unwrap())

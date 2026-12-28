@@ -491,6 +491,55 @@ async fn a_call_past_the_keys_limit_is_a_tools_error_the_model_reads() {
     assert_eq!(reached, 1, "only initialize reached the tools");
 }
 
+#[test]
+fn a_call_and_its_refusal_for_the_keys_load_name_it_alike_by_its_id_and_never_its_session() {
+    let text = logged(|_| async {
+        let (gateway, _received) = gateway(StatusCode::OK).await;
+        called(&gateway, mcp(KEY, None, INITIALIZE)).await;
+        let tools = gateway.tools.as_ref().unwrap();
+        let key = KeyHash::of(KEY);
+        let _running = [tools.admit(&key).unwrap(), tools.admit(&key).unwrap()];
+        let long = "1".repeat(65);
+        for id in ["7", r#""7""#, r#""request-7""#, &format!(r#""{long}""#)] {
+            let body = format!(
+                r#"{{"jsonrpc":"2.0","id":{id},"method":"tools/call","params":{{"name":"runner_run","arguments":{{}}}}}}"#
+            );
+            let request = Request::post("/mcp")
+                .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                .header(ACCEPT, "application/json, text/event-stream")
+                .header(SESSION, "session-1")
+                .body(Full::new(Bytes::from(body)))
+                .unwrap();
+            called(&gateway, request).await;
+        }
+    });
+    let audited: Vec<Value> = text
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|line| line["target"] == "audit")
+        .map(|line| {
+            let fields = &line["fields"];
+            json!([
+                fields["l8s.action"],
+                fields["jsonrpc.request.id"],
+                fields["mcp.session.id"],
+            ])
+        })
+        .collect();
+    let session = String::from(KeyHash::of("session-1"));
+    let mut expected = Vec::new();
+    for id in [json!("7"), json!(r#""7""#), json!("request-7"), Value::Null] {
+        expected.push(json!(["tool_call", id, session]));
+        expected.push(json!(["request_refused", id, session]));
+    }
+    assert_eq!(
+        audited.last_chunk::<8>().map(|chunk| chunk.to_vec()),
+        Some(expected),
+        "{text}"
+    );
+    assert!(!text.contains("session-1"), "{text}");
+}
+
 #[tokio::test]
 async fn prompts_and_resources_are_listed_empty_by_the_gateway() {
     let (gateway, received) = gateway(StatusCode::OK).await;

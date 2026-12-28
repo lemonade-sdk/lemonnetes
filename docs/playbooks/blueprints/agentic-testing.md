@@ -23,19 +23,11 @@ Checked with its chart 0.5.4, from the commit [Run AMD's solution blueprints](RE
    $ns = "bp-testing"
    ```
 
-2. Download the blueprint's chart beside its kustomization, check its SHA-256, and unpack it:
+2. Download the blueprint's chart by its digest, and unpack it beside its kustomization. The same lines run in either shell:
 
    ```bash
-   mkdir -p deploy/blueprints/agentic-testing/chart/charts
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-testing --version 0.5.4 -d deploy/blueprints/agentic-testing/chart/charts
-   (cd deploy/blueprints/agentic-testing/chart/charts && echo "17e04a1db3f7515293bdea70b29f20d40d4bd91c38a4c01cd1e2355b8096d63c  aimsb-agentic-testing-0.5.4.tgz" | sha256sum -c && tar -xzf aimsb-agentic-testing-0.5.4.tgz)
-   ```
-
-   ```powershell
-   New-Item -ItemType Directory -Force deploy/blueprints/agentic-testing/chart/charts | Out-Null
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-testing --version 0.5.4 -d deploy/blueprints/agentic-testing/chart/charts
-   if ((Get-FileHash deploy/blueprints/agentic-testing/chart/charts/aimsb-agentic-testing-0.5.4.tgz).Hash -ne "17e04a1db3f7515293bdea70b29f20d40d4bd91c38a4c01cd1e2355b8096d63c") { throw "aimsb-agentic-testing-0.5.4.tgz doesn't match its SHA-256" }
-   tar -xzf deploy/blueprints/agentic-testing/chart/charts/aimsb-agentic-testing-0.5.4.tgz -C deploy/blueprints/agentic-testing/chart/charts
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-testing@sha256:817d381c9bcbf4c0fbf4c399b995473c3b3ac842522c0db238fa456005e93903 -d deploy/blueprints/agentic-testing/chart
+   tar -xzf deploy/blueprints/agentic-testing/chart/aimsb-agentic-testing@sha256-817d381c9bcbf4c0fbf4c399b995473c3b3ac842522c0db238fa456005e93903.tgz -C deploy/blueprints/agentic-testing/chart
    ```
 
 3. Build the blueprint's image from [its Dockerfile](../../../deploy/blueprints/agentic-testing/image/Dockerfile), and check that it's the image this playbook was checked with. bash prints `true`. Then [load it into your cluster](README.md#build-a-blueprints-image):

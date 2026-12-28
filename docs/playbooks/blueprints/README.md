@@ -23,12 +23,7 @@ Each uses Qwen3-VL-8B-Instruct unless it says otherwise:
 
 Each playbook says what other models work. CI runs every playbook's steps as written, on kind on the CPU, in bash and then in PowerShell 7 on Linux: MRI analysis, agentic RAG, AutoGen Studio, and chat's LibreChat on each pull request, and the other eight each night. Windows PowerShell 5.1 hasn't run them. A few also ran on Strix Halo GPUs, as their playbooks say.
 
-AMD's other blueprints have no playbook yet. From reading their charts and code at the same commit:
-
-- **In progress:** continuedev-assistant, whose autocomplete needs `/v1/completions`, which the gateway doesn't serve; fintech-fraud-detection, with graph and XGBoost models on GPUs of its own, and no LLM; and retail-assistant, with CLIP image embeddings, which the gateway doesn't serve.
-- **Should work with settings:** med-assist, which needs a Whisper model and its own UDP LoadBalancer, takes the first model `/v1/models` lists, and waits for the model without the key; and telecom-assistant, which needs Whisper and Kokoro models, gpt-oss-20b in place of its large default, gpt-oss-120b, and waits without the key.
-- **Needs a blueprint change:** llm-router, whose classifier embeds without a key, whose one classifier key sends every tag's prompts to one engine, and which drops tools, `response_format`, and images.
-- **Out of scope:** fintech-kyc-onboarding as packaged, whose back end always requests a GPU and runs `rocminfo`; protein-prediction, OpenFold3 on an MI300X, with no LLM; and video-intelligence, with GPU pods of its own, CLIP, and embeddings without a key.
+AMD's other blueprints have no playbook yet: continuedev-assistant, fintech-fraud-detection, fintech-kyc-onboarding, llm-router, med-assist, protein-prediction, retail-assistant, telecom-assistant, and video-intelligence. Some need routes the gateway doesn't serve, and some run no LLM ([#178](https://github.com/lemonade-sdk/lemonnetes/issues/178)).
 
 ## What Lemonnetes hosts, and what it doesn't
 
@@ -41,7 +36,7 @@ Each blueprint's folder in [deploy/blueprints](../../../deploy/blueprints) rende
 
 ## Set up a namespace
 
-Every playbook starts here: you make the blueprint's namespace, give it bob's key, and lock its network down. You need the `l8s` CLI, `kubectl`, Helm, `jq`, and a clone of the repository at the release's tag, with every step run from its root. The chart's admission policy, which gives pods the gateway's certificate, needs Kubernetes 1.36 or later.
+Every playbook starts here: you make the blueprint's namespace, give it bob's key, and lock its network down. You need the `l8s` CLI, `kubectl`, Helm 3.17.0 or later, which pulls charts by digest, `jq`, and a clone of the repository at the release's tag, with every step run from its root. The chart's admission policy, which gives pods the gateway's certificate, needs Kubernetes 1.36 or later.
 
 The playbook's first step names the namespace in `ns`, or `$ns` in PowerShell. Then, in the same shell, run these lines, which work in either shell:
 
@@ -63,9 +58,9 @@ kubectl -n "$ns" apply -f deploy/blueprints/network-policy.yaml
 
 - **amd64 nodes:** AMD's images, like Lemonade's, are built for amd64 alone, so [amd64](../../../deploy/blueprints/amd64/kustomization.yaml) keeps each blueprint's pods on amd64 nodes.
 
-The playbook's next steps download AMD's chart, check its SHA-256, and install it:
+The playbook's next steps download AMD's chart and install it:
 
-- **The checksum is the chart's only pin,** since kustomize doesn't compare a `helmCharts` entry's version with the chart it finds. In bash, `sha256sum` prints the chart's file and `OK`.
+- **The digest is the chart's only pin,** since kustomize doesn't compare a `helmCharts` entry's version with the chart it finds. A registry that doesn't hold it answers `not found`.
 - **`kubectl` warns** that the Deployments would violate restricted Pod Security. That's expected: restricted-defaults.yaml gives their pods the settings as Kubernetes creates them.
 - **To change a setting later,** edit the blueprint's folder and run its install lines again.
 
@@ -96,7 +91,7 @@ Blueprints' own defaults, such as Llama 3.3 70B, aren't in the [catalog](../mode
 - **Models that think first,** such as Qwen3.6-35B-A3B, can run out of a blueprint's token or time limits, as in [preventative healthcare](preventative-healthcare.md).
 - **Blueprints at one tag share its engines,** with each other and with people's chats and agents. A blueprint adds no GPU memory unless it needs a model or tags no engine serves.
 - **Each further engine of Qwen3.6-35B-A3B** takes about 25 to 28 GiB of GPU memory, by its `ctxSize` and slots. [Size engines](../models.md#size-engines) has the rest.
-- **An engine runs 4 requests at once,** `engineParallel`, and holds 32 more waiting. A request that waits 300 seconds for a slot, `gateway.slotWaitSeconds`, gets 503 `engine_busy`. A blueprint that sends many at once takes its turn with everyone else at its tags.
+- **An engine's slots and queue** are shared by everyone at its tags ([bounds](../../design.md#bounds-before-and-after-the-key)).
 
 ## Build a blueprint's image
 
@@ -112,10 +107,10 @@ Then load the archive into the cluster. The blueprint names its image by tag, wi
 kind load image-archive l8s-bp-<name>.tar --name <cluster>
 ```
 
-On K3s, on each host that may run the blueprint's pods:
+On K3s, on each host that may run the blueprint's pods. K3s imports it within seconds, and pins it, so the kubelet's image cleanup leaves it:
 
 ```bash
-sudo k3s ctr images import l8s-bp-<name>.tar
+sudo install -D -m 600 l8s-bp-<name>.tar /var/lib/rancher/k3s/agent/images/l8s-bp-<name>.tar
 ```
 
 Loading on Rancher Desktop hasn't been checked.
@@ -126,7 +121,7 @@ Lemonnetes is a prototype, not meant for real patient data yet. This maps what i
 
 - **Access control, (a).** Lemonnetes: a key per person, and a label that keeps a tag's data on its own engines; Secrets encrypted in K3s's datastore (`--secrets-encryption`), with the key on the same disk. You add: one install per person, since the blueprints' apps have no sign-in, reached through a port-forward on that person's Kubernetes credentials; LUKS on the disk that holds `/var/lib/rancher/k3s/storage`, since local-path volumes aren't encrypted; and a shorter `JWT_EXPIRES_IN` in Open WebUI than its 4 weeks.
 - **Audit controls, (b).** Lemonnetes: a content-free audit line per gateway decision, and the API server's audit log, kept 14 days by default (`l8s install --audit-days` changes it), in files of 100 MB. You add: shipping both off the host, kept as long as your policy says. Treat pod logs as patient data: the clinical orchestrator logs what it finds in each note.
-- **Integrity, (c).** Lemonnetes: charts checked by SHA-256, images pinned by digest, or built from the repository and checked by digest, and restricted Pod Security through admission policies. You add: backups off the host. Velero's file-system backup skips `hostPath` volumes, which local-path makes unless its `defaultVolumeType` is `local`.
+- **Integrity, (c).** Lemonnetes: charts pinned by digest, images pinned by digest or built from the repository and checked by digest, and restricted Pod Security through admission policies. You add: backups off the host. Velero's file-system backup skips `hostPath` volumes, which local-path makes unless its `defaultVolumeType` is `local`.
 - **Person or entity authentication, (d).** Lemonnetes: keys stored only as SHA-256 hashes, and issued only by `l8s:operators`. You add: what (a) says, since the apps authenticate no one.
 - **Transmission security, (e).** Lemonnetes: TLS to the gateway, from the key sidecar too; WireGuard between hosts; NetworkPolicies that let a blueprint's pods reach only DNS, the gateway, and each other; and no `--internet` once a namespace is set up. You add: TLS in front of an app's page for anyone not on the host.
 

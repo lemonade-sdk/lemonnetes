@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use control::policy::{Label, TOOL_ANSWER_TIMEOUT};
-use control::{KeyHash, Name, TAGS_HEADER, TraceId};
+use control::{KeyHash, Name, TAGS_HEADER, ToolCall, TraceId};
 use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, ORIGIN, RETRY_AFTER};
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -197,6 +197,9 @@ const CALLS_PER_KEY: usize = 2;
 /// How long an MCP session may go unused before the gateway forgets it: agentgateway's own.
 const SESSION_IDLE: Duration = Duration::from_mins(30);
 const MAX_SESSIONS: usize = 65_536;
+
+/// The longest JSON-RPC id an audit line names; a client chooses it, so a longer one is left out.
+const LOGGED_ID: usize = 64;
 /// The most MCP sessions one key may have; past that, the gateway forgets that key's least
 /// recently used, so one key can't push out everyone else's.
 const SESSIONS_PER_KEY: usize = 16;
@@ -362,7 +365,8 @@ impl Gateway {
         };
         upstream = upstream.header(TAGS_HEADER, tags);
         let (body, id, held) = if method == Method::POST {
-            match self.message(&key, trace_id, user, tools, request).await {
+            let taken = self.message(&key, trace_id, user, tools, session.as_deref(), request);
+            match taken.await {
                 Ok(taken) => taken,
                 Err(refusal) => return *refusal,
             }
@@ -426,6 +430,7 @@ impl Gateway {
         trace_id: TraceId,
         user: &str,
         tools: &Tools,
+        session: Option<&str>,
         request: Request<B>,
     ) -> Result<(Bytes, Value, Option<OwnedSemaphorePermit>), Box<Response<crate::Body>>>
     where
@@ -449,12 +454,27 @@ impl Gateway {
         let Some(tool) = &message.tool else {
             return Ok((received.body, message.id, None));
         };
+        let session = session.map(|id| String::from(KeyHash::of(id)));
+        // A string that reads as JSON is quoted, so `7` and `"7"` name two calls.
+        let request = match &message.id {
+            Value::String(id) if serde_json::from_str::<Value>(id).is_ok() => {
+                Some(Value::String(id.clone()).to_string())
+            }
+            Value::String(id) => Some(id.clone()),
+            Value::Number(id) => Some(id.to_string()),
+            _ => None,
+        }
+        .filter(|id| id.len() <= LOGGED_ID);
+        let call = ToolCall {
+            mcp_session: session.as_deref(),
+            request: request.as_deref(),
+        };
         let (prefix, name) = tool.split_once('_').unwrap_or((tool, ""));
         let decided = Name::new(prefix)
             .map_err(|_| invalid("a tool's name is letters, digits, and punctuation"))
             .and_then(|prefix| {
                 self.control
-                    .check_tool(key, trace_id, &prefix, name)
+                    .check_tool(key, trace_id, &prefix, name, call)
                     .map_err(Refusal::from)
             });
         if let Err(refusal) = decided {
@@ -478,11 +498,11 @@ impl Gateway {
             });
             let body = json!({"jsonrpc": "2.0", "id": message.id, "result": result});
             let mut busy = full(StatusCode::OK, "application/json", body.to_string());
-            busy.extensions_mut().insert(Refusal::new(
-                StatusCode::TOO_MANY_REQUESTS,
-                "too_many_tool_calls",
-                why,
-            ));
+            let refusal =
+                Refusal::new(StatusCode::TOO_MANY_REQUESTS, "too_many_tool_calls", why).audited();
+            self.control
+                .refused_tool_call(key, trace_id, call, refusal.code);
+            busy.extensions_mut().insert(refusal);
             return Err(Box::new(busy));
         };
         Ok((received.body, message.id, Some(held)))

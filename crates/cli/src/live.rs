@@ -108,10 +108,11 @@ pub struct Lemonade {
     pub engines: BTreeMap<String, Registered>,
 }
 
-/// An engine's requests running and waiting at the gateway, and its longest wait for a slot,
-/// which an older gateway doesn't give.
+/// An engine's slots at the gateway, its requests running and waiting there, and its longest wait
+/// for a slot; an older gateway gives neither its slots nor its longest wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Queue {
+    pub slots: Option<u64>,
     pub running: u64,
     pub waiting: u64,
     pub longest_wait: Option<Duration>,
@@ -315,45 +316,99 @@ pub fn parse_node_exporter(text: &str) -> Vec<Card> {
     cards
 }
 
-/// Each engine's requests and longest wait, from the gateway's metrics `text`.
+/// Each sample of `family` in Prometheus's text `text`, as its labels and its value.
+fn samples<'a>(text: &'a str, family: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
+    text.lines().filter_map(move |line| {
+        let (labels, value) = line
+            .strip_prefix(family)?
+            .strip_prefix('{')?
+            .split_once("} ")?;
+        Some((labels, value.trim()))
+    })
+}
+
+/// The value of the label `name` among a sample's `labels`.
+fn label<'a>(labels: &'a str, name: &str) -> Option<&'a str> {
+    labels.split(',').find_map(|pair| {
+        pair.strip_prefix(name)?
+            .strip_prefix("=\"")?
+            .strip_suffix('"')
+    })
+}
+
+/// Each engine's slots, requests, and longest wait, from the gateway's metrics `text`, one pod's or
+/// several's: their requests add up, and their slots and longest waits are the most any gives.
 pub fn parse_queues(text: &str) -> BTreeMap<String, Queue> {
     let mut queues: BTreeMap<String, Queue> = BTreeMap::new();
-    for line in text.lines() {
-        let (family, rest) = if let Some(rest) = line.strip_prefix("l8s_gateway_engine_requests{") {
-            ("requests", rest)
-        } else if let Some(rest) = line.strip_prefix("l8s_gateway_engine_longest_wait_seconds{") {
-            ("longest", rest)
-        } else {
-            continue;
-        };
-        let Some((labels, value)) = rest.split_once("} ") else {
-            continue;
-        };
-        let value = value.trim();
-        let label = |name: &str| {
-            labels.split(',').find_map(|pair| {
-                pair.strip_prefix(name)?
-                    .strip_prefix("=\"")?
-                    .strip_suffix('"')
-            })
-        };
-        let Some(engine) = label("engine") else {
+    for (labels, value) in samples(text, "l8s_gateway_engine_requests") {
+        let Some(engine) = label(labels, "engine") else {
             continue;
         };
         let queue = queues.entry(engine.to_owned()).or_default();
-        match (family, label("state")) {
-            ("requests", Some("running")) => queue.running = value.parse().unwrap_or_default(),
-            ("requests", Some("waiting")) => queue.waiting = value.parse().unwrap_or_default(),
-            ("longest", _) => {
-                queue.longest_wait = value
-                    .parse()
-                    .ok()
-                    .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
-            }
+        match label(labels, "state") {
+            Some("running") => queue.running += value.parse::<u64>().unwrap_or_default(),
+            Some("waiting") => queue.waiting += value.parse::<u64>().unwrap_or_default(),
             _ => {}
         }
     }
+    for (labels, value) in samples(text, "l8s_gateway_engine_slots") {
+        if let Some(engine) = label(labels, "engine") {
+            let queue = queues.entry(engine.to_owned()).or_default();
+            queue.slots = queue.slots.max(value.parse().ok());
+        }
+    }
+    for (labels, value) in samples(text, "l8s_gateway_engine_longest_wait_seconds") {
+        if let Some(engine) = label(labels, "engine") {
+            let queue = queues.entry(engine.to_owned()).or_default();
+            let waited = value
+                .parse()
+                .ok()
+                .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
+            queue.longest_wait = queue.longest_wait.max(waited);
+        }
+    }
     queues
+}
+
+/// An engine's latest answer as its Lemonade reports it: tokens a second, and the seconds to its
+/// first token.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Speed {
+    pub tokens_per_second: Option<f64>,
+    pub first_token: Option<f64>,
+}
+
+/// What Lemonade's metrics `text`, as the gateway relays them, give: each engine's `Speed`, and
+/// each Lemonade's GPU use in percent, by its engine Service.
+pub fn parse_lemonade_metrics(text: &str) -> (BTreeMap<String, Speed>, BTreeMap<String, f64>) {
+    let mut speeds: BTreeMap<String, Speed> = BTreeMap::new();
+    let families = [
+        ("lemonade_model_tokens_per_second", false),
+        ("lemonade_model_time_to_first_token_seconds", true),
+    ];
+    for (family, first_token) in families {
+        for (labels, value) in samples(text, family) {
+            let (Some(engine), Ok(value)) = (label(labels, "model_name"), value.parse::<f64>())
+            else {
+                continue;
+            };
+            let speed = speeds.entry(engine.to_owned()).or_default();
+            if first_token {
+                speed.first_token = Some(value);
+            } else {
+                speed.tokens_per_second = Some(value);
+            }
+        }
+    }
+    let busy = samples(text, "lemonade_gpu_usage_percent")
+        .filter_map(|(labels, value)| {
+            Some((
+                label(labels, "engine_service")?.to_owned(),
+                value.parse().ok()?,
+            ))
+        })
+        .collect();
+    (speeds, busy)
 }
 
 /// Each host's Lemonade, by its node: what `LEMONADE_SCRIPT` read in the newest running pod there.
@@ -423,12 +478,37 @@ pub async fn node_exporter(client: Client, node: &str) -> Result<Vec<Card>, Stri
     Ok(parse_node_exporter(&text))
 }
 
-/// Each engine's requests and longest wait, from a running gateway pod's metrics.
+/// Each engine's slots, requests, and longest wait, from every running gateway pod's metrics: a
+/// rollout runs the new pod beside the old one while it drains.
 pub async fn queues(
     client: Client,
     settings: &Settings,
 ) -> Result<BTreeMap<String, Queue>, String> {
     let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
+    let running = gateway_pods(&pods, settings).await?;
+    let texts = futures::future::try_join_all(
+        running
+            .iter()
+            .map(|pod| get(&pods, pod, GATEWAY_METRICS, "/metrics")),
+    )
+    .await?;
+    Ok(parse_queues(&texts.join("\n")))
+}
+
+/// The answer at `path` on a running gateway pod's metrics port.
+pub async fn gateway_metrics(
+    client: Client,
+    settings: &Settings,
+    path: &str,
+) -> Result<String, String> {
+    let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
+    let running = gateway_pods(&pods, settings).await?;
+    let pod = running.first().ok_or("the gateway isn't running")?;
+    get(&pods, pod, GATEWAY_METRICS, path).await
+}
+
+/// The gateway's running pods' names, or why there are none.
+async fn gateway_pods(pods: &Api<Pod>, settings: &Settings) -> Result<Vec<String>, String> {
     let listed = pods
         .list(
             &ListParams::default()
@@ -437,13 +517,15 @@ pub async fn queues(
         )
         .await
         .map_err(|e| format!("listing the gateway's pods: {e}"))?;
-    let pod = listed
+    let running: Vec<String> = listed
         .items
-        .first()
-        .and_then(|p| p.metadata.name.clone())
-        .ok_or("the gateway isn't running")?;
-    let text = get(&pods, &pod, GATEWAY_METRICS, "/metrics").await?;
-    Ok(parse_queues(&text))
+        .into_iter()
+        .filter_map(|pod| pod.metadata.name)
+        .collect();
+    if running.is_empty() {
+        return Err("the gateway isn't running".to_owned());
+    }
+    Ok(running)
 }
 
 /// Runs `script` in `pod`'s Lemonade container, and returns what it printed.
@@ -635,23 +717,46 @@ health {"all_models_loaded": []}
     }
 
     #[test]
-    fn the_gateway_s_metrics_give_each_engine_s_requests_and_longest_wait() {
+    fn the_gateway_s_metrics_give_each_engine_s_slots_requests_and_longest_wait() {
         let queues = parse_queues(concat!(
             "# TYPE l8s_gateway_engine_requests gauge\n",
             "l8s_gateway_engine_requests{engine=\"lemonade-finance-1\",state=\"running\"} 4\n",
             "l8s_gateway_engine_requests{engine=\"lemonade-finance-1\",state=\"waiting\"} 3\n",
+            "l8s_gateway_engine_slots{engine=\"lemonade-finance-1\"} 4\n",
             "l8s_gateway_engine_longest_wait_seconds{engine=\"lemonade-finance-1\"} 292.25\n",
             "l8s_gateway_engine_wait_seconds_count{engine=\"lemonade-finance-1\"} 9\n",
         ));
         assert_eq!(
             queues.get("lemonade-finance-1"),
             Some(&Queue {
+                slots: Some(4),
                 running: 4,
                 waiting: 3,
                 longest_wait: Some(Duration::from_millis(292_250))
             })
         );
         assert_eq!(queues.len(), 1);
+    }
+
+    #[test]
+    fn lemonade_s_relayed_metrics_give_each_engine_s_speed_and_each_lemonade_s_gpu_use() {
+        let (speeds, busy) = parse_lemonade_metrics(include_str!(
+            "../tests/fixtures/gateway-lemonade-metrics.txt"
+        ));
+        assert_eq!(
+            speeds,
+            BTreeMap::from([(
+                "lemonade-finance-5304c89c".to_owned(),
+                Speed {
+                    tokens_per_second: Some(15.563_827_229_441_472),
+                    first_token: Some(0.262_412),
+                }
+            )])
+        );
+        assert_eq!(
+            busy,
+            BTreeMap::from([("lemonade-lemonade".to_owned(), 0.0)])
+        );
     }
 
     #[test]

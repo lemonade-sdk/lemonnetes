@@ -26,32 +26,24 @@ Checked with its chart 0.3.0 and images 0.3.0, from the commit [Run AMD's soluti
    $ns = "bp-podcast"
    ```
 
-2. Download the blueprint's chart beside its kustomization, check its SHA-256, and unpack it:
+2. Download the blueprint's chart by its digest, and unpack it beside its kustomization. The same lines run in either shell:
 
    ```bash
-   mkdir -p deploy/blueprints/pdf-to-podcast/chart/charts
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-pdf-to-podcast --version 0.3.0 -d deploy/blueprints/pdf-to-podcast/chart/charts
-   (cd deploy/blueprints/pdf-to-podcast/chart/charts && echo "c0c4f441a4c839883a0107ad6b3b126c3f5ae570d9060a1a0aa819f64cde2233  aimsb-pdf-to-podcast-0.3.0.tgz" | sha256sum -c && tar -xzf aimsb-pdf-to-podcast-0.3.0.tgz)
-   ```
-
-   ```powershell
-   New-Item -ItemType Directory -Force deploy/blueprints/pdf-to-podcast/chart/charts | Out-Null
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-pdf-to-podcast --version 0.3.0 -d deploy/blueprints/pdf-to-podcast/chart/charts
-   if ((Get-FileHash deploy/blueprints/pdf-to-podcast/chart/charts/aimsb-pdf-to-podcast-0.3.0.tgz).Hash -ne "c0c4f441a4c839883a0107ad6b3b126c3f5ae570d9060a1a0aa819f64cde2233") { throw "aimsb-pdf-to-podcast-0.3.0.tgz doesn't match its SHA-256" }
-   tar -xzf deploy/blueprints/pdf-to-podcast/chart/charts/aimsb-pdf-to-podcast-0.3.0.tgz -C deploy/blueprints/pdf-to-podcast/chart/charts
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-pdf-to-podcast@sha256:8a432391334ba65498be07e22a17ba0216868cd2a46e7cb0cf319119072fee12 -d deploy/blueprints/pdf-to-podcast/chart
+   tar -xzf deploy/blueprints/pdf-to-podcast/chart/aimsb-pdf-to-podcast@sha256-8a432391334ba65498be07e22a17ba0216868cd2a46e7cb0cf319119072fee12.tgz -C deploy/blueprints/pdf-to-podcast/chart
    ```
 
 3. Build the app's image from [its Dockerfile](../../../deploy/blueprints/pdf-to-podcast/image/Dockerfile), check that it's the image this playbook was checked with (bash prints `true`), and load it into your cluster, as [Build a blueprint's image](README.md#build-a-blueprints-image) says:
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-pdf-to-podcast.tar,rewrite-timestamp=true,name=l8s-bp-pdf-to-podcast:0.3.0 deploy/blueprints/pdf-to-podcast/image
-   tar -xOf l8s-bp-pdf-to-podcast.tar index.json | jq -e '.manifests[0].digest == "sha256:abe019db44743c0067e6eb407fdefd6042a28d48782a71b3a887ae63bddf7e4d"'
+   tar -xOf l8s-bp-pdf-to-podcast.tar index.json | jq -e '.manifests[0].digest == "sha256:03fb5d74e03845f106f995115b840b9aa3b7e0672b9c5afea9e06f5e05747deb"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-pdf-to-podcast.tar,rewrite-timestamp=true,name=l8s-bp-pdf-to-podcast:0.3.0 deploy/blueprints/pdf-to-podcast/image
-   if ((tar -xOf l8s-bp-pdf-to-podcast.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:abe019db44743c0067e6eb407fdefd6042a28d48782a71b3a887ae63bddf7e4d") { throw "l8s-bp-pdf-to-podcast.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-pdf-to-podcast.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:03fb5d74e03845f106f995115b840b9aa3b7e0672b9c5afea9e06f5e05747deb") { throw "l8s-bp-pdf-to-podcast.tar isn't the image this playbook names" }
    ```
 
 4. Install it, and wait for it. The same lines run in either shell:

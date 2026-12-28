@@ -23,24 +23,11 @@ Checked with its chart 0.4.1 and image 0.4.1, from the commit [Run AMD's solutio
    $ns = "bp-mri"
    ```
 
-2. Download the blueprint's chart into its folder, check its SHA-256, and unpack it:
+2. Download the blueprint's chart by its digest, and unpack it beside its kustomization. The same lines run in either shell:
 
    ```bash
-   cd deploy/blueprints/mri-analysis/chart
-   mkdir -p charts
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-mri-analysis --version 0.4.1 -d charts
-   echo "4f8010ffaf1e1a619310a90d706e7bc2c921d1ea6ff44462b77abc2e7e5b429d  charts/aimsb-mri-analysis-0.4.1.tgz" | sha256sum -c &&
-   tar -xzf charts/aimsb-mri-analysis-0.4.1.tgz -C charts
-   cd - >/dev/null
-   ```
-
-   ```powershell
-   Push-Location deploy/blueprints/mri-analysis/chart
-   New-Item -ItemType Directory -Force charts | Out-Null
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-mri-analysis --version 0.4.1 -d charts
-   if ((Get-FileHash charts/aimsb-mri-analysis-0.4.1.tgz).Hash -ne "4f8010ffaf1e1a619310a90d706e7bc2c921d1ea6ff44462b77abc2e7e5b429d") { throw "aimsb-mri-analysis-0.4.1.tgz doesn't match its SHA-256" }
-   tar -xzf charts/aimsb-mri-analysis-0.4.1.tgz -C charts
-   Pop-Location
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-mri-analysis@sha256:31739bf4ff6fcc50e525abd7f0995fc8dc89b5dfbf80eb39e6c9d3670771390f -d deploy/blueprints/mri-analysis/chart
+   tar -xzf deploy/blueprints/mri-analysis/chart/aimsb-mri-analysis@sha256-31739bf4ff6fcc50e525abd7f0995fc8dc89b5dfbf80eb39e6c9d3670771390f.tgz -C deploy/blueprints/mri-analysis/chart
    ```
 
 3. Install it, and wait for it. The same lines run in either shell:

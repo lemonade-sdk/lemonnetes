@@ -22,41 +22,30 @@
   <a href="https://discord.gg/Gw8EJc8fXw">Discord</a>
 </h3>
 
-One private AI endpoint for a group: Lemonade's local models, with Kubernetes' controls and scale.
+Lemonade turns one computer into an AI server for you. Lemonnetes turns your computers into one private AI service for everyone.
 
-- **A research lab** shares one Strix Halo: each person gets a key, and a project's sensitive data runs only on engines of its own label.
-- **A class** gives every student a key to the same models, and closes the keys when the term ends.
-- **A small team** starts on one Linux computer and adds more as it grows, all behind one URL.
+- **Deciding for a team?** Chat and coding assistants on computers you own, with no cloud model. Each person gets a key you can turn off, and you start with one machine and add more as you grow. [What it protects](docs/security.md)
+- **New to this?** Have a Linux PC with an AMD GPU, like a Strix Halo? Share its AI with your team, class, or household, and watch it work on a dashboard. [Quickstart](docs/playbooks/quickstart.md)
+- **Using Lemonade?** The Lemonade you know, for many people and machines: a key per person, one URL for several computers, and agents in hardened workspaces. [How it compares](docs/compare.md)
+- **Know Kubernetes?** A Helm chart and a Rust gateway for multi-tenant LLM serving on AMD GPUs: OpenAI and Anthropic APIs, routing by each key's label, MCP tools, and Prometheus metrics, on K3s or Kubernetes 1.36+ with NetworkPolicy. [How it works](docs/design.md)
 
 > [!WARNING]
 > 🍋 **Fresh-squeezed prototype.** Lemonnetes is great for homelabs and experiments, but it isn't ready for production yet. Releases may change things; each release's notes say how to upgrade.
 
 <!-- The demo GIF goes here. -->
 
-**Lemonnetes** is said like the end of Kubernetes, and **l8s** is its short form, as k8s is for Kubernetes.
+## What's in it
 
-## What you get
-
-<table>
-<tr>
-<td width="33%" valign="top"><b>🤖 Agents, self-hosted</b><br>Claude Code in Coder workspaces, a sandboxed code runner, and an allowlisted docs fetcher.</td>
-<td width="33%" valign="top"><b>📊 A dashboard</b><br>Every host, engine, and request, in Prometheus and Perses.</td>
-<td width="33%" valign="top"><b>🧩 12 blueprints</b><br>Chat, PDF to podcast, agentic RAG, translation, and more, each with a playbook CI runs.</td>
-</tr>
-</table>
+- **A Helm chart** that runs Lemonade on K3s or another Kubernetes 1.36+, one pod per computer.
+- **A gateway** that checks each person's key, and sends each request only to engines of that key's label.
+- **The `l8s` CLI**, which installs K3s and the chart, joins computers, and issues keys.
+- **Optional:** shared MCP tools, Coder workspaces for agents, a Prometheus and Perses dashboard, and 12 blueprints.
 
 ## How it works
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture.dark.svg">
   <img alt="alice's apps, with a key for research, and bob's browser, through Open WebUI and a Coder workspace holding a public key, reach the gateway on the K3s server. The gateway sends MCP calls to the tools and each request only to Lemonade engines of its key's exact label: the server's research and public engines, or host-2's public engine. Prometheus and Perses chart every host and the gateway." src="docs/assets/architecture.light.svg" width="720">
-</picture>
-
-What's Lemonnetes's own, and what you can swap or leave out:
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/layers.dark.svg">
-  <img alt="Lemonnetes's layers, from the bottom: hardware, with AMD GPUs and CPUs, and the NPU planned; Kubernetes, K3s or any Kubernetes 1.36 or 1.37, with AMD's device plugin or another, and DRA planned; engines, Lemonade in its slim image or its own, with replica engines such as Plasm coming; the core, which isn't swappable: the gateway, control, the custom resources, the l8s CLI, and the Helm chart; optional tools over MCP; and apps and agents, any client with a key, and optional Open WebUI, Coder, and blueprints. Beside them, optional Prometheus and Perses, or your own Prometheus." src="docs/assets/layers.light.svg" width="720">
 </picture>
 
 ## Built on
@@ -83,7 +72,7 @@ What's Lemonnetes's own, and what you can swap or leave out:
   <a href="https://www.envoyproxy.io"><img alt="Envoy" src="https://img.shields.io/badge/Envoy-proxy-AC6199?logo=envoyproxy&logoColor=white"></a>
   <a href="https://prometheus.io"><img alt="Prometheus" src="https://img.shields.io/badge/Prometheus-metrics-E6522C?logo=prometheus&logoColor=white"></a>
   <a href="https://perses.dev"><img alt="Perses" src="https://img.shields.io/badge/Perses-dashboard-555555"></a>
-  <a href="https://docs.sigstore.dev/cosign/"><img alt="cosign" src="https://img.shields.io/badge/cosign-signing-555555"></a>
+  <a href="https://www.sigstore.dev"><img alt="Sigstore" src="https://img.shields.io/badge/Sigstore-provenance-555555"></a>
 </p>
 
 ## Works with
@@ -98,7 +87,7 @@ What's Lemonnetes's own, and what you can swap or leave out:
   <a href="docs/playbooks/blueprints/autogen-studio.md" title="AutoGen Studio"><img src="https://raw.githubusercontent.com/microsoft/autogen/8390985108cb1e3881f5f7297765758d8ad2540c/python/docs/src/_static/images/logo/logo.svg" alt="AutoGen Studio" width="60"></a>
 </p>
 
-Other apps work too, with a key, through the routes the gateway serves: OpenAI's chat completions, Responses, embeddings, reranking, transcription, speech, and image generation, and Anthropic's Messages. It doesn't serve `/v1/completions`, which Continue's autocomplete needs, or image edits ([Connect apps](docs/playbooks/connect-apps.md)).
+Other apps work too, with a key, through OpenAI's and Anthropic's APIs ([which routes](docs/playbooks/models.md#what-lemonade-features-work-and-how-to-set-them)).
 
 ## Getting started
 
@@ -127,7 +116,7 @@ Bring questions and ideas to an issue or to the [Lemonnetes channel on Lemonade'
 
 ## License
 
-Lemonnetes is licensed under the [Apache License 2.0](LICENSE). [THIRD-PARTY.md](THIRD-PARTY.md) lists the third-party code in what each release publishes, and the licenses of the models the docs use.
+Lemonnetes is licensed under the [Apache License 2.0](LICENSE). [THIRD-PARTY.md](THIRD-PARTY.md) lists the third-party code in what each release publishes, and the licenses of the models its catalog and docs name.
 
 <p align="center">
   <img alt="Capt. Lemon, the Lemonnetes captain, waving and steering a ship's wheel" title="Capt. Lemon" src="docs/assets/brand/mascot.svg" width="120">

@@ -2,7 +2,7 @@ Steps that need root (each runs through sudo):
   none
 
 Plan:
-  [check] helm version --short is v3.14.0 or later
+  [check] helm version --short is v3.17.0 or later
   [check] stop if Helm holds the release pending, from an install, upgrade, or rollback that stopped partway
   [helm]  (umask 077; helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --namespace lemonade > /home/alice/.cache/l8s/crds.yaml)
   [helm]  (umask 077; helm show chart oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --namespace lemonade > /home/alice/.cache/l8s/chart.yaml)

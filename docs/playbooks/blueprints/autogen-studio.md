@@ -22,32 +22,24 @@ Checked with its chart 0.5.9, from the commit [Run AMD's solution blueprints](RE
    $ns = "bp-studio"
    ```
 
-2. Download the blueprint's chart beside its kustomization, check its SHA-256, and unpack it:
+2. Download the blueprint's chart by its digest, and unpack it beside its kustomization. The same lines run in either shell:
 
    ```bash
-   mkdir -p deploy/blueprints/autogen-studio/chart/charts
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-autogenstudio --version 0.5.9 -d deploy/blueprints/autogen-studio/chart/charts
-   (cd deploy/blueprints/autogen-studio/chart/charts && echo "3a612ed14943ba25dc4834dd47bf0b2e6c2ec6e514382510ce9ed9bcad2b1b88  aimsb-autogenstudio-0.5.9.tgz" | sha256sum -c && tar -xzf aimsb-autogenstudio-0.5.9.tgz)
-   ```
-
-   ```powershell
-   New-Item -ItemType Directory -Force deploy/blueprints/autogen-studio/chart/charts | Out-Null
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-autogenstudio --version 0.5.9 -d deploy/blueprints/autogen-studio/chart/charts
-   if ((Get-FileHash deploy/blueprints/autogen-studio/chart/charts/aimsb-autogenstudio-0.5.9.tgz).Hash -ne "3a612ed14943ba25dc4834dd47bf0b2e6c2ec6e514382510ce9ed9bcad2b1b88") { throw "aimsb-autogenstudio-0.5.9.tgz doesn't match its SHA-256" }
-   tar -xzf deploy/blueprints/autogen-studio/chart/charts/aimsb-autogenstudio-0.5.9.tgz -C deploy/blueprints/autogen-studio/chart/charts
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-autogenstudio@sha256:112d7c7d82b3afd16f06d6c7f28ce47fd1117072f0a7e40bcda85e4b7b2f31af -d deploy/blueprints/autogen-studio/chart
+   tar -xzf deploy/blueprints/autogen-studio/chart/aimsb-autogenstudio@sha256-112d7c7d82b3afd16f06d6c7f28ce47fd1117072f0a7e40bcda85e4b7b2f31af.tgz -C deploy/blueprints/autogen-studio/chart
    ```
 
 3. Build the blueprint's image from [its Dockerfile](../../../deploy/blueprints/autogen-studio/image/Dockerfile), and check that it's the image this playbook was checked with. bash prints `true`. Then [load it into your cluster](README.md#build-a-blueprints-image):
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-autogen-studio.tar,rewrite-timestamp=true,name=l8s-bp-autogen-studio:0.5.9 deploy/blueprints/autogen-studio/image
-   tar -xOf l8s-bp-autogen-studio.tar index.json | jq -e '.manifests[0].digest == "sha256:2743c013ec01df3812cd5ab44068e5acfcae808e7d4ecc3d520b46bba431c1e9"'
+   tar -xOf l8s-bp-autogen-studio.tar index.json | jq -e '.manifests[0].digest == "sha256:e69551d2dc24461b784b268458a6b13ef9feddf3476c58b57040d5933eb59fae"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-autogen-studio.tar,rewrite-timestamp=true,name=l8s-bp-autogen-studio:0.5.9 deploy/blueprints/autogen-studio/image
-   if ((tar -xOf l8s-bp-autogen-studio.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:2743c013ec01df3812cd5ab44068e5acfcae808e7d4ecc3d520b46bba431c1e9") { throw "l8s-bp-autogen-studio.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-autogen-studio.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:e69551d2dc24461b784b268458a6b13ef9feddf3476c58b57040d5933eb59fae") { throw "l8s-bp-autogen-studio.tar isn't the image this playbook names" }
    ```
 
 4. Install it, and wait for it. The same lines run in either shell:

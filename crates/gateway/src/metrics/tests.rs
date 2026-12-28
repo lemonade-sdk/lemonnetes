@@ -2,6 +2,7 @@ use bytes::Bytes;
 use control::KeyHash;
 use http::{Request, StatusCode};
 use http_body_util::{BodyExt, Empty};
+use kube::runtime::watcher;
 
 use super::*;
 use crate::harness::*;
@@ -48,6 +49,7 @@ async fn before_any_request_every_known_series_is_listed_at_zero_and_what_isnt_k
             r#"l8s_gateway_requests_total{route="images_generations",tags="finance",outcome="ok",code="200"} 0"#,
             r#"l8s_gateway_engine_requests{engine="engine-finance",state="running"} 0"#,
             r#"l8s_gateway_engine_requests{engine="engine-finance",state="waiting"} 0"#,
+            &format!(r#"l8s_gateway_engine_slots{{engine="engine-finance"}} {PARALLEL}"#),
             "l8s_users 1",
             "l8s_sessions 1",
         ] {
@@ -204,4 +206,22 @@ async fn a_streamed_answers_first_token_and_duration_link_to_its_request_id_as_e
         assert_eq!(linked.len(), 1, "{metric}\n{text}");
         assert!(linked[0].contains(series), "{}", linked[0]);
     }
+}
+
+#[tokio::test]
+async fn an_engine_control_no_longer_serves_stops_reporting_its_slots() {
+    let (mut world, _engine, _ready) = World::unready();
+    let gateway = world.gateway(config());
+    let slots = format!(r#"l8s_gateway_engine_slots{{engine="engine-finance"}} {PARALLEL}"#);
+    let before = scraped(&gateway, None).await;
+    assert!(before.lines().any(|line| line == slots), "{before}");
+    let (_, _, _, old, _, _) = objects(0);
+    world
+        .deployments
+        .apply_watcher_event(&watcher::Event::Delete(old.clone()));
+    world
+        .control
+        .observe::<control::crd::ModelDeployment>(&Ok(watcher::Event::Delete(old)));
+    let after = scraped(&gateway, None).await;
+    assert!(!after.contains("l8s_gateway_engine_slots{"), "{after}");
 }

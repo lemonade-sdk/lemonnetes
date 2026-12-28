@@ -22,24 +22,11 @@ Checked with its chart 0.3.1 and image 0.3.1, from the commit [Run AMD's solutio
    $ns = "bp-health"
    ```
 
-2. Download the blueprint's chart into its folder, check its SHA-256, and unpack it:
+2. Download the blueprint's chart by its digest, and unpack it beside its kustomization. The same lines run in either shell:
 
    ```bash
-   cd deploy/blueprints/preventative-healthcare/chart
-   mkdir -p charts
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-preventative-healthcare --version 0.3.1 -d charts
-   echo "9bee6965a614b85a907b3ce03af6afce53eefd02620b81cc507994c096556126  charts/aimsb-preventative-healthcare-0.3.1.tgz" | sha256sum -c &&
-   tar -xzf charts/aimsb-preventative-healthcare-0.3.1.tgz -C charts
-   cd - >/dev/null
-   ```
-
-   ```powershell
-   Push-Location deploy/blueprints/preventative-healthcare/chart
-   New-Item -ItemType Directory -Force charts | Out-Null
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-preventative-healthcare --version 0.3.1 -d charts
-   if ((Get-FileHash charts/aimsb-preventative-healthcare-0.3.1.tgz).Hash -ne "9bee6965a614b85a907b3ce03af6afce53eefd02620b81cc507994c096556126") { throw "aimsb-preventative-healthcare-0.3.1.tgz doesn't match its SHA-256" }
-   tar -xzf charts/aimsb-preventative-healthcare-0.3.1.tgz -C charts
-   Pop-Location
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-preventative-healthcare@sha256:e334dbe3d48247a40bc61a58563b78ca29554d835b2c338b65d5cafeba369d71 -d deploy/blueprints/preventative-healthcare/chart
+   tar -xzf deploy/blueprints/preventative-healthcare/chart/aimsb-preventative-healthcare@sha256-e334dbe3d48247a40bc61a58563b78ca29554d835b2c338b65d5cafeba369d71.tgz -C deploy/blueprints/preventative-healthcare/chart
    ```
 
 3. Install it, and wait for it. The same lines run in either shell:

@@ -1,9 +1,9 @@
 # The gateway's image, which also holds the code runner: docker build -t l8s-gateway crates
-# The CLI alone: docker build --target cli --output <directory> crates
-# The CLI for Windows: docker build --target cli-windows --output <directory> crates, or cli-windows-arm64 for Arm
+# The CLI alone: docker build --target cli --output <directory> crates, with --platform windows/amd64 or windows/arm64
+# for Windows
 # A release's CLI, which installs its release's chart by default: add --build-arg L8S_VERSION=<the chart's version>
 # The third-party notices alone: docker build --target notices --output <directory> crates
-# The image and the Linux CLI cross-compile, so --platform linux/amd64,linux/arm64 builds both on either.
+# The image and the CLI cross-compile, so --platform linux/amd64,linux/arm64 builds both on either.
 # Rust's image for the crates' tests, as CONTRIBUTING runs them: docker build --target test -t l8s-crates-test crates
 FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS debian
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
@@ -13,9 +13,10 @@ RUN echo "APT::Snapshot \"$(sed -n 's|^# http://snapshot.debian.org/archive/debi
 
 # Not FROM rust, whose RUSTUP_TOOLCHAIN would skip rust-toolchain.toml's lint components.
 FROM debian AS test
-# l8s join reads the host's routes with iproute2's ip, and its tests read this one's.
+# l8s join reads the host's routes with iproute2's ip, and its tests read this one's; l8s install's
+# download tests run curl, as its plan does.
 RUN apt-get -o Acquire::Retries=5 update; \
-    apt-get -o Acquire::Retries=5 install -y --no-install-recommends iproute2; \
+    apt-get -o Acquire::Retries=5 install -y --no-install-recommends curl iproute2; \
     rm -rf /var/lib/apt/lists/*
 
 FROM debian AS rust
@@ -70,11 +71,19 @@ RUN target=$(cat /target); \
     cp "target/$target/release/l8s-gateway" "target/$target/release/l8s-code-runner" /; \
     touch -d @0 /l8s-gateway /l8s-code-runner
 
-# Linked statically with musl, so it runs on any distribution.
+# On Linux, linked statically with musl, so it runs on any distribution. Rust's gnullvm targets expect LLVM's MinGW
+# toolchain, whose libunwind zig also provides. -Brepro is LLD's --no-insert-timestamp.
 FROM zigbuild AS build-cli
-ARG TARGETARCH
+ARG TARGETOS TARGETARCH
+ENV CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C link-arg=-Wl,-Brepro" \
+    CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C link-arg=-lunwind -C link-arg=-Wl,-Brepro"
 COPY --from=recipe /recipe.json /
-RUN case $TARGETARCH in amd64) target=x86_64-unknown-linux-musl ;; arm64) target=aarch64-unknown-linux-musl ;; esac; \
+RUN case $TARGETOS/$TARGETARCH in \
+      linux/amd64) target=x86_64-unknown-linux-musl ;; \
+      linux/arm64) target=aarch64-unknown-linux-musl ;; \
+      windows/amd64) target=x86_64-pc-windows-gnu ;; \
+      windows/arm64) target=aarch64-pc-windows-gnullvm ;; \
+    esac; \
     echo "$target" > /target; \
     rustup target add "$target"; \
     cargo chef cook --recipe-path /recipe.json --release --locked --zigbuild --target "$target" -p cli
@@ -82,44 +91,10 @@ COPY . .
 ARG L8S_VERSION
 RUN target=$(cat /target); \
     cargo auditable zigbuild --release --locked --target "$target" -p cli; \
-    cp "target/$target/release/l8s" /
+    cp "target/$target/release/l8s$([ "$TARGETOS" != windows ] || echo .exe)" /
 
 FROM scratch AS cli
-COPY --from=build-cli /l8s /l8s
-
-FROM rust AS build-windows
-COPY --from=zigbuild /usr/local/bin/cargo-auditable /usr/local/bin/cargo-chef /usr/local/bin/
-RUN apt-get -o Acquire::Retries=5 update; \
-    apt-get -o Acquire::Retries=5 install -y --no-install-recommends gcc-mingw-w64-x86-64; \
-    rm -rf /var/lib/apt/lists/*; \
-    rustup target add x86_64-pc-windows-gnu
-# Otherwise the executable carries the time it was linked, and symbols named after rustc's random temporary
-# directories.
-ENV CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS="-C link-arg=-Wl,--no-insert-timestamp" \
-    CARGO_PROFILE_RELEASE_STRIP=symbols
-WORKDIR /src
-COPY --from=recipe /recipe.json /
-RUN cargo chef cook --recipe-path /recipe.json --release --locked --target x86_64-pc-windows-gnu -p cli
-COPY . .
-ARG L8S_VERSION
-RUN cargo auditable build --release --locked -p cli --target x86_64-pc-windows-gnu
-
-FROM scratch AS cli-windows
-COPY --from=build-windows /src/target/x86_64-pc-windows-gnu/release/l8s.exe /l8s.exe
-
-# Rust's gnullvm targets expect LLVM's MinGW toolchain, whose libunwind zig also provides. -Brepro is
-# LLD's --no-insert-timestamp.
-FROM zigbuild AS build-windows-arm64
-ENV CARGO_TARGET_AARCH64_PC_WINDOWS_GNULLVM_RUSTFLAGS="-C link-arg=-lunwind -C link-arg=-Wl,-Brepro"
-COPY --from=recipe /recipe.json /
-RUN rustup target add aarch64-pc-windows-gnullvm; \
-    cargo chef cook --recipe-path /recipe.json --release --locked --zigbuild --target aarch64-pc-windows-gnullvm -p cli
-COPY . .
-ARG L8S_VERSION
-RUN cargo auditable zigbuild --release --locked --target aarch64-pc-windows-gnullvm -p cli
-
-FROM scratch AS cli-windows-arm64
-COPY --from=build-windows-arm64 /src/target/aarch64-pc-windows-gnullvm/release/l8s.exe /l8s.exe
+COPY --from=build-cli /l8s* /
 
 FROM download AS about
 ARG BUILDARCH
@@ -132,15 +107,20 @@ RUN case $BUILDARCH in \
     echo "$2  /about.tar.gz" | sha256sum -c -
 
 # The licenses of the crates in the gateway, the code runner, and the CLIs and of the runtimes linked into them,
-# then Rust's own notices for its standard library, which about.hbs takes as the partial rust-library.
+# then Rust's own notices for its standard library. about.hbs takes Rust's notices, and the texts of the runtimes zig
+# bundles, as partials.
 FROM rust AS build-notices
 COPY --from=about /about.tar.gz /tmp/
 RUN tar -xzf /tmp/about.tar.gz -C /usr/local/bin --strip-components=1 --wildcards '*/cargo-about'; \
     rm /tmp/about.tar.gz
+COPY --from=zigbuild /opt/zig/LICENSE /zig/zig
+COPY --from=zigbuild /opt/zig/lib/libc/musl/COPYRIGHT /zig/musl
+COPY --from=zigbuild /opt/zig/lib/libunwind/LICENSE.TXT /zig/libunwind
 WORKDIR /src
 COPY . .
 RUN mkdir /about /licenses; \
     cp about.hbs /about/; \
+    for text in /zig/*; do printf '%s' "$(< "$text")" > "/about/${text##*/}.hbs"; done; \
     sed '1,/<body>/d; /<\/body>/,$d' "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" > /about/rust-library.hbs; \
     cargo about generate --fail --locked --name about -o /licenses/NOTICES.html /about; \
     touch -d @0 /licenses /licenses/NOTICES.html

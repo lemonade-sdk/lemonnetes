@@ -4,15 +4,13 @@ This walk-through takes one computer from nothing to a private AI service that t
 
 A few words you'll meet: a **GPU**, the graphics chip, runs models fast, and without one they run more slowly on the **CPU**. **Kubernetes** starts programs, restarts them when they stop, and spreads them across computers; **K3s** is a small Kubernetes, and **Helm** installs software into it. `curl` downloads files, and `sudo` runs a command as the computer's administrator, asking for your password. If a step doesn't match what you see, or a word is new, ask in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
 
-Steps 3 and 5 run a second engine, so on the CPU, Lemonade's pod then asks for 8,232 MiB of memory. On Windows, WSL at the 10 GB step 1 gives it holds that, the gateway's 128 MiB, and Open WebUI's 768.
-
 ## 1. Install
 
 Pick the computer that becomes the host, which runs Lemonade. `l8s`, the Lemonnetes command, installs Kubernetes and Lemonnetes there, then downloads a model, Qwen3-4B-Instruct-2507-GGUF, about 2.5 GB. Behind a corporate proxy, set `HTTPS_PROXY` and `NO_PROXY` first, as [that section](lemonade-on-kubernetes.md#behind-a-corporate-proxy) says. To check your download, [verify the release](lemonade-on-kubernetes.md#verify-a-release).
 
 ### On Linux
 
-You need Linux on x86-64, or on Arm with `--cpu`, with `sudo`, `curl`, Helm 3.14.0 or later, and WireGuard in the kernel, as in Linux 5.6 and later ([requirements](lemonade-on-kubernetes.md#requirements)). Without Helm, download its release for your computer's architecture, check its SHA-256, and install it:
+You need Linux on x86-64, or on Arm with `--cpu`, with `sudo`, `curl`, Helm 3.17.0 or later, and WireGuard in the kernel, as in Linux 5.6 and later ([requirements](lemonade-on-kubernetes.md#requirements)). Without Helm, download its release for your computer's architecture, check its SHA-256, and install it:
 
 ```bash
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
@@ -36,7 +34,7 @@ Like any Kubernetes node, the computer then reboots about 10 s after a kernel pa
 
 ### On Windows
 
-You need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm. Engines run on the CPU. Rancher Desktop's Kubernetes runs in WSL, which gets half the computer's memory, and the install asks it for 6,672 MiB. So with 16 GB, first give WSL 10 GB: put `memory=10GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, and run `wsl --shutdown`. With too little, `l8s install` says so while it waits. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
+You need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm. Engines run on the CPU. Rancher Desktop's Kubernetes runs in WSL, which gets half the computer's memory, and the install asks it for 6,704 MiB. So with 16 GB, first give WSL 10 GB: put `memory=10GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, and run `wsl --shutdown`. With too little, `l8s install` says so while it waits. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
 
 ```powershell
 $bin = "$env:LOCALAPPDATA\Programs\l8s"
@@ -46,7 +44,7 @@ $env:Path += ";$bin"
 l8s install --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
-For Tab to complete `l8s`'s commands and flags, run `l8s completions powershell | Out-String | Invoke-Expression`. Put it in your profile, the file `$PROFILE` names, to load it in each new PowerShell. A profile runs only once the execution policy allows scripts, as after `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`; a Windows client's default, Restricted, runs none.
+For Tab completion, add `l8s completions powershell | Out-String | Invoke-Expression` to your [PowerShell profile](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_profiles).
 
 ### With a package manager
 
@@ -55,9 +53,8 @@ A package manager can install `l8s` in place of the download, before `l8s instal
 - **apt or dnf:** on Debian or Ubuntu, `curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64.deb && sudo apt install ./l8s-linux-amd64.deb`; on Fedora, `sudo dnf install https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64.rpm`. For an Arm computer, use the `arm64` files. Both install `l8s`'s completions for bash, zsh, and fish, and `man l8s`.
 - **Homebrew,** on a Mac or Linux: `brew tap lemonade-sdk/lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `brew install lemonade-sdk/lemonnetes/l8s`, with its completions and `man l8s`.
 - **Scoop,** on Windows: `scoop bucket add lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `scoop install lemonnetes/l8s`.
-- **krew,** on Linux, as `kubectl l8s`: `kubectl krew index add lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `kubectl krew install lemonnetes/l8s`.
 
-Homebrew, Scoop, and krew update it with each release.
+Homebrew and Scoop update it with each release.
 
 ### Check every part
 
@@ -94,7 +91,7 @@ Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. T
 
 ## 2. Say hello
 
-Give alice a key, load the gateway's URL and certificate, and say hello. On Linux, curl reads the key on its input, so it stays out of the process list other people on the computer see:
+Give alice a key, load the gateway's URL and certificate, and say hello:
 
 ```bash
 l8s user add alice
@@ -104,7 +101,7 @@ echo '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "co
 printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H @- -H "Content-Type: application/json" -d @hello.json
 ```
 
-Windows PowerShell drops double quotes in a program's arguments, so the request goes in a file, and curl.exe reads the key from the environment:
+In PowerShell:
 
 ```powershell
 l8s user add alice
@@ -223,7 +220,7 @@ kubectl -n open-webui port-forward svc/open-webui 8080:80
 kubectl -n open-webui port-forward svc/open-webui 8080:80
 ```
 
-It prints `Forwarding from 127.0.0.1:8080 -> 8080`. If it prints only a `[::1]` line, or an error, another program has port 8080: press Ctrl+C, run it again with `18080:80`, and use port 18080 below. Open `http://localhost:8080`, create the first account, which administers Open WebUI, pick a model, and say hello. Leave the port-forward running while you chat.
+It prints `Forwarding from 127.0.0.1:8080 -> 8080`; if not, see [The port-forward fails](troubleshooting.md#the-port-forward-fails). Open `http://localhost:8080`, create the first account, which administers Open WebUI, pick a model, and say hello. Leave the port-forward running while you chat.
 
 ## 5. Give bob a key with a label
 
@@ -295,13 +292,13 @@ bb0c372d38917db2a981bc5d3a15d31e1cbf82f18a5909bf94b9a5ae56756ffd  alice  public 
 edc77a4daa78f9b1b96f69864778d09cf66612bb8cd625d2b445f0f2c46e7f73  alice  public  2027-01-09T21:17:26Z
 ```
 
-Close bob's by its whole ID, copied from your own list. Select it with the mouse; Ubuntu's terminal copies with Ctrl+Shift+C, and pastes with Ctrl+Shift+V:
+Remove bob, which closes every key bob holds. To close one key, `l8s key close <ID>` takes its ID from the list:
 
 ```bash
-l8s key close ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f
+l8s user remove bob
 ```
 
-It prints `Closed key ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f.` Run the `curl` line again, and the gateway refuses bob's key:
+It prints `Removed User bob, and closed all of bob's keys.` Run the `curl` line again, and the gateway refuses bob's key:
 
 ```text
 {"error":{"code":"invalid_api_key","message":"send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key>","param":null,"type":"invalid_request_error"}}
@@ -312,7 +309,6 @@ It prints `Closed key ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e
 - **Reboots and updates:** K3s and Lemonnetes start again with the computer, but a port-forward doesn't. To update, put a newer release's `l8s` on your PATH, and run `l8s install` again: a newer CLI installs its own release's chart.
 - **From other computers:** apps must use an address the gateway's certificate names, such as the host's own, or a Tailscale name you add to `tls.dnsNames` ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key)).
 - **Open WebUI's volume** holds its accounts and chats, so back it up. Models download again.
-- **A VM with its GPU passed through,** as on Proxmox, isn't tested.
 - **Coming from Lemonade:** [How it compares with Lemonade on its own](lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own). **From Kubernetes:** [Run it on other distributions](other-distributions.md), and [design.md](../design.md).
 
 ## Where next
