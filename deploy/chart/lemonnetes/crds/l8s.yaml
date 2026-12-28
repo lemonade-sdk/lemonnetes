@@ -529,8 +529,7 @@
                         "type": "number"
                       },
                       "top_k": {
-                        "format": "uint32",
-                        "maximum": 4294967295.0,
+                        "format": "int32",
                         "minimum": 0.0,
                         "nullable": true,
                         "type": "integer"
@@ -580,8 +579,7 @@
                         "type": "number"
                       },
                       "top_k": {
-                        "format": "uint32",
-                        "maximum": 4294967295.0,
+                        "format": "int32",
                         "minimum": 0.0,
                         "nullable": true,
                         "type": "integer"
@@ -782,7 +780,7 @@
                         "type": "string"
                       },
                       "port": {
-                        "format": "uint16",
+                        "format": "int32",
                         "maximum": 65535.0,
                         "minimum": 1.0,
                         "type": "integer"

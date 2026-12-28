@@ -797,7 +797,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
                 main.clone(),
                 json!({"sampling": {"top_k": 5_000_000_000u64}}),
             ),
-            "spec.sampling.top_k in body should be less than or equal to 4294967295",
+            "must be of type integer with format int32 in spec.sampling.top_k",
             None,
         ),
         (
@@ -806,7 +806,13 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
                 main.clone(),
                 json!({"thinkingSampling": {"top_k": 5_000_000_000u64}}),
             ),
-            "spec.thinkingSampling.top_k in body should be less than or equal to 4294967295",
+            "must be of type integer with format int32 in spec.thinkingSampling.top_k",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(main.clone(), json!({"sampling": {"top_k": -1}})),
+            "spec.sampling.top_k in body should be greater than or equal to 0",
             None,
         ),
         (
