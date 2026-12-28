@@ -168,3 +168,26 @@ tests:
     asserts:
       - hasDocuments:
           count: 2
+
+  - it: alerts when this release's gateway is down, by its own job, whatever another namespace's gateway does
+    release:
+      name: team
+      namespace: ai
+    set:
+      gateway.enabled: true
+      metrics.namespace: monitoring
+      metrics.gatewayPodMonitor: true
+    asserts:
+      - equal:
+          path: spec.groups[0].rules[6]
+          value:
+            alert: L8sGatewayDown
+            expr: max by (job) (up{job="ai/team-gateway"}) == 0 or absent(up{job="ai/team-gateway"})
+            for: 5m
+            labels: {severity: critical}
+            annotations:
+              summary: "The gateway {{ $labels.job }} hasn't answered Prometheus for 5 minutes, so no request reaches an engine."
+              description: "l8s status shows the gateway's pod: crash-looping, unscheduled, or its image not pulled."
+              runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/dashboards.md#what-each-graph-shows
+        documentSelector: {path: kind, value: PrometheusRule}
+

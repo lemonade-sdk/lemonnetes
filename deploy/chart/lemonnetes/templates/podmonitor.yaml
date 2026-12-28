@@ -48,5 +48,5 @@ metadata:
   labels:
     {{- merge (deepCopy (.Values.metrics.podMonitor.labels | default (dict))) (include "l8s.gatewayLabels" . | fromYaml) | toYaml | nindent 4 }}
 spec:
-  {{- .Files.Get "files/alerts.yaml" | fromYaml | toYaml | nindent 2 }}
+  {{- .Files.Get "files/alerts.yaml" | replace "lemonade/lemonade-gateway" (printf "%s/%s-gateway" .Release.Namespace .Release.Name) | fromYaml | toYaml | nindent 2 }}
 {{- end }}

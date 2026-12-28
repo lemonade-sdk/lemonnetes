@@ -61,12 +61,13 @@ groups:
           description: "Slow request bodies, or queues behind full engines at several labels, hold the 128 MiB body budget: see Request bodies held."
           runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/troubleshooting.md#requests-are-slow-or-get-engine_busy
       # The gateway is the only way in, and every other alert reads its metrics, so a gateway that's down silences them.
+      # By this release's own job, which the chart writes in place of lemonade/lemonade-gateway.
       - alert: L8sGatewayDown
-        expr: max by (namespace) (up{job=~".+/.+-gateway"}) == 0 or absent(up{job=~".+/.+-gateway"})
+        expr: max by (job) (up{job="lemonade/lemonade-gateway"}) == 0 or absent(up{job="lemonade/lemonade-gateway"})
         for: 5m
         labels:
           severity: critical
         annotations:
-          summary: "No gateway{{ with $labels.namespace }} in {{ . }}{{ end }} has answered Prometheus for 5 minutes, so no request reaches an engine."
+          summary: "The gateway {{ $labels.job }} hasn't answered Prometheus for 5 minutes, so no request reaches an engine."
           description: "l8s status shows the gateway's pod: crash-looping, unscheduled, or its image not pulled."
           runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/dashboards.md#what-each-graph-shows

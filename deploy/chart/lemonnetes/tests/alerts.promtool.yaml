@@ -205,15 +205,17 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
-              namespace: lemonade
+              job: lemonade/lemonade-gateway
             exp_annotations:
-              summary: "No gateway in lemonade has answered Prometheus for 5 minutes, so no request reaches an engine."
+              summary: "The gateway lemonade/lemonade-gateway hasn't answered Prometheus for 5 minutes, so no request reaches an engine."
               description: "l8s status shows the gateway's pod: crash-looping, unscheduled, or its image not pulled."
               runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/dashboards.md#what-each-graph-shows
-  - name: no gateway target at all raises an alert after 5 minutes
+  - name: no gateway target of this release raises an alert after 5 minutes, though another namespace's gateway is up
     interval: 1m
     input_series:
       - series: up{job="lemonade/lemonade-lemonade", namespace="lemonade", pod="lemonade-gateway-a"}
+        values: 1x20
+      - series: up{job="team/team-gateway", namespace="team", pod="team-gateway-a"}
         values: 1x20
     alert_rule_test:
       - eval_time: 4m
@@ -224,7 +226,8 @@ tests:
         exp_alerts:
           - exp_labels:
               severity: critical
+              job: lemonade/lemonade-gateway
             exp_annotations:
-              summary: "No gateway has answered Prometheus for 5 minutes, so no request reaches an engine."
+              summary: "The gateway lemonade/lemonade-gateway hasn't answered Prometheus for 5 minutes, so no request reaches an engine."
               description: "l8s status shows the gateway's pod: crash-looping, unscheduled, or its image not pulled."
               runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/dashboards.md#what-each-graph-shows
