@@ -328,7 +328,7 @@ A run that fails on its first attempt runs once more on its own, by [retry.yml](
 - **Monitoring and agents:** promtool tests of the alerts', dashboard's, and recording rules' queries; Terraform's checks of the agents template; and Claude Code's permissions in the workspace image.
 - **Versions and platforms:** the Rust that rust-toolchain.toml pins, the oldest Helm `l8s` takes, and the CLI natively on Windows, on x64 and Arm, and on macOS on Arm. Also the crates' licenses, advisories, and notices.
 - **Fuzzing:** a minute of [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) on each of the gateway's [fuzz targets](../crates/gateway/fuzz/fuzz_targets), from the seeds its tests gave, uploading any input that fails.
-- **Mutants:** [cargo-mutants](https://mutants.rs) on the Rust the pull request changes, in four shards, by [mutants.sh](scripts/mutants.sh); nightly, on all of it, in eight. It reports, without failing, each change to the code that no test notices, in the job's summary and as annotations, since some are reachable only from a cluster. [mutants.toml](../crates/.cargo/mutants.toml) leaves out test code and code no output reaches.
+- **Mutants:** [cargo-mutants](https://mutants.rs) on the Rust the pull request changes, in four shards, by [mutants.sh](scripts/mutants.sh); nightly, on a sixth of all of it in turn, in eight, so on all of it every six nights. It reports, without failing, each change to the code that no test notices, in the job's summary and as annotations, since some are reachable only from a cluster. [mutants.toml](../crates/.cargo/mutants.toml) leaves out test code and code no output reaches.
 
 ### The end-to-end tests, on the CPU
 

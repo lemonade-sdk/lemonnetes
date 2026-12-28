@@ -551,7 +551,8 @@ jobs:
   mutants:
     name: Mutants (${{ matrix.shard }}/${{ inputs.full && 8 || 4 }})
     # Report only, while some mutants are reachable only from a cluster: a missed mutant or a timeout passes, listed in the
-    # summary. A pull request's own Rust; nightly, the whole tree, about 4.8 h of one runner, which main's pushes skip.
+    # summary. A pull request's own Rust; nightly, a sixth of the whole tree's 4,017 mutants, by the run's number, as
+    # all of them take about 48 h of one runner, at 43.5 s each. Main's pushes skip it.
     if: github.event_name == 'pull_request' || inputs.full
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.full && 120 || 45 }}
@@ -561,9 +562,10 @@ jobs:
         shard: ${{ fromJSON(inputs.full && '[0, 1, 2, 3, 4, 5, 6, 7]' || '[0, 1, 2, 3]') }}
     env:
       CARGO_INCREMENTAL: 0
-      SHARDS: ${{ inputs.full && 8 || 4 }}
+      SHARDS: ${{ inputs.full && 48 || 4 }}
       BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
       SHARD: ${{ matrix.shard }}
+      RUN_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -616,7 +618,9 @@ jobs:
           echo "mutants.sh refused the diff with paths from the repository's root, as it should."
 
       - name: Mutants
-        run: bash .github/scripts/mutants.sh "$SHARD" "$SHARDS" "$BASE"
+        run: |
+          [ -n "$BASE" ] || SHARD=$((SHARD + 8 * (RUN_NUMBER % 6)))
+          bash .github/scripts/mutants.sh "$SHARD" "$SHARDS" "$BASE"
 
   comment-slop:
     name: Comment check
