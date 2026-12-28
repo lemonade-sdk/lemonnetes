@@ -28,7 +28,8 @@ if [ "${1:-}" = count ]; then
   out=$(mktemp -d)
   read_diff "${2:?$usage}" "${3:-}"
   cd "$root/crates"
-  cargo mutants --list --in-diff "$diff" | grep -c . || true
+  mutants=$(cargo mutants --list --in-diff "$diff")
+  grep -c . <<< "$mutants" || true
   exit 0
 fi
 
