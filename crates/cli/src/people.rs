@@ -1,6 +1,8 @@
 //! `l8s user` and `l8s key`: people, each person's clearance, and keys.
 
 use std::fmt;
+use std::fs;
+use std::path::Path;
 use std::str::FromStr;
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
@@ -15,7 +17,7 @@ use kube::api::{DeleteParams, ListParams, ObjectMeta, Patch, PatchParams, PostPa
 use kube::{Api, Client, Resource, ResourceExt};
 
 use crate::config::OPERATORS;
-use crate::plan::FIELD_MANAGER;
+use crate::plan::{FIELD_MANAGER, write_private};
 
 /// Taken off each requested lifetime, so a key the API server's clock sees as slightly longer
 /// still fits the install's maximum.
@@ -193,6 +195,33 @@ pub async fn create_key(
         .await
         .map_err(|e| refusal(&e, "issuing the key"))?;
     Ok(Issued { key, expires_at })
+}
+
+/// Saves `key` as `user`'s in `saved`, readable only by you, and gives the ID of the saved key it
+/// replaced, which still works.
+pub fn save_key(saved: &Path, user: &str, key: &str) -> Result<Option<String>, String> {
+    let path = saved.join(user);
+    let replaced = fs::read_to_string(&path)
+        .ok()
+        .map(|old| String::from(KeyHash::of(old.trim())));
+    write_private(&path, format!("{key}\n").as_bytes())?;
+    Ok(replaced)
+}
+
+/// Deletes the keys saved in `saved` that `closed`, given the person and the key, says no longer
+/// work.
+pub fn delete_saved(saved: &Path, closed: impl Fn(&str, &str) -> bool) -> Result<(), String> {
+    for entry in fs::read_dir(saved).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let Ok(key) = fs::read_to_string(&path) else {
+            continue;
+        };
+        if closed(&entry.file_name().to_string_lossy(), key.trim()) {
+            fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            eprintln!("Deleted the saved key {}.", path.display());
+        }
+    }
+    Ok(())
 }
 
 /// The Secret an app reads its key from, as `<namespace>/<name>`.
@@ -414,6 +443,7 @@ impl Issuer {
 pub async fn close_key(
     client: Client,
     namespace: &str,
+    saved: &Path,
     id: Option<String>,
     dry_run: bool,
 ) -> Result<(), String> {
@@ -438,7 +468,10 @@ pub async fn close_key(
         .await
         .map_err(|e| refusal(&e, &format!("closing key {name}")))?;
     eprintln!("Closed key {name}.");
-    Ok(())
+    if dry_run {
+        return Ok(());
+    }
+    delete_saved(saved, |_, key| String::from(KeyHash::of(key)) == name)
 }
 
 pub async fn list_keys(client: Client, namespace: &str) -> Result<String, String> {
@@ -533,6 +566,7 @@ pub async fn list_users(client: Client, namespace: &str) -> Result<String, Strin
 pub async fn remove_user(
     client: Client,
     namespace: &str,
+    saved: &Path,
     name: &str,
     dry_run: bool,
 ) -> Result<(), String> {
@@ -545,7 +579,10 @@ pub async fn remove_user(
         .await
         .map_err(|e| refusal(&e, &format!("removing User {name}")))?;
     eprintln!("Removed User {name}, and closed all of {name}'s keys.");
-    Ok(())
+    if dry_run {
+        return Ok(());
+    }
+    delete_saved(saved, |user, _| user == name)
 }
 
 #[cfg(test)]
@@ -561,6 +598,55 @@ mod tests {
         for bad in ["", "d", "0d", "-1d", "30", "5m", "1 month"] {
             assert!(lifetime(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_saved_key_is_readable_only_by_you_until_it_s_closed() {
+        let saved = std::env::temp_dir()
+            .join(format!("l8s-saved-keys-{}", std::process::id()))
+            .join("lemonade");
+        let _ = fs::remove_dir_all(&saved);
+        assert_eq!(save_key(&saved, "alice", "l8s-one").unwrap(), None);
+        let path = saved.join("alice");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "l8s-one\n");
+        #[cfg(unix)]
+        assert_eq!(
+            std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&path).unwrap().permissions())
+                & 0o777,
+            0o600
+        );
+        // By SID, which every language's Windows names alike: SYSTEM, Administrators, and you.
+        #[cfg(windows)]
+        {
+            let listed = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-Command", "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; (Get-Acl -LiteralPath $env:L8S_SAVED).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }"])
+                .env("L8S_SAVED", &path)
+                .output()
+                .unwrap();
+            let listed = String::from_utf8(listed.stdout).unwrap();
+            let mut sids = listed.lines();
+            let you = sids.next().unwrap();
+            let holders: Vec<&str> = sids.collect();
+            assert!(holders.contains(&you), "{listed}");
+            assert!(
+                holders
+                    .iter()
+                    .all(|sid| [you, "S-1-5-18", "S-1-5-32-544"].contains(sid)),
+                "{listed}"
+            );
+        }
+        assert_eq!(
+            save_key(&saved, "alice", "l8s-two").unwrap(),
+            Some(String::from(KeyHash::of("l8s-one")))
+        );
+        save_key(&saved, "bob", "l8s-three").unwrap();
+        let closed = String::from(KeyHash::of("l8s-two"));
+        delete_saved(&saved, |_, key| String::from(KeyHash::of(key)) == closed).unwrap();
+        assert!(!path.exists());
+        assert!(saved.join("bob").exists());
+        delete_saved(&saved, |user, _| user == "bob").unwrap();
+        assert_eq!(fs::read_dir(&saved).unwrap().count(), 0);
+        fs::remove_dir_all(saved.parent().unwrap()).unwrap();
     }
 
     #[test]

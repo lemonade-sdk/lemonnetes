@@ -42,6 +42,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
+use control::KeyHash;
 use k8s_openapi::jiff::SignedDuration;
 use kube::ResourceExt;
 
@@ -55,7 +56,7 @@ use crate::status::{Part, Shell};
     name = "l8s",
     version = config::RELEASE_VERSION.unwrap_or(env!("CARGO_PKG_VERSION")),
     about = "Install Lemonnetes, join hosts, and manage its models, people, and keys",
-    after_help = "Each flag overrides its variable, which overrides l8s's config.json, which l8s install writes. L8S_KEY holds the key l8s env prints."
+    after_help = "Each flag overrides its variable, which overrides l8s's config.json, which l8s install writes. l8s env prints L8S_KEY's key, else one l8s key create saved."
 )]
 struct Cli {
     #[command(flatten)]
@@ -223,8 +224,11 @@ enum Command {
         /// The shell to print for [default: powershell on Windows, sh elsewhere].
         #[arg(long, value_enum)]
         shell: Option<Shell>,
-        #[arg(long, help = "A file holding the key [default: the key in L8S_KEY]")]
-        key_file: Option<PathBuf>,
+        #[arg(
+            long,
+            help = "Whose key, of those l8s key create saved [default: L8S_KEY's, else the one saved]"
+        )]
+        user: Option<String>,
         /// The gateway's URL [default: config.json's, or its Service's].
         #[arg(long, env = "L8S_GATEWAY_URL")]
         gateway_url: Option<String>,
@@ -543,8 +547,8 @@ struct Operator {
 
 #[derive(Subcommand)]
 enum KeyCommand {
-    /// Issue a key to a User, and print it once, or write it into a Secret: Lemonnetes keeps only
-    /// its SHA-256.
+    /// Issue a key to a User, and save it for l8s env, readable only by you, print it once, or write
+    /// it into a Secret: Lemonnetes keeps only its SHA-256.
     Create {
         /// The User's name.
         #[arg(long)]
@@ -560,6 +564,9 @@ enum KeyCommand {
         /// live key.
         #[arg(long, value_name = "NAMESPACE/NAME")]
         secret: Option<KeySecret>,
+        /// Print the key once, saving nothing, as for a script or another person's computer.
+        #[arg(long, conflicts_with = "secret")]
+        print: bool,
     },
     /// List the keys issued, by ID.
     List,
@@ -667,14 +674,9 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         Command::User(command) => command.run(&settings, dry_run).await?,
         Command::Key(key) => key.command.run(&settings, dry_run).await?,
         Command::Connect { request, .. } => print!("{}", request.run(&settings, dry_run).await?),
-        Command::Env {
-            shell, key_file, ..
-        } => {
+        Command::Env { shell, user, .. } => {
             let shell = shell.unwrap_or(Shell::default_for(Os::this()));
-            print!(
-                "{}",
-                status::env(&settings, shell, key_file, dry_run).await?
-            );
+            print!("{}", status::env(&settings, shell, user, dry_run).await?);
         }
         Command::Forward { port } => {
             status::forward(settings.client(false).await?, &settings, port, dry_run).await?;
@@ -844,7 +846,8 @@ impl UserCommand {
                 Ok(())
             }
             UserCommand::Remove { name } => {
-                people::remove_user(client, namespace, &name, dry_run).await
+                let saved = settings.dirs.keys(namespace);
+                people::remove_user(client, namespace, &saved, &name, dry_run).await
             }
         }
     }
@@ -860,6 +863,7 @@ impl KeyCommand {
                 label,
                 expires,
                 secret: Some(target),
+                ..
             } => {
                 let issuer = people::Issuer {
                     operator: client,
@@ -885,6 +889,7 @@ impl KeyCommand {
                 label,
                 expires,
                 secret: None,
+                print,
             } => {
                 let issued =
                     people::create_key(client, namespace, &user, label, expires, dry_run).await?;
@@ -893,11 +898,26 @@ impl KeyCommand {
                     eprintln!(
                         "Would issue a key to {user}, expiring at {expires_at}; the dry run issued none."
                     );
-                } else {
+                } else if print {
                     eprintln!(
                         "Issued a key to {user}, expiring at {expires_at}. It's shown only once:"
                     );
                     println!("{}", issued.key);
+                } else {
+                    let saved = settings.dirs.keys(namespace);
+                    let id = String::from(KeyHash::of(&issued.key));
+                    let replaced = people::save_key(&saved, &user, &issued.key).map_err(|e| {
+                        format!("{e}: the key {id} was issued, and l8s key close {id} closes it")
+                    })?;
+                    eprintln!(
+                        "Issued a key to {user}, expiring at {expires_at}, saved for l8s env in {}, readable only by you.",
+                        saved.join(&user).display()
+                    );
+                    if let Some(old) = replaced {
+                        eprintln!(
+                            "It replaces {user}'s saved key {old}, which works until it expires or l8s key close {old} closes it."
+                        );
+                    }
                 }
                 Ok(())
             }
@@ -917,7 +937,10 @@ impl KeyCommand {
                 print!("{}", people::list_keys(client, namespace).await?);
                 Ok(())
             }
-            KeyCommand::Close { id } => people::close_key(client, namespace, id, dry_run).await,
+            KeyCommand::Close { id } => {
+                let saved = settings.dirs.keys(namespace);
+                people::close_key(client, namespace, &saved, id, dry_run).await
+            }
         }
     }
 }

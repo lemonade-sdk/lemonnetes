@@ -4,6 +4,7 @@ use std::process::Command;
 
 #[test]
 fn env_sets_nothing_in_powershell_without_a_key_but_still_prints_sh_s_lines() {
+    let empty = std::env::temp_dir().join(format!("l8s-test-env-none-{}", std::process::id()));
     let l8s = |shell: &str| {
         Command::new(env!("CARGO_BIN_EXE_l8s"))
             .args([
@@ -16,6 +17,9 @@ fn env_sets_nothing_in_powershell_without_a_key_but_still_prints_sh_s_lines() {
                 "ca.pem",
             ])
             .env_remove("L8S_KEY")
+            .env("XDG_CONFIG_HOME", &empty)
+            .env("XDG_CACHE_HOME", &empty)
+            .env("APPDATA", &empty)
             .output()
             .unwrap()
     };
@@ -24,7 +28,7 @@ fn env_sets_nothing_in_powershell_without_a_key_but_still_prints_sh_s_lines() {
     assert_eq!(String::from_utf8_lossy(&powershell.stdout), "");
     assert_eq!(
         String::from_utf8_lossy(&powershell.stderr),
-        "l8s: no key for OPENAI_API_KEY: set $env:L8S_KEY to a key l8s key create printed, or pass --key-file\n"
+        "l8s: no key for OPENAI_API_KEY: l8s key create --user <name> saves one, or set $env:L8S_KEY\n"
     );
     let sh = l8s("sh");
     assert!(sh.status.success());
@@ -36,6 +40,7 @@ fn env_sets_nothing_in_powershell_without_a_key_but_still_prints_sh_s_lines() {
 
 #[test]
 fn env_gives_the_mcp_url_beside_v1_even_after_a_trailing_slash() {
+    let empty = std::env::temp_dir().join(format!("l8s-test-env-slash-{}", std::process::id()));
     let sh = Command::new(env!("CARGO_BIN_EXE_l8s"))
         .args([
             "env",
@@ -47,6 +52,9 @@ fn env_gives_the_mcp_url_beside_v1_even_after_a_trailing_slash() {
             "ca.pem",
         ])
         .env_remove("L8S_KEY")
+        .env("XDG_CONFIG_HOME", &empty)
+        .env("XDG_CACHE_HOME", &empty)
+        .env("APPDATA", &empty)
         .output()
         .unwrap();
     assert!(sh.status.success());

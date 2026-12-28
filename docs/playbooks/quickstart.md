@@ -98,7 +98,7 @@ Give alice a key, load the gateway's URL and certificate, and say hello. On Linu
 
 ```bash
 l8s user add alice
-export L8S_KEY=$(l8s key create --user alice)
+l8s key create --user alice
 eval "$(l8s env)"
 echo '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "content": "Hello"}]}' > hello.json
 printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H @- -H "Content-Type: application/json" -d @hello.json
@@ -108,7 +108,7 @@ Windows PowerShell drops double quotes in a program's arguments, so the request 
 
 ```powershell
 l8s user add alice
-$env:L8S_KEY = l8s key create --user alice
+l8s key create --user alice
 l8s env | Invoke-Expression
 Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "content": "Hello"}]}'
 curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/chat/completions" -H "Content-Type: application/json" --data-binary "@hello.json"
@@ -117,8 +117,8 @@ curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_K
 Line by line:
 
 - `l8s user add alice` adds a person: `User alice is cleared for public.`
-- `l8s key create` gives alice a **key**, a secret that proves a request is alice's: `Issued a key to alice, expiring at <date>. It's shown only once:`. The terminal keeps the key in `L8S_KEY`.
-- `l8s env` sets the URL of the **gateway**, the front door that checks each key before a model sees the request, and the certificate that proves it's your gateway.
+- `l8s key create` gives alice a **key**, a secret that proves a request is alice's, and saves it in a file only you can read: `Issued a key to alice, expiring at <date>, saved for l8s env in <path>, readable only by you.`
+- `l8s env` sets alice's key, the URL of the **gateway**, the front door that checks each key before a model sees the request, and the certificate that proves it's your gateway.
 - `curl` sends alice's "Hello" to the model.
 
 The answer is JSON, a text format for data, with the model's reply in `content`:
@@ -129,27 +129,7 @@ The answer is JSON, a text format for data, with the model's reply in `content`:
 
 A model picks its own words, so yours may differ. A request sent before the model finishes loading waits for it.
 
-The key is gone when you close the terminal, so save it in a file:
-
-```bash
-(umask 077; printf '%s\n' "$L8S_KEY" > ~/alice.key)
-```
-
-```powershell
-Set-Content $HOME\alice.key $env:L8S_KEY
-```
-
-The file holds alice's key in plain text in your home folder: anyone who can read it, such as the computer's administrators, can act as alice. Delete it when you're done. In a new terminal, load it again:
-
-```bash
-export L8S_KEY=$(cat ~/alice.key)
-eval "$(l8s env)"
-```
-
-```powershell
-$env:L8S_KEY = Get-Content $HOME\alice.key
-l8s env | Invoke-Expression
-```
+In a new terminal, run the `l8s env` line again. The saved file holds alice's key in plain text: anyone who can read it, such as the computer's administrators, can act as alice. `l8s key close` deletes it with the key.
 
 ## 3. Add a model
 
@@ -231,15 +211,15 @@ A **tag** names a kind of data, such as `legal`, and a key's **label** is its se
 
 ```bash
 l8s user add bob --clearance legal
-export L8S_KEY=$(l8s key create --user bob --label legal)
-eval "$(l8s env)"
+l8s key create --user bob --label legal
+eval "$(l8s env --user bob)"
 printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" -H @- "$OPENAI_BASE_URL/models"
 ```
 
 ```powershell
 l8s user add bob --clearance legal
-$env:L8S_KEY = l8s key create --user bob --label legal
-l8s env | Invoke-Expression
+l8s key create --user bob --label legal
+l8s env --user bob | Invoke-Expression
 curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
 ```
 
