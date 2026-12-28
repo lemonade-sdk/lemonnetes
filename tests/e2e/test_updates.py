@@ -281,7 +281,7 @@ def lemonade_pod() -> dict:
 
 @pytest.mark.download_upgrade
 def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollback_restores_it(
-    tmp_path, declared, wrong_pin, gateway, finance_key
+    declared, wrong_pin, gateway, keys
 ):
     revision = release()["version"]
     before = lemonade_pod()["metadata"]["uid"]
@@ -302,7 +302,7 @@ def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollba
     assert inodes, "no served file"
     try:
         with Load(
-            gateway, finance_key, declared[0]["name"], threads=2, name="wrong-pin"
+            gateway, keys["finance"], declared[0]["name"], threads=2, name="wrong-pin"
         ) as load:
             time.sleep(5)
             started = time.monotonic()
@@ -368,7 +368,7 @@ def test_l8s_install_says_why_a_wrong_pin_failed_and_rolls_back_to_the_last_good
 
 @pytest.mark.download_upgrade
 def test_helm_s_rollback_on_failure_after_a_wrong_pin_ends_deployed_with_lemonade_serving(
-    tmp_path, wrong_pin
+    wrong_pin,
 ):
     revision = release()["version"]
     upgraded = upgrade("--rollback-on-failure", models=wrong_pin)
@@ -752,7 +752,7 @@ def until_ready(engines: list[str], reason: str = "EngineReady") -> None:
 
 
 @pytest.mark.download_files
-def test_a_changed_file_keeps_only_its_engines_unregistered(tmp_path, declared):
+def test_a_changed_file_keeps_only_its_engines_unregistered(declared):
     name = declared[0]["name"]
     pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
     path = pinned_path(declared[0])
@@ -784,7 +784,7 @@ def test_a_changed_file_keeps_only_its_engines_unregistered(tmp_path, declared):
 
 @pytest.mark.download_change
 def test_a_revision_pin_downloads_its_snapshot_over_another_commit_s_with_the_same_files(
-    tmp_path, declared
+    declared,
 ):
     files = declared[0]["checkpoints"]["main"]["files"]
     pinned = next(iter(files))
@@ -871,7 +871,7 @@ def serving_loaded(name: str) -> None:
 
 @pytest.mark.download_files
 def test_a_served_repository_moved_aside_whole_keeps_its_engines_serving(
-    declared, gateway, finance_key
+    declared, gateway, keys
 ):
     name = declared[0]["name"]
     serving_loaded(name)
@@ -880,7 +880,9 @@ def test_a_served_repository_moved_aside_whole_keeps_its_engines_serving(
     missing = f"l8s: user.{name}'s main files are missing from {snapshot}"
     unloaded = f"l8s: user.{name}'s files changed since their check"
     log = kubectl("logs", "deploy/lemonade", "-c", "register")
-    with Load(gateway, finance_key, name, threads=2, name="repository-aside") as load:
+    with Load(
+        gateway, keys["finance"], name, threads=2, name="repository-aside"
+    ) as load:
         started = time.monotonic()
         on_the_volume(MOVE_REPOSITORY, snapshot.split("/snapshots/")[0], ASIDE)
         ended = time.monotonic()
@@ -893,7 +895,7 @@ def test_a_served_repository_moved_aside_whole_keeps_its_engines_serving(
 
 @pytest.mark.download_files
 def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines_serving(
-    declared, gateway, finance_key
+    declared, gateway, keys
 ):
     name = declared[0]["name"]
     pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
@@ -905,7 +907,7 @@ def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines
     log = kubectl("logs", "deploy/lemonade", "-c", "register")
     # Moved aside while the registrar hashes it in its check of the snapshot, the file is gone by its check of the
     # files Lemonade resolves, as when the download Job moves it aside between the two.
-    with Load(gateway, finance_key, name, threads=2, name="moved-aside") as load:
+    with Load(gateway, keys["finance"], name, threads=2, name="moved-aside") as load:
         started = time.monotonic()
         on_the_volume(MOVE_WHILE_HASHED, path, ASIDE)
         ended = time.monotonic()
@@ -958,7 +960,7 @@ def until_registered_as(name: str, checkpoint: str, seconds: float = 300) -> Non
 
 @pytest.mark.download_change
 def test_adding_a_model_downloads_it_and_lemonade_registers_it_without_restarting(
-    tmp_path, declared
+    declared,
 ):
     before = lemonade_pod()["metadata"]["uid"]
     again = {**declared[0], "name": f"{declared[0]['name']}-Again"}
@@ -981,7 +983,7 @@ def test_adding_a_model_downloads_it_and_lemonade_registers_it_without_restartin
 
 @pytest.mark.download_change
 def test_an_offline_an_older_lemonade_saved_on_the_volume_doesnt_stop_the_download(
-    tmp_path, declared
+    declared,
 ):
     # Where an older chart's Lemonade saved its settings, and the download Job's Lemonade would load them over its own.
     saved = "/var/lib/lemonade/.config/lemonade/config.json"
@@ -1031,7 +1033,7 @@ def test_an_offline_an_older_lemonade_saved_on_the_volume_doesnt_stop_the_downlo
 
 @pytest.mark.download_change
 def test_a_changed_checkpoint_under_a_declared_name_registers_again_without_a_restart_and_back_at_the_rollback(
-    tmp_path, declared
+    declared,
 ):
     # The same file, named in full, as a catalog entry's checkpoint may change between Lemonade releases.
     repo, variant = declared[0]["checkpoints"]["main"]["checkpoint"].split(":")
@@ -1067,11 +1069,6 @@ def gateway(pytestconfig: pytest.Config) -> Lemonade:
             "run with --gateway URL and GATEWAY_CA: the updates' tests load the install through the gateway"
         )
     return Lemonade(url, "", ca)
-
-
-@pytest.fixture(scope="module")
-def finance_key(keys: dict[str, str]) -> str:
-    return keys["finance"]
 
 
 def stopped_since(when: datetime.datetime) -> list[str]:
@@ -1139,7 +1136,7 @@ def asked(gateway: Lemonade, key: str, model: str, *, seconds: float = 300) -> f
     + [("settings", True), ("builds", True)],
 )
 def test_a_change_drops_no_request_and_restarts_lemonade_only_for_settings_and_builds(
-    gateway, finance_key, keys, change, restarts
+    gateway, keys, change, restarts
 ):
     installed = values()
     revision = release()["version"]
@@ -1158,7 +1155,7 @@ def test_a_change_drops_no_request_and_restarts_lemonade_only_for_settings_and_b
             "models": [*installed["models"], again],
             "engines": [*installed["engines"], e2],
         }
-        asking = (finance_key, again["name"])
+        asking = (keys["finance"], again["name"])
     elif change == "an engine of a model":
         e3 = {"name": "e3", "model": model["name"], "tags": ["legal"], "ctxSize": 2048}
         changed = {"engines": [*installed["engines"], e3]}
@@ -1194,14 +1191,14 @@ def test_a_change_drops_no_request_and_restarts_lemonade_only_for_settings_and_b
         with (
             Load(
                 gateway,
-                finance_key,
+                keys["finance"],
                 model["name"],
                 threads=3,
                 name=f"{change}, streamed",
             ) as streamed,
             Load(
                 gateway,
-                finance_key,
+                keys["finance"],
                 model["name"],
                 threads=2,
                 name=change,
@@ -1321,18 +1318,8 @@ HOLD_SECONDS = 120
 def held_tokens(
     gateway: Lemonade, key: str, model: str, answers: int
 ) -> tuple[float, int]:
-    """Measures an engine's rate on a short stream, and sizes each of `answers` long answers, which share the engine, to
-    hold its connection for `HOLD_SECONDS`.
-
-    Args:
-        gateway: The gateway.
-        key: The key to ask with.
-        model: The model to ask.
-        answers: How many long answers the engine serves at once.
-
-    Returns:
-        The rate in tokens a second, and the tokens each long answer takes at its share of it, at most 1,500.
-    """
+    """Measures an engine's rate on a short stream, and returns it, with the tokens each of `answers` long answers
+    sharing the engine takes to hold its connection for `HOLD_SECONDS`, at most 1,500."""
     times = []
     long_answer(gateway, key, model, True, 64, times)
     rate = (len(times) - 1) / (times[-1] - times[0])
@@ -1365,7 +1352,7 @@ def loaded(model_name: str) -> bool:
 @pytest.mark.download_removal
 # Past the long answers' own 900 s timeout.
 @pytest.mark.timeout(960, method="thread")
-def test_removing_an_engine_waits_for_its_answers(tmp_path, gateway, finance_key, keys):
+def test_removing_an_engine_waits_for_its_answers(gateway, keys):
     installed = values()
     revision = release()["version"]
     model = installed["models"][0]["name"]
@@ -1384,7 +1371,7 @@ def test_removing_an_engine_waits_for_its_answers(tmp_path, gateway, finance_key
         ]
         removing = threading.Event()
         with (
-            Load(gateway, finance_key, model, threads=4, name="remove") as load,
+            Load(gateway, keys["finance"], model, threads=4, name="remove") as load,
             concurrent.futures.ThreadPoolExecutor(5) as pool,
         ):
             try:
@@ -1456,7 +1443,7 @@ def test_removing_an_engine_waits_for_its_answers(tmp_path, gateway, finance_key
 # Past the setup and the 600 s the changed engines get to unload, so a slow answer fails that assertion.
 @pytest.mark.timeout(1200, method="thread")
 def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_once_those_unload(
-    tmp_path, gateway, finance_key, settled
+    gateway, keys
 ):
     installed = values()
     revision = release()["version"]
@@ -1486,11 +1473,11 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
     assert new and retired, (old, new)
     try:
         streams = 2
-        rate, tokens = held_tokens(gateway, finance_key, model, streams)
+        rate, tokens = held_tokens(gateway, keys["finance"], model, streams)
         pool = concurrent.futures.ThreadPoolExecutor(streams)
         try:
             answers = [
-                pool.submit(long_answer, gateway, finance_key, model, True, tokens)
+                pool.submit(long_answer, gateway, keys["finance"], model, True, tokens)
                 for _ in range(streams)
             ]
             deadline = time.monotonic() + 120
@@ -1521,7 +1508,7 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
             # Not waiting for the streams, which no timeout bounds while tokens come, so a failure reports at once.
             pool.shutdown(wait=False)
         until_ready([e["name"] for e in installed["engines"]])
-        asked(gateway, finance_key, model)
+        asked(gateway, keys["finance"], model)
         assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
     finally:
         if release()["version"] == revision + 1:
@@ -1531,7 +1518,7 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
 @pytest.mark.download_change
 @pytest.mark.parametrize("through", ["gateway", "loopback"])
 def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
-    through, gateway, finance_key
+    through, gateway, keys
 ):
     installed = values()
     model = installed["models"][0]["name"]
@@ -1599,7 +1586,7 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
     ended = []
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         if through == "gateway":
-            answer = pool.submit(asked, gateway, finance_key, model)
+            answer = pool.submit(asked, gateway, keys["finance"], model)
         else:
             answer = pool.submit(lemonade_api, "/api/v1/chat/completions", body, name)
         answer.add_done_callback(ended.append)
