@@ -1159,10 +1159,10 @@ jobs:
           cat "$RUNNER_TEMP/try-it/1.sh" "$RUNNER_TEMP/try-it/2.sh" "$RUNNER_TEMP/try-it-hello/1.sh" > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           download="curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
-          install="l8s install "
+          install="l8s install"
           grep -qxF "$download" "$script" ||
             { echo "::error::The Quickstart no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
-          grep -qF "$install" "$script" ||
+          grep -qxF "$install" "$script" ||
             { echo "::error::The Quickstart no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
           # The release's files, built as the Release workflow builds them, from the build job's cache: the CLI where the download leaves it, and the chart with
           # the gateway's and the slim Lemonade images pinned.
@@ -1178,7 +1178,7 @@ jobs:
           helm package deploy/chart/lemonnetes -d "$RUNNER_TEMP"
           {
             echo 'source .github/scripts/annotate-failures.sh "The Quickstart install, as written"'
-            grep -vxF "$download" "$script" | sed "s#^$install#&--cpu --image-archive images.tar #"
+            grep -vxF "$download" "$script" | sed "s#^$install\$#& --cpu --image-archive images.tar#"
           } > "$script.ci"
           if ! L8S_CHART=$RUNNER_TEMP/lemonnetes-$version.tgz bash -euo pipefail "$script.ci" | tee "$RUNNER_TEMP/try-it.log"; then
             tail -n 40 "$RUNNER_TEMP/try-it.log" | bash .github/scripts/redact-credentials.sh
@@ -1831,12 +1831,12 @@ jobs:
           trap 'status=$?; [ "$status" = 0 ] || printf "\n::error title=Quickstart step failed::The step ended with %s, its last command: %s\n" "$status" "${BASH_COMMAND:0:300}"' EXIT
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
           download="curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o \"\$bin\\l8s.exe\" https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
-          install="l8s install "
+          install="l8s install"
           # Each line fails the script when its program does, since Windows PowerShell can't stop on a failed command, and
           # names itself on the run's page.
           python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$RUNNER_TEMP/try-it" --count 1 --drop "$download"
           python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello" --containing 'chat/completions' --count 1
-          grep -qF "$install" "$RUNNER_TEMP/try-it/1.ps1" ||
+          grep -qxF "$install" <(tr -d '\r' < "$RUNNER_TEMP/try-it/1.ps1") ||
             { echo "::error::The Quickstart no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/lemonade.tar"
@@ -3303,7 +3303,7 @@ jobs:
           # l8s status exits 1 until every part is ready, as the walk-through says.
           status="timeout 900 bash -c 'until l8s status; do sleep 10; done'"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/try-it" --language bash --containing 'curl -fsSL' --count 2 --drop "$download" \
-            --replace 'l8s install ' "$install" --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
+            --replace 'l8s install' "${install}--model Qwen3-0.6B-GGUF"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$dir/try-it-hello" --language bash --containing 'chat/completions' --count 1 \
             --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/install" --language bash --containing 'l8s status' --count 1 --replace 'l8s status' "$status"

@@ -76,7 +76,14 @@ fn install(dir: &Path, flags: &[&str], proxy: Option<&str>) -> String {
     fs::create_dir_all(&config).unwrap();
     fs::write(config.join("config.json"), r#"{"k3s": "created"}"#).unwrap();
     let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
-    let mut args = vec!["install", "--cpu", "--chart", chart.to_str().unwrap()];
+    let mut args = vec![
+        "install",
+        "--cpu",
+        "--model",
+        "Qwen3-0.6B-GGUF",
+        "--chart",
+        chart.to_str().unwrap(),
+    ];
     args.extend(flags);
     dry_run(dir, &args, proxy)
 }
@@ -254,5 +261,27 @@ fn join_passes_the_shell_s_proxy_to_k3s_reaching_the_server_directly() {
         &format!("{PROXY_SHOWN},server.example.lan"),
     );
     assert!(!join(&dir, &[], None).contains("l8s-proxy"));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_first_install_with_no_model_serves_the_default() {
+    if !runs_here(
+        "a host without a K3s server",
+        !Path::new("/var/lib/rancher/k3s/server").exists(),
+    ) {
+        return;
+    }
+    let dir = scratch("install-default");
+    let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
+    let plan = dry_run(
+        &dir,
+        &["install", "--cpu", "--chart", chart.to_str().unwrap()],
+        None,
+    );
+    assert!(
+        plan.contains(r#"--set-json 'models=["Qwen3-4B-Instruct-2507-GGUF"]'"#),
+        "{plan}"
+    );
     fs::remove_dir_all(&dir).unwrap();
 }

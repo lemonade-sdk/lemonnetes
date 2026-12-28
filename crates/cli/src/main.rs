@@ -122,7 +122,8 @@ enum Command {
     Install {
         #[command(flatten)]
         chart: ChartArgs,
-        /// A model from the chart's catalog to serve; give it again for more.
+        /// A model from the chart's catalog to serve; give it again for more [default, on a first
+        /// install of K3s or Rancher Desktop with no --values: Qwen3-4B-Instruct-2507-GGUF].
         #[arg(long = "model", value_name = "NAME")]
         models: Vec<String>,
         /// Run on the CPU, without the GPU or its device plugin.

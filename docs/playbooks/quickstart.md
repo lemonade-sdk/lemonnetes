@@ -29,7 +29,7 @@ Put the CLI on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnet
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-$arch
 sudo install l8s /usr/local/bin/
-l8s install --model Qwen3-4B-Instruct-2507-GGUF
+l8s install
 ```
 
 Like any Kubernetes node, the computer then reboots about 10 s after a kernel panic or oops. On one that others share, add `--no-panic-reboot`, so it hangs instead ([why](../security.md#the-clusters-own-hardening)).
@@ -43,7 +43,7 @@ $bin = "$env:LOCALAPPDATA\Programs\l8s"
 curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o "$bin\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
 [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$bin", "User")
 $env:Path += ";$bin"
-l8s install --model Qwen3-4B-Instruct-2507-GGUF
+l8s install
 ```
 
 For Tab to complete `l8s`'s commands and flags, run `l8s completions powershell | Out-String | Invoke-Expression`. Put it in your profile, the file `$PROFILE` names, to load it in each new PowerShell. A profile runs only once the execution policy allows scripts, as after `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`; a Windows client's default, Restricted, runs none.

@@ -94,6 +94,9 @@ pub const HELM_MINIMUM: (u64, u64, u64) = (3, 14, 0);
 /// chat beside the title and tags requests a chat app sends with it, in 1,154 MiB less than the
 /// chart's 4 for the default model.
 pub(crate) const CPU_ENGINE_PARALLEL: u32 = 2;
+/// The catalog's model a first `l8s install` of K3s or Rancher Desktop with no `--model` or values
+/// serves.
+pub const DEFAULT_MODEL: &str = "Qwen3-4B-Instruct-2507-GGUF";
 const DEVICE_PLUGIN_VERSION: &str = "0.22.0";
 /// The device plugin's Helm release in kube-system, which l8s labels `INSTALLED_BY`, so a later
 /// install upgrades it and leaves a release of the same name it didn't make alone.
@@ -937,6 +940,26 @@ impl Options {
             }
             return Ok(());
         }
+        // A first install of K3s or Rancher Desktop with no model or values serves the default.
+        let fresh = self.models.is_empty()
+            && self.values.is_empty()
+            && !self.no_k3s
+            && !existing
+            && (self.serves_hosts_alone() || !on_release(self, settings, k3s_server)?);
+        if fresh {
+            return Self {
+                models: vec![DEFAULT_MODEL.to_owned()],
+                ..self.clone()
+            }
+            .install(settings, dry_run)
+            .await;
+        }
+        self.install(settings, dry_run).await
+    }
+
+    /// Installs Lemonnetes from scratch, or over its release with these options, or with `dry_run`,
+    /// prints how.
+    async fn install(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         let (plan, installed) = plan(
             &Host::this(self, Path::new("/sys"))?,
             self,
