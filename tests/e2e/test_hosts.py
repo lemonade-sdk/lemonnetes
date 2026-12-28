@@ -13,7 +13,16 @@ import time
 import urllib.request
 
 import pytest
-from conftest import Lemonade, Load, engine_cache, kubectl, pinned, release, values
+from conftest import (
+    Lemonade,
+    Load,
+    engine_cache,
+    kubectl,
+    lemonade_api,
+    pinned,
+    release,
+    values,
+)
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 SERVER = "k3d-l8s-server-0"
@@ -394,19 +403,11 @@ def test_a_host_mounts_each_recipes_build_from_the_registry_and_lemonade_finds_i
             f"build-{recipe}": f"{REGISTRY}/l8s/builds/{recipe}/cpu"
             for recipe in mounted
         }
-        recipes = json.loads(
-            kubectl(
-                "exec",
-                f"deploy/lemonade-{node}",
-                "-c",
-                "lemonade",
-                "--",
-                "sh",
-                "-c",
-                'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -sf -H @- '
-                "http://127.0.0.1:13305/api/v1/system-info",
-            )
-        )["recipes"]
+        status, info = lemonade_api(
+            "/api/v1/system-info", target=f"deploy/lemonade-{node}"
+        )
+        assert status == 200, info
+        recipes = info["recipes"]
         installed = {
             recipe
             for recipe in ["kokoro", "llamacpp", "whispercpp"]

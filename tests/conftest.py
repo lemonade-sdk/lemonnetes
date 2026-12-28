@@ -416,6 +416,41 @@ def kubectl(*args: str, stdin: str | None = None) -> str:
         raise
 
 
+def lemonade_api(
+    path: str, body: dict | None = None, target: str = "deploy/lemonade"
+) -> tuple[int, dict]:
+    """Calls Lemonade's API with its own key, from inside its pod, the key on curl's stdin rather than in its arguments.
+
+    Args:
+        path: Such as `/api/v1/health`.
+        body: A POST's JSON body, or `None` for a GET.
+        target: The pod, or the Deployment whose pod, to call from.
+
+    Returns:
+        The HTTP status, and the decoded answer.
+    """
+    script = 'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -s -w "\\n%{http_code}" -H @- "$@"'
+    data = (
+        []
+        if body is None
+        else ["-H", "Content-Type: application/json", "-d", json.dumps(body)]
+    )
+    answer, _, status = kubectl(
+        "exec",
+        target,
+        "-c",
+        "lemonade",
+        "--",
+        "sh",
+        "-c",
+        script,
+        "sh",
+        *data,
+        f"http://127.0.0.1:13305{path}",
+    ).rpartition("\n")
+    return int(status), json.loads(answer) if answer.strip() else {}
+
+
 def helm(*args: str) -> subprocess.CompletedProcess:
     """Runs helm in the install's namespace, and returns the command, which may have failed."""
     return subprocess.run(

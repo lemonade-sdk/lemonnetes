@@ -23,6 +23,7 @@ from conftest import (
     ended_as_a_removal_allows,
     helm,
     kubectl,
+    lemonade_api,
     release,
     values,
 )
@@ -222,18 +223,9 @@ def downloaded(name: str) -> bool:
         Lemonade's `downloaded` for `user.<name>`, by that ID rather than the name
         `lemonade list` shows, which drops `user.` unless another model has the name.
     """
-    model = kubectl(
-        "exec",
-        "deploy/lemonade",
-        "-c",
-        "lemonade",
-        "--",
-        "sh",
-        "-c",
-        'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -sf -H @- '
-        f'"http://127.0.0.1:13305/v1/models/user.{name}"',
-    )
-    return json.loads(model)["downloaded"]
+    status, model = lemonade_api(f"/v1/models/user.{name}")
+    assert status == 200, model
+    return model["downloaded"]
 
 
 def on_the_volume(program: str, *args: str) -> None:
@@ -891,22 +883,7 @@ def until_ready(want: dict[str, tuple[str, str]], seconds: float = 300) -> None:
 def test_a_changed_file_keeps_only_its_engines_unregistered(tmp_path, declared):
     name = declared[0]["name"]
     pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
-    listed = kubectl(
-        "exec",
-        "deploy/lemonade",
-        "-c",
-        "lemonade",
-        "--",
-        "sh",
-        "-c",
-        'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" '
-        f'"http://127.0.0.1:13305/v1/models/user.{name}/files?include_paths=true"',
-    )
-    (path,) = [
-        file["path"]
-        for file in json.loads(listed)["files"]
-        if file["path"].endswith(f"/{pinned}")
-    ]
+    path = pinned_path(declared[0])
     engines = values()["engines"]
     of_model = [e["name"] for e in engines if e["model"] == name]
     others = [e["name"] for e in engines if e["model"] != name]
@@ -942,22 +919,7 @@ def test_a_revision_pin_downloads_its_snapshot_over_another_commit_s_with_the_sa
 ):
     files = declared[0]["checkpoints"]["main"]["files"]
     pinned = next(iter(files))
-    listed = kubectl(
-        "exec",
-        "deploy/lemonade",
-        "-c",
-        "lemonade",
-        "--",
-        "sh",
-        "-c",
-        'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -sf -H @- '
-        f'"http://127.0.0.1:13305/v1/models/user.{declared[0]["name"]}/files?include_paths=true"',
-    )
-    (path,) = [
-        file["path"]
-        for file in json.loads(listed)["files"]
-        if file["path"].endswith(f"/{pinned}")
-    ]
+    path = pinned_path(declared[0])
     repository, revision = path.removesuffix(f"/{pinned}").split("/snapshots/")
     older = "1" * 40
     # The same files under an older commit, as the volume holds them once Hugging Face's main moves by a file no pin names.
@@ -995,23 +957,13 @@ def pinned_path(model: dict) -> str:
     Returns:
         The file's path in Lemonade's pod.
     """
-    name = model["name"]
     pinned = next(iter(model["checkpoints"]["main"]["files"]))
-    listed = kubectl(
-        "exec",
-        "deploy/lemonade",
-        "-c",
-        "lemonade",
-        "--",
-        "sh",
-        "-c",
-        'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -sf -H @- '
-        f'"http://127.0.0.1:13305/v1/models/user.{name}/files?include_paths=true"',
+    status, listed = lemonade_api(
+        f"/v1/models/user.{model['name']}/files?include_paths=true"
     )
+    assert status == 200, listed
     (path,) = [
-        file["path"]
-        for file in json.loads(listed)["files"]
-        if file["path"].endswith(f"/{pinned}")
+        file["path"] for file in listed["files"] if file["path"].endswith(f"/{pinned}")
     ]
     return path
 
@@ -1065,18 +1017,18 @@ def serving_loaded(name: str) -> None:
         }
     )
     # A load that fails while a file is gone can evict every engine Lemonade holds, so each starts loaded.
-    kubectl(
+    for engine in kubectl(
         "exec",
         "deploy/lemonade",
         "-c",
         "lemonade",
         "--",
-        "sh",
-        "-c",
-        f"awk '$3 == \"user.{name}\" {{ print $1 }}' /etc/lemonade/engines.txt | while read -r engine; do "
-        'curl -sf -o /dev/null -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
-        '-d "{\\"model_name\\": \\"$engine\\"}" http://127.0.0.1:13305/api/v1/load || exit 1; done',
-    )
+        "awk",
+        f'$3 == "user.{name}" {{ print $1 }}',
+        "/etc/lemonade/engines.txt",
+    ).split():
+        status, answer = lemonade_api("/api/v1/load", {"model_name": engine})
+        assert status == 200, answer
 
 
 @pytest.mark.download_files
@@ -1159,18 +1111,7 @@ def registered(name: str) -> bool:
     Returns:
         Whether `GET /v1/models/user.<name>` finds it.
     """
-    asked = kubectl(
-        "exec",
-        "deploy/lemonade",
-        "-c",
-        "lemonade",
-        "--",
-        "sh",
-        "-c",
-        'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -s -o /dev/null -w "%{http_code}" -H @- '
-        f'"http://127.0.0.1:13305/v1/models/user.{name}"',
-    )
-    return asked == "200"
+    return lemonade_api(f"/v1/models/user.{name}")[0] == 200
 
 
 def until_registered_as(name: str, checkpoint: str, seconds: float = 300) -> None:
@@ -1186,25 +1127,13 @@ def until_registered_as(name: str, checkpoint: str, seconds: float = 300) -> Non
     """
     deadline = time.monotonic() + seconds
     while True:
-        answer = kubectl(
-            "exec",
-            "deploy/lemonade",
-            "-c",
-            "lemonade",
-            "--",
-            "sh",
-            "-c",
-            'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -s -w "\\n%{http_code}" -H @- '
-            f'"http://127.0.0.1:13305/v1/models/user.{name}"',
-        )
-        body, _, status = answer.rpartition("\n")
-        model = json.loads(body) if status == "200" else {}
+        status, model = lemonade_api(f"/v1/models/user.{name}")
         if (
             model.get("checkpoints", {}).get("main") == checkpoint
             and model["downloaded"]
         ):
             return
-        assert time.monotonic() < deadline, (checkpoint, status, body)
+        assert time.monotonic() < deadline, (checkpoint, status, model)
         time.sleep(1)
 
 
@@ -1587,19 +1516,11 @@ def chained(
 
 def loaded(model_name: str) -> bool:
     """Whether Lemonade has an engine loaded, by its registration's name."""
-    health = kubectl(
-        "exec",
-        "deploy/lemonade",
-        "-c",
-        "lemonade",
-        "--",
-        "sh",
-        "-c",
-        'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" http://127.0.0.1:13305/api/v1/health',
-    )
+    status, health = lemonade_api("/api/v1/health")
+    assert status == 200, health
     return any(
         m["model_name"].removeprefix("user.") == model_name
-        for m in json.loads(health)["all_models_loaded"]
+        for m in health["all_models_loaded"]
     )
 
 
@@ -1960,17 +1881,7 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
         )
         time.sleep(2)
     for engine in engines:
-        kubectl(
-            "exec",
-            name,
-            "-c",
-            "lemonade",
-            "--",
-            "sh",
-            "-c",
-            'curl -s -o /dev/null -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
-            f'-d \'{{"model_name": "user.{engine}"}}\' http://127.0.0.1:13305/api/v1/unload',
-        )
+        lemonade_api("/api/v1/unload", {"model_name": f"user.{engine}"}, name)
     assert not any(loaded(engine) for engine in engines), engines
     shell, flag, script = container["lifecycle"]["preStop"]["exec"]["command"]
     assert script.startswith("sleep 2\n"), script
@@ -1985,13 +1896,11 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
         "-c",
         f"awk '$3 == \"user.{model}\" {{ print $1 }}' /etc/lemonade/engines.txt",
     ).split()
-    body = json.dumps(
-        {
-            "model": engine,
-            "messages": [{"role": "user", "content": "Say yes."}],
-            "max_tokens": 8,
-        }
-    )
+    body = {
+        "model": engine,
+        "messages": [{"role": "user", "content": "Say yes."}],
+        "max_tokens": 8,
+    }
     since = kubectl(
         "exec", name, "-c", "lemonade", "--", "date", "-u", "+%Y-%m-%dT%H:%M:%S.%NZ"
     ).strip()
@@ -2000,18 +1909,7 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
         if through == "gateway":
             answer = pool.submit(asked, gateway, finance_key, model)
         else:
-            answer = pool.submit(
-                kubectl,
-                "exec",
-                name,
-                "-c",
-                "lemonade",
-                "--",
-                "sh",
-                "-c",
-                'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
-                f"-d '{body}' http://127.0.0.1:13305/api/v1/chat/completions",
-            )
+            answer = pool.submit(lemonade_api, "/api/v1/chat/completions", body, name)
         answer.add_done_callback(ended.append)
         # On its way through the gateway, the answer can take seconds to reach Lemonade, as on Windows; the drain
         # can only see it once Lemonade has it.
@@ -2027,19 +1925,9 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
                 "the answer didn't start its engine's load"
             )
             time.sleep(0.2)
-        health = kubectl(
-            "exec",
-            name,
-            "-c",
-            "lemonade",
-            "--",
-            "sh",
-            "-c",
-            'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" http://127.0.0.1:13305/api/v1/health',
-        )
+        _, health = lemonade_api("/api/v1/health", target=name)
         held = {
-            m["model_name"].removeprefix("user.")
-            for m in json.loads(health)["all_models_loaded"]
+            m["model_name"].removeprefix("user.") for m in health["all_models_loaded"]
         }
         assert not answer.done() and not held & set(engines), (
             "the answer didn't wait for its engine's load"
@@ -2062,4 +1950,4 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
         drain.result()
     assert ended == [answer, drain], "the drain ended while an answer waited for a load"
     if through == "loopback":
-        assert json.loads(answered)["choices"], answered
+        assert answered[0] == 200 and answered[1]["choices"], answered
