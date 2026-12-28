@@ -13,9 +13,7 @@ Each workspace is a [hardened pod](../design.md#the-hardened-workspace-pod). It 
 
 ## Run the demo
 
-[demo.sh](../../deploy/coder/demo.sh) sets up Claude Code in a Coder workspace, answering through the gateway, on the distributions [Run it on other distributions](other-distributions.md) lists, k3d, or Windows with Rancher Desktop. CI runs it, with a small workspace, everywhere but Rancher Desktop, and on Windows in WSL2.
-
-You need:
+[demo.sh](../../deploy/coder/demo.sh) sets up Claude Code in a Coder workspace, answering through the gateway, on the distributions [Run it on other distributions](other-distributions.md) lists, k3d, or Windows with Rancher Desktop. CI runs it, with a small workspace, everywhere but Rancher Desktop, and on Windows in WSL2. You need:
 
 - **Tools:** `kubectl`, [Helm](https://helm.sh/docs/intro/install/) 3.17.0 or later, [jq](https://jqlang.org/download/), `curl`, `openssl`, and the [`l8s` CLI](quickstart.md#1-install).
 - **BuildKit,** for the Dockerfile's `COPY --chmod`: Docker 23.0 or later on Linux, or Rancher Desktop's `nerdctl` on Windows, with the script in Git Bash.
@@ -29,21 +27,20 @@ cd lemonnetes
 deploy/coder/demo.sh --distribution k3s
 ```
 
-| Flag | What it sets |
-| --- | --- |
-| `--distribution` | `k3s`, `rke2`, `kubeadm`, `k0s`, `kind`, `minikube`, `k3d`, or `rancher-desktop` |
-| `--release` | The release to install, or add its gateway and engine to, `lemonade` by default. Naming one the script didn't install, such as the Quickstart's, is your consent to change it |
-| `--namespace` | That release's namespace, `lemonade` by default |
-| `--build` | Builds the gateway's image and the `l8s` CLI from the clone, and installs the clone's chart with them |
+Its flags:
+
+- **`--distribution`:** `k3s`, `rke2`, `kubeadm`, `k0s`, `kind`, `minikube`, `k3d`, or `rancher-desktop`.
+- **`--release`:** the release to install, or add its gateway and engine to, `lemonade` by default. Naming one the script didn't install, such as the Quickstart's, is your consent to change it.
+- **`--namespace`:** that release's namespace, `lemonade` by default.
+- **`--build`:** builds the gateway's image and the `l8s` CLI from the clone, and installs the clone's chart with them.
 
 It keeps its files, including Coder's password, in `.demo`, so only you should read it. Run it again to continue after a failure, or at a new release's tag. It:
 
-1. Builds the workspace's image, whose [Dockerfile](../../deploy/coder/claude-code/Dockerfile) downloads Claude Code from npm and checks its SHA-256, since its license bars redistribution.
+1. Builds the workspace's image, whose [Dockerfile](../../deploy/coder/claude-code/Dockerfile) downloads Claude Code from npm and checks its SHA-256.
 2. Installs Lemonnetes on the CPU with [demo.yaml](../../deploy/coder/demo.yaml)'s Qwen3-0.6B, or with `--release lemonade` adds its engine to the Quickstart's install. It replaces the install's models and engines, so use a test cluster, or run it before you declare your own.
-3. Installs PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder 2.40.2, with path-based apps off, since their scripts could call Coder's API as whoever views them. [postgres.yaml](../../deploy/coder/postgres.yaml) is a 1 GiB trial database; for a team, put a backed-up one's URL in the `coder-db` Secret's `url`.
-4. Copies the gateway's certificate into `agents`, and gives alice a Lemonnetes User.
-5. Makes alice Coder's first admin, issues alice's key into the Secret named for alice's Coder user ID, and pushes the [template](../../deploy/coder/template/main.tf) with the engine's `ctxSize` as `context_tokens`, without which Claude Code assumes 1,000,000 tokens.
-6. Creates or updates alice's workspace, `demo`, and checks the wiring: Claude Code gets an answer through the gateway, the managed settings are read-only, and the workspace reaches the gateway, but not the internet or Lemonade's pod:
+3. Installs PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder 2.40.2, with path-based apps off. [postgres.yaml](../../deploy/coder/postgres.yaml) is a 1 GiB trial database; for a team, put a backed-up one's URL in the `coder-db` Secret's `url`.
+4. Copies the gateway's certificate into `agents`, gives alice a Lemonnetes User, and makes alice Coder's first admin. It issues alice's key into the Secret named for alice's Coder user ID, and pushes the [template](../../deploy/coder/template/main.tf) with the engine's `ctxSize` as `context_tokens`, without which Claude Code assumes 1,000,000 tokens.
+5. Creates or updates alice's workspace, `demo`, and checks the wiring: Claude Code gets an answer through the gateway, the managed settings are read-only, and the workspace reaches the gateway, but not the internet or Lemonade's pod:
 
    ```text
    From the workspace, the gateway answers 200, the internet 000, and Lemonade's pods 000, where 000 is no answer.
@@ -118,8 +115,6 @@ Good to know:
 
 ## Open Claude Code
 
-Open it in the browser or from a terminal. The parts below say what the workspace lets it do.
-
 - **In the browser:** the workspace's **Claude Code** button opens it, and **Terminal** opens a shell.
 - **From a terminal:** `coder ssh -t demo -- claude`, or for one answer, `coder ssh demo -- 'claude -p "<question>"'`.
 - **Fullscreen:** the image keeps the classic renderer, which always shows a permission prompt at the bottom. For fullscreen, run `CLAUDE_CODE_NO_FLICKER=1 claude`, where a prompt shows only as `Waiting for your answer (ctrl+End)` while you've scrolled up.
@@ -142,9 +137,7 @@ Either way, nothing in the home folder or a repository loosens it ([settings](ht
 
 ### Git
 
-A repository's own config can name programs that Git runs, even on `git status`. So the image's `GIT_CONFIG_*` variables in its [Dockerfile](../../deploy/coder/claude-code/Dockerfile) override the one-value keys that name programs, such as `core.fsmonitor`, `core.hooksPath`, and `credential.helper`, and its `git` blanks every filter and textconv program. Claude Code sets the variables again before each command, and the startup files are the image's, so nothing in the home folder unsets them.
-
-That can't cover `diff.external`, diff and merge drivers, a remote's `uploadpack`, `core.gitProxy`, or `!` aliases. So use repositories whose `.git` you made in the workspace, as [Work on a repository](#work-on-a-repository) does.
+A repository's own config can name programs that Git runs, even on `git status`. The image's [Dockerfile](../../deploy/coder/claude-code/Dockerfile) overrides the one-value keys that name programs, such as `core.fsmonitor`, `core.hooksPath`, and `credential.helper`, and blanks every filter and textconv program. That can't cover `diff.external`, diff and merge drivers, a remote's `uploadpack`, `core.gitProxy`, or `!` aliases, so use repositories whose `.git` you made in the workspace, as [Work on a repository](#work-on-a-repository) does.
 
 ### Tools
 
@@ -209,8 +202,8 @@ Then copy [deploy/coder/template](../../deploy/coder/template) under another nam
 - **Anthropic doesn't support it:** Anthropic [doesn't support routing Claude Code to non-Claude models](https://code.claude.com/docs/en/llm-gateway), so a new release may break it, and the image pins one. Check its [terms for hosting Claude Code](https://code.claude.com/docs/en/legal-and-compliance) before offering it.
 - **Agents share the host's kernel, and the key is in the workspace** ([security.md](../security.md#threats)). Coder's owners can't open another person's workspace (`CODER_DISABLE_OWNER_WORKSPACE_ACCESS`), but Coder's control plane and template editors can mount any key. The template limits Coder's workspace token, so it can't fetch the person's Git SSH key or tokens.
 - **Keep Coder's MCP server off:** it acts in every workspace of the person whose login it holds. [values.yaml](../../deploy/coder/values.yaml) leaves it off; `coder exp mcp server` on a person's computer still uses their login.
-- **Claude Code's token counts read 0,** since Lemonade's Messages API reports no usage, so Claude Code estimates its context and compacts on its own. On a Strix Halo's GPU, Qwen3.6-35B-A3B's 3 summaries all kept a planted code, and it recalled the code; 1 of Qwen3-Coder-30B-A3B's 2 kept it, and its recall turn gave no answer ([findings](../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)).
-- **Some models worked outside the project:** Qwen3-Coder-30B-A3B in 1 of 15 runs, and Qwen3-30B-A3B-Instruct-2507 in 5, used files under the home folder instead of the repository, then reported success; Qwen3.6-35B-A3B never did.
+- **Claude Code's token counts read 0,** since Lemonade's Messages API reports no usage, so Claude Code estimates its context and compacts on its own, which some models handle better than others ([findings](../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)).
+- **Some models worked outside the project:** Qwen3-Coder-30B-A3B and Qwen3-30B-A3B-Instruct-2507 sometimes used files under the home folder instead of the repository, then reported success; Qwen3.6-35B-A3B never did.
 - **The home folder's size isn't enforced** on K3s's default storage, so an agent can fill the host's disk.
 
 ## Uninstall

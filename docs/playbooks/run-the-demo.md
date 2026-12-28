@@ -1,12 +1,6 @@
 # Run the demo
 
-This demo shows one team's private AI on its own hosts:
-
-- A person reads Kubernetes's documentation through a chat in Open WebUI.
-- Claude Code fixes an issue in this repository from a Coder workspace, running a check in the shared code runner.
-- A dashboard shows the hosts' GPUs and the gateway's traffic.
-
-Every request goes through the gateway, with the person's own key, to Lemonade on the hosts' GPUs, never to a cloud model.
+This demo shows one team's private AI on its own hosts. A person reads Kubernetes's documentation through a chat in Open WebUI, Claude Code fixes an issue in this repository from a Coder workspace, and a dashboard shows the hosts' GPUs and the gateway's traffic. Every request goes through the gateway, with the person's own key, to Lemonade on the hosts' GPUs, never to a cloud model.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/demo.dark.svg">
@@ -84,7 +78,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
    claude
    ```
 
-   Trust the folder, and paste [the task](#the-coding-task). Claude Code checks the refusal rule through `code-runner_run`, makes the change and its tests, runs the chart's checks, and commits. On a Strix Halo, it finished 3 of 3 runs in 4 to 21 minutes ([findings](../findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)).
+   Trust the folder, and paste [the task](#the-coding-task). Claude Code checks the refusal rule through `code-runner_run`, makes the change and its tests, runs the chart's checks, and commits ([findings](../findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)).
 4. **What the agent can't do:**
    - **Reach past the gateway,** as `demo.sh`'s last check prints:
 
@@ -170,11 +164,11 @@ Do these steps in order:
 
 Run `l8s watch` on the K3s server, in a terminal beside the demo. It updates live:
 
-- **Engines:** each one's model, host, and tags, its slots, busy ● and free ○, and its latest tokens per second and time to first token, from Lemonade.
-- **Requests:** each request and tool call as it starts, from its person and tags through the gateway to its engine and host, moving while it runs. It settles with its outcome and time, or why it was refused, such as a closed key or no engine at the key's tags.
-- **Hosts:** each host's GPU use over time, with its GPU memory, or on a host with no GPU, the requests that ended there.
+- **Engines:** each one's model, host, tags, busy ● and free ○ slots, and latest tokens per second and time to first token.
+- **Requests:** each request and tool call, from its person and tags through the gateway to its engine and host, ending with its outcome and time, or why it was refused.
+- **Hosts:** each host's GPU use and memory over time, or on a host with no GPU, the requests that ended there.
 
-Press **f**, **l**, or **h** for one person's, label's, or host's requests, again for the next, **p** to pause, and **q** to quit. Below 100 by 30, or with `--compact`, it draws a compact screen for a video's corner, legible at 60 by 18, beside the dashboards playbook's [`demo` dashboard](dashboards.md#open-it). Without a terminal, or with `--plain`, it prints a line as each request ends. It reads what `l8s status` reads, the gateway's audit lines, and Lemonade's metrics through the gateway, so it never shows a prompt, an answer, or a key.
+Press **f**, **l**, or **h** for one person's, label's, or host's requests, again for the next, **p** to pause, and **q** to quit. `--compact`, or a terminal below 100 by 30, draws a small screen for a video's corner; `--plain`, or no terminal, prints a line as each request ends. It never shows a prompt, an answer, or a key.
 
 ## On one host
 
