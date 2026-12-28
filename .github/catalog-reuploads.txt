@@ -1,3 +1,4 @@
 # Files the catalog may pin anew under the name it already pins them by, one a line: the repository and
 # path as repo:path, the new SHA-256, and why, such as the uploader's note on the change.
 # catalog-pins.py refuses any other new SHA-256 for a pinned file. Only a maintainer adds a line here.
+unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf a890a0e126b81d9718d67d35f848c6e92d63d25e34984d4d2d663cedb40fd9ce Unsloth Dynamic v3.5 requant (HF commit 1fd6d135, 2026-12-28): token_embd and output.weight to Q8_0; header otherwise identical; shard 2 unchanged

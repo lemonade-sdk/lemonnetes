@@ -2,7 +2,7 @@
 its kind's family, run on a system-info Lemonade recorded on a real Strix Halo.
 
 fixtures/system-info-strix-halo.json is the response to GET /v1/system-info in Lemonade
-v2026.50.10's docs/tools/api_examples_cache.json, cut to the fields shown there.
+v2026.52.0's docs/tools/api_examples_cache.json, cut to the fields shown there.
 """
 
 import pathlib
@@ -11,8 +11,8 @@ import shutil
 import subprocess
 
 import pytest
+from conftest import ROOT
 
-ROOT = pathlib.Path(__file__).parent.parent
 TEMPLATES = ROOT / "deploy" / "chart" / "lemonnetes" / "templates"
 SYSTEM_INFO = (
     pathlib.Path(__file__).parent / "fixtures" / "system-info-strix-halo.json"

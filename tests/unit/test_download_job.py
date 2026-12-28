@@ -1,14 +1,11 @@
 """The download Job's put-back of what it moved aside, as the chart renders it, on real files."""
 
-import json
-import pathlib
 import re
 import subprocess
 import sys
 
 import pytest
-
-ROOT = pathlib.Path(__file__).parents[1]
+from conftest import rendered
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32",
@@ -19,44 +16,10 @@ pytestmark = pytest.mark.skipif(
 @pytest.fixture(scope="module")
 def restore() -> str:
     """The Job's restore function, as the chart renders it on the CPU."""
-    engines = json.loads((ROOT / "tests/e2e/engines.json").read_text())
-    rendered = subprocess.run(
-        [
-            "helm",
-            "template",
-            "lemonade",
-            str(ROOT / "deploy/chart/lemonnetes"),
-            "-f",
-            str(ROOT / "tests/e2e/models.yaml"),
-            "--set-json",
-            f"engines={json.dumps(engines['engines'][:1])}",
-            "--set",
-            "devices=null",
-            "--set",
-            "backend=cpu",
-            "--set",
-            "node=node-a",
-            "--set",
-            "tools.enabled=false",
-            "--set",
-            "gateway.image=example.com/l8s-gateway:test",
-            "--set",
-            "slimImage=example.com/l8s-lemonade:test",
-            "--set",
-            "clusterDNS.serviceIP=10.96.0.10",
-            "--set",
-            "gateway.apiServer.cidrs={192.0.2.1/32}",
-            "--set",
-            "gateway.apiServer.ports={6443}",
-            "--show-only",
-            "templates/download.yaml",
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
     (function,) = re.findall(
-        r"^ *(restore\(\) \{\n.*?^ *\}\n)", rendered, re.MULTILINE | re.DOTALL
+        r"^ *(restore\(\) \{\n.*?^ *\}\n)",
+        rendered("download.yaml"),
+        re.MULTILINE | re.DOTALL,
     )
     return function
 

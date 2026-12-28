@@ -1,15 +1,13 @@
 """The annotations a failing end-to-end test leaves on a GitHub Actions run, which anyone can read."""
 
 import os
-import pathlib
 import re
 import subprocess
 
 import pytest
-from conftest import annotate
-from test_redact import BASH
+from conftest import BASH, NEEDS_BASH, ROOT, annotate
 
-SCRIPTS = pathlib.Path(__file__).parent.parent / ".github" / "scripts"
+SCRIPTS = ROOT / ".github" / "scripts"
 STEP_SCRIPT = SCRIPTS / "annotate-failures.sh"
 ANNOTATE = SCRIPTS / "annotate.sh"
 
@@ -29,7 +27,10 @@ E       AssertionError: Bearer {KEY} got 401 from api_key={KEY[4:]}, then {KEY[4
 tests/e2e/test_tools.py:10: AssertionError"""
 
 
-def test_an_annotation_holds_no_part_of_a_key_even_cut_short(monkeypatch, capsys):
+@NEEDS_BASH
+def test_an_annotation_holds_no_argument_or_part_of_a_key_even_cut_short(
+    monkeypatch, capsys
+):
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
 
     annotate("tests/e2e/test_tools.py::test_a_tool", FAILURE)
@@ -39,20 +40,10 @@ def test_an_annotation_holds_no_part_of_a_key_even_cut_short(monkeypatch, capsys
         "\n::error title=tests/e2e/test_tools.py%3A%3Atest_a_tool::"
     )
     assert "keys = " not in shown and "gateway = " not in shown
-    assert "AssertionError: <redacted> got 401" in shown
+    assert "AssertionError: Bearer <redacted> got 401" in shown
     for hex_run in re.findall(r"[0-9a-fA-F]{8,}", KEY):
         for part in (hex_run[i : i + 8] for i in range(len(hex_run) - 7)):
             assert part not in shown, part
-
-
-def test_an_annotation_masks_a_minted_key_and_keeps_object_names(monkeypatch, capsys):
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
-
-    annotate("a test", f"refused {MINTED} after {OBJECTS}")
-
-    shown = capsys.readouterr().out
-    assert MINTED[4:12] not in shown
-    assert f"refused <redacted> after {OBJECTS}" in shown
 
 
 @pytest.mark.parametrize("environment", ["false", ""])
@@ -64,25 +55,10 @@ def test_nothing_is_annotated_outside_github_actions(monkeypatch, capsys, enviro
     assert capsys.readouterr().out == ""
 
 
-needs_bash = pytest.mark.skipif(
-    BASH is None,
-    reason="no bash but WSL's on PATH; CI's steps run the script with Git's",
-)
-
-
 def annotations(script, cwd=None, env=None, given=None):
-    """Runs `script` as CI runs a step, and returns the annotations it printed.
-
-    Args:
-        script: The step's lines.
-        cwd: Its folder, the repository's root by default.
-        env: Its environment, by default this one's outside a composite action's step, which
-            CI's e2e action runs these tests in.
-        given: Its standard input.
-
-    Returns:
-        Each annotation line, each a dict of its `level`, `title`, and `message`, unescaped.
-    """
+    """Runs `script` as CI runs a step, in `cwd`, by default the repository's root, with `given` on stdin, and returns
+    each annotation it printed, unescaped, as its `level`, `title`, and `message`. `env` defaults to this one outside
+    a composite action's step, which CI's e2e action runs these tests in."""
     if env is None:
         env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTION_PATH"}
     shown = subprocess.run(
@@ -113,7 +89,7 @@ def annotations(script, cwd=None, env=None, given=None):
     return found
 
 
-@needs_bash
+@NEEDS_BASH
 def test_a_failed_steps_annotation_holds_no_part_of_a_key_from_its_output():
     printed = [
         f"cut short: {KEY[:20]}",
@@ -136,7 +112,7 @@ def test_a_failed_steps_annotation_holds_no_part_of_a_key_from_its_output():
             assert part not in annotation["message"], part
 
 
-@needs_bash
+@NEEDS_BASH
 def test_a_step_that_changes_folder_still_names_its_failed_command(tmp_path):
     step = (
         'source .github/scripts/annotate-failures.sh "a step"\n'
@@ -153,7 +129,7 @@ def test_a_step_that_changes_folder_still_names_its_failed_command(tmp_path):
     assert "the last line" in annotation["message"], annotation
 
 
-@needs_bash
+@NEEDS_BASH
 def test_a_long_outputs_annotation_keeps_its_command_and_last_lines_within_the_runners_4096_characters():
     step = (
         'source .github/scripts/annotate-failures.sh "a step"\n'
@@ -172,7 +148,7 @@ def test_a_long_outputs_annotation_keeps_its_command_and_last_lines_within_the_r
     assert len(annotation["message"]) <= 3900
 
 
-@needs_bash
+@NEEDS_BASH
 def test_a_step_must_name_itself():
     step = "source .github/scripts/annotate-failures.sh\necho 'not reached'\n"
 
@@ -189,7 +165,7 @@ def test_a_step_must_name_itself():
     assert "the step's name" in shown.stderr
 
 
-@needs_bash
+@NEEDS_BASH
 @pytest.mark.parametrize("action_path", ["", "/runner/_actions/e2e-cpu"])
 def test_only_a_composite_actions_step_notes_its_time(action_path):
     env = {**os.environ, "GITHUB_ACTION_PATH": action_path}
@@ -202,7 +178,7 @@ def test_only_a_composite_actions_step_notes_its_time(action_path):
     assert len(timed) == (1 if action_path else 0), shown
 
 
-@needs_bash
+@NEEDS_BASH
 def test_a_cluster_warning_escapes_its_title_and_masks_its_lines():
     logs = (
         "gateway listening on :8443\n"
@@ -227,7 +203,7 @@ def test_a_cluster_warning_escapes_its_title_and_masks_its_lines():
     )
 
 
-@needs_bash
+@NEEDS_BASH
 def test_a_warning_masks_a_minted_key_and_keeps_object_names():
     (annotation,) = annotations(
         f'bash "{ANNOTATE.as_posix()}" warning "Its last events"',
@@ -239,7 +215,7 @@ def test_a_warning_masks_a_minted_key_and_keeps_object_names():
     )
 
 
-@needs_bash
+@NEEDS_BASH
 @pytest.mark.parametrize(
     "token",
     [

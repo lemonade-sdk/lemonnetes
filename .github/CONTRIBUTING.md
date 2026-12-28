@@ -84,6 +84,7 @@ typos=$(sed -n 's|.*crate-ci/typos/releases/download/v\([0-9.]*\)/.*|\1|p' deplo
 .venv/bin/typos --config .github/typos.toml
 .venv/bin/ruff check
 .venv/bin/ruff format --check
+.venv/bin/pytest tests/unit
 python3 .github/scripts/docs-blocks.py check
 markdownlint=docker.io/davidanson/markdownlint-cli2:v0.24.2
 lychee=docker.io/lycheeverse/lychee:0.24.2
@@ -210,11 +211,11 @@ curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://local
 export OPENAI_BASE_URL=http://localhost:13308/v1
 OPENAI_API_KEY=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
 export OPENAI_API_KEY
-.venv/bin/pytest tests --backend cpu --model Qwen3-0.6B
+.venv/bin/pytest tests/e2e/test_lemonade.py --backend cpu --model Qwen3-0.6B
 kill "$forward"
 ```
 
-Then issue the tests' keys as a member of `l8s:operators`, and run the gateway's and the download Job's tests. They upgrade the install, so they need `--upgrades`. `-m "not slow"` skips tests that download more than 1 GB:
+Then issue the tests' keys as a member of `l8s:operators`, and run the gateway's tests and the updates'. The updates' upgrade the install, so they need `--upgrades`, and `-m "not slow"` skips one that downloads more than 1 GB:
 
 ```bash
 export PATH=/tmp/l8s-bin:$PATH
@@ -224,8 +225,8 @@ eval "$(l8s env --shell sh --gateway-url https://localhost:13308/v1)"
 export GATEWAY_CA=$L8S_CA
 curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null https://localhost:13308/readyz
 kubectl -n lemonade wait --for=delete "session/$expired" --timeout=2m
-.venv/bin/pytest tests/e2e/test_gateway.py --backend cpu --model Qwen3-0.6B --gateway https://localhost:13308 --upgrades -m "not slow"
-.venv/bin/pytest tests/e2e/test_download.py --upgrades --gateway https://localhost:13308
+.venv/bin/pytest tests/e2e/test_gateway.py --backend cpu --model Qwen3-0.6B --gateway https://localhost:13308
+.venv/bin/pytest tests/e2e/test_updates.py --upgrades --gateway https://localhost:13308 -m "not slow"
 ```
 
 When you're done, end the port-forward, then run `kind delete cluster --name l8s` and `docker network rm l8s-kind`.
@@ -233,7 +234,7 @@ When you're done, end the port-forward, then run `kind delete cluster --name l8s
 To test the Quickstart's install on a GPU, port-forward to Lemonade's pod as above, passing the backend and model:
 
 ```bash
-.venv/bin/pytest tests --backend vulkan --model Qwen3-4B-Instruct-2507-GGUF
+.venv/bin/pytest tests/e2e/test_lemonade.py --backend vulkan --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
 CI runs the end-to-end tests only on the CPU. When you change the chart, state the GPU backends and hardware the tests passed on, installed with `--set backend=<name>` and run with `--backend <name>`. Without a GPU, say so, and a maintainer will run them.
@@ -366,7 +367,7 @@ Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) 
 ## Pinned versions
 
 - **Dependabot:** the actions; the test requirements and the docs fetcher's; the Rust crates and toolchain; the base images in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; [Open WebUI's](../deploy/open-webui/values.yaml) image; Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), with [the catalog](#the-catalogs-push); [the pins file](pins/Dockerfile), with kind, K3s, and k0s held to patch releases; and the agents template's Terraform providers.
-- **Dependabot, then by hand:** zot's chart, in [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml): run `helm dependency update deploy/chart/lemonnetes`, and update [about.hbs](../crates/about.hbs). Coder's image, in the pins file: copy its tag and digest to [deploy/coder/values.yaml](../deploy/coder/values.yaml), and its chart's version to [demo.sh](../deploy/coder/demo.sh). The blueprints' base images: a bump changes the blueprint's image digest, so Blueprint images fails, with an annotation naming the new digest; set it in both of the playbook's build steps, bash and PowerShell, and push to Dependabot's branch.
+- **Dependabot, then by hand:** zot's chart, in [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml): run `helm dependency update deploy/chart/lemonnetes`, and update [about.hbs](../crates/about.hbs). Coder's image, in the pins file: copy its tag and digest to [deploy/coder/values.yaml](../deploy/coder/values.yaml), and its chart's version to [demo.sh](../deploy/coder/demo.sh). The blueprints' base images: a bump changes the blueprint's image digest, so Blueprint images fails, with an annotation naming the new digest; set it in both of the playbook's build steps, bash and PowerShell, and push to Dependabot's branch. Lemonade's image: name its release's embeddable archives, with their SHA-256, in the slim image's [Dockerfile](../deploy/lemonade/Dockerfile), and run `python3 .github/scripts/engine-pins.py`, which downloads and pins the release's engine builds in [engine-pins.json](../deploy/lemonade/engine-pins.json). Checks fails until the archives are that release's, and the slim image doesn't build until the pins are.
 - **By hand:**
   - **In [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml):** every version and commit but the actions', such as Helm, ruff, cargo-deny, and the schema catalog's.
   - **In [release.yml](workflows/release.yml):** Helm, Xcode, cargo-deny, and Scoop's installer.
