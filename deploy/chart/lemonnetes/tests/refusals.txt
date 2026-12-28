@@ -158,3 +158,13 @@ engine agents sets thinking, but its model, Qwen3-4B-Instruct-2507-GGUF, isn't m
 at '/settings/rocm_install_method': value must be 'tarball'	{"settings": {"rocm_install_method": "wheel"}, "hostKinds": {"halo": {"backend": "rocm", "family": "gfx1151", "devices": {"amd.com/gpu": 1}, "deviceGroups": [44]}}}	-f tests/hosts-values.yaml
 at '/gateway/resources': additional properties 'limit' not allowed	{"gateway": {"resources": {"limit": {"memory": "2Gi"}}}}
 at '/resources/limits/memory': 'anyOf' failed	{"resources": {"limits": {"memory": "lots"}}}
+at '/gpuMemoryMiB'	{"gpuMemoryMiB": -1}
+at '/gpuMemoryMiB'	{"gpuMemoryMiB": 64042.5}
+at '/hostKinds/gpu/gpuMemoryMiB'	{"hostKinds": {"gpu": {"gpuMemoryMiB": -1}}}
+at '/engineOverheadMiB'	{"engineOverheadMiB": -1}
+at '/engines/0/thinking'	{"engines": [{"name": "q", "model": "m", "tags": [], "thinking": "on"}]}
+at '/models/0/ctxSize'	{"models": [{"name": "m", "recipe": "llamacpp", "checkpoints": {"main": {"checkpoint": "example/m-GGUF:Q4_0"}}, "ctxSize": 256}]}
+at '/models/0/sampling'	{"models": [{"name": "m", "recipe": "llamacpp", "checkpoints": {"main": {"checkpoint": "example/m-GGUF:Q4_0"}}, "sampling": {"repeat_penalty": 1.1}}]}
+at '/models/0/thinkingSampling'	{"models": [{"name": "m", "recipe": "llamacpp", "checkpoints": {"main": {"checkpoint": "example/m-GGUF:Q4_0"}}, "thinkingSampling": {"repeat_penalty": 1.1}}]}
+at '/models/0/sampling/top_k'	{"models": [{"name": "m", "recipe": "llamacpp", "checkpoints": {"main": {"checkpoint": "example/m-GGUF:Q4_0"}}, "sampling": {"top_k": -1}}]}
+at '/models/0/thinkingSampling/top_k'	{"models": [{"name": "m", "recipe": "llamacpp", "checkpoints": {"main": {"checkpoint": "example/m-GGUF:Q4_0"}}, "thinkingSampling": {"top_k": -1}}]}
