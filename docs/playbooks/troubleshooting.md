@@ -48,9 +48,7 @@ Then give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#g
 
 ### An app in a namespace `l8s connect` set up fails to verify the gateway's certificate
 
-The certificate reaches only pods made after `l8s connect`, in containers that don't set `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, or `NODE_EXTRA_CA_CERTS` themselves.
-
-**Fix:** restart the app's pods. After the gateway's certificate changes, run `l8s connect` again first. An app that reads none of those needs `/etc/l8s-ca-bundle/ca.crt` in its own CA setting.
+The certificate reaches only pods made after `l8s connect`, in containers that don't set `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, or `NODE_EXTRA_CA_CERTS` themselves. **Fix:** restart the app's pods. After the gateway's certificate changes, run `l8s connect` again first. An app that reads none of those needs `/etc/l8s-ca-bundle/ca.crt` in its own CA setting.
 
 ### Every request gets 503 `unavailable` after the API server's address changed
 
@@ -75,9 +73,7 @@ kubectl get node -o jsonpath='{.items[0].status.allocatable}'
 
 ### An install, upgrade, or rollback fails on a hook
 
-`l8s logs download` says why, and [Declare models](models.md#declare-models) covers each failure. Lemonade keeps serving the previous models, unless the upgrade stopped it to install engine builds that need its devices.
-
-`l8s install --values` and `l8s models add` print the download Job's failing lines, then roll back to the last revision that deployed. If that rollback fails too, l8s prints the one to run.
+`l8s logs download` says why, and [Declare models](models.md#declare-models) covers each failure. `l8s install --values` and `l8s models add` print the Job's failing lines, then roll back to the last revision that deployed, or print the rollback to run. Lemonade keeps serving the previous models, unless the upgrade stopped it to install engine builds that need its devices.
 
 **Fix:** fix the values and upgrade again. Or roll back to the revision before the failed one, which downloads the previous models and starts Lemonade. With `3` before a failed `4`:
 
@@ -90,15 +86,11 @@ Good to know:
 
 - **Name the revision:** `helm rollback` without one fails after a failed upgrade on Helm 3, and on Helm 4 before 4.2.0.
 - **l8s rolls nothing back** with `HELM_DRIVER` set to `configmap` or `sql`, or once another operation has made a newer revision.
-- **The Job retries** failures twice, within Helm's `--timeout`, except a pin's.
 - **A recipe that needs a device the Job lacks,** such as `flm` without an NPU, fails to import.
-- **A failed `lemonade-stop` Job's** log says why.
 
 ### `helm rollback --wait` times out with "Service lemonade-lemonade has no ready endpoint"
 
-A chart before 0.2.0 made that revision, which leaves Lemonade stopped until a Job that runs after Helm's wait starts it.
-
-**Fix:** roll back without `--wait`, which ends with Lemonade serving.
+A chart before 0.2.0 made that revision, which leaves Lemonade stopped until a Job that runs after Helm's wait starts it. **Fix:** roll back without `--wait`, which ends with Lemonade serving.
 
 ### Lemonade says it's in offline mode
 
@@ -137,9 +129,7 @@ Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`).
 
 ### `l8s join` stops with "K3s's agent hasn't joined, and keeps trying"
 
-The message names a log that says why, such as an expired join token, or port 6443 closed between the hosts.
-
-**Fix:** once the port opens, the host joins. For an expired token, run `l8s join` again and follow what it says, with a new token from the server.
+The message names a log that says why, such as an expired join token, or port 6443 closed between the hosts. **Fix:** once the port opens, the host joins. For an expired token, run `l8s join` again and follow what it says, with a new token from the server.
 
 ### The download Job fails with "Couldn't resolve host name"
 
@@ -164,9 +154,7 @@ kubectl -n kube-system rollout restart deploy/coredns
 
 ### A computer on a VPN or Wi-Fi gets no replies from a host, SSH included
 
-Its address falls in a pod, Service, or Docker network on the host, which routes the replies there, as `ip route` shows.
-
-**Fix:** move Docker's networks as [Keep Docker's networks off clients' addresses](several-hosts.md#keep-dockers-networks-off-clients-addresses) says.
+Its address falls in a pod, Service, or Docker network on the host, which routes the replies there, as `ip route` shows. **Fix:** move Docker's networks as [Keep Docker's networks off clients' addresses](several-hosts.md#keep-dockers-networks-off-clients-addresses) says.
 
 ### The port-forward fails
 
@@ -215,27 +203,19 @@ If `l8s status` shows `last ended OOMKilled`, Lemonade sized the context past th
 
 ### A model's engines stay unregistered, or every engine on a host stops serving
 
-A model's file changed after its download. Before its engines register, that model's engines stay unregistered, with the reason `NotRegistered` in `kubectl -n lemonade get modeldeployments -o wide`, while the pod's other engines serve on. Changed while its engines serve, it takes every engine on that Lemonade out of rotation until the files match again, since Lemonade can't unregister an engine.
-
-**Fix:** check the pin, or rerun `l8s install` with your install's flags, such as `--cpu`, to download it again.
+A model's file changed after its download. Before its engines register, they stay unregistered, with the reason `NotRegistered` in `kubectl -n lemonade get modeldeployments -o wide`. Changed while they serve, it takes every engine on that Lemonade out of rotation until the files match again. **Fix:** check the pin, or rerun `l8s install` with your install's flags, such as `--cpu`, to download it again.
 
 ### K3s stops after a restore
 
-Without the archive's token, K3s stops with `bootstrap data already found and encrypted with different token`. Over a folder a server already ran from, it stops, naming files "newer than datastore".
-
-**Fix:** restore into an empty folder, with the token from the same archive, as [Back up and restore](lemonade-on-kubernetes.md#k3ss-datastore) does.
+Without the archive's token, K3s stops with `bootstrap data already found and encrypted with different token`. Over a folder a server already ran from, it stops, naming files "newer than datastore". **Fix:** restore into an empty folder, with the token from the same archive, as [Back up and restore](lemonade-on-kubernetes.md#k3ss-datastore) does.
 
 ### Every upgrade and rollback fails after the Prometheus Operator's CRDs are removed
 
-The chart's PodMonitor needs them. Turn the monitor off, with `metrics: {podMonitor: {enabled: false}}` in an upgrade, before you remove them.
-
-**Fix:** apply the PodMonitor CRD again, then upgrade with the monitor off.
+The chart's PodMonitor needs them, so turn it off with `metrics: {podMonitor: {enabled: false}}` in an upgrade before you remove them. **Fix:** apply the PodMonitor CRD again, then upgrade with the monitor off.
 
 ### A model runs on the CPU, though the host has a GPU
 
-With `backend=auto`, Lemonade picks the best llama.cpp build on the volume, and a lone CPU build stays in use.
-
-**Fix:** set the backend, and the pod's GPU if needed, in a values file such as `gpu.yaml`:
+With `backend=auto`, Lemonade picks the best llama.cpp build on the volume, and a lone CPU build stays in use. **Fix:** set the backend, and the pod's GPU if needed, in a values file such as `gpu.yaml`:
 
 ```yaml
 backend: vulkan
@@ -255,9 +235,7 @@ The release is unchanged. [On a GPU](models.md#on-a-gpu) shows how each engine i
 
 ### After a reboot, a Lemonade pod shows `UnexpectedAdmissionError`
 
-It started before AMD's device plugin offered the GPU again. A replacement pod runs.
-
-**Fix:** remove the failed one:
+It started before AMD's device plugin offered the GPU again. A replacement pod runs. **Fix:** remove the failed one:
 
 ```bash
 kubectl -n lemonade delete pod --field-selector=status.phase=Failed
@@ -265,9 +243,7 @@ kubectl -n lemonade delete pod --field-selector=status.phase=Failed
 
 ### The GPU's memory stays taken after `sudo systemctl stop k3s`
 
-Stopping K3s leaves its pods running, engines included.
-
-**Fix:** stop them, keeping the cluster's data:
+Stopping K3s leaves its pods running, engines included. **Fix:** stop them, keeping the cluster's data:
 
 ```bash
 sudo /usr/local/bin/k3s-killall.sh
@@ -275,17 +251,13 @@ sudo /usr/local/bin/k3s-killall.sh
 
 ### `kubectl` says K3s's certificate has expired
 
-K3s's certificates last a year, and K3s renews them only when it starts within 120 days of their end.
-
-**Fix:** run `sudo systemctl restart k3s` in that window each year.
+K3s's certificates last a year, and K3s renews them only when it starts within 120 days of their end. **Fix:** run `sudo systemctl restart k3s` in that window each year.
 
 ### The host's disk fills up
 
-K3s keeps the volume under `/var/lib/rancher/k3s/storage` by default, its size unenforced.
+K3s keeps the volume under `/var/lib/rancher/k3s/storage` by default, its size unenforced. Its audit log takes about 0.076 GB a day idle, at most 2.2 GB over its default 14 days; each day more that `l8s install --audit-days` keeps may take up to 0.15 GB.
 
 **Fix:** remove unneeded models from `models`, and upgrade. Or install K3s with `--default-local-storage-path` on a larger disk.
-
-K3s's audit log takes about 0.076 GB a day on an idle install, at most 2.2 GB over its default 14 days. Each day more that `l8s install --audit-days` keeps may take up to 0.15 GB; reruns keep the number.
 
 ## Questions
 

@@ -1,6 +1,6 @@
 # Watch the hosts on a dashboard
 
-This playbook gives whoever runs the cluster one dashboard for its hosts, engines, and requests: what's up, what waits, how full the GPUs are, and what's wrong. [Prometheus](https://prometheus.io) collects the numbers, and [Perses](https://perses.dev) draws them, each from its own chart, with values in [deploy/monitoring](../../deploy/monitoring). The dashboard needs the gateway, which the chart runs by default.
+Give whoever runs the cluster one dashboard for its hosts, engines, and requests: what's up, what waits, how full the GPUs are, and what's wrong. [Prometheus](https://prometheus.io) collects the numbers, and [Perses](https://perses.dev) draws them, each from its own chart, with values in [deploy/monitoring](../../deploy/monitoring). It needs the gateway, which the chart runs by default.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/metrics.dark.svg">
@@ -74,13 +74,9 @@ kube-prometheus-stack runs the Prometheus Operator and one Prometheus, which rea
 Good to know:
 
 - **Nothing else runs:** [its values](../../deploy/monitoring/kube-prometheus-stack.yaml) leave out Alertmanager, Grafana, and the rest. [Perses's values](../../deploy/monitoring/perses.yaml) make Perses read-only.
-- **Network:** only Perses reaches Prometheus, and only Prometheus reaches node-exporter, kube-state-metrics, and the Operator. Prometheus's and kube-state-metrics' egress stays open, for the nodes' and the API server's addresses, which differ by cluster.
+- **Network:** only Perses reaches Prometheus, and only Prometheus reaches node-exporter, kube-state-metrics, and the Operator. Prometheus's and kube-state-metrics' egress stays open, since the nodes' and API server's addresses differ by cluster.
 - **Storage:** 7 days, at most 2 GB, on the node's disk in Prometheus's pod, so a pod restart starts the graphs over.
-- **Memory:** on two kind nodes, without kube-state-metrics or cAdvisor, the stack took 195 MiB. On four nodes, kube-state-metrics took 33 MiB more.
-
-### Another namespace
-
-If Lemonnetes, or its tools' sandboxes, run outside `lemonade` and `lemonade-sandboxes`, edit [kube-prometheus-stack.yaml](../../deploy/monitoring/kube-prometheus-stack.yaml) to match: kube-state-metrics' `namespaces` and relabeling, and the namespaces cAdvisor's relabeling keeps and blanks pod names in. kube-state-metrics reads its config only as it starts, so after the upgrade, run `kubectl -n monitoring rollout restart deploy/kube-prometheus-stack-kube-state-metrics`.
+- **Another namespace:** if Lemonnetes, or its tools' sandboxes, run outside `lemonade` and `lemonade-sandboxes`, edit [kube-prometheus-stack.yaml](../../deploy/monitoring/kube-prometheus-stack.yaml) to match: kube-state-metrics' `namespaces` and relabeling, and the namespaces cAdvisor's relabeling keeps and blanks pod names in. kube-state-metrics reads its config only as it starts, so after the upgrade, run `kubectl -n monitoring rollout restart deploy/kube-prometheus-stack-kube-state-metrics`.
 
 ## Open it
 
@@ -90,7 +86,7 @@ Forward Perses's port:
 kubectl -n monitoring port-forward svc/perses 8081:8080
 ```
 
-Open <http://localhost:8081>, then the `lemonnetes` project and its `Lemonnetes` dashboard. For a recording, its `demo` dashboard, <http://localhost:8081/projects/lemonnetes/dashboards/demo>, scrolled down, fits a 640×400 corner. From another computer, forward it over SSH first:
+Open <http://localhost:8081>, then the `lemonnetes` project and its `Lemonnetes` dashboard. From another computer, forward it over SSH first:
 
 ```bash
 ssh -N -L 8081:localhost:8081 <you>@<host>
@@ -102,7 +98,7 @@ Don't open Lemonade's own UI with its `api-key`: the key bypasses the gateway, a
 
 ## On Windows
 
-Use the PowerShell block above, then the same `l8s install`. CI runs both in Windows PowerShell 5.1, on K3s in a WSL2 distro, where the GPU graphs stay empty, since Lemonnetes runs on the CPU, and the host graphs show the WSL2 virtual machine, not all of Windows. To list the Prometheus Operator's CRDs for [Remove it](#remove-it), use `kubectl get crd -o name | Select-String monitoring.coreos.com`.
+Use the PowerShell block above, then the same `l8s install`, as CI does in Windows PowerShell 5.1, on K3s in WSL2. There the GPU graphs stay empty, since Lemonnetes runs on the CPU, and the host graphs show the WSL2 virtual machine, not all of Windows. To list the Prometheus Operator's CRDs for [Remove it](#remove-it), use `kubectl get crd -o name | Select-String monitoring.coreos.com`.
 
 ## What each graph shows
 
@@ -123,13 +119,11 @@ How to read them:
 
 Only the tiles with a limit turn yellow or red:
 
-| Tile | Yellow | Red |
-| --- | --- | --- |
-| Nodes not ready, Engines not ready | | 1 or more |
-| Control, Lemonade reachable | | stale, unreachable |
-| Longest wait | 150 s | 300 s, `gateway.slotWaitSeconds`'s default, then `engine_busy` |
-| GPU memory | 85% | 95%, where the next model may not fit |
-| Certificate expires in | under 30 days, when `L8sCertificateExpiring` fires | expired |
+- **Nodes not ready, Engines not ready:** red at 1 or more.
+- **Control, Lemonade reachable:** red when stale or unreachable.
+- **Longest wait:** yellow at 150 s; red at 300 s, `gateway.slotWaitSeconds`'s default, then `engine_busy`.
+- **GPU memory:** yellow at 85%; red at 95%, where the next model may not fit.
+- **Certificate expires in:** yellow under 30 days, when `L8sCertificateExpiring` fires; red once expired.
 
 The graphs whose titles need more:
 
@@ -193,9 +187,7 @@ l8s install --no-k3s --values metrics-off.yaml
 helm -n monitoring uninstall perses kube-prometheus-stack
 ```
 
-Helm leaves the `monitoring` namespace and the Prometheus Operator's CRDs. Remove each only if this playbook made it: deleting the namespace deletes everything in it, and deleting a CRD deletes every object of its kind in the cluster.
-
-If the playbook made `monitoring`, list what's left in it:
+Helm leaves the `monitoring` namespace and the Prometheus Operator's CRDs. Remove each only if this playbook made it: deleting the namespace deletes everything in it, and deleting a CRD deletes every object of its kind in the cluster. If the playbook made `monitoring`, list what's left in it:
 
 ```bash
 kubectl -n monitoring get deployments,statefulsets,daemonsets,services,configmaps,secrets,persistentvolumeclaims

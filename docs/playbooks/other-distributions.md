@@ -9,14 +9,12 @@ Run the chart on another Kubernetes, on Windows, as a namespace admin, or from a
 
 The gateway's Service is a LoadBalancer, which stays Pending unless the cluster provides one. Without one, set `service.type` to `NodePort`, and give apps the node's address and port. Either way, add the address apps use to `tls.ipAddresses` or `tls.dnsNames`.
 
-| Distribution | LoadBalancer |
-| --- | --- |
-| K3s, Rancher Desktop | built in (ServiceLB), unless K3s was installed with `--disable=servicelb` |
-| RKE2 | `--enable-servicelb`, or MetalLB |
-| kubeadm | Cilium's LB IPAM, or MetalLB |
-| k0s | MetalLB |
-| kind | cloud-provider-kind |
-| minikube | `minikube tunnel` |
+- **K3s and Rancher Desktop:** built in (ServiceLB), unless K3s was installed with `--disable=servicelb`.
+- **RKE2:** `--enable-servicelb`, or MetalLB.
+- **kubeadm:** Cilium's LB IPAM, or MetalLB.
+- **k0s:** MetalLB.
+- **kind:** cloud-provider-kind.
+- **minikube:** `minikube tunnel`.
 
 ## Windows
 
@@ -83,13 +81,9 @@ GitOps tools such as Argo CD render the chart without reading the cluster, so se
 - On the CPU, `devices: {}`. A null, as `--set devices=null` gives, doesn't survive in a custom resource's values, such as Argo CD's `valuesObject`, so the chart would ask for a GPU.
 - With tools, `tools.agentgateway.existingSecret`, and `clusterDNS.serviceIP`, from `kubectl -n kube-system get service -l k8s-app=kube-dns`.
 
-Every pull request's CI checks Argo CD 3.6.6 on kind, on the CPU with `backend: cpu`:
+CI checks Argo CD 3.6.6 on kind with `backend: cpu`. It can make the first install, or take over a release Helm installed with the same values. Each sync runs the download Job once; with no change, or an engine's context changed, Lemonade's pod stays ready. Deleting the Application, even with its resources, leaves the models' volume, as `helm uninstall` does.
 
-- It makes the first install, and takes over a release Helm installed with the same values.
-- Each later sync runs the download Job once. With no change, or an engine's context changed, Lemonade's pod stays, and stays ready.
-- Deleting the Application, even with its resources, leaves the models' volume and the models on it, as `helm uninstall` does.
-
-With a `backend` of `auto`, `rocm`, or `cuda`, each sync stops Lemonade while the download Job holds its devices ([engine builds, by backend](models.md#engine-builds-by-backend)): once on kind, for 19 s of a 50 s sync with no change.
+With a `backend` of `auto`, `rocm`, or `cuda`, each sync stops Lemonade while the download Job holds its devices ([engine builds, by backend](models.md#engine-builds-by-backend)).
 
 **Enable prune,** with `prune: true` under `syncPolicy.automated`, or `argocd app sync --prune`. Without it, a changed or removed engine leaves its old ModelDeployment, a removed model its Model, and the Application OutOfSync.
 
