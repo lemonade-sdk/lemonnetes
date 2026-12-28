@@ -45,13 +45,13 @@ Checked with its chart 0.3.0 and images 0.3.0, from the commit [Run AMD's soluti
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-pdf-to-podcast.tar,rewrite-timestamp=true,name=l8s-bp-pdf-to-podcast:0.3.0 deploy/blueprints/pdf-to-podcast/image
-   tar -xOf l8s-bp-pdf-to-podcast.tar index.json | jq -e '.manifests[0].digest == "sha256:abe019db44743c0067e6eb407fdefd6042a28d48782a71b3a887ae63bddf7e4d"'
+   tar -xOf l8s-bp-pdf-to-podcast.tar index.json | jq -e '.manifests[0].digest == "sha256:03fb5d74e03845f106f995115b840b9aa3b7e0672b9c5afea9e06f5e05747deb"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-pdf-to-podcast.tar,rewrite-timestamp=true,name=l8s-bp-pdf-to-podcast:0.3.0 deploy/blueprints/pdf-to-podcast/image
-   if ((tar -xOf l8s-bp-pdf-to-podcast.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:abe019db44743c0067e6eb407fdefd6042a28d48782a71b3a887ae63bddf7e4d") { throw "l8s-bp-pdf-to-podcast.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-pdf-to-podcast.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:03fb5d74e03845f106f995115b840b9aa3b7e0672b9c5afea9e06f5e05747deb") { throw "l8s-bp-pdf-to-podcast.tar isn't the image this playbook names" }
    ```
 
 4. Install it, and wait for it. The same lines run in either shell:
