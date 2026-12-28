@@ -365,7 +365,7 @@ impl App {
                 }
                 spans.push(Span::from(format!(" {:<tags$} ", e.tags)).cyan().bold());
                 let running = e.queue.map(|q| q.running);
-                match (running, e.slots) {
+                match (running, e.queue.and_then(|q| q.slots)) {
                     (Some(running), Some(slots)) => {
                         let busy = running.min(slots);
                         let dots = |n: u64, dot: &str| dot.repeat(usize::try_from(n).unwrap_or(0));
@@ -794,7 +794,6 @@ mod tests {
                     model: "Qwen3.6-35B-A3B".to_owned(),
                     tags: "public".to_owned(),
                     ready: true,
-                    slots: Some(2),
                     queue: queue(2, 0),
                     speed: None,
                     service: Some("lemonade-lemonade-host-1".to_owned()),
@@ -804,7 +803,6 @@ mod tests {
                     model: "Qwen3-0.6B".to_owned(),
                     tags: "finance".to_owned(),
                     ready: true,
-                    slots: Some(4),
                     queue: queue(4, running),
                     speed: speeds.get("lemonade-finance-5304c89c").copied(),
                     service: Some("lemonade-lemonade".to_owned()),

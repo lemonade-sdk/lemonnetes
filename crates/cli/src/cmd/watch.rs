@@ -517,7 +517,6 @@ pub struct Engine {
     pub model: String,
     pub tags: String,
     pub ready: bool,
-    pub slots: Option<u64>,
     pub queue: Option<Queue>,
     pub speed: Option<Speed>,
     service: Option<String>,
@@ -533,7 +532,6 @@ impl Engine {
         let queue = queues.get(&name).copied();
         let model = models.get(&engine.spec.model);
         Self {
-            slots: queue.and_then(|q| q.slots),
             queue,
             ready: status::condition(engine.status.as_ref(), "Ready").is_ok(),
             model: model.map_or_else(|| engine.spec.model.clone(), |m| m.spec.name.clone()),
@@ -978,21 +976,6 @@ mod tests {
             longest_wait: Some(Duration::from_millis(2500)),
         };
         assert_eq!(engine.queue, Some(queue));
-    }
-
-    #[test]
-    fn an_engine_s_slots_are_the_gateway_s_whatever_its_recipe() {
-        let queues = live::parse_queues(concat!(
-            "l8s_gateway_engine_requests{engine=\"lemonade-finance-1\",state=\"running\"} 1\n",
-            "l8s_gateway_engine_requests{engine=\"lemonade-finance-1\",state=\"waiting\"} 0\n",
-            "l8s_gateway_engine_slots{engine=\"lemonade-finance-1\"} 4\n",
-        ));
-        let engine = Engine::of(
-            deployment(&["finance"]),
-            &BTreeMap::new(),
-            (&queues, &BTreeMap::new()),
-        );
-        assert_eq!(engine.slots, Some(4));
     }
 
     #[test]
