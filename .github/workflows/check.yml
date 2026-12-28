@@ -279,7 +279,7 @@ jobs:
             grep -q '^i/lf ' < <(git ls-files --eol -- "$file") || { echo "::error file=$file::$file has CRLF in the index"; exit 1; }
           done
           docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck \
-            "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh deploy/coder/claude-code/git tests/e2e/workspace/*.sh deploy/chart/lemonnetes/tests/*.sh
+            "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh deploy/coder/claude-code/git tests/e2e/workspace/*.sh deploy/chart/lemonnetes/files/*.sh deploy/chart/lemonnetes/tests/*.sh
           docker run --rm -v "$PWD:/repo:ro" -w /repo \
             "$(grep -om1 'ghcr.io/zizmorcore/zizmor:[^ ]*' .github/pins/Dockerfile)" --offline .
 

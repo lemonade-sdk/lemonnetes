@@ -236,7 +236,7 @@ spec:
               repository moves aside when its snapshot isn't the pinned revision, or when a file differs in a snapshot
               directory Lemonade lists, as vllm's, which counts as downloaded while it stands. Lemonade may be serving it,
               so if this run fails, each moves back, and a failed replacement leaves the volume as it was. */}}
-              {{- include "l8s.checkPins" . | nindent 14 }}
+              {{- include "l8s.script" (list . "check-pins.sh" dict) | nindent 14 }}
               aside=/var/lib/lemonade/l8s/aside
               restore() {
                 [ -s "$aside.txt" ] || return 0
@@ -301,7 +301,7 @@ spec:
               touch "$LEMONADE_CACHE_DIR/l8s-downloaded"
               {{- end }}
               {{- if .Values.hostKinds }}
-              {{- include "l8s.pack" (list . "images.txt") | nindent 14 }}
+              {{- include "l8s.script" (list . "pack.sh" (dict "L8S_LIST" "images.txt")) | nindent 14 }}
               {{- end }}
           env:
             - name: HOME

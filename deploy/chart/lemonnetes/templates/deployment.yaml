@@ -215,7 +215,7 @@ spec:
                   exit 1
                 }
               done
-              {{- include "l8s.checkPins" . | nindent 14 }}
+              {{- include "l8s.script" (list . "check-pins.sh" dict) | nindent 14 }}
               check_pins "" || exit $?
           {{- /* A failed check's last lines become the container's terminated message, which kubectl describe shows. */}}
           terminationMessagePolicy: FallbackToLogsOnError
@@ -369,7 +369,7 @@ spec:
             - sh
             - -c
             - |
-              {{- include "l8s.register" . | nindent 14 }}
+              {{- include "l8s.script" (list . "register.sh" dict) | nindent 14 }}
           env:
             - name: HOME
               value: /tmp
