@@ -647,6 +647,13 @@ jobs:
           fi
           echo "upgrade-from=$latest" >> "$GITHUB_OUTPUT"
 
+      - name: No TODO markers, which a release would publish
+        run: |
+          if git grep -n 'TODO[(]'; then
+            echo "::error::Resolve each TODO marker before merging"
+            exit 1
+          fi
+
       - name: Every release file, image, and chart the docs name exists, now that the version is tagged
         if: steps.base.outputs.tagged == 'true'
         run: |
