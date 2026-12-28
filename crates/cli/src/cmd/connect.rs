@@ -589,7 +589,9 @@ mod tests {
             name: "l8s-key".to_owned(),
         };
         let stored = |issuer: Option<&str>| -> Option<k8s_openapi::api::core::v1::Secret> {
-            let annotations = issuer.map(|i| json!({ISSUER: i})).unwrap_or(json!({}));
+            let annotations = issuer
+                .map(|i| json!({"l8s.lemonade-server.ai/namespace": i}))
+                .unwrap_or(json!({}));
             Some(
                 serde_json::from_value(json!({
                     "metadata": {"name": "l8s-key", "annotations": annotations},

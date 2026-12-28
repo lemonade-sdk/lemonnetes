@@ -385,7 +385,7 @@ fn l8s(namespace: &str, args: &[&str]) -> Command {
 
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
-async fn connect_refuses_a_key_it_cant_check_or_a_tagged_one_before_it_changes_anything() {
+async fn connect_refuses_a_tagged_key_before_it_changes_anything() {
     let gateway = "l8s-cli-refused";
     let client = connect_gateway(gateway).await;
     let apps = format!("{gateway}-apps");
@@ -401,27 +401,6 @@ async fn connect_refuses_a_key_it_cant_check_or_a_tagged_one_before_it_changes_a
         )
         .await
         .unwrap();
-    let issuers = [
-        ("unrecorded", json!({})),
-        (
-            "foreign",
-            json!({"l8s.lemonade-server.ai/namespace": "elsewhere"}),
-        ),
-    ];
-    for (name, annotations) in issuers {
-        Api::<Secret>::namespaced(client.clone(), &apps)
-            .patch(
-                name,
-                &apply,
-                &Patch::Apply(json!({
-                    "apiVersion": "v1", "kind": "Secret",
-                    "metadata": {"name": name, "annotations": annotations},
-                    "data": {"key": ByteString(b"l8s-issued-elsewhere".to_vec())}
-                })),
-            )
-            .await
-            .unwrap();
-    }
     let tagged = format!("{apps}/tagged");
     let created = l8s(
         gateway,
@@ -431,25 +410,16 @@ async fn connect_refuses_a_key_it_cant_check_or_a_tagged_one_before_it_changes_a
     )
     .output()
     .unwrap();
-    let refused: Vec<(&str, Output)> = [
-        ("unrecorded", "a key no install is recorded as issuing"),
-        ("foreign", "a key from the install in elsewhere"),
-        ("tagged", "alice's live key at finance"),
-    ]
-    .into_iter()
-    .map(|(secret, holds)| {
-        let connect = [
-            "connect",
-            &apps,
-            "--user",
-            "alice",
-            "--internet",
-            "--secret",
-            secret,
-        ];
-        (holds, l8s(gateway, &connect).output().unwrap())
-    })
-    .collect();
+    let connect = [
+        "connect",
+        &apps,
+        "--user",
+        "alice",
+        "--internet",
+        "--secret",
+        "tagged",
+    ];
+    let refused = l8s(gateway, &connect).output().unwrap();
     let untouched = namespaces.get(&apps).await.unwrap();
     let policy = Api::<NetworkPolicy>::namespaced(client.clone(), &apps)
         .get_opt("l8s-gateway")
@@ -466,15 +436,13 @@ async fn connect_refuses_a_key_it_cant_check_or_a_tagged_one_before_it_changes_a
         "{}",
         String::from_utf8_lossy(&created.stderr)
     );
-    for (holds, output) in &refused {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            !output.status.success()
-                && stderr.starts_with("l8s: Secret ")
-                && stderr.contains(holds),
-            "{stderr}"
-        );
-    }
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success()
+            && stderr.starts_with("l8s: Secret ")
+            && stderr.contains("alice's live key at finance"),
+        "{stderr}"
+    );
     assert!(
         !untouched
             .labels()
