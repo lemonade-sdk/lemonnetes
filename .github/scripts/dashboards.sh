@@ -31,19 +31,6 @@ else
   grep -qxF "$upgrade" "$RUNNER_TEMP/dashboards.sh"
   PATH="$RUNNER_TEMP/bin:$PATH" L8S_CHART=deploy/chart/lemonnetes bash -e "$RUNNER_TEMP/dashboards.sh"
 fi
-# The playbook's upgrade starts a new Lemonade, whose own metrics start empty until its next answer: one short chat
-# completion on each engine fills them, as a person's first request would.
-kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
-key=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
-kubectl -n lemonade port-forward deploy/lemonade 13398:13305 >"$RUNNER_TEMP/port-forward-lemonade.log" 2>&1 &
-forward=$!
-curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:13398/live
-for engine in $(kubectl -n lemonade get modeldeployments -o jsonpath='{.items[*].metadata.name}'); do
-  printf 'Authorization: Bearer %s\n' "$key" | curl -fsS -o /dev/null --max-time 600 -H @- -H 'Content-Type: application/json' \
-    -d "{\"model\": \"user.$engine\", \"max_tokens\": 8, \"messages\": [{\"role\": \"user\", \"content\": \"Say hi.\"}]}" \
-    http://localhost:13398/v1/chat/completions
-done
-kill "$forward"
 kubectl -n monitoring wait --for=create statefulset/prometheus-kube-prometheus-stack-prometheus --timeout=3m
 kubectl -n monitoring rollout status statefulset/prometheus-kube-prometheus-stack-prometheus --timeout=5m
 kubectl -n monitoring rollout status statefulset/perses --timeout=5m
@@ -81,6 +68,30 @@ while IFS=$'\t' read -r panel kind query; do
   fi
 done < "$RUNNER_TEMP/queries.tsv" > "$RUNNER_TEMP/checks.tsv"
 prometheus=$perses/proxy/globaldatasources/prometheus/api/v1
+
+# The playbook's upgrade starts a new Lemonade, whose own metrics start empty until its next answer: one short chat
+# completion on each engine fills them, as a person's first request would. A second, once Prometheus holds llama.cpp's
+# counters, makes them rise, which the speed panels' rates need.
+kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
+key=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
+kubectl -n lemonade port-forward deploy/lemonade 13398:13305 >"$RUNNER_TEMP/port-forward-lemonade.log" 2>&1 &
+forward=$!
+curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:13398/live
+for prompt in hi bye; do
+  if [ "$prompt" = bye ]; then
+    for _ in $(seq 60); do
+      curl -fsS --data-urlencode 'query=count(lemonade_llamacpp_prompt_tokens_total)' "$prometheus/query" |
+        jq -e '.data.result | length == 1' >/dev/null && break
+      sleep 5
+    done
+  fi
+  for engine in $(kubectl -n lemonade get modeldeployments -o jsonpath='{.items[*].metadata.name}'); do
+    printf 'Authorization: Bearer %s\n' "$key" | curl -fsS -o /dev/null --max-time 600 -H @- -H 'Content-Type: application/json' \
+      -d "{\"model\": \"user.$engine\", \"max_tokens\": 8, \"messages\": [{\"role\": \"user\", \"content\": \"Say $prompt.\"}]}" \
+      http://localhost:13398/v1/chat/completions
+  done
+done
+kill "$forward"
 
 # The tables of what's wrong hold one row reading None on a healthy cluster, as CI's is once the stack is up.
 healthy='^(nodes-not-ready|engines-not-ready|pods-not-ready)$'
