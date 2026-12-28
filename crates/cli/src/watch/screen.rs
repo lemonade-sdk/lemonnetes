@@ -932,7 +932,9 @@ mod tests {
             },
             "target": "audit",
         });
-        assert_eq!(app.trace.take(POD, &call.to_string()).len(), 1);
+        app.trace.take(POD, &call.to_string());
+        app.trace.admit();
+        assert_eq!(app.trace.admit().len(), 1);
         let screen = shown(&app, at("03:48:01"));
         let line = screen.lines().find(|line| line.contains("[runner]"));
         assert!(
