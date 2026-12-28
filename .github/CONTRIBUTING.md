@@ -120,6 +120,9 @@ docker run --rm -i "$(pin docker.io/mikefarah/yq:)" -N '.spec.versions[] as $v |
 for kubernetes in 1.36.0 "${k3s#v}"; do
   docker run --rm -i -v "$out/schemas:/schemas:ro" "$kubeconform" -strict -summary -kubernetes-version "$kubernetes" -schema-location default -schema-location "$crds" -schema-location '/schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -skip SandboxTemplate,SandboxWarmPool - < "$out/chart.yaml"
 done
+yq=$(pin docker.io/mikefarah/yq:)
+comm -13 <(docker run --rm -i "$yq" -N 'select(.metadata.labels["rbac.authorization.k8s.io/aggregate-to-admin"] == "true") | .rules[].resources[]' < "$out/chart.yaml" | sort -u) \
+  <(docker run --rm -i "$yq" -N 'select(.kind == "Role") | .rules[] | select(.apiGroups[] == "l8s.lemonade-server.ai") | .resources[]' < "$out/chart.yaml" | sort -u) | grep . && exit 1
 docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart l8s-workspace-tools sh -c 'helm unittest lemonnetes && sh lemonnetes/tests/refusals.sh lemonnetes'
 ```

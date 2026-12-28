@@ -913,15 +913,15 @@ tests:
     asserts:
       - isKind:
           of: ValidatingAdmissionPolicyBinding
-        documentIndex: 4
+        documentIndex: 5
       - equal:
           path: spec.matchResources.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
           value: lemonade
-        documentIndex: 4
+        documentIndex: 5
       - matchRegex:
           path: spec.validations[0].expression
           pattern: "'l8s:operators' in request.userInfo.groups"
-        documentIndex: 3
+        documentIndex: 4
 
   - it: gives each new pod in a namespace labeled for it the CA bundle, in its containers and init containers
     template: cluster.yaml
@@ -963,8 +963,25 @@ tests:
           path: metadata.labels["rbac.authorization.k8s.io/aggregate-to-admin"]
           value: "true"
       - equal:
-          path: rules[0].apiGroups
-          value: [l8s.lemonade-server.ai]
+          path: rules
+          value:
+            - apiGroups: [l8s.lemonade-server.ai]
+              resources: [users, sessions, models, models/status, modeldeployments, modeldeployments/status, tools, tools/status]
+              verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+
+  - it: lets namespace viewers read the engines' objects, but not people's Users or their keys' Sessions
+    template: cluster.yaml
+    documentIndex: 3
+    asserts:
+      - equal:
+          path: metadata.labels["rbac.authorization.k8s.io/aggregate-to-view"]
+          value: "true"
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [l8s.lemonade-server.ai]
+              resources: [models, models/status, modeldeployments, modeldeployments/status, tools, tools/status]
+              verbs: [get, list, watch]
 
   - it: leaves the cluster-scoped objects to a cluster admin when told to
     set:
@@ -1214,7 +1231,7 @@ tests:
 
   - it: makes the PriorityClass the gateway and Lemonade share, which never preempts
     template: cluster.yaml
-    documentIndex: 5
+    documentIndex: 6
     asserts:
       - isKind:
           of: PriorityClass
@@ -1236,12 +1253,12 @@ tests:
           path: metadata.name
           value: l8s-lemonade-lemonade-5000
         template: cluster.yaml
-        documentIndex: 5
+        documentIndex: 6
       - equal:
           path: value
           value: 5000
         template: cluster.yaml
-        documentIndex: 5
+        documentIndex: 6
       - equal:
           path: spec.template.spec.priorityClassName
           value: l8s-lemonade-lemonade-5000

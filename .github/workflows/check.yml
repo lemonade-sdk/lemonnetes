@@ -133,6 +133,10 @@ jobs:
               -strict -summary -kubernetes-version "${kubernetes#v}" -schema-location default -schema-location "$crds" \
               -schema-location '/schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -skip SandboxTemplate,SandboxWarmPool - < "$RUNNER_TEMP/chart.yaml"
           done
+          # A namespace admin creates each Role the chart makes, which RBAC allows only for rights the admin aggregation holds.
+          missing=$(comm -13 <(yq -N 'select(.metadata.labels["rbac.authorization.k8s.io/aggregate-to-admin"] == "true") | .rules[].resources[]' "$RUNNER_TEMP/chart.yaml" | sort -u) \
+            <(yq -N 'select(.kind == "Role") | .rules[] | select(.apiGroups[] == "l8s.lemonade-server.ai") | .resources[]' "$RUNNER_TEMP/chart.yaml" | sort -u))
+          [ -z "$missing" ] || { echo "::error::Roles grant $missing, which templates/cluster.yaml's admin aggregation lacks"; exit 1; }
           # The unit tests and the refusals table run in the agents' workspace image, without its Claude Code, offline, as
           # an agent there runs them.
           docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
