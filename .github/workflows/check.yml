@@ -3161,7 +3161,7 @@ jobs:
       - name: Cluster state
         if: ${{ !success() }}
         run: |
-          kubectl -n argocd get application lemonade -o jsonpath='{.status.operationState}'
+          kubectl -n argocd get application lemonade -o jsonpath='{.status.operationState}' || true
           echo
           bash .github/scripts/cluster-state.sh kind
 

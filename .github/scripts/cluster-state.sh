@@ -61,7 +61,7 @@ for ns in $(kubectl get namespaces -o name | sed -n 's#^namespace/\(bp-.*\)#\1#p
 done
 cat .demo/port-forward.log
 kubectl -n monitoring describe pods
-cat "$RUNNER_TEMP/port-forward-perses.log"
+cat "$temp/port-forward-perses.log"
 case "$flavor" in
   k3s) sudo journalctl -u k3s --no-pager | tail -n 200 ;;
   kind) kind export logs "$temp/kind-logs" --name l8s && tail -n 200 "$temp"/kind-logs/*/kubelet.log ;;
