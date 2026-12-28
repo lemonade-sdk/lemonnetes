@@ -330,7 +330,12 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// A new file beside `path`, only you may read, to take its place once it's whole.
 fn partial(path: &Path) -> Result<(fs::File, PathBuf), String> {
     let dir = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut made = fs::DirBuilder::new();
+    made.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
+    made.create(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
     let name = path
         .file_name()
         .ok_or_else(|| format!("{} names no file", path.display()))?

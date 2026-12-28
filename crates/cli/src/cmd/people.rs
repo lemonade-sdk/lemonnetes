@@ -689,11 +689,19 @@ mod tests {
         let path = saved.join("alice");
         assert_eq!(fs::read_to_string(&path).unwrap(), "l8s-one\n");
         #[cfg(unix)]
-        assert_eq!(
-            std::os::unix::fs::PermissionsExt::mode(&fs::metadata(&path).unwrap().permissions())
-                & 0o777,
-            0o600
-        );
+        for (made, mode) in [
+            (&path, 0o600),
+            (&saved, 0o700),
+            (&saved.parent().unwrap().to_owned(), 0o700),
+        ] {
+            assert_eq!(
+                std::os::unix::fs::PermissionsExt::mode(&fs::metadata(made).unwrap().permissions())
+                    & 0o777,
+                mode,
+                "{}",
+                made.display()
+            );
+        }
         // By SID, which every language's Windows names alike: SYSTEM, Administrators, and you.
         #[cfg(windows)]
         {
