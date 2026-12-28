@@ -16,9 +16,6 @@
 ["docs/playbooks/dashboards.md"."## Open it"]
 "ssh -N -L 8081:localhost:8081" = "Forwards the port over SSH from another computer"
 
-["docs/playbooks/quickstart.md"."## 3. Add a model"]
-"Set-Content hello-small.json" = "Step 3, which the walk-through says to skip on Windows with 16 GB of memory, as the Windows runner has. The kind job runs its bash twin"
-
 ["docs/playbooks/lemonade-on-kubernetes.md"."## Behind a corporate proxy"]
 "export HTTPS_PROXY=http://proxy.example.lan:3128" = "Sets the reader's own proxy. The kind job runs the download through a proxy of its own. The CLI's tests pass one to l8s install and l8s join, check the proxy file, Secret, and chart values they plan, run their K3s install command with that file to see the script get the proxy, and send l8s status to a remote cluster through one"
 

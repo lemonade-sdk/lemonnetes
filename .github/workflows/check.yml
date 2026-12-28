@@ -1155,8 +1155,8 @@ jobs:
           script=$RUNNER_TEMP/try-it.sh
           # Helm's pinned download, the CLI and its install, and the hello.
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$RUNNER_TEMP/try-it" --language bash --containing 'curl -fsSL' --count 2
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello" --language bash --containing 'chat/completions' --count 1
-          cat "$RUNNER_TEMP/try-it/1.sh" "$RUNNER_TEMP/try-it/2.sh" "$RUNNER_TEMP/try-it-hello/1.sh" > "$script"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello" --language bash --containing 'l8s chat ' --count 1
+          cat "$RUNNER_TEMP/try-it/1.sh" "$RUNNER_TEMP/try-it/2.sh" > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           download="curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
           install="l8s install"
@@ -1184,7 +1184,8 @@ jobs:
             tail -n 40 "$RUNNER_TEMP/try-it.log" | bash .github/scripts/redact-credentials.sh
             exit 1
           fi
-          grep -q '"object": *"chat.completion"' "$RUNNER_TEMP/try-it.log"
+          bash -euo pipefail "$RUNNER_TEMP/try-it-hello/1.sh" | tee "$RUNNER_TEMP/hello.txt"
+          grep -q '[[:alnum:]]' "$RUNNER_TEMP/hello.txt"
 
       - name: Lemonade on Kubernetes's steps as written, after the install, each checked by an answer or a refusal, and the models playbook's pin lookup and Lemonade port-forward
         timeout-minutes: 30
@@ -1835,7 +1836,7 @@ jobs:
           # Each line fails the script when its program does, since Windows PowerShell can't stop on a failed command, and
           # names itself on the run's page.
           python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$RUNNER_TEMP/try-it" --count 1 --drop "$download"
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello" --containing 'chat/completions' --count 1
+          python .github/scripts/docs-blocks.py block docs/playbooks/quickstart.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello/1.ps1" --containing 'l8s chat '
           grep -qxF "$install" <(tr -d '\r' < "$RUNNER_TEMP/try-it/1.ps1") ||
             { echo "::error::The Quickstart no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
@@ -1855,7 +1856,8 @@ jobs:
           # As a person's Windows 11 runs them: in Windows PowerShell 5.1, with System32 ahead of Git's tools on PATH.
           python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/try-it.ps1" <<'EOF'
           . "$env:RUNNER_TEMP\try-it\1.ps1"
-          . "$env:RUNNER_TEMP\try-it-hello\1.ps1"
+          $hello = . "$env:RUNNER_TEMP\try-it-hello\1.ps1"
+          Write-Output "l8s chat answered: $hello"
           EOF
           set +e
           trap - ERR
@@ -1867,8 +1869,8 @@ jobs:
           if [ "$status" != 0 ]; then
             # PowerShell's own annotation can't name a script it can't parse, nor an exit outside its trap.
             failure="Windows PowerShell exited with $status"
-          elif ! grep -q '"object": *"chat.completion"' "$RUNNER_TEMP/windows.log"; then
-            failure="The install and hello ran, but no chat completion came back"
+          elif ! grep -q '^l8s chat answered: .*[[:alnum:]]' "$RUNNER_TEMP/windows.log"; then
+            failure="The install and hello ran, but l8s chat printed no answer"
             status=1
           fi
           if [ -n "$failure" ]; then
@@ -1900,11 +1902,8 @@ jobs:
           source .github/scripts/annotate-failures.sh "The Quickstart's Windows steps"
           blocks=$RUNNER_TEMP/quickstart
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$blocks/hello" --containing 'chat/completions' --count 1
-          grep -qxF 'l8s env | Invoke-Expression' "$blocks/hello/1.ps1" ||
-            { echo "::error::The Quickstart's hello no longer loads alice's key with 'l8s env | Invoke-Expression' as this job expects; update the job with it"; exit 1; }
           python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 4. Chat in your browser" "$blocks/browser" --count 1
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 5. Give bob a key with a label" "$blocks/bob" --count 1
+          python .github/scripts/docs-blocks.py block docs/playbooks/quickstart.md "## 5. Give bob a key with a label" "$blocks/bob.ps1" --containing 'l8s chat --user bob --list'
           # Open WebUI's steps 1 and 2, the lines it runs in either shell, with this pull request's settings file, which l8s connect's objects
           # match, in place of the release's.
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/connect.ps1" --containing 'l8s connect open-webui '
@@ -1915,10 +1914,9 @@ jobs:
           $env:Path = "$env:LOCALAPPDATA\Programs\l8s;$env:Path"
           $blocks = "$env:RUNNER_TEMP\quickstart"
           # A new terminal, after the hello's l8s key create saved alice's key.
-          l8s env | Invoke-Expression
-          $status = curl.exe -s -o NUL -w '%{http_code}' --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
-          Write-Output "The gateway answers alice's saved key, loaded again, with $status"
-          if ($status -ne '200') { throw "The gateway answered alice's key, loaded again, with $status" }
+          $models = @(l8s chat --list)
+          Write-Output "The gateway lists these models for alice's saved key: $models"
+          if ($models -notcontains 'Qwen3-4B-Instruct-2507-GGUF') { throw "alice's saved key doesn't reach Qwen3-4B-Instruct-2507-GGUF" }
 
           . "$blocks\connect.ps1"
           # The run's page shows only the error, so it names the pod's state, its last events, and the node's memory.
@@ -1939,11 +1937,9 @@ jobs:
           # Windows leaves a stopped process's children running, so its kubectl is stopped by PID too; a ParentProcessId outlives its parent and PIDs are reused, so only a kubectl.exe started after the forward counts.
           if (-not $forward.HasExited) { Stop-Process -Id (@($forward.Id) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($forward.Id) AND Name = 'kubectl.exe'" | Where-Object CreationDate -ge $forward.StartTime | ForEach-Object ProcessId)) -PassThru | Wait-Process }
 
-          $models = . "$blocks\bob\1.ps1"
-          # The curl line's answer, after l8s user add's line.
-          $models = $models | Select-Object -Last 1
+          $models = @(. "$blocks\bob.ps1")
           Write-Output "The gateway lists these models for bob's legal key: $models"
-          if (@(($models | ConvertFrom-Json).data).Count -ne 0) { throw "bob's legal key reaches a model before any engine serves legal" }
+          if ($models.Count -ne 0) { throw "bob's legal key reaches a model before any engine serves legal" }
 
           # Removed as Open WebUI's section says, so the steps after this one have the memory they had.
           helm -n open-webui uninstall open-webui --wait
@@ -3304,8 +3300,7 @@ jobs:
           status="timeout 900 bash -c 'until l8s status; do sleep 10; done'"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/try-it" --language bash --containing 'curl -fsSL' --count 2 --drop "$download" \
             --replace 'l8s install' "${install}--model Qwen3-0.6B-GGUF"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$dir/try-it-hello" --language bash --containing 'chat/completions' --count 1 \
-            --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$dir/try-it-hello" --language bash --containing 'l8s chat ' --count 1
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/install" --language bash --containing 'l8s status' --count 1 --replace 'l8s status' "$status"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 3. Add a model" "$dir/model" --language bash --count 3
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 4. Chat in your browser" "$dir/browser" --language bash --count 2
@@ -3341,22 +3336,20 @@ jobs:
           timeout 120 bash -c "until grep -q 'l8s: forwarding' '$RUNNER_TEMP/forward.log'; do sleep 1; done"
 
           # 2. Say hello, then load alice's saved key again in a new terminal.
-          source "$dir/try-it-hello/1.sh" > hello-answer.json
-          jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' hello-answer.json
+          source "$dir/try-it-hello/1.sh" > hello-answer.txt
+          grep -q '[[:alnum:]]' hello-answer.txt
           [ "$(stat -c %a "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/keys/lemonade/alice")" = 600 ]
           # shellcheck disable=SC2016 # the Quickstart's own line, as written
-          load=$(grep -xF 'eval "$(l8s env)"' "$dir/try-it-hello/1.sh")
-          hello=$(grep -F '/chat/completions' "$dir/try-it-hello/1.sh")
-          env -u L8S_KEY -u OPENAI_API_KEY -u OPENAI_BASE_URL -u L8S_CA bash -euo pipefail -c "$load; $hello" > reloaded.json
-          jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' reloaded.json
+          hello=$(grep -F 'l8s chat ' "$dir/try-it-hello/1.sh")
+          env -u L8S_KEY -u OPENAI_API_KEY -u OPENAI_BASE_URL -u L8S_CA bash -euo pipefail -c "$hello" > reloaded.txt
+          grep -q '[[:alnum:]]' reloaded.txt
 
           # 3. The catalog lists the model, add it, and asked with a reasoning effort, it answers, thinking aloud.
           source "$dir/model/1.sh" | tee catalog.txt
           grep -qE '^Qwen3-0.6B-GGUF +llamacpp ' catalog.txt
           source "$dir/model/2.sh"
-          source "$dir/model/3.sh" > small.json
-          jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' small.json
-          jq -e '.choices[0].message.reasoning_content | length > 0' small.json > /dev/null
+          source "$dir/model/3.sh" > small.txt
+          grep -q '[[:alnum:]]' small.txt
 
           # 4. Open WebUI, with this pull request's settings file, behind the second terminal's port-forward.
           source "$dir/browser/1.sh"
@@ -3375,25 +3368,27 @@ jobs:
           pkill -P "$forward"
 
           # 5. bob's legal key reaches no model, then the legal engine's.
-          source "$dir/bob/1.sh" > bob-before.json
-          jq -e '.data == []' bob-before.json
+          source "$dir/bob/1.sh" > bob-before.txt
+          [ ! -s bob-before.txt ]
           cp "$dir/bob/1.yaml" engines.yaml
           source "$dir/bob/2.sh" | tee status.txt
           grep -qE '^lemonade-chat-.* public ' status.txt
           grep -qE '^lemonade-legal-.* legal ' status.txt
-          models=$(grep -F "\$OPENAI_BASE_URL/models" "$dir/bob/1.sh")
-          eval "$models" > bob-after.json
-          jq -e '[.data[].id] == ["Qwen3-0.6B-GGUF"]' bob-after.json
+          models=$(grep -F 'l8s chat --user bob --list' "$dir/bob/1.sh")
+          [ "$(eval "$models")" = Qwen3-0.6B-GGUF ]
 
           # 6. The list holds alice's two keys and bob's one, and bob's closed key is refused.
           source "$dir/close/1.sh" | tee keys.txt
           [ "$(awk '$2 == "alice"' keys.txt | wc -l)" = 2 ]
           bob=$(awk '$2 == "bob" && $3 == "legal" {print $1}' keys.txt)
           [ -n "$bob" ]
+          bob_key=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/keys/lemonade/bob")
           source "$dir/close/2.sh"
           [ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/keys/lemonade/bob" ]
-          eval "$models" > bob-closed.json
-          jq -e '.error.code == "invalid_api_key"' bob-closed.json
+          if L8S_KEY=$bob_key l8s chat --list 2> bob-closed.txt; then
+            echo "::error::The gateway still takes bob's closed key"; exit 1
+          fi
+          grep -q '"invalid_api_key"' bob-closed.txt
 
       - name: Cluster state
         if: ${{ !success() }}

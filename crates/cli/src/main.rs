@@ -14,6 +14,7 @@
     )
 )]
 
+mod chat;
 mod checks;
 mod config;
 mod connect;
@@ -212,6 +213,25 @@ enum Command {
         request: connect::Request,
         #[command(flatten)]
         operator: Operator,
+    },
+    /// Ask a model through the gateway, with a key l8s key create saved, and print its answer.
+    Chat {
+        /// What to ask.
+        text: Option<String>,
+        /// The model [default: the first the key reaches].
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(
+            long,
+            help = "Whose key, of those l8s key create saved [default: L8S_KEY's, else the one saved]"
+        )]
+        user: Option<String>,
+        /// List the models the key reaches, and ask nothing.
+        #[arg(long, conflicts_with_all = ["text", "model"])]
+        list: bool,
+        /// The gateway's URL [default: its Service's].
+        #[arg(long, env = "L8S_GATEWAY_URL")]
+        gateway_url: Option<String>,
     },
     #[command(
         about = "Print OPENAI_BASE_URL, L8S_MCP_URL, OPENAI_API_KEY, and the certificate to trust, for apps"
@@ -599,7 +619,7 @@ fn command() -> clap::Command {
         .mut_subcommand("completions", |c| c.args(all.clone()))
         .mut_subcommand("man", |c| c.args(all))
         .mut_subcommand("join", |c| c.args(join));
-    let root = only_reads(root, &["status", "logs", "watch"]);
+    let root = only_reads(root, &["status", "chat", "logs", "watch"]);
     root.mut_subcommand("models", |c| only_reads(c, &["catalog", "show", "list"]))
         .mut_subcommand("user", |c| only_reads(c, &["list"]))
         .mut_subcommand("key", |c| only_reads(c, &["list"]))
@@ -689,6 +709,13 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         Command::User(command) => command.run(&settings, dry_run).await?,
         Command::Key(key) => key.command.run(&settings, dry_run).await?,
         Command::Connect { request, .. } => print!("{}", request.run(&settings, dry_run).await?),
+        Command::Chat {
+            text,
+            model,
+            user,
+            list,
+            ..
+        } => chat::chat(&settings, user.as_deref(), model, list, text).await?,
         Command::Env { shell, user, .. } => {
             let shell = shell.unwrap_or(Shell::default_for(Os::this()));
             print!("{}", status::env(&settings, shell, user, dry_run).await?);
@@ -731,6 +758,7 @@ impl Command {
                 flags.gateway_url.clone_from(gateway_url);
                 flags.ca.clone_from(ca);
             }
+            Command::Chat { gateway_url, .. } => flags.gateway_url.clone_from(gateway_url),
             Command::Key(Key { operator, .. }) | Command::Connect { operator, .. } => {
                 flags.as_user.clone_from(&operator.as_user);
                 flags.as_groups.clone_from(&operator.as_groups);

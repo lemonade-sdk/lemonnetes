@@ -2767,8 +2767,8 @@ async fn has_gateway(installed: &Settings) -> bool {
 }
 
 /// What to do once l8s installed the release on `os`: with the gateway, give alice a key and say
-/// hello to `model`, as the Quickstart's Say hello does, and connect an app; without it, as the
-/// chart's notes, which `notes` prints, say.
+/// hello, if it serves a `model`, as the Quickstart's Say hello does, and connect an app; without
+/// it, as the chart's notes, which `notes` prints, say.
 pub fn next_steps(os: Os, model: Option<&str>, gateway: bool, notes: &str) -> String {
     let docs = format!(
         "https://github.com/lemonade-sdk/lemonnetes/blob/{}/docs/playbooks",
@@ -2779,32 +2779,10 @@ pub fn next_steps(os: Os, model: Option<&str>, gateway: bool, notes: &str) -> St
             "l8s: installed, without the gateway. The chart's notes, which {notes} prints, say how to reach Lemonade through a port-forward with its API key: {docs}/lemonade-on-kubernetes.md#run-it-without-the-gateway\n"
         );
     }
-    let hello = |model: &str| {
-        format!(r#"{{"model": "{model}", "messages": [{{"role": "user", "content": "Hello"}}]}}"#)
-    };
-    let mut text = String::from(
-        "l8s: installed. Give alice a key, load the gateway's URL and certificate, and say hello:\n",
-    );
-    let mut commands = vec![
-        "l8s user add alice".to_owned(),
-        "l8s key create --user alice".to_owned(),
-    ];
-    if os == Os::Windows {
-        commands.push("l8s env | Invoke-Expression".to_owned());
-        if let Some(model) = model {
-            commands.extend([
-                format!("Set-Content hello.json '{}'", hello(model)),
-                r#"curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/chat/completions" -H "Content-Type: application/json" --data-binary "@hello.json""#.to_owned(),
-            ]);
-        }
-    } else {
-        commands.push(r#"eval "$(l8s env)""#.to_owned());
-        if let Some(model) = model {
-            commands.extend([
-                format!("echo '{}' > hello.json", hello(model)),
-                r#"printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H @- -H "Content-Type: application/json" -d @hello.json"#.to_owned(),
-            ]);
-        }
+    let mut text = String::from("l8s: installed. Give alice a key, and say hello:\n");
+    let mut commands = vec!["l8s user add alice", "l8s key create --user alice"];
+    if model.is_some() {
+        commands.push(r#"l8s chat "Hello""#);
     }
     for command in commands {
         let _ = writeln!(text, "  {command}");
@@ -2815,9 +2793,14 @@ pub fn next_steps(os: Os, model: Option<&str>, gateway: bool, notes: &str) -> St
             "l8s: Lemonade serves only declared models: l8s models catalog lists them, and l8s models add <name> declares one."
         );
     }
+    let env = if os == Os::Windows {
+        "l8s env | Invoke-Expression"
+    } else {
+        r#"eval "$(l8s env)""#
+    };
     let _ = writeln!(
         text,
-        "l8s: any OpenAI-compatible app takes the same URL, key, and certificate: {docs}/connect-apps.md"
+        "l8s: any OpenAI-compatible app takes the gateway's URL, alice's key, and the certificate from {env}: {docs}/connect-apps.md"
     );
     text
 }
@@ -2948,7 +2931,7 @@ mod tests {
                 .lines()
                 .filter_map(|line| line.strip_prefix("  "))
                 .collect();
-            assert_eq!(commands.len(), 5, "{text}");
+            assert_eq!(commands.len(), 3, "{text}");
             for command in commands {
                 assert!(
                     quickstart.lines().any(|line| line == command),
@@ -2962,7 +2945,7 @@ mod tests {
         }
         let unmodeled = next_steps(Os::Linux, None, true, "");
         assert!(
-            unmodeled.contains("\n  eval \"$(l8s env)\"\nl8s: Lemonade serves only declared models: l8s models catalog lists them"),
+            unmodeled.contains("\n  l8s key create --user alice\nl8s: Lemonade serves only declared models: l8s models catalog lists them"),
             "{unmodeled}"
         );
         assert!(

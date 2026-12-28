@@ -771,14 +771,8 @@ async fn save_ca(client: Client, settings: &Settings, dry_run: bool) -> Result<P
     Ok(path)
 }
 
-/// Lines that set what apps read: the gateway's URLs, for models and for tools, the key, and the
-/// certificate to trust.
-pub async fn env(
-    settings: &Settings,
-    shell: Shell,
-    user: Option<String>,
-    dry_run: bool,
-) -> Result<String, String> {
+/// The key apps send: `user`'s saved one, else `L8S_KEY`'s, else the one saved, if one is.
+pub fn saved_key(settings: &Settings, user: Option<&str>) -> Result<Option<String>, String> {
     let saved = settings.dirs.keys(&settings.namespace);
     let namespace = &settings.namespace;
     let read = |user: &str| match fs::read_to_string(saved.join(user)) {
@@ -788,62 +782,70 @@ pub async fn env(
         )),
         Err(e) => Err(format!("{}: {e}", saved.join(user).display())),
     };
-    let key = match (
-        user,
-        std::env::var("L8S_KEY").ok().filter(|k| !k.is_empty()),
-    ) {
-        (Some(user), _) => read(&user)?,
-        (None, Some(key)) => Some(key),
-        (None, None) => {
-            let mut users: Vec<String> = fs::read_dir(&saved)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .filter(|name| !name.starts_with('.'))
-                .collect();
-            users.sort();
-            match users.as_slice() {
-                [] => None,
-                [user] => read(user)?,
-                _ => {
-                    return Err(format!(
-                        "keys are saved for several people, so pick one with --user: {}",
-                        users.join(", ")
-                    ));
-                }
-            }
-        }
-    };
+    if let Some(user) = user {
+        return read(user);
+    }
+    if let Some(key) = std::env::var("L8S_KEY").ok().filter(|k| !k.is_empty()) {
+        return Ok(Some(key));
+    }
+    let mut users: Vec<String> = fs::read_dir(&saved)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    users.sort();
+    match users.as_slice() {
+        [] => Ok(None),
+        [user] => read(user),
+        _ => Err(format!(
+            "keys are saved for several people, so pick one with --user: {}",
+            users.join(", ")
+        )),
+    }
+}
+
+/// The gateway's URL as apps reach it, and whether that's at localhost only through `l8s forward`.
+pub async fn app_url(settings: &Settings) -> Result<(String, bool), String> {
+    if let Some(url) = &settings.gateway_url {
+        return Ok((url.clone(), url.contains("://localhost:")));
+    }
+    let client = settings.client(false).await?;
+    let service = Api::<Service>::namespaced(client.clone(), &settings.namespace)
+        .get(&settings.release)
+        .await
+        .map_err(|e| format!("reading Service {}: {e}", settings.release))?;
+    let addresses = ingress_addresses(&service);
+    let port = service_port(&service);
+    if addresses.is_empty() {
+        return Ok((gateway_url("localhost", port), true));
+    }
+    // Rancher Desktop serves its load balancers' ports at localhost itself.
+    if settings.context_name().as_deref() == Some(RANCHER_DESKTOP_CONTEXT) {
+        return Ok((gateway_url("localhost", port), false));
+    }
+    let (_, leaf) = gateway_certificates(client, settings).await?;
+    Ok((
+        gateway_url(&certified_address(&leaf, &addresses)?, port),
+        false,
+    ))
+}
+
+/// Lines that set what apps read: the gateway's URLs, for models and for tools, the key, and the
+/// certificate to trust.
+pub async fn env(
+    settings: &Settings,
+    shell: Shell,
+    user: Option<String>,
+    dry_run: bool,
+) -> Result<String, String> {
+    let key = saved_key(settings, user.as_deref())?;
     // PowerShell runs a person's next line after a failed one, so with no key, nothing is set.
     if key.is_none() && shell == Shell::Powershell {
         return Err("no key for OPENAI_API_KEY: l8s key create --user <name> saves one, or set $env:L8S_KEY".to_owned());
     }
-    let mut forwarded = settings
-        .gateway_url
-        .as_deref()
-        .is_some_and(|url| url.contains("://localhost:"));
-    let url = if let Some(url) = &settings.gateway_url {
-        url.clone()
-    } else {
-        let client = settings.client(false).await?;
-        let service = Api::<Service>::namespaced(client.clone(), &settings.namespace)
-            .get(&settings.release)
-            .await
-            .map_err(|e| format!("reading Service {}: {e}", settings.release))?;
-        let addresses = ingress_addresses(&service);
-        let address = if addresses.is_empty() {
-            forwarded = true;
-            "localhost".to_owned()
-        } else if settings.context_name().as_deref() == Some(RANCHER_DESKTOP_CONTEXT) {
-            // Rancher Desktop serves its load balancers' ports at localhost itself.
-            "localhost".to_owned()
-        } else {
-            let (_, leaf) = gateway_certificates(client, settings).await?;
-            certified_address(&leaf, &addresses)?
-        };
-        gateway_url(&address, service_port(&service))
-    };
+    let (url, forwarded) = app_url(settings).await?;
     let ca = match &settings.ca {
         Some(ca) => ca.clone(),
         None => save_ca(settings.client(false).await?, settings, dry_run).await?,
@@ -1139,23 +1141,27 @@ pub enum Answer {
     Nothing(String),
 }
 
-/// Whether the server on 127.0.0.1:`port` presents a certificate that `ca`, in PEM, vouches for,
-/// whatever names it holds.
-pub async fn probe(port: u16, ca: &[u8]) -> Result<(), Answer> {
+/// A TLS client that trusts `ca`, in PEM, alone.
+pub fn tls_config(ca: &[u8]) -> Result<rustls::ClientConfig, String> {
     let mut roots = rustls::RootCertStore::empty();
     for certificate in CertificateDer::pem_slice_iter(ca) {
-        let certificate = certificate.map_err(|e| Answer::Nothing(format!("{e:?}")))?;
         roots
-            .add(certificate)
-            .map_err(|e| Answer::Nothing(e.to_string()))?;
+            .add(certificate.map_err(|e| format!("the gateway's CA: {e:?}"))?)
+            .map_err(|e| format!("the gateway's CA: {e}"))?;
     }
-    let config = rustls::ClientConfig::builder_with_provider(
+    Ok(rustls::ClientConfig::builder_with_provider(
         rustls::crypto::aws_lc_rs::default_provider().into(),
     )
     .with_safe_default_protocol_versions()
-    .map_err(|e| Answer::Nothing(e.to_string()))?
+    .map_err(|e| e.to_string())?
     .with_root_certificates(roots)
-    .with_no_client_auth();
+    .with_no_client_auth())
+}
+
+/// Whether the server on 127.0.0.1:`port` presents a certificate that `ca`, in PEM, vouches for,
+/// whatever names it holds.
+pub async fn probe(port: u16, ca: &[u8]) -> Result<(), Answer> {
+    let config = tls_config(ca).map_err(Answer::Nothing)?;
     let connected = async {
         let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
         tokio_rustls::TlsConnector::from(std::sync::Arc::new(config))

@@ -61,10 +61,10 @@ Homebrew, Scoop, and krew update it with each release.
 
 ### Check every part
 
-While the model downloads, the terminal may sit quiet for several minutes. It's done when the install prints its last line:
+While the model downloads, the terminal may sit quiet for several minutes. It's done when the install prints its next steps:
 
 ```text
-l8s: installed. Add a person with l8s user add <name>, give that person a key with l8s key create --user <name>, and connect apps with l8s env.
+l8s: installed. Give alice a key, and say hello:
 ```
 
 Check every part:
@@ -94,42 +94,27 @@ Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. T
 
 ## 2. Say hello
 
-Give alice a key, load the gateway's URL and certificate, and say hello. On Linux, curl reads the key on its input, so it stays out of the process list other people on the computer see:
+Give alice a key, and say hello through the gateway with it, in either shell:
 
 ```bash
 l8s user add alice
 l8s key create --user alice
-eval "$(l8s env)"
-echo '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "content": "Hello"}]}' > hello.json
-printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H @- -H "Content-Type: application/json" -d @hello.json
-```
-
-Windows PowerShell drops double quotes in a program's arguments, so the request goes in a file, and curl.exe reads the key from the environment:
-
-```powershell
-l8s user add alice
-l8s key create --user alice
-l8s env | Invoke-Expression
-Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "content": "Hello"}]}'
-curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/chat/completions" -H "Content-Type: application/json" --data-binary "@hello.json"
+l8s chat "Hello"
 ```
 
 Line by line:
 
 - `l8s user add alice` adds a person: `User alice is cleared for public.`
 - `l8s key create` gives alice a **key**, a secret that proves a request is alice's, and saves it in a file only you can read: `Issued a key to alice, expiring at <date>, saved for l8s env in <path>, readable only by you.`
-- `l8s env` sets alice's key, the URL of the **gateway**, the front door that checks each key before a model sees the request, and the certificate that proves it's your gateway.
-- `curl` sends alice's "Hello" to the model.
-
-The answer is JSON, a text format for data, with the model's reply in `content`:
+- `l8s chat` sends alice's "Hello", with her saved key, to the **gateway**, the front door that checks each key before a model sees the request, and prints the model's answer as it comes:
 
 ```text
-{"choices":[{"finish_reason":"stop","index":0,"message":{"content":"Hello! How can I assist you today? 😊","role":"assistant"}}], ...
+Hello! How can I assist you today? 😊
 ```
 
 A model picks its own words, so yours may differ. A request sent before the model finishes loading waits for it.
 
-In a new terminal, run the `l8s env` line again. The saved file holds alice's key in plain text: anyone who can read it, such as the computer's administrators, can act as alice. `l8s key close` deletes it with the key.
+Apps on your computer take the gateway's URL, alice's key, and the certificate that proves it's your gateway from `l8s env`: run `eval "$(l8s env)"`, or `l8s env | Invoke-Expression` in PowerShell, in their terminal ([Connect apps](connect-apps.md)). The saved file holds alice's key in plain text: anyone who can read it, such as the computer's administrators, can act as alice. `l8s key close` deletes it with the key.
 
 ## 3. Add a model
 
@@ -161,19 +146,11 @@ Qwen3-4B-Instruct-2507-GGUF  yes       1 of 1 ready
 Qwen3-0.6B-GGUF              yes       1 of 1 ready
 ```
 
-Ask the new one, with alice's key loaded:
+Ask the new one:
 
 ```bash
-echo '{"model": "Qwen3-0.6B-GGUF", "reasoning_effort": "high", "messages": [{"role": "user", "content": "Hello"}]}' > hello-small.json
-printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H @- -H "Content-Type: application/json" -d @hello-small.json
+l8s chat --model Qwen3-0.6B-GGUF "Hello"
 ```
-
-```powershell
-Set-Content hello-small.json '{"model": "Qwen3-0.6B-GGUF", "reasoning_effort": "high", "messages": [{"role": "user", "content": "Hello"}]}'
-curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/chat/completions" -H "Content-Type: application/json" --data-binary "@hello-small.json"
-```
-
-Its answer also has `reasoning_content`: asked with a `reasoning_effort`, Qwen3-0.6B-GGUF thinks aloud before it replies. Without one, it answers at once ([why](models.md#thinking-and-sampling)).
 
 ## 4. Chat in your browser
 
@@ -202,27 +179,15 @@ It prints `Forwarding from 127.0.0.1:8080 -> 8080`. If it prints only a `[::1]` 
 
 ## 5. Give bob a key with a label
 
-A **tag** names a kind of data, such as `legal`, and a key's **label** is its set of tags. A key reaches only engines with exactly its label, so legal conversations never share an engine with public ones. Clear bob for `legal`, give bob a key at that label, and list the models it reaches:
+A **tag** names a kind of data, such as `legal`, and a key's **label** is its set of tags. A key reaches only engines with exactly its label, so legal conversations never share an engine with public ones. Clear bob for `legal`, give bob a key at that label, and list the models it reaches, in either shell:
 
 ```bash
 l8s user add bob --clearance legal
 l8s key create --user bob --label legal
-eval "$(l8s env --user bob)"
-printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" -H @- "$OPENAI_BASE_URL/models"
+l8s chat --user bob --list
 ```
 
-```powershell
-l8s user add bob --clearance legal
-l8s key create --user bob --label legal
-l8s env --user bob | Invoke-Expression
-curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
-```
-
-The list is empty, since no engine serves `legal` yet:
-
-```text
-{"data":[],"object":"list"}
-```
+The list is empty, since no engine serves `legal` yet.
 
 Give `legal` an engine. In a text editor, save this as `engines.yaml`, in the folder your terminal is in. Its two engines replace the default ones: Qwen3-4B-Instruct-2507-GGUF for `public`, and Qwen3-0.6B-GGUF for `legal`. `ctxSize` is how many tokens, pieces of words, one request may hold:
 
@@ -245,13 +210,7 @@ l8s install --values engines.yaml --allow-removal
 l8s status
 ```
 
-`l8s status` lists two engines, `lemonade-chat-…` with the tags `public`, and `lemonade-legal-…` with `legal`. Run the `curl` line again, and bob's key reaches Qwen3-0.6B-GGUF:
-
-```text
-{"data":[{"created":…,"id":"Qwen3-0.6B-GGUF","object":"model","owned_by":"l8s"}],"object":"list"}
-```
-
-alice's key now reaches only Qwen3-4B-Instruct-2507-GGUF.
+`l8s status` lists two engines, `lemonade-chat-…` with the tags `public`, and `lemonade-legal-…` with `legal`. Run `l8s chat --user bob --list` again, and bob's key reaches `Qwen3-0.6B-GGUF`. alice's key now reaches only Qwen3-4B-Instruct-2507-GGUF.
 
 ## 6. Take a key back
 
@@ -276,7 +235,7 @@ Close bob's by the start of its ID in your own list, 8 characters or more:
 l8s key close ab9199f5
 ```
 
-It prints `Closed key ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f.` Run the `curl` line again, and the gateway refuses bob's key:
+It prints `Closed key ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f.`, and deletes bob's saved key. An app still holding it gets the gateway's refusal:
 
 ```text
 {"error":{"code":"invalid_api_key","message":"send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key>","type":"l8s"}}
