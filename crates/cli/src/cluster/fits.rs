@@ -1046,6 +1046,7 @@ mod tests {
     use crate::config::{Dirs, File, Flags};
     use crate::test_support::FORK;
     use std::fs;
+    use std::process::Stdio;
 
     fn chart() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes")
@@ -1289,7 +1290,7 @@ mod tests {
     /// `chart`'s objects as Helm renders them for a CPU install of a catalog model, with `set`.
     #[cfg(unix)]
     fn rendered(chart: &Path, set: &[&str]) -> Vec<Value> {
-        let output = {
+        let child = {
             let _fork = FORK.lock().unwrap();
             Command::new("helm")
                 .args(["template", "lemonade"])
@@ -1315,9 +1316,12 @@ mod tests {
                     "node=host-1",
                 ])
                 .args(set)
-                .output()
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
                 .unwrap()
         };
+        let output = child.wait_with_output().unwrap();
         assert!(
             output.status.success(),
             "{}",
