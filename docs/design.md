@@ -288,6 +288,7 @@ Once a watch of the API server has failed for 60 seconds, control refuses everyt
 The gateway writes one content-free JSON line per decision to stdout, in OpenTelemetry's field names where they exist, naming a tool call's tool but never its arguments.
 
 - **Refusals:** every refusal of a request under a valid key writes exactly one line, with its code.
+- **Tool calls:** a `tools/call`'s decision, and its refusal when its key already runs 2 calls, name the call by its JSON-RPC id (`jsonrpc.request.id`, left out past 64 characters), which [MCP 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic) keeps unique in a session, and its MCP session by the SHA-256 of the session's ID (`mcp.session.id`), never the ID, which lets the key's holder use the session. The names are OpenTelemetry's [MCP conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/56cac97c800e7b669d0328098cf036583083690d/docs/mcp/registry/spans/mcp.server.md).
 - **Delivered or withheld:** a completed request's line says whether its answer was `delivered` or `withheld` (`l8s.answer`). A streamed answer goes out as it comes, so one whose key closed before its end is refused but delivered.
 - **Failures** end `request_failed`, with the error's kind (`error.type`) when the engine names one, never its message.
 
