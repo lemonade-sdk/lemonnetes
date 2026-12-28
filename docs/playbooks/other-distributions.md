@@ -52,7 +52,7 @@ The namespace admin then installs with `--skip-crds --set clusterResources=false
 
 To remove the cluster-scoped objects after an uninstall, the cluster admin pipes the same `helm template` command into `kubectl delete -f -`.
 
-`helm uninstall` leaves the objects the chart's hooks made, as Helm always does. `kubectl delete namespace lemonade` removes those in the namespace, and `kubectl delete validatingadmissionpolicy,validatingadmissionpolicybinding l8s-lemonade-lemonade-lemonade-pods-first` the one cluster-scoped pair, named `l8s-<namespace>-<release>-lemonade-pods-first`.
+`helm uninstall` leaves the objects the chart's hooks made, as Helm always does. `kubectl delete namespace lemonade` removes those in the namespace, and `kubectl delete validatingadmissionpolicy,validatingadmissionpolicybinding l8s-lemonade-lemonade-lemonade-pods-first` the one cluster-scoped pair, named `l8s-<namespace>-<release>-lemonade-pods-first`. The download Job's finished pod keeps the models' volume in use, so to delete only the volume, first run `kubectl -n lemonade delete job lemonade-download`.
 
 ## The custom resource definitions as a chart
 
