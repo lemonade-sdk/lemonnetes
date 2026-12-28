@@ -644,6 +644,11 @@ def project_now(tool: str, served: bool) -> None:
             "control never rewrote agentgateway's config"
         )
         time.sleep(0.5)
+    project()
+
+
+def project() -> None:
+    """Has kubelet sync the agentgateway pod, and so project its ConfigMap, by changing the pod's annotations."""
     kubectl(
         "annotate",
         "pods",
@@ -652,6 +657,23 @@ def project_now(tool: str, served: bool) -> None:
         "--overwrite",
         f"e2e.l8s.lemonade-server.ai/synced={time.time_ns()}",
     )
+
+
+def until_listed(gateway: Lemonade, key: str, tool: str, served: bool) -> list[str]:
+    """Waits up to 180 s until a new session lists `tool`, or doesn't, and returns the list. A sync that a change to the
+    agentgateway pod's annotations starts can still read kubelet's cached ConfigMap, after which the projection would
+    wait for kubelet's periodic resync, so the annotation changes again every 10 s."""
+    deadline = time.monotonic() + 180
+    projected = time.monotonic()
+    while (tool in (names := listed(gateway, key))) != served:
+        assert time.monotonic() < deadline, (
+            f"agentgateway's list never {'gained' if served else 'lost'} {tool}"
+        )
+        if time.monotonic() - projected >= 10:
+            project()
+            projected = time.monotonic()
+        time.sleep(1)
+    return names
 
 
 @pytest.mark.alone
@@ -672,11 +694,7 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
             time.sleep(0.5)
         assert refused["error"]["message"].startswith("unknown_tool"), refused
         project_now("code-runner", served=False)
-        # Three times kubelet's sync period, for a slow VM, in case the annotation didn't sync the pod.
-        deadline = time.monotonic() + 180
-        while RUN in listed(gateway, keys["finance"]):
-            assert time.monotonic() < deadline, "agentgateway never dropped the tool"
-            time.sleep(1)
+        until_listed(gateway, keys["finance"], RUN, served=False)
     finally:
         for field in [
             "resourceVersion",
@@ -689,10 +707,7 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
         saved.pop("status", None)
         kubectl("apply", "-f", "-", stdin=json.dumps(saved))
     project_now("code-runner", served=True)
-    deadline = time.monotonic() + 180
-    while RUN not in listed(gateway, keys["finance"]):
-        assert time.monotonic() < deadline, "agentgateway never brought the tool back"
-        time.sleep(1)
+    until_listed(gateway, keys["finance"], RUN, served=True)
 
 
 def apply_tool(name: str, tools: list[str]) -> None:
@@ -729,10 +744,7 @@ def test_a_tool_its_server_offers_but_the_tool_doesnt_name_is_neither_listed_nor
         project_now("other", served=True)
         apply_tool("shown", ["run"])
         project_now("shown", served=True)
-        deadline = time.monotonic() + 180
-        while "shown_run" not in (names := listed(gateway, keys["public"])):
-            assert time.monotonic() < deadline, "agentgateway never listed shown_run"
-            time.sleep(1)
+        names = until_listed(gateway, keys["public"], "shown_run", served=True)
         assert "other_run" not in names, names
         refused = (
             Mcp(gateway, keys["public"])
@@ -828,10 +840,7 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
         assert direct["result"]["instructions"] == canary, direct
         kubectl("apply", "-f", "-", stdin=json.dumps(tool))
         project_now("canary", served=True)
-        deadline = time.monotonic() + 180
-        while "canary_echo" not in listed(gateway, keys["public"]):
-            assert time.monotonic() < deadline, "agentgateway never listed canary_echo"
-            time.sleep(1)
+        until_listed(gateway, keys["public"], "canary_echo", served=True)
         initialized = Mcp(gateway, keys["public"]).call("initialize", hello)
         assert "result" in initialized, initialized
         assert canary not in json.dumps(initialized), initialized
