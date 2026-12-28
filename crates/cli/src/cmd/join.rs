@@ -838,6 +838,7 @@ fn joined(name: &str, report: &Report, added: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::alice;
 
     use crate::config::Flags;
     use crate::host::k3s::KERNEL_DEFAULTS;
@@ -897,10 +898,6 @@ mod tests {
 
     const CA: &str = include_str!("../../tests/fixtures/gateway.pem");
 
-    fn settings(flags: Flags) -> Settings {
-        crate::test_support::alice(flags)
-    }
-
     fn token() -> JoinToken {
         JoinToken::parse(
             &serde_json::json!({
@@ -944,7 +941,7 @@ mod tests {
             None,
             (Panic::Reboot, GpuIsolation::On),
             &linux(),
-            &settings(Flags::default()),
+            &alice(Flags::default()),
         )
         .unwrap();
         golden("join-linux", &plan);
@@ -960,7 +957,7 @@ mod tests {
             Some("192.168.1.0/24"),
             (Panic::Reboot, GpuIsolation::On),
             &linux(),
-            &settings(Flags::default()),
+            &alice(Flags::default()),
         )
         .unwrap();
         let plan = plan.to_string();
@@ -982,7 +979,7 @@ mod tests {
             None,
             (Panic::Hang, GpuIsolation::On),
             &linux(),
-            &settings(Flags::default()),
+            &alice(Flags::default()),
         )
         .unwrap();
         let plan = plan.to_string();
@@ -1006,7 +1003,7 @@ mod tests {
             None,
             (Panic::Reboot, GpuIsolation::On),
             &earlier,
-            &settings(Flags::default()),
+            &alice(Flags::default()),
         )
         .unwrap()
         .to_string();
@@ -1024,7 +1021,7 @@ mod tests {
                 None,
                 (Panic::Reboot, gpu_isolation),
                 host,
-                &settings(Flags::default()),
+                &alice(Flags::default()),
             )
             .unwrap()
             .to_string()
@@ -1065,7 +1062,7 @@ mod tests {
             None,
             (Panic::Reboot, GpuIsolation::On),
             &host,
-            &settings(Flags::default()),
+            &alice(Flags::default()),
         )
         .unwrap();
         assert!(plan.to_string().contains(",server.example.lan"), "{plan}");
@@ -1083,7 +1080,7 @@ mod tests {
             Some("192.168.1.0/24"),
             (Panic::Reboot, GpuIsolation::On),
             &linux(),
-            &settings(Flags::default()),
+            &alice(Flags::default()),
         )
         .unwrap_err();
         assert!(
@@ -1097,7 +1094,7 @@ mod tests {
                 None,
                 (Panic::Reboot, GpuIsolation::On),
                 &linux(),
-                &settings(Flags::default())
+                &alice(Flags::default())
             )
             .is_ok()
         );
@@ -1125,7 +1122,7 @@ mod tests {
             Some("192.168.1.0/24"),
             (Panic::Reboot, GpuIsolation::On),
             &linux(),
-            &settings(Flags::default()),
+            &alice(Flags::default()),
         )
         .unwrap_err();
         assert_eq!(
@@ -1139,7 +1136,7 @@ mod tests {
                 None,
                 (Panic::Reboot, GpuIsolation::On),
                 &linux(),
-                &settings(Flags::default())
+                &alice(Flags::default())
             )
             .is_ok()
         );
@@ -1162,7 +1159,7 @@ mod tests {
             None,
             (Panic::Reboot, GpuIsolation::On),
             &linux(),
-            &settings(Flags::default()),
+            &alice(Flags::default()),
         )
         .unwrap();
         let written = plan
@@ -1302,7 +1299,7 @@ mod tests {
     #[test]
     fn k3s_reads_the_kubeconfig_l8s_reads_not_its_own_k3s_yaml() {
         let home = Some(Path::new("/home/alice"));
-        let given = settings(Flags {
+        let given = alice(Flags {
             kubeconfig: Some(PathBuf::from("/home/alice/.config/l8s/kubeconfig")),
             ..Flags::default()
         });
@@ -1311,7 +1308,7 @@ mod tests {
             one_kubeconfig(&given, env("/home/alice/kind.yaml").as_deref(), home),
             Ok(PathBuf::from("/home/alice/.config/l8s/kubeconfig"))
         );
-        let unset = settings(Flags::default());
+        let unset = alice(Flags::default());
         assert_eq!(
             one_kubeconfig(&unset, env("/home/alice/kind.yaml").as_deref(), home),
             Ok(PathBuf::from("/home/alice/kind.yaml"))
@@ -1326,7 +1323,7 @@ mod tests {
         let several = std::env::join_paths(["/home/alice/a.yaml", "/home/alice/b.yaml"]).unwrap();
         let refused = one_kubeconfig(&unset, Some(&several), home).unwrap_err();
         assert!(refused.contains("--kubeconfig"), "{refused}");
-        let context = settings(Flags {
+        let context = alice(Flags {
             context: Some("other".to_owned()),
             ..Flags::default()
         });
