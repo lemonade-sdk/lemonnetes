@@ -10,7 +10,7 @@ Lemonnetes lives in the [lemonade-sdk](https://github.com/lemonade-sdk) organiza
 
 ## Maintainers
 
-Lemonnetes has one maintainer today. Each maintainer is listed here with their name, GitHub account, contact, and affiliation, and updates their entry within 30 days of a change in affiliation.
+Maintained by [@hunhoffe](https://github.com/hunhoffe).
 
 ## Decisions
 
