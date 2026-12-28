@@ -140,12 +140,15 @@ def upgrade_models(
     )
 
 
-def l8s_install(tmp_path: pathlib.Path, values: dict) -> subprocess.CompletedProcess:
+def l8s_install(
+    tmp_path: pathlib.Path, values: dict, env: dict | None = None
+) -> subprocess.CompletedProcess:
     """Upgrades the install with `l8s install --values`, as the playbooks do, from this chart.
 
     Args:
         tmp_path: A directory for the values file.
         values: The values file's settings.
+        env: l8s's environment, if not this one.
 
     Returns:
         The finished command, which may have failed.
@@ -157,6 +160,7 @@ def l8s_install(tmp_path: pathlib.Path, values: dict) -> subprocess.CompletedPro
         check=False,
         capture_output=True,
         text=True,
+        env=env,
     )
 
 
@@ -276,6 +280,15 @@ def declared() -> list[dict]:
     return values()["models"]
 
 
+@pytest.fixture
+def wrong_pin(declared: list[dict]) -> list[dict]:
+    """The declared models, the first's main files pinned to a SHA-256 they don't have."""
+    wrong = copy.deepcopy(declared)
+    files = wrong[0]["checkpoints"]["main"]["files"]
+    wrong[0]["checkpoints"]["main"]["files"] = dict.fromkeys(files, "0" * 64)
+    return wrong
+
+
 @pytest.fixture(scope="module", autouse=True)
 def settled() -> None:
     """Upgrades the install once with its own values, so a rollback returns to a revision Helm rendered after a
@@ -344,13 +357,11 @@ def lemonade_pod() -> dict:
 
 @pytest.mark.download_upgrade
 def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollback_restores_it(
-    tmp_path, declared, gateway, finance_key, settled
+    tmp_path, declared, wrong_pin, gateway, finance_key
 ):
     revision = release()["version"]
     before = lemonade_pod()["metadata"]["uid"]
     pinned = declared[0]["checkpoints"]["main"]["files"]
-    wrong = copy.deepcopy(declared)
-    wrong[0]["checkpoints"]["main"]["files"] = {path: "0" * 64 for path in pinned}
     # The served files' own inodes, which the download Job's moves aside and back keep, and a deletion or a
     # replacement doesn't.
     served = [
@@ -379,7 +390,7 @@ def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollba
         ) as load:
             time.sleep(5)
             started = time.monotonic()
-            upgraded = upgrade_models(tmp_path, wrong)
+            upgraded = upgrade_models(tmp_path, wrong_pin)
             ended = time.monotonic()
         assert upgraded.returncode != 0, upgraded.stdout
         assert "pre-upgrade hooks failed" in upgraded.stderr, upgraded.stderr
@@ -422,13 +433,11 @@ def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollba
 
 @pytest.mark.download_upgrade
 def test_l8s_install_says_why_a_wrong_pin_failed_and_rolls_back_to_the_last_good_revision(
-    tmp_path, declared
+    tmp_path, declared, wrong_pin
 ):
     revision = release()["version"]
     pinned = declared[0]["checkpoints"]["main"]["files"]
-    wrong = copy.deepcopy(declared)
-    wrong[0]["checkpoints"]["main"]["files"] = {path: "0" * 64 for path in pinned}
-    installed = l8s_install(tmp_path, {"models": wrong})
+    installed = l8s_install(tmp_path, {"models": wrong_pin})
     try:
         assert installed.returncode != 0, installed.stderr
         assert f"{next(iter(pinned))}: FAILED" in installed.stderr, installed.stderr
@@ -444,13 +453,10 @@ def test_l8s_install_says_why_a_wrong_pin_failed_and_rolls_back_to_the_last_good
 
 @pytest.mark.download_upgrade
 def test_helm_s_rollback_on_failure_after_a_wrong_pin_ends_deployed_with_lemonade_serving(
-    tmp_path, declared
+    tmp_path, wrong_pin
 ):
     revision = release()["version"]
-    pinned = declared[0]["checkpoints"]["main"]["files"]
-    wrong = copy.deepcopy(declared)
-    wrong[0]["checkpoints"]["main"]["files"] = {path: "0" * 64 for path in pinned}
-    upgraded = upgrade_models(tmp_path, wrong, flags=("--rollback-on-failure",))
+    upgraded = upgrade_models(tmp_path, wrong_pin, flags=("--rollback-on-failure",))
     try:
         assert upgraded.returncode != 0, upgraded.stdout
         assert "has been rolled back" in upgraded.stderr, upgraded.stderr
@@ -692,7 +698,7 @@ exec {real} "$@"
     reason="l8s.exe runs helm.exe alone, and the helm in between needs a shell; the table test covers the decision there",
 )
 def test_l8s_rolls_nothing_back_when_another_operator_s_revision_follows_its_failed_one(
-    tmp_path, declared
+    tmp_path, wrong_pin
 ):
     # helm, as l8s finds it on PATH, has another operator roll the release back as l8s first reads its
     # history after its own upgrade failed, so a newer revision follows the failed one. l8s reads it
@@ -720,17 +726,10 @@ exec {real} "$@"
 """
     )
     shim.chmod(0o755)
-    pinned = declared[0]["checkpoints"]["main"]["files"]
-    wrong = copy.deepcopy(declared)
-    wrong[0]["checkpoints"]["main"]["files"] = {path: "0" * 64 for path in pinned}
-    path = tmp_path / "l8s-values.json"
-    path.write_text(json.dumps({"models": wrong}))
-    installed = subprocess.run(
-        ["l8s", "install", "--no-k3s", "--chart", str(CHART), "--values", str(path)],
-        check=False,
-        capture_output=True,
-        text=True,
-        env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
+    installed = l8s_install(
+        tmp_path,
+        {"models": wrong_pin},
+        {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
     )
     assert (tmp_path / "raced").exists(), installed.stderr
     assert installed.returncode != 0, installed.stderr
@@ -1097,7 +1096,7 @@ def until_registered_as(name: str, checkpoint: str, seconds: float = 300) -> Non
 
 @pytest.mark.download_change
 def test_adding_a_model_downloads_it_and_lemonade_registers_it_without_restarting(
-    tmp_path, declared, settled
+    tmp_path, declared
 ):
     before = lemonade_pod()["metadata"]["uid"]
     again = {**declared[0], "name": f"{declared[0]['name']}-Again"}
@@ -1120,7 +1119,7 @@ def test_adding_a_model_downloads_it_and_lemonade_registers_it_without_restartin
 
 @pytest.mark.download_change
 def test_an_offline_an_older_lemonade_saved_on_the_volume_doesnt_stop_the_download(
-    tmp_path, declared, settled
+    tmp_path, declared
 ):
     # Where an older chart's Lemonade saved its settings, and the download Job's Lemonade would load them over its own.
     saved = "/var/lib/lemonade/.config/lemonade/config.json"
@@ -1170,7 +1169,7 @@ def test_an_offline_an_older_lemonade_saved_on_the_volume_doesnt_stop_the_downlo
 
 @pytest.mark.download_change
 def test_a_changed_checkpoint_under_a_declared_name_registers_again_without_a_restart_and_back_at_the_rollback(
-    tmp_path, declared, settled
+    tmp_path, declared
 ):
     # The same file, named in full, as a catalog entry's checkpoint may change between Lemonade releases.
     repo, variant = declared[0]["checkpoints"]["main"]["checkpoint"].split(":")
@@ -1297,7 +1296,7 @@ def asked(gateway: Lemonade, key: str, model: str, *, seconds: float = 300) -> f
 
 @pytest.mark.download_change
 def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
-    tmp_path, gateway, finance_key, legal_key, settled
+    tmp_path, gateway, finance_key, legal_key
 ):
     installed = values()
     revision = release()["version"]
@@ -1486,7 +1485,7 @@ def loaded(model_name: str) -> bool:
 # Past the long answers' own 900 s timeout.
 @pytest.mark.timeout(960, method="thread")
 def test_removing_an_engine_waits_for_its_answers(
-    tmp_path, gateway, finance_key, legal_key, settled
+    tmp_path, gateway, finance_key, legal_key
 ):
     installed = values()
     revision = release()["version"]
@@ -1579,7 +1578,7 @@ def test_removing_an_engine_waits_for_its_answers(
 
 
 @pytest.mark.download_change
-def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key, settled):
+def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key):
     installed = values()
     revision = release()["version"]
     model = installed["models"][0]["name"]
@@ -1739,7 +1738,7 @@ def test_a_settings_change_drains_and_drops_no_request(tmp_path, gateway, financ
 
 @pytest.mark.download_change
 def test_a_build_change_restarts_lemonade_once_onto_its_new_builds_with_no_stop(
-    tmp_path, gateway, finance_key, settled
+    tmp_path, gateway, finance_key
 ):
     installed = values()
     if installed.get("backend") not in ("cpu", "vulkan"):
