@@ -17,7 +17,7 @@ use kube::api::{ListParams, LogParams};
 use kube::{Api, Client, ResourceExt};
 use serde_json::Value;
 
-use crate::cmd::install::check_helm_version;
+use crate::cluster::helm::check_helm_version;
 use crate::cmd::status::why_not_ready;
 use crate::config::Settings;
 use crate::plan::is_ready;

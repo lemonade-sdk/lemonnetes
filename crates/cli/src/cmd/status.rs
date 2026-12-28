@@ -25,9 +25,10 @@ use webpki::EndEntityCert;
 
 use crate::cluster::checks::{self, Problem, Problems};
 use crate::cluster::live::{self, Card, Lemonade, Memory, Queue};
-use crate::cmd::install::{Os, RANCHER_DESKTOP_CONTEXT};
+use crate::cmd::install::Os;
 use crate::cmd::people::table;
 use crate::config::Settings;
+use crate::host::rancher_desktop::RANCHER_DESKTOP_CONTEXT;
 use crate::plan::{is_ready, is_rolled_out, write_private};
 
 /// The `Ready` condition's message when it isn't `True`.

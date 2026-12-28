@@ -21,13 +21,15 @@ use rustls_pki_types::pem::PemObject;
 use serde::{Deserialize, Serialize};
 use x509_cert::der::Decode;
 
-use crate::cmd::install::{
-    AmdGpu, GpuIsolation, GpuRule, K3S_BINARY, K3S_DATA, Os, Panic, Proxy, check_panic,
-    check_ptrace_scope, gpu_isolation_note, k3s_network, k3s_steps, kernel_before, kernel_record,
-    on_k3s_networks, panic_unit_here, render_gid, root_file, systemd,
-};
+use crate::cmd::install::Os;
 use crate::config::Settings;
+use crate::host::gpu::{AmdGpu, GpuIsolation, GpuRule, gpu_isolation_note};
 use crate::host::hardware::{HARDWARE, Report};
+use crate::host::k3s::{
+    K3S_BINARY, K3S_DATA, Panic, check_panic, check_ptrace_scope, k3s_network, k3s_steps,
+    kernel_before, kernel_record, on_k3s_networks, panic_unit_here, render_gid, root_file, systemd,
+};
+use crate::host::proxy::Proxy;
 use crate::host::registry::{REGISTRIES, REGISTRY_CA, read_root, registries_steps};
 use crate::plan::{Plan, Run, Step};
 
@@ -817,8 +819,8 @@ fn joined(name: &str, report: &Report, added: bool) -> String {
 mod tests {
     use super::*;
 
-    use crate::cmd::install::KERNEL_DEFAULTS;
     use crate::config::{Dirs, File, Flags};
+    use crate::host::k3s::KERNEL_DEFAULTS;
     use crate::plan::{Input, golden};
     use std::path::PathBuf;
 
@@ -1023,7 +1025,7 @@ mod tests {
     #[test]
     fn behind_a_proxy_a_host_joins_reaching_the_server_directly() {
         let host = NewHost {
-            proxy: Some(crate::cmd::install::Proxy {
+            proxy: Some(crate::host::proxy::Proxy {
                 https: "http://proxy.example.lan:3128".to_owned(),
                 http: Some("http://proxy.example.lan:3128".to_owned()),
                 no: Vec::new(),

@@ -24,11 +24,9 @@ use kube::{Api, Client};
 use serde_json::{Value, json};
 
 use crate::cluster::fits::{Fits, may_run_on};
+use crate::cluster::helm::{check_helm, check_release, helm_output};
 use crate::cmd::install::{
-    self, CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, GPU_ISOLATION_RULE, HELM_MINIMUM,
-    KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES,
-    Removals, check_helm, check_rancher_desktop, check_release, device_plugin_runs, helm_output,
-    rancher_desktop_settings,
+    CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, HELM_MINIMUM, Removals, device_plugin_runs,
 };
 use crate::cmd::node::Admission;
 use crate::cmd::status::condition;
@@ -37,6 +35,12 @@ use crate::cmd::uninstall::{
     restore_kernel,
 };
 use crate::config::{File, Settings};
+use crate::host::gpu::GPU_ISOLATION_RULE;
+use crate::host::k3s::{KERNEL_BEFORE, KUBELET_SYSCTLS_FILE};
+use crate::host::rancher_desktop::{
+    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, check_rancher_desktop,
+    rancher_desktop_settings,
+};
 use crate::progress::{self, Waiting};
 
 pub const FIELD_MANAGER: &str = "l8s";
@@ -694,7 +698,7 @@ pub enum Step {
     /// deletes.
     NoLemonadeHere(PathBuf),
     /// Once the release is gone and K3s stays, root turns this host's GPU isolation off, as
-    /// `install::isolation_left` does.
+    /// `gpu::isolation_left` does.
     GpuIsolationLeft,
 }
 
@@ -739,7 +743,7 @@ impl fmt::Display for Step {
             Step::HelmUpgrade(run) => write!(
                 f,
                 "{run} --labels {}=<random>, and if it fails, the download Job's reasons, then, if it made a revision, helm rollback to the last revision deployed",
-                install::ATTEMPT
+                crate::cluster::helm::ATTEMPT
             ),
             Step::Check { path, sha256 } => write!(f, "sha256 {} == {sha256}", path.display()),
             Step::Save { path, input } => match input {
@@ -888,10 +892,10 @@ impl Plan {
                     let mut labeled = run.clone();
                     labeled.argv.extend([
                         "--labels".to_owned(),
-                        format!("{}={attempt}", install::ATTEMPT),
+                        format!("{}={attempt}", crate::cluster::helm::ATTEMPT),
                     ]);
                     if let Err(failed) = helm_upgrade(&labeled, settings, client.clone()).await {
-                        return Err(install::recover(settings, failed, &attempt).await);
+                        return Err(crate::cluster::helm::recover(settings, failed, &attempt).await);
                     }
                 }
                 Step::Helm(run) if step.upgrades(&settings.release) => {
@@ -954,13 +958,13 @@ impl Plan {
                     kube.run(client.clone().ok_or("no client")?).await?;
                 }
                 Step::NoLemonadeHere(kubeconfig) => {
-                    install::no_lemonade_in_k3s_here(settings, kubeconfig).await?;
+                    crate::host::gpu::no_lemonade_in_k3s_here(settings, kubeconfig).await?;
                 }
                 Step::GpuIsolationLeft => {
                     if client.is_none() {
                         client = Some(settings.client(false).await?);
                     }
-                    install::isolation_left(client.as_ref().ok_or("no client")?).await?;
+                    crate::host::gpu::isolation_left(client.as_ref().ok_or("no client")?).await?;
                 }
             }
         }

@@ -98,7 +98,7 @@ Lint, with every catalog model checked against the schema, two renders that must
 ```bash
 out=$(mktemp -d)
 every=deploy/chart/lemonnetes/tests/all-values.yaml
-k3s=$(tr -d '\r\n' < crates/cli/src/cmd/install.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
+k3s=$(tr -d '\r\n' < crates/cli/src/host/k3s.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
 helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev
 helm lint --strict deploy/chart/lemonnetes -f "$every"
 helm lint --strict deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
@@ -396,7 +396,7 @@ Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) 
   - **In the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile):** Helm, typos, Claude Code, and the Debian snapshot, which the [test workspace's](../tests/e2e/workspace/Dockerfile) matches.
   - **In the slim Lemonade image's [Dockerfile](../deploy/lemonade/Dockerfile):** `SNAPSHOT`, Debian's archive date, once Debian fixes a HIGH or CRITICAL vulnerability; the Mesa source RADV is built from; and [its sources.txt](../deploy/lemonade/sources.txt). Dependabot moves its `FROM` images.
   - **In [sources.txt](../deploy/docs-fetch/sources.txt):** the sources of the docs fetcher's copyleft code, with each change of its lxml or base image.
-  - **Elsewhere:** the versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), [install.rs](../crates/cli/src/cmd/install.rs), the README, and the playbooks, and the images in [deploy/monitoring](../deploy/monitoring) and [deploy/blueprints](../deploy/blueprints).
+  - **Elsewhere:** the versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), [install.rs](../crates/cli/src/cmd/install.rs) and [k3s.rs](../crates/cli/src/host/k3s.rs), the README, and the playbooks, and the images in [deploy/monitoring](../deploy/monitoring) and [deploy/blueprints](../deploy/blueprints).
 
 A pin by hand changes with its checksum or digest. A new Rust, zig, MinGW-w64, or GCC also updates [about.hbs](../crates/about.hbs). Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
 

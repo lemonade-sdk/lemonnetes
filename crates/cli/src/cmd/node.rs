@@ -13,7 +13,8 @@ use kube::api::ListParams;
 use serde::{Deserialize, Serialize};
 
 use crate::cluster::grow::HOST_KIND;
-use crate::cmd::install::{Options, SeveralHosts, device_plugin_steps, installed, upgrade_with};
+use crate::cluster::helm::installed;
+use crate::cmd::install::{Options, SeveralHosts, device_plugin_steps, upgrade_with};
 use crate::cmd::join::{JOIN_ID, check_node_name, issue};
 use crate::config::{RELEASE_VERSION, Settings};
 use crate::host::hardware::{HARDWARE, Report};

@@ -33,11 +33,13 @@ use control::crd::{Model, ModelDeployment, Session, User};
 use k8s_openapi::jiff::SignedDuration;
 use kube::ResourceExt;
 
-use crate::cmd::install::{GpuIsolation, Options, Os, Panic, SeveralHosts};
+use crate::cmd::install::{Options, Os, SeveralHosts};
 use crate::cmd::people::KeySecret;
 use crate::cmd::status::{Part, Shell};
 use crate::cmd::{chat, connect, join, models, node, people, status, uninstall, watch};
 use crate::config::{Flags, Settings};
+use crate::host::gpu::GpuIsolation;
+use crate::host::k3s::Panic;
 
 #[derive(Parser)]
 #[command(

@@ -12,7 +12,7 @@ use kube::api::ListParams;
 use kube::{Api, Client};
 use serde_json::Value;
 
-use crate::cmd::install::helm_output;
+use crate::cluster::helm::helm_output;
 use crate::cmd::models;
 use crate::config::Settings;
 use crate::plan::{Run, bytes, memory_fix};

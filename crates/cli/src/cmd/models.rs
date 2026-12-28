@@ -11,7 +11,8 @@ use control::crd::{Sampling, Thinking};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::cmd::install::{self, CPU_ENGINE_PARALLEL, helm_output, is_local};
+use crate::cluster::helm::{helm_output, is_local};
+use crate::cmd::install::{self, CPU_ENGINE_PARALLEL};
 use crate::cmd::people::table;
 use crate::config::{RELEASE_VERSION, Settings};
 use crate::plan::Plan;

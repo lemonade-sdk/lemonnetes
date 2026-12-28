@@ -12,14 +12,15 @@ use kube::Api;
 use kube::api::ListParams;
 use serde_json::{Map, Value, json};
 
+use crate::cluster::helm::helm_output;
 use crate::cluster::kinds::joined;
 use crate::cluster::live::gpu_memory_mib;
-use crate::cmd::install::render_gid;
-use crate::cmd::install::{Options, Removals, SeveralHosts, helm_output, upgrade_with};
+use crate::cmd::install::{Options, Removals, SeveralHosts, upgrade_with};
 use crate::cmd::join::{own_network, registry_of};
 use crate::cmd::node::TAG;
 use crate::config::Settings;
 use crate::host::hardware::{Report, one_family};
+use crate::host::k3s::render_gid;
 use crate::host::registry::{CA_CERT, REGISTRIES, certificate};
 use crate::plan::{Input, Kube, Plan, Step};
 

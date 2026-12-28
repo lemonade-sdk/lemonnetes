@@ -31,13 +31,17 @@ use kube::{Api, Client, Resource};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::cmd::install::{
-    AmdGpu, GATEWAY_ARCHIVE, GpuIsolation, GpuRule, K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_CURL_HOME,
-    K3S_PROXY_ENV, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os,
-    RANCHER_DESKTOP_CONTEXT, helm, kubelet_runs,
-};
+use crate::cluster::helm::helm;
+use crate::cmd::install::{GATEWAY_ARCHIVE, Os};
 use crate::cmd::join::{K3S_PORTS, K3S_RANGES, TOKEN_FILE};
 use crate::config::{File, Settings};
+use crate::host::gpu::{AmdGpu, GpuIsolation, GpuRule};
+use crate::host::k3s::{
+    K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_CURL_HOME, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE,
+    NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, kubelet_runs,
+};
+use crate::host::proxy::K3S_PROXY_ENV;
+use crate::host::rancher_desktop::RANCHER_DESKTOP_CONTEXT;
 use crate::host::registry::{REGISTRIES, REGISTRY_CA, is_ours};
 use crate::plan::{Kube, Plan, Run, Step};
 
@@ -885,8 +889,8 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::cmd::install::{GPU_ISOLATION_RULE, GPU_ISOLATION_UDEV};
     use crate::config::{Dirs, File, Flags};
+    use crate::host::gpu::{GPU_ISOLATION_RULE, GPU_ISOLATION_UDEV};
     use crate::plan::golden;
 
     use crate::host::registry::registries_yaml;
