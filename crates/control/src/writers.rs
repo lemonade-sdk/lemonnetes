@@ -30,7 +30,8 @@ use crate::facts::{Control, SERVICE_SLICES, Stores, Writes, api_failure, mirror,
 pub(crate) mod lemonades;
 
 const FIELD_MANAGER: &str = "l8s-control";
-/// How long after a failed status or configuration write control writes it again.
+/// How long after a failed status write control writes it again, and how often it applies
+/// agentgateway's configuration again.
 const RETRY: Duration = Duration::from_secs(30);
 /// The server-side timeout of each watch call: kube's watcher takes a connection that stays
 /// silent 5 s past it for dead.
@@ -436,9 +437,9 @@ pub struct Agentgateway {
 }
 
 /// Keeps agentgateway's configuration, `config.yaml` in its `ConfigMap`, equal to `tools_config`,
-/// once control's caches have synced and its writers run, and again after each change to the
-/// Tools, until they stop. The chart makes the `ConfigMap`; control owns its data, and writes only
-/// a change.
+/// once control's caches have synced and its writers run, until they stop: applied at each change
+/// to the Tools and every `RETRY`, so an edit or a deletion of it lasts at most that long. The
+/// chart makes the `ConfigMap`; control owns its data.
 async fn configure_tools(
     api: Api<ConfigMap>,
     agentgateway: Agentgateway,
@@ -454,37 +455,30 @@ async fn configure_tools(
         return;
     }
     let mut stopped = pin!(control.until_stopped());
-    let mut written = None;
     loop {
-        let wanted = control.tools_config(&cluster_domain).to_string();
-        if written.as_ref() != Some(&wanted) {
-            let patch = json!({
-                "apiVersion": "v1",
-                "kind": "ConfigMap",
-                "data": {"config.yaml": wanted},
-            });
-            match api
-                .patch(
-                    &name,
-                    &PatchParams::apply(FIELD_MANAGER).force(),
-                    &Patch::Apply(patch),
-                )
-                .await
-            {
-                Ok(_) => written = Some(wanted),
-                Err(error) => {
-                    tracing::event!(
-                        tracing::Level::WARN,
-                        { error.r#type = api_failure(&error) },
-                        "writing agentgateway's configuration failed"
-                    );
-                    tokio::time::sleep(RETRY).await;
-                    continue;
-                }
-            }
+        let patch = json!({
+            "apiVersion": "v1",
+            "kind": "ConfigMap",
+            "data": {"config.yaml": control.tools_config(&cluster_domain).to_string()},
+        });
+        // An apply of what the ConfigMap already holds writes nothing.
+        if let Err(error) = api
+            .patch(
+                &name,
+                &PatchParams::apply(FIELD_MANAGER).force(),
+                &Patch::Apply(patch),
+            )
+            .await
+        {
+            tracing::event!(
+                tracing::Level::WARN,
+                { error.r#type = api_failure(&error) },
+                "writing agentgateway's configuration failed"
+            );
         }
         tokio::select! {
             next = triggered.next() => if next.is_none() { return },
+            () = tokio::time::sleep(RETRY) => {}
             () = &mut stopped => return,
         }
     }

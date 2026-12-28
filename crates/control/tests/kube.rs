@@ -407,9 +407,9 @@ impl Cluster {
             .unwrap();
     }
 
-    /// Waits until agentgateway's configuration in `ConfigMap` `l8s-agentgateway` has a route for each of
-    /// `routes`' target lists.
-    async fn until_tools_configured(&self, routes: Value) {
+    /// Waits up to `within` until agentgateway's configuration in `ConfigMap` `l8s-agentgateway`
+    /// has a route for each of `routes`' target lists.
+    async fn until_tools_configured(&self, routes: Value, within: Duration) {
         let configured = |config: Option<&ConfigMap>| {
             config
                 .and_then(|c| c.data.as_ref())
@@ -425,7 +425,7 @@ impl Cluster {
                 })
         };
         tokio::time::timeout(
-            SYNC_TIMEOUT,
+            within,
             await_condition(self.api(), "l8s-agentgateway", configured),
         )
         .await
@@ -1613,8 +1613,22 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
         "http://runner.{}.svc.cluster.local.:8080/mcp",
         cluster.namespace
     );
+    let routes = json!([[{"name": "runner", "mcp": {"host": host}}]]);
     cluster
-        .until_tools_configured(json!([[{"name": "runner", "mcp": {"host": host}}]]))
+        .until_tools_configured(routes.clone(), SYNC_TIMEOUT)
+        .await;
+    cluster
+        .api::<ConfigMap>()
+        .patch(
+            "l8s-agentgateway",
+            &PatchParams::default(),
+            &Patch::Merge(json!({"data": null})),
+        )
+        .await
+        .unwrap();
+    // Control applies it again every 30 s.
+    cluster
+        .until_tools_configured(routes, Duration::from_secs(35))
         .await;
 
     cluster
@@ -1622,7 +1636,9 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
         .delete("runner", &DeleteParams::default())
         .await
         .unwrap();
-    cluster.until_tools_configured(json!([])).await;
+    cluster
+        .until_tools_configured(json!([]), SYNC_TIMEOUT)
+        .await;
 
     for (api, name) in installed {
         api.delete(&name, &DeleteParams::default()).await.unwrap();
