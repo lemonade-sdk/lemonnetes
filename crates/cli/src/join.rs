@@ -29,7 +29,7 @@ use crate::install::{
     on_k3s_networks, panic_unit_here, render_gid, root_file, systemd,
 };
 use crate::plan::{Plan, Run, Step};
-use crate::registry::{Existing, REGISTRIES, REGISTRY_CA, registries_steps};
+use crate::registry::{REGISTRIES, REGISTRY_CA, read_root, registries_steps};
 
 /// K3s's token, which the agent reads at every start, so it stays.
 pub const TOKEN_FILE: &str = "/etc/rancher/k3s/join-token";
@@ -542,8 +542,8 @@ pub struct NewHost {
     pub proxy: Option<Proxy>,
     /// What it reports of its hardware on its Node once it joins.
     pub report: Report,
-    /// K3s's registries.yaml here, which l8s adds its entries to.
-    pub registries: Existing,
+    /// K3s's registries.yaml here.
+    pub registries: Option<String>,
 }
 
 impl NewHost {
@@ -569,7 +569,7 @@ impl NewHost {
                 .flatten(),
             proxy: Proxy::from_env(),
             report: Report::this(Path::new("/sys"), render_gid().ok()),
-            registries: Existing::this()?,
+            registries: read_root(REGISTRIES)?,
         })
     }
 
@@ -660,7 +660,7 @@ pub fn plan(
             hex::encode(digest(&SHA256, token.registry_ca.as_bytes()))
         ),
     )];
-    before.extend(registries_steps(&host.registries, registry)?);
+    before.extend(registries_steps(host.registries.as_deref(), registry)?);
     before.push(root_file(
         TOKEN_FILE,
         "0600",
@@ -916,7 +916,7 @@ mod tests {
             kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
             report: halo(),
-            registries: Existing::default(),
+            registries: None,
         }
     }
 

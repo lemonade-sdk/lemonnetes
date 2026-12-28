@@ -39,10 +39,7 @@ use crate::install::{
 };
 use crate::join::{K3S_PORTS, K3S_RANGES, TOKEN_FILE};
 use crate::plan::{Kube, Plan, Run, Step};
-use crate::registry::{
-    Owned, REGISTRIES, REGISTRIES_BACKUP, REGISTRIES_OWNED, Unmerged, read_root, unmerged,
-    unmerged_steps,
-};
+use crate::registry::{REGISTRIES, REGISTRY_CA, is_ours};
 
 const K3S_UNINSTALL: &str = "/usr/local/bin/k3s-uninstall.sh";
 const K3S_AGENT_UNINSTALL: &str = "/usr/local/bin/k3s-agent-uninstall.sh";
@@ -128,9 +125,8 @@ pub struct ThisHost {
     /// The gateway's image archive l8s install --image-archive put where K3s imports it, or
     /// perhaps there, where l8s may not look.
     pub gateway_archive: bool,
-    /// registries.yaml without l8s's entries, where `REGISTRIES_OWNED` records them, or why it
-    /// can't be read, which matters only where l8s edits the file.
-    pub registries: Result<Option<Unmerged>, String>,
+    /// registries.yaml is the one l8s writes.
+    pub registries: bool,
 }
 
 impl ThisHost {
@@ -185,30 +181,9 @@ impl ThisHost {
         } else {
             K3s::Elsewhere
         };
-        let [text, owned, backup] = [REGISTRIES, REGISTRIES_OWNED, REGISTRIES_BACKUP].map(|path| {
-            if os == Os::Linux {
-                read_root(
-                    &root
-                        .join(path.trim_start_matches('/'))
-                        .display()
-                        .to_string(),
-                )
-            } else {
-                Ok(None)
-            }
-        });
-        let registries = owned.and_then(|owned| match owned {
-            Some(owned) => {
-                let owned: Owned =
-                    serde_json::from_str(&owned).map_err(|e| format!("{REGISTRIES_OWNED}: {e}"))?;
-                Ok(Some(unmerged(
-                    text?.as_deref(),
-                    &owned,
-                    backup?.as_deref(),
-                )?))
-            }
-            None => Ok(None),
-        });
+        let registries = os == Os::Linux
+            && std::fs::read_to_string(root.join(REGISTRIES.trim_start_matches('/')))
+                .is_ok_and(|text| is_ours(&text));
         Self {
             os,
             k3s,
@@ -246,16 +221,6 @@ impl ThisHost {
         }
     }
 
-    /// Whether the plan for `keep_k3s` edits registries.yaml: where K3s stays, or once it's gone;
-    /// not where K3s's uninstall removes the file with the rest.
-    fn edits_registries(&self, keep_k3s: bool) -> bool {
-        match self.k3s {
-            K3s::Elsewhere => false,
-            K3s::Server { present: true } | K3s::Agent { present: true } => keep_k3s,
-            K3s::Server { present: false } | K3s::Agent { present: false } | K3s::Left => !keep_k3s,
-        }
-    }
-
     /// Whether l8s uninstall removes the release through the cluster's API: on a cluster l8s
     /// didn't install, or on K3s's server that `keep_k3s` keeps; elsewhere, K3s's uninstall
     /// deletes all it stored, the release with it.
@@ -281,14 +246,14 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Result<Pl
         here.k3s,
         K3s::Server { present: true } | K3s::Agent { present: true }
     );
-    let unmerged = here.registries.as_ref().ok().and_then(Option::as_ref);
+    let registries = Step::Run(Run::root(["rm", "-f", REGISTRIES, REGISTRY_CA]));
     let archive = Step::Run(Run::root(["rm", "-f", GATEWAY_ARCHIVE]));
     if options.keep_k3s {
         if here.gateway_archive && here.k3s == (K3s::Server { present: true }) {
             steps.push(archive.clone());
         }
-        if let (true, Some(registries)) = (present, unmerged) {
-            steps.extend(unmerged_steps(registries));
+        if present && here.registries {
+            steps.push(registries);
         }
         // The K3s server here stays, and other releases' pods on it may still want its GPUs isolated.
         if here.k3s == (K3s::Server { present: true }) && here.gpu_isolation_rule == GpuRule::Ours {
@@ -338,8 +303,8 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Result<Pl
     if here.gateway_archive && !present {
         steps.push(archive);
     }
-    if let (false, Some(registries)) = (present, unmerged) {
-        steps.extend(unmerged_steps(registries));
+    if !present && here.registries {
+        steps.push(registries);
     }
     if here.panic_unit {
         steps.extend([
@@ -437,9 +402,6 @@ impl Options {
             Path::new("/"),
         );
         let options = *self;
-        if here.edits_registries(options.keep_k3s) {
-            here.registries.clone()?;
-        }
         let plan = plan(&here, options, settings)?;
         if dry_run {
             print!("{plan}");
@@ -539,14 +501,12 @@ pub fn kept(here: &ThisHost, options: Options, settings: &Settings, sandbox: boo
         here.k3s,
         K3s::Server { present: true } | K3s::Agent { present: true }
     );
-    let registries = match (
-        options.keep_k3s,
-        here.registries.as_ref().ok().and_then(Option::as_ref),
-    ) {
-        (true, Some(_)) if present => format!(
-            "\nl8s: took its entries out of registries.yaml, with the registry's CA they name, which K3s reads as it starts: sudo {restart} applies that now."
-        ),
-        _ => String::new(),
+    let registries = if options.keep_k3s && present && here.registries {
+        format!(
+            "\nl8s: removed its registries.yaml, with the registry's CA it names, which K3s reads as it starts: sudo {restart} applies that now."
+        )
+    } else {
+        String::new()
     };
     match here.k3s {
         K3s::Agent { .. } | K3s::Left if options.keep_k3s => {
@@ -948,9 +908,8 @@ mod tests {
     use crate::config::{Dirs, File, Flags};
     use crate::install::{GPU_ISOLATION_RULE, GPU_ISOLATION_UDEV};
     use crate::plan::golden;
-    use serde_json::Value;
 
-    use crate::registry::{Existing, REGISTRY_CA, registries_steps};
+    use crate::registry::registries_yaml;
 
     /// The plan for a host whose GPU settings all read.
     fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {
@@ -999,7 +958,7 @@ mod tests {
                 Vec::new()
             },
             registry_ca: true,
-            registries: Ok(None),
+            registries: false,
             systemd: true,
             gateway_archive: false,
         }
@@ -1129,26 +1088,6 @@ mod tests {
         assert_eq!(other, K3s::Elsewhere);
         assert_eq!(several, K3s::Elsewhere);
         assert_eq!(no_k3s, K3s::Elsewhere);
-    }
-
-    // A broken registries.yaml record matters only where l8s edits the file, not where K3s's
-    // uninstall removes it.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_broken_registries_record_doesn_t_stop_k3s_s_removal() {
-        let root = root("broken-registries", &[K3S_UNINSTALL, KERNEL_BEFORE]);
-        fs::create_dir_all(root.join("etc/rancher/k3s")).unwrap();
-        fs::write(
-            root.join(REGISTRIES_OWNED.trim_start_matches('/')),
-            "not json",
-        )
-        .unwrap();
-        let here = ThisHost::this(&ours(), None, &root);
-        fs::remove_dir_all(&root).unwrap();
-        assert_eq!(here.k3s, SERVER);
-        assert!(here.registries.is_err());
-        assert!(!here.edits_registries(false));
-        assert!(here.edits_registries(true));
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -1594,73 +1533,38 @@ mod tests {
     // Only Linux finds K3s.
     #[cfg(target_os = "linux")]
     #[test]
-    fn keeping_k3s_it_leaves_registries_yaml_as_l8s_found_it_with_what_you_changed_since() {
-        const YOURS: &str = "mirrors:\n  docker.io:\n    endpoint:\n      - \"https://mirror.example.lan:5000\"\nconfigs:\n  \"mirror.example.lan:5000\":\n    auth:\n      username: alice\n      password: \"0123\"\n";
-        let yours: Value = serde_saphyr::from_str(YOURS).unwrap();
-        let mut changed = yours.clone();
-        changed["configs"]["mirror.example.lan:5000"]["tls"] =
-            json!({"insecure_skip_verify": false});
+    fn keeping_k3s_it_removes_its_own_registries_yaml_and_leaves_anyone_else_s() {
+        const YOURS: &str =
+            "mirrors:\n  docker.io:\n    endpoint:\n      - \"https://mirror.example.lan:5000\"\n";
         let keep = Options {
             keep_k3s: true,
             ..Options::default()
         };
-        for (name, before, since) in [
-            ("registries-as-found", Some(YOURS), None),
-            ("registries-changed", Some(YOURS), Some(&changed)),
-            ("registries-none", None, None),
+        for (name, text, kept) in [
+            (
+                "registries-ours",
+                registries_yaml("server.example.lan:30050"),
+                false,
+            ),
+            ("registries-yours", YOURS.to_owned(), true),
         ] {
             let root = root(name, &[K3S_UNINSTALL, KERNEL_BEFORE, REGISTRY_CA]);
             let registries = root.join(REGISTRIES.trim_start_matches('/'));
-            if let Some(before) = before {
-                fs::write(&registries, before).unwrap();
-            }
-            let existing = Existing {
-                text: before.map(str::to_owned),
-                ..Existing::default()
-            };
-            run_as_root(
-                &root,
-                &registries_steps(&existing, "server.example.lan:30050").unwrap(),
-            );
-            assert_ne!(fs::read_to_string(&registries).ok().as_deref(), before);
-            if let Some(since) = since {
-                let mut file: Value =
-                    serde_saphyr::from_str(&fs::read_to_string(&registries).unwrap()).unwrap();
-                file["configs"]["mirror.example.lan:5000"]["tls"] =
-                    since["configs"]["mirror.example.lan:5000"]["tls"].clone();
-                fs::write(&registries, serde_json::to_string(&file).unwrap()).unwrap();
-            }
+            fs::write(&registries, &text).unwrap();
             let here = ThisHost::this(&ours(), None, &root);
-            assert_eq!(here.k3s, SERVER, "{name}");
             run_as_root(&root, &plan(&here, keep, &ours()).0);
-            let after = fs::read_to_string(&registries).ok();
-            // Others' entries may hold a registry's password.
-            let mode = fs::metadata(&registries)
-                .ok()
-                .map(|file| std::os::unix::fs::PermissionsExt::mode(&file.permissions()) & 0o777);
-            assert_eq!(mode, before.map(|_| 0o600), "{name}");
-            let left: Vec<bool> = [REGISTRIES_BACKUP, REGISTRIES_OWNED, REGISTRY_CA]
-                .iter()
-                .map(|path| root.join(path.trim_start_matches('/')).exists())
-                .collect();
+            let left = [REGISTRIES, REGISTRY_CA]
+                .map(|path| root.join(path.trim_start_matches('/')).exists());
             fs::remove_dir_all(&root).unwrap();
-            assert_eq!(left, [false; 3], "{name}");
-            match (before, since) {
-                (_, Some(since)) => assert_eq!(
-                    serde_saphyr::from_str::<Value>(&after.unwrap()).unwrap(),
-                    *since,
-                    "{name}"
-                ),
-                (before, None) => assert_eq!(after.as_deref(), before, "{name}"),
-            }
+            assert_eq!(left, [kept; 2], "{name}");
         }
     }
 
     #[cfg(unix)]
     #[test]
-    fn keeping_k3s_it_takes_l8s_s_entries_out_of_registries_yaml_and_says_how_to_restart_k3s() {
+    fn keeping_k3s_it_removes_its_registries_yaml_and_says_how_to_restart_k3s() {
         let mut here = host(SERVER, false);
-        here.registries = Ok(Some(Unmerged::Backup));
+        here.registries = true;
         let options = Options {
             keep_k3s: true,
             ..Options::default()
@@ -1742,7 +1646,7 @@ mod tests {
             gpu_isolation_rule: GpuRule::Absent,
             gpus: Vec::new(),
             registry_ca: false,
-            registries: Ok(None),
+            registries: false,
             systemd: true,
             gateway_archive: false,
         };

@@ -51,9 +51,9 @@ A pod whose volume local-path bound to another host stays `Pending` until its da
 
 Install on the K3s server, then add each host from there.
 
-1. **Install on the K3s server** with `l8s install`, as in the [Quickstart](quickstart.md#on-linux). It serves there alone, ready for more: it makes the registry's CA, keeping its key in `~/.config/l8s`, off the cluster, and adds the registry to K3s's `registries.yaml`, at the host's address on its default route, or `--registry-host`, a name or address every host reaches.
+1. **Install on the K3s server** with `l8s install`, as in the [Quickstart](quickstart.md#on-linux). It serves there alone, ready for more: it makes the registry's CA, keeping its key in `~/.config/l8s`, off the cluster, and writes K3s's `registries.yaml` naming the registry, at the host's address on its default route, or `--registry-host`, a name or address every host reaches.
 
-   l8s keeps others' entries in `registries.yaml`, which may hold passwords, so a file with them, and its copy, `registries.yaml.before-l8s`, stay readable by root only.
+   Where `registries.yaml` is already there, as for a mirror of your own, `l8s install` and `l8s join` stop and print l8s's entries for you to add to it; with them added, they leave it as it is.
 
 2. **Add each host** on the K3s server, naming it, and each tag whose data its owner may see:
 

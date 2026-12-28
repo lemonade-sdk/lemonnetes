@@ -22,7 +22,9 @@ use crate::fits::{Fits, K3S_STORAGE};
 use crate::join::registry_of;
 use crate::models;
 use crate::plan::{DevicePlugin, Input, Kube, Plan, Run, Step};
-use crate::registry::{CA_CERT, Existing, REGISTRY_CA, REGISTRY_PORT, registries_steps};
+use crate::registry::{
+    CA_CERT, REGISTRIES, REGISTRY_CA, REGISTRY_PORT, read_root, registries_steps,
+};
 use crate::status;
 
 pub const K3S_VERSION: &str = "v1.37.2+k3s1";
@@ -742,8 +744,8 @@ pub struct Host {
     pub gpu_memory_mib: Option<u64>,
     /// The address other hosts reach this one at, where l8s installs K3s: its route's source.
     pub address: Option<String>,
-    /// K3s's registries.yaml here, where l8s installs K3s, which l8s adds its entries to.
-    pub registries: Existing,
+    /// K3s's registries.yaml here, where l8s installs K3s.
+    pub registries: Option<String>,
     /// The proxy this host reaches the internet through, if any.
     pub proxy: Option<Proxy>,
     /// The K3s already here.
@@ -1136,9 +1138,9 @@ impl Host {
             None
         };
         let registries = if os == Os::Linux && !options.no_k3s {
-            Existing::this()?
+            read_root(REGISTRIES)?
         } else {
-            Existing::default()
+            None
         };
         let gpus = if os == Os::Linux && !options.no_k3s {
             AmdGpu::all(sysfs)
@@ -1674,7 +1676,6 @@ fn before_k3s(
     // Hosts that joined pull from the port registries.yaml names, an earlier release's default among them.
     let port = host
         .registries
-        .text
         .as_deref()
         .and_then(|text| registry_of(text).ok())
         .and_then(|named| named.rsplit_once(':')?.1.parse::<u16>().ok())
@@ -1686,7 +1687,7 @@ fn before_k3s(
         Step::RegistryCa(settings.dirs.config.clone()),
         Step::Run(ca),
     ];
-    steps.extend(registries_steps(&host.registries, &registry)?);
+    steps.extend(registries_steps(host.registries.as_deref(), &registry)?);
     if let Some(archive) = &options.image_archive {
         let mut import = Run::root(["install", "-D", "-m", "0600", "/dev/stdin", GATEWAY_ARCHIVE]);
         import.stdin = Some(Input::File(archive.clone()));
@@ -3132,7 +3133,7 @@ mod tests {
             proxy: None,
             gpu_memory_mib: Some(64_042),
             address: Some("192.0.2.10".to_owned()),
-            registries: Existing::default(),
+            registries: None,
             k3s: K3sHere::None,
         }
     }
@@ -4579,10 +4580,7 @@ mod tests {
             plan(
                 &Host {
                     k3s: K3sHere::Server(None),
-                    registries: Existing {
-                        text: registries,
-                        ..Existing::default()
-                    },
+                    registries,
                     ..linux()
                 },
                 &Options {
@@ -5184,7 +5182,7 @@ mod tests {
             proxy: None,
             gpu_memory_mib: None,
             address: None,
-            registries: Existing::default(),
+            registries: None,
             k3s: K3sHere::None,
         };
         let options = Options {
@@ -5461,7 +5459,7 @@ mod tests {
             proxy: None,
             gpu_memory_mib: None,
             address: None,
-            registries: Existing::default(),
+            registries: None,
             k3s: K3sHere::None,
         };
         let options = Options {
