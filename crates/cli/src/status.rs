@@ -1044,53 +1044,21 @@ pub async fn forward(
         );
         return Ok(());
     }
-    let pods: Api<Pod> = Api::namespaced(client.clone(), &settings.namespace);
+    let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
     let mut serving = tokio::task::JoinSet::new();
-    for listener in listen(port).await? {
-        serving.spawn(serve(listener, pods.clone(), settings.selector("gateway")));
-    }
-    match gateway_certificates(client, settings).await {
-        Ok((ca, _)) => match probe(port, &ca).await {
-            Ok(()) => {}
-            Err(Answer::Elsewhere) => {
-                serving.abort_all();
-                return Err(format!(
-                    "another service answers on 127.0.0.1:{port}; pass --port"
-                ));
-            }
-            Err(Answer::Nothing(e)) => {
-                eprintln!("l8s: the gateway didn't answer through the forward yet: {e}");
-            }
-        },
-        Err(e) => eprintln!("l8s: can't check who answers on 127.0.0.1:{port}: {e}"),
+    let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+        .await
+        .map_err(|e| format!("listening on 127.0.0.1:{port}: {e}"))?;
+    serving.spawn(serve(v4, pods.clone(), settings.selector("gateway")));
+    // Windows tries ::1 first, and waits about 2 s on a refused connection before 127.0.0.1.
+    if let Ok(v6) = TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await {
+        serving.spawn(serve(v6, pods, settings.selector("gateway")));
     }
     eprintln!("l8s: forwarding https://localhost:{port} to the gateway; Ctrl-C stops");
     let Some(served) = serving.join_next().await else {
         return Ok(());
     };
     served.map_err(|e| e.to_string())?
-}
-
-/// Listens on `port` of `127.0.0.1` and, where the host has it, of `::1`, since an app may resolve localhost to
-/// either: Windows tries `::1` first, and waits about 2 s on a refused connection before it tries `127.0.0.1`.
-async fn listen(port: u16) -> Result<Vec<TcpListener>, String> {
-    let mut listeners = vec![
-        TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-            .await
-            .map_err(|e| format!("listening on 127.0.0.1:{port}: {e}"))?,
-    ];
-    match TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await {
-        Ok(listener) => listeners.push(listener),
-        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-            return Err(format!(
-                "another service listens on [::1]:{port}, where apps may reach localhost; pass --port"
-            ));
-        }
-        Err(e) => {
-            eprintln!("l8s: listening on 127.0.0.1 only, as [::1]:{port} isn't available: {e}");
-        }
-    }
-    Ok(listeners)
 }
 
 /// Sends each connection to `listener` to a running gateway pod, through the API server.
@@ -1132,15 +1100,6 @@ async fn serve(listener: TcpListener, pods: Api<Pod>, selector: String) -> Resul
     }
 }
 
-/// Who answers TLS on a port, when it isn't the gateway `ca` vouches for.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Answer {
-    /// A server whose certificate `ca` doesn't vouch for.
-    Elsewhere,
-    /// No TLS server, or none yet.
-    Nothing(String),
-}
-
 /// A TLS client that trusts `ca`, in PEM, alone.
 pub fn tls_config(ca: &[u8]) -> Result<rustls::ClientConfig, String> {
     let mut roots = rustls::RootCertStore::empty();
@@ -1156,35 +1115,6 @@ pub fn tls_config(ca: &[u8]) -> Result<rustls::ClientConfig, String> {
     .map_err(|e| e.to_string())?
     .with_root_certificates(roots)
     .with_no_client_auth())
-}
-
-/// Whether the server on 127.0.0.1:`port` presents a certificate that `ca`, in PEM, vouches for,
-/// whatever names it holds.
-pub async fn probe(port: u16, ca: &[u8]) -> Result<(), Answer> {
-    let config = tls_config(ca).map_err(Answer::Nothing)?;
-    let connected = async {
-        let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await?;
-        tokio_rustls::TlsConnector::from(std::sync::Arc::new(config))
-            .connect(
-                ServerName::try_from("localhost").map_err(std::io::Error::other)?,
-                tcp,
-            )
-            .await
-    };
-    let handshake = tokio::time::timeout(std::time::Duration::from_secs(15), connected)
-        .await
-        .map_err(|_| Answer::Nothing("no answer in 15 s".to_owned()))?;
-    let Err(e) = handshake else {
-        return Ok(());
-    };
-    match e.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>()) {
-        Some(rustls::Error::InvalidCertificate(
-            rustls::CertificateError::NotValidForName
-            | rustls::CertificateError::NotValidForNameContext { .. },
-        )) => Ok(()),
-        Some(rustls::Error::InvalidCertificate(_)) => Err(Answer::Elsewhere),
-        _ => Err(Answer::Nothing(e.to_string())),
-    }
 }
 
 #[cfg(test)]
@@ -1227,81 +1157,6 @@ mod tests {
             gateway_url("ai.example.com", 13308),
             "https://ai.example.com:13308/v1"
         );
-    }
-
-    /// A TLS server on a free port of 127.0.0.1, with the gateway's test certificate.
-    async fn gateway_on_a_free_port() -> u16 {
-        use rustls_pki_types::PrivateKeyDer;
-
-        let certificate =
-            CertificateDer::from_pem_slice(include_bytes!("../tests/fixtures/gateway.pem"))
-                .unwrap();
-        let key =
-            PrivateKeyDer::from_pem_slice(include_bytes!("../tests/fixtures/gateway.key")).unwrap();
-        let config = rustls::ServerConfig::builder_with_provider(
-            rustls::crypto::aws_lc_rs::default_provider().into(),
-        )
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(vec![certificate], key)
-        .unwrap();
-        let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(config));
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        tokio::spawn(async move {
-            loop {
-                let (tcp, _) = listener.accept().await.unwrap();
-                let _ = acceptor.accept(tcp).await;
-            }
-        });
-        port
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn the_probe_tells_the_gateway_from_another_server() {
-        let port = gateway_on_a_free_port().await;
-        assert_eq!(
-            probe(port, include_bytes!("../tests/fixtures/gateway.pem")).await,
-            Ok(())
-        );
-        assert_eq!(
-            probe(port, include_bytes!("../tests/fixtures/other.pem")).await,
-            Err(Answer::Elsewhere)
-        );
-        let closed = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let free = closed.local_addr().unwrap().port();
-        drop(closed);
-        assert!(matches!(
-            probe(free, include_bytes!("../tests/fixtures/gateway.pem")).await,
-            Err(Answer::Nothing(_))
-        ));
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn the_forward_listens_on_both_loopbacks_or_on_127_0_0_1_where_the_host_has_no_ipv6() {
-        let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = free.local_addr().unwrap().port();
-        drop(free);
-        let listeners = listen(port).await.unwrap();
-        tokio::net::TcpStream::connect(("127.0.0.1", port))
-            .await
-            .unwrap();
-        if std::net::TcpListener::bind("[::1]:0").is_ok() {
-            tokio::net::TcpStream::connect(("::1", port)).await.unwrap();
-            assert_eq!(listeners.len(), 2);
-            drop(listeners);
-            let taken = std::net::TcpListener::bind(("::1", port)).unwrap();
-            assert_eq!(
-                listen(port).await.unwrap_err(),
-                format!(
-                    "another service listens on [::1]:{port}, where apps may reach localhost; pass --port"
-                )
-            );
-            drop(taken);
-        } else {
-            assert_eq!(listeners.len(), 1);
-        }
     }
 
     #[test]
