@@ -1500,8 +1500,10 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
                 time.sleep(1)
             # Lemonade kept the old engines' registrations, so the rollback lists them again while the
             # changed ones still answer.
+            # Without --wait, so the answers outlast it on a fast host: the old engines' readiness follows below.
             started = time.monotonic()
-            roll_back(revision)
+            rolled = helm("rollback", "lemonade", str(revision), "--timeout=10m")
+            assert rolled.returncode == 0, rolled.stderr
             assert not any(answer.done() for answer in answers), (
                 f"an answer ended before the rollback did: {rate:.1f} tokens/s on a short stream, {tokens} tokens "
                 f"each, the rollback {time.monotonic() - started:.0f} s"
