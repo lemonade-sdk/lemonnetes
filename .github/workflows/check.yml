@@ -394,7 +394,7 @@ jobs:
       - name: Test the CLI natively, its paths, shells, and install plans included
         run: |
           rustup toolchain install
-          cargo test -p cli --locked
+          cargo test -p cli --locked --no-fail-fast
 
   cli-macos:
     name: CLI tests on macOS
@@ -411,7 +411,7 @@ jobs:
       - name: Test the CLI natively, its paths and install plans included
         run: |
           rustup toolchain install
-          bash ../.github/scripts/cargo-test.sh -p cli --locked
+          bash ../.github/scripts/cargo-test.sh -p cli --locked --no-fail-fast
 
   coder-template:
     name: The Coder workspace template
@@ -521,7 +521,7 @@ jobs:
 
       - name: Tests
         run: |
-          bash ../.github/scripts/cargo-test.sh --workspace --locked
+          bash ../.github/scripts/cargo-test.sh --workspace --locked --no-fail-fast
           bash ../.github/scripts/cargo-test.sh -p cli --bin l8s --locked -- --ignored --exact plan::tests::a_root_command_past_its_deadline_is_stopped_with_all_it_started
           bash ../.github/scripts/cargo-test.sh -p control --features shuttle --lib --locked
           bash ../.github/scripts/cargo-test.sh -p gateway --features shuttle --lib --locked
