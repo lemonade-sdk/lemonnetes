@@ -146,7 +146,7 @@ def files(model: dict, cache: pathlib.Path) -> dict[str, list[pathlib.Path]]:
 
 
 def custom_args(text: str) -> list[str]:
-    # As Lemonade v2026.50.10's parse_custom_args splits a model's llama-server arguments.
+    # As Lemonade v2026.52.0's parse_custom_args splits a model's llama-server arguments.
     tokens = []
     current = ""
     quote = ""
