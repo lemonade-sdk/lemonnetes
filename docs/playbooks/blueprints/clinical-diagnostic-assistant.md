@@ -56,17 +56,17 @@ You need what [Set up a namespace](README.md#set-up-a-namespace) lists, and Dock
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-clinical-diagnostic-assistant-ner.tar,rewrite-timestamp=true,name=l8s-bp-clinical-diagnostic-assistant-ner:0.2.3 deploy/blueprints/clinical-diagnostic-assistant/image/ner
-   tar -xOf l8s-bp-clinical-diagnostic-assistant-ner.tar index.json | jq -e '.manifests[0].digest == "sha256:90b0714f7af304175e0d45a31823ae69fb01f957847d148912b566f777e3730d"'
+   tar -xOf l8s-bp-clinical-diagnostic-assistant-ner.tar index.json | jq -e '.manifests[0].digest == "sha256:0b2e6cceb9f03e888101c577af6f1b0963269cf1282b62b01d1c6023a043d9c6"'
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-clinical-diagnostic-assistant-embedding.tar,rewrite-timestamp=true,name=l8s-bp-clinical-diagnostic-assistant-embedding:0.2.3 deploy/blueprints/clinical-diagnostic-assistant/image/embedding
-   tar -xOf l8s-bp-clinical-diagnostic-assistant-embedding.tar index.json | jq -e '.manifests[0].digest == "sha256:7becc3721a84c1eddbf6a9660e8971380c6cc70af4702524f23deebb668c0820"'
+   tar -xOf l8s-bp-clinical-diagnostic-assistant-embedding.tar index.json | jq -e '.manifests[0].digest == "sha256:5311d0c6195dc0e64c83f8001b5e5660e425d76628c080f14662ea19b281a06b"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-clinical-diagnostic-assistant-ner.tar,rewrite-timestamp=true,name=l8s-bp-clinical-diagnostic-assistant-ner:0.2.3 deploy/blueprints/clinical-diagnostic-assistant/image/ner
-   if ((tar -xOf l8s-bp-clinical-diagnostic-assistant-ner.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:90b0714f7af304175e0d45a31823ae69fb01f957847d148912b566f777e3730d") { throw "l8s-bp-clinical-diagnostic-assistant-ner.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-clinical-diagnostic-assistant-ner.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:0b2e6cceb9f03e888101c577af6f1b0963269cf1282b62b01d1c6023a043d9c6") { throw "l8s-bp-clinical-diagnostic-assistant-ner.tar isn't the image this playbook names" }
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-clinical-diagnostic-assistant-embedding.tar,rewrite-timestamp=true,name=l8s-bp-clinical-diagnostic-assistant-embedding:0.2.3 deploy/blueprints/clinical-diagnostic-assistant/image/embedding
-   if ((tar -xOf l8s-bp-clinical-diagnostic-assistant-embedding.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:7becc3721a84c1eddbf6a9660e8971380c6cc70af4702524f23deebb668c0820") { throw "l8s-bp-clinical-diagnostic-assistant-embedding.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-clinical-diagnostic-assistant-embedding.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:5311d0c6195dc0e64c83f8001b5e5660e425d76628c080f14662ea19b281a06b") { throw "l8s-bp-clinical-diagnostic-assistant-embedding.tar isn't the image this playbook names" }
    ```
 
    The first builds download about 1,570 MiB: AMD's two images, 599 and 595 MiB, of which they share 51 MiB, and for each, 196 MiB of Python packages, mostly torch, and 17 MiB of Debian packages. They write archives of 806 and 803 MiB, and took about 100 seconds each here, with AMD's images already downloaded.
@@ -104,7 +104,7 @@ You need what [Set up a namespace](README.md#set-up-a-namespace) lists, and Dock
 - **CPU:** 100m requested for each, as the other blueprints ask, with no limit. The chart asks for a whole core each for NER and embedding and 500m for the orchestrator, and limits their CPU: on a 4-core node beside Lemonnetes, the orchestrator then never started, for want of CPU to schedule it on.
 - **Other web pages kept out:** `corsOrigins` lets only the page itself, `http://localhost:8080`, read the orchestrator's answers. The chart's default, `*`, lets any web page read them.
 - **The models, by commit:** `HF_MODEL_REVISION` on each service, which its image passes to Hugging Face, and the service fails to start without it. GLiNER-BioMed's is `b4344d38e7acc73bfd88fb48c661582177e7ceb5`, the safetensors conversion Hugging Face's own bot opened as a pull request on `main`: its tensors are equal to `main`'s pickle's, all 414 of them. SapBERT's is `main`'s, `090663c3ae57bf35ffe4d0d468a2a88d03051a4d`, which holds safetensors. Both are as Hugging Face's API gave them on December 16, 2026, and Hugging Face's cache names each model's folder for its commit. To move one, read `.sha` from `https://huggingface.co/api/models/<repository>`, set it in the kustomization, and install it again from step 1.
-- **The NER and embedding images,** built in step 4, by tag, never pulled: AMD's, with torch 2.10.0 in place of 2.3.1, past CVE-2025-32434's bypass of `torch.load`'s restricted loading, transformers 5.10.1 in place of 4.41.2, GLiNER 0.2.28 in place of 0.2.13, and their other Python and Debian packages past every HIGH or CRITICAL vulnerability with a fix, by Trivy.
+- **The NER and embedding images,** built in step 4, by tag, never pulled: AMD's, with torch 2.10.0 in place of 2.3.1, past CVE-2025-32434's bypass of `torch.load`'s restricted loading, transformers 5.25.0 in place of 4.41.2, GLiNER 0.2.31 in place of 0.2.13, and their other Python and Debian packages past every HIGH or CRITICAL vulnerability with a fix, by Trivy.
 - **The other images,** by digest. The chart names them by tag alone.
 - **The volumes** from `local-path`, K3s's storage class. The chart's default is the cluster's default class. The model caches ask for 4 GiB for GLiNER-BioMed's 1.8 GB, and 1 GiB for SapBERT's 418 MB, in place of 20 GiB each.
 
