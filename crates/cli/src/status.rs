@@ -894,52 +894,15 @@ impl Part {
     }
 }
 
-/// The pod whose log `l8s logs` prints: the newest of `pods` on the Node `host`, so a restart shows
-/// the new pod's. Without `host`, Lemonade must run on one Node, since each host runs its own.
-pub fn pick(
-    pods: &[Pod],
-    part: Part,
-    host: Option<&str>,
-    namespace: &str,
-) -> Result<String, String> {
-    let name = match part {
-        Part::Lemonade => "Lemonade",
-        Part::Gateway => "gateway",
-        Part::Download => "download",
-    };
-    if pods.is_empty() {
-        let yet = if part == Part::Lemonade { " yet" } else { "" };
-        return Err(format!("no {name} pod in {namespace}{yet}"));
-    }
-    let node = |pod: &Pod| pod.spec.as_ref().and_then(|s| s.node_name.clone());
-    let mut hosts: Vec<String> = pods.iter().filter_map(node).collect();
-    hosts.sort();
-    hosts.dedup();
-    if host.is_none() && part == Part::Lemonade && hosts.len() > 1 {
-        return Err(format!(
-            "Lemonade runs on {}; pass --host",
-            hosts.join(" and ")
-        ));
-    }
+/// The newest of `pods`, so a restart shows the new pod's log.
+pub fn newest(pods: &[Pod]) -> Option<String> {
     pods.iter()
-        .filter(|p| host.is_none_or(|host| node(p).as_deref() == Some(host)))
         .max_by(|a, b| {
             a.metadata
                 .creation_timestamp
                 .cmp(&b.metadata.creation_timestamp)
         })
         .and_then(|p| p.metadata.name.clone())
-        .ok_or_else(|| {
-            let host = host.unwrap_or_default();
-            if hosts.is_empty() {
-                format!("no {name} pod on {host} in {namespace}")
-            } else {
-                format!(
-                    "no {name} pod on {host}: {name} runs on {}",
-                    hosts.join(" and ")
-                )
-            }
-        })
 }
 
 pub async fn logs(
@@ -952,12 +915,23 @@ pub async fn logs(
 ) -> Result<(), String> {
     let (selector, container) = part.pods(settings);
     let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
+    let mut listed = ListParams::default().labels(&selector);
+    if let Some(host) = host {
+        listed = listed.fields(&format!("spec.nodeName={host}"));
+    }
     let listed = pods
-        .list(&ListParams::default().labels(&selector))
+        .list(&listed)
         .await
         .map_err(|e| format!("listing pods: {e}"))?
         .items;
-    let pod = pick(&listed, part, host, &settings.namespace)?;
+    let pod = newest(&listed).ok_or_else(|| {
+        format!(
+            "no {} pod{} in {}: l8s status says why",
+            container,
+            host.map_or_else(String::new, |h| format!(" on {h}")),
+            settings.namespace
+        )
+    })?;
     let params = LogParams {
         container: Some(container.to_owned()),
         follow,
@@ -1007,7 +981,7 @@ pub async fn download_failure(
         .await
         .ok()?
         .items;
-    let pod = pick(&listed, Part::Download, None, &settings.namespace).ok()?;
+    let pod = newest(&listed)?;
     let params = LogParams {
         container: Some(container.to_owned()),
         ..LogParams::default()
@@ -1230,28 +1204,14 @@ mod tests {
     }
 
     #[test]
-    fn a_log_comes_from_the_newest_pod_on_the_host_asked_for() {
+    fn a_log_comes_from_the_newest_pod() {
         let pods = [
             pod("lemonade-a-1", "node-a", "2026-12-03T10:00:00Z"),
-            pod("lemonade-b-1", "node-b", "2026-12-03T11:00:00Z"),
             pod("lemonade-a-2", "node-a", "2026-12-03T12:00:00Z"),
+            pod("lemonade-b-1", "node-b", "2026-12-03T11:00:00Z"),
         ];
-        assert_eq!(
-            pick(&pods, Part::Lemonade, Some("node-a"), "l").unwrap(),
-            "lemonade-a-2"
-        );
-        assert_eq!(
-            pick(&pods, Part::Lemonade, Some("node-b"), "l").unwrap(),
-            "lemonade-b-1"
-        );
-        assert_eq!(
-            pick(&pods, Part::Download, Some("node-b"), "l").unwrap(),
-            "lemonade-b-1"
-        );
-        assert_eq!(
-            pick(&pods, Part::Gateway, None, "l").unwrap(),
-            "lemonade-a-2"
-        );
+        assert_eq!(newest(&pods).as_deref(), Some("lemonade-a-2"));
+        assert_eq!(newest(&[]), None);
     }
 
     #[test]
@@ -1517,48 +1477,6 @@ mod tests {
     }
 
     #[test]
-    fn one_hosts_lemonade_is_chosen_without_the_flag() {
-        let pods = [
-            pod("old", "node-a", "2026-01-01T00:00:00Z"),
-            pod("new", "node-a", "2026-01-02T00:00:00Z"),
-        ];
-        assert_eq!(pick(&pods, Part::Lemonade, None, "l").unwrap(), "new");
-    }
-
-    #[test]
-    fn several_hosts_lemonade_needs_the_flag() {
-        let pods = [
-            pod("a", "agent-0", "2026-01-01T00:00:00Z"),
-            pod("b", "agent-1", "2026-01-02T00:00:00Z"),
-        ];
-        assert_eq!(
-            pick(&pods, Part::Lemonade, None, "l").unwrap_err(),
-            "Lemonade runs on agent-0 and agent-1; pass --host"
-        );
-        assert_eq!(
-            pick(&pods, Part::Lemonade, Some("agent-0"), "l").unwrap(),
-            "a"
-        );
-    }
-
-    #[test]
-    fn a_host_with_no_pod_names_the_hosts_that_run_it() {
-        let pods = [
-            pod("a", "agent-0", "2026-01-01T00:00:00Z"),
-            pod("b", "agent-1", "2026-01-02T00:00:00Z"),
-        ];
-        assert_eq!(
-            pick(&pods, Part::Lemonade, Some("agent-2"), "l").unwrap_err(),
-            "no Lemonade pod on agent-2: Lemonade runs on agent-0 and agent-1"
-        );
-        let single = [pod("a", "agent-0", "2026-01-01T00:00:00Z")];
-        assert_eq!(
-            pick(&single, Part::Gateway, Some("agent-2"), "l").unwrap_err(),
-            "no gateway pod on agent-2: gateway runs on agent-0"
-        );
-    }
-
-    #[test]
     fn admission_someone_can_t_read_is_unknown_and_status_goes_on() {
         let forbidden = "reading ConfigMap kube-system/l8s-admitted-hosts: configmaps \"l8s-admitted-hosts\" is forbidden";
         assert_eq!(
@@ -1574,17 +1492,5 @@ mod tests {
                 .starts_with("host-2 joined, but no cluster admin admitted it"),
         );
         assert_eq!(admission(&[], Ok(BTreeMap::new())), "");
-    }
-
-    #[test]
-    fn no_pod_yet_is_said_as_such() {
-        assert_eq!(
-            pick(&[], Part::Lemonade, Some("agent-0"), "l").unwrap_err(),
-            "no Lemonade pod in l yet"
-        );
-        assert_eq!(
-            pick(&[], Part::Gateway, None, "l").unwrap_err(),
-            "no gateway pod in l"
-        );
     }
 }
