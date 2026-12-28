@@ -414,7 +414,7 @@ Issues are labeled as Lemonade's are.
 
 - **Kind and area:** `bug`, `enhancement`, or `documentation` from the issue forms; `area::chart`, `area::gateway`, `area::cli`, `area::control`, `area::tools`, `area::agents`, or `area::ci` from a pull request's files.
 - **Size:** `size::small`, 4 hours or less; `size::medium`, 1 to 2 days; or `size::large`, 2 to 5 days.
-- **`good first issue`** needs no GPU, and its mentoring note names the files, the check, and the maintainer to ask. **`rfc:open-for-comment`** marks a design in [docs/proposals](../docs/proposals), open for discussion. **`help wanted`** asks for outside experience or hardware, and **`blocked`** waits on upstream.
+- **`good first issue`** needs no GPU, and its mentoring note names the files, the check, and the maintainer to ask. **`rfc:open-for-comment`** marks a design issue, open for discussion. **`help wanted`** asks for outside experience or hardware, and **`blocked`** waits on upstream.
 - **`breaking`,** when an upgrade needs a step, and **`security`** place a pull request in the release notes.
 
 ## License

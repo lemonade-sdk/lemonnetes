@@ -18,7 +18,7 @@ The headline findings, each with its grade. Every question's section below lists
 - **[The gateway's cost](#on-a-strix-halos-gpu-the-gateway-added-07-ms-at-the-median-to-a-streamed-requests-first-event-tls-handshake-included):** 0.7 ms at the median to a streamed first event, TLS handshake included. *One session.*
 - **[Several hosts](#over-1-gbe-a-25-gb-model-reached-three-hosts-in-66-s-at-once-from-the-registry-and-a-host-in-24-s-from-another-host):** over 1 GbE, a 2.5 GB model reached three hosts at once in 66 s. *One session.*
 
-Most measurements come from one Strix Halo; [What we haven't measured](#what-we-havent-measured) lists the gaps. [design.md](design.md) applies these findings, and roadmap items' measurements live with their [proposals](../ROADMAP.md).
+Most measurements come from one Strix Halo; [What we haven't measured](#what-we-havent-measured) lists the gaps. [design.md](design.md) applies these findings, and roadmap items' measurements live with their issues, which the [roadmap](../ROADMAP.md) links.
 
 ## How to read this page
 
@@ -288,7 +288,7 @@ Each label gets its own engines, sharing the prompt cache only within the label 
 
 - **The third engine** matched [llama.cpp issue 25992](https://github.com/ggml-org/llama.cpp/issues/25992), where llama-server with `-np 4 --kv-unified` on gfx1151 with HIP returned other requests' answers verbatim: another `{finance}` key sent about 9,800-token prompts back to back through the same engine for all 50 runs. Lemonade's ROCm b12223 was built from a 2026-11-09 commit that descends from [llama.cpp PR 28604](https://github.com/ggml-org/llama.cpp/pull/28604) (merged 2026-09-08), which reverted the commit the issue was bisected to.
 - **Conditions:** 2026-12-02; Lemonade 2026.48.3 with llama-server b12233 on Vulkan (`radv_clear_lds=true`) and b12223 on ROCm, read from the running engine; the chart with the end-to-end tests' [models.yaml](../tests/e2e/models.yaml) and [gateway.yaml](../tests/e2e/gateway.yaml): Qwen3-0.6B Q4_0, `ctxSize` 8,192 for `{finance}` and 4,096 for `{finance, legal}`, `engineParallel` 4. The third engine added `--kv-unified` to the recipe options, so `{finance}` ran `--ctx-size 32768 --parallel 4 --kv-unified`.
-- **Limits:** one prompt shape and a 0.6B model; a leak shows only in a completed answer that repeats a secret; no request was cut mid-answer, which [Live cuts](proposals/live-cuts.md) plans to test; llama.cpp and the Strix Halo only. CI runs the test, `test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret` in [test_gateway.py](../tests/e2e/test_gateway.py), on the CPU with 4 people at `{finance}`, 20 requests a run; these runs set 8 keys in `KEYS_PEOPLE`.
+- **Limits:** one prompt shape and a 0.6B model; a leak shows only in a completed answer that repeats a secret; no request was cut mid-answer, which [Live cuts](https://github.com/lemonade-sdk/lemonnetes/issues/31) plans to test; llama.cpp and the Strix Halo only. CI runs the test, `test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret` in [test_gateway.py](../tests/e2e/test_gateway.py), on the CPU with 4 people at `{finance}`, 20 requests a run; these runs set 8 keys in `KEYS_PEOPLE`.
 - **Grade:** one session.
 
 ### Within a label, conversations that outnumber an engine's slots evict each other's cache unless the host-memory cache can hold them

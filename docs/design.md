@@ -70,7 +70,7 @@ A host joins in two steps:
 
 **One pair of Lemonade keys serves every host,** so root on any host holds every host's. Only NetworkPolicy, which admits the gateway's pod alone, keeps it from the others' Lemonade. A key per trust group is on the [roadmap](../ROADMAP.md#several-hosts).
 
-Hosts serve `llamacpp`, `whispercpp`, `kokoro`, and `sd-cpp` models from Hugging Face on x86-64, each of the server's architecture; the rest are issues [75](https://github.com/lemonade-sdk/lemonnetes/issues/75) to [79](https://github.com/lemonade-sdk/lemonnetes/issues/79). The [several-hosts proposal](proposals/several-hosts.md#the-evidence) gives the evidence for these choices.
+Hosts serve `llamacpp`, `whispercpp`, `kokoro`, and `sd-cpp` models from Hugging Face on x86-64, each of the server's architecture; the rest are issues [75](https://github.com/lemonade-sdk/lemonnetes/issues/75) to [79](https://github.com/lemonade-sdk/lemonnetes/issues/79). [Issue 34](https://github.com/lemonade-sdk/lemonnetes/issues/34) gives the evidence for these choices.
 
 ### Distributions, NetworkPolicy, and Windows
 
@@ -265,7 +265,7 @@ Once the gateway knows a request's Session, the answer, refusals included, carri
 
 An `engine_busy` message names only the key's label's engine, so it reveals no other. A slot frees when its answer ends, while the gateway holds up to 256 KiB for a slow client. The gateway's pod requests 128 MiB, under a limit of 1 GiB, and peaked at 13.4 MiB in tests.
 
-There's no queue by priority: an agent burst can fill an engine's 4 places while a person waits ([queue by band](proposals/queue-by-band.md)). The gateway doesn't cap output, but prompt and answer together stop at `ctxSize`. Claude Code's capped answers ([below](#claude-codes-settings)) hold a slot for about 117 s to 199 s (derived) at Qwen3-4B's speeds on a Strix Halo ([findings](findings.md#on-a-strix-halos-gpu-with-the-engine-alone-qwen3-4b-decodes-at-7019-toks-and-qwen3-30b-a3b-at-8000-toks-after-a-2k-token-prompt-after-a-16k-token-prompt-the-first-token-takes-16157-s-and-19974-s)). A client with no cap can hold one until its answer reaches `ctxSize`.
+There's no queue by priority: an agent burst can fill an engine's 4 places while a person waits ([queue by band](https://github.com/lemonade-sdk/lemonnetes/issues/30)). The gateway doesn't cap output, but prompt and answer together stop at `ctxSize`. Claude Code's capped answers ([below](#claude-codes-settings)) hold a slot for about 117 s to 199 s (derived) at Qwen3-4B's speeds on a Strix Halo ([findings](findings.md#on-a-strix-halos-gpu-with-the-engine-alone-qwen3-4b-decodes-at-7019-toks-and-qwen3-30b-a3b-at-8000-toks-after-a-2k-token-prompt-after-a-16k-token-prompt-the-first-token-takes-16157-s-and-19974-s)). A client with no cap can hold one until its answer reaches `ctxSize`.
 
 ### Revocation
 
@@ -277,7 +277,7 @@ The gateway refuses a key's new requests, and withholds answers not yet streamed
 - its Node is deleted or recreated, or its Model recreated;
 - with several hosts, its engine's host loses its kind's label or a tag of the engine's label, even once an upgrade removes their ModelDeployments.
 
-Deleting an engine's ModelDeployment or Model, as an upgrade does, refuses new requests to it at once, and lets its open answers finish, unstreamed ones included, within the gateway's timeouts. An answer already streaming runs to its end, bounded by `max_tokens`; [live cuts](proposals/live-cuts.md) would end it.
+Deleting an engine's ModelDeployment or Model, as an upgrade does, refuses new requests to it at once, and lets its open answers finish, unstreamed ones included, within the gateway's timeouts. An answer already streaming runs to its end, bounded by `max_tokens`; [live cuts](https://github.com/lemonade-sdk/lemonnetes/issues/31) would end it.
 
 Once a watch of the API server has failed for 60 seconds, control refuses everything, within 80 seconds of the API server going silent, so a brief stall isn't an outage. Shuttle tests run control and the gateway's routing under thousands of schedules: every request ends exactly once, and nothing is granted after a revocation.
 
@@ -293,7 +293,7 @@ A log collector ships the lines off the host, and must rejoin lines containerd s
 
 ## Tools
 
-Keys reach shared tools at the gateway's `/mcp`, in MCP's streamable HTTP. The gateway checks the key and sets the session's tags; agentgateway, an existing MCP proxy, passes a call only if its tool is approved for every tag. [Give keys shared tools](playbooks/shared-tools.md) installs them and adds tools of your own; per-label tools are in the [tools proposal](proposals/tools.md).
+Keys reach shared tools at the gateway's `/mcp`, in MCP's streamable HTTP. The gateway checks the key and sets the session's tags; agentgateway, an existing MCP proxy, passes a call only if its tool is approved for every tag. [Give keys shared tools](playbooks/shared-tools.md) installs them and adds tools of your own; per-label tools are in [issue 53](https://github.com/lemonade-sdk/lemonnetes/issues/53).
 
 ### Who a tool serves
 
@@ -352,7 +352,7 @@ A workspace is one pod in a namespace enforcing restricted Pod Security: uid and
 - **Settings locked:** Claude Code takes its settings, MCP server, endpoint, and its commands' environment only from the image and the template, never the home folder or a repository ([what each locks](playbooks/agents-with-coder.md#open-claude-code)).
 - **Its own user namespace:** a MutatingAdmissionPolicy sets `hostUsers: false` on every workspace pod, so no template can opt out. It needs containerd 2.0 or later, and idmap mounts (Linux 6.3 or later).
 
-The pod is a container, so agents share the host's kernel, a risk [security.md](security.md) states. Kata and Firecracker need `/dev/kvm`, which no option gives on every distribution and on Windows ([Firecracker proposal](proposals/firecracker-agents.md)). Claude Code's license bars redistribution, so the operator builds the image, from `deploy/coder/claude-code`, with Claude Code checked by its SHA-256.
+The pod is a container, so agents share the host's kernel, a risk [security.md](security.md) states. Kata and Firecracker need `/dev/kvm`, which no option gives on every distribution and on Windows ([Firecracker agents](https://github.com/lemonade-sdk/lemonnetes/issues/53)). Claude Code's license bars redistribution, so the operator builds the image, from `deploy/coder/claude-code`, with Claude Code checked by its SHA-256.
 
 ### The person's key, and reaching the agent
 
@@ -388,11 +388,11 @@ Workspaces request 250m of CPU and 512 MiB, with limits of 2 CPUs and 2 GiB. Pub
 
 ### Engines sized under the GPU's memory
 
-The gateway loads every engine at once, so the chart refuses a host's engines whose weights, KV cache, and `engineOverheadMiB` together exceed its `gpuMemoryMiB`. `l8s install` reads that from the memory amdgpu's compute driver reports for each GPU: GTT on an APU whose VRAM is the smaller, else VRAM ([Size engines](playbooks/models.md#on-a-gpu)). Kubernetes doesn't see it: on a Strix Halo, loading Qwen3-4B at 262,144 tokens took 40,155 MiB of GTT while the pod's `memory.current` rose 158 MiB ([findings](findings.md#on-a-strix-halo-kubernetes-doesnt-see-the-gpus-memory)). Past the cap, an engine spilled silently into ordinary memory, decoding slower ([findings](findings.md#past-the-gtt-cap-a-new-engine-still-loads-with-no-warning-and-runs-slower-from-ordinary-memory)). The [GPU memory ledger](proposals/gpu-memory-ledger.md) proposes a GPU-memory resource Kubernetes counts.
+The gateway loads every engine at once, so the chart refuses a host's engines whose weights, KV cache, and `engineOverheadMiB` together exceed its `gpuMemoryMiB`. `l8s install` reads that from the memory amdgpu's compute driver reports for each GPU: GTT on an APU whose VRAM is the smaller, else VRAM ([Size engines](playbooks/models.md#on-a-gpu)). Kubernetes doesn't see it: on a Strix Halo, loading Qwen3-4B at 262,144 tokens took 40,155 MiB of GTT while the pod's `memory.current` rose 158 MiB ([findings](findings.md#on-a-strix-halo-kubernetes-doesnt-see-the-gpus-memory)). Past the cap, an engine spilled silently into ordinary memory, decoding slower ([findings](findings.md#past-the-gtt-cap-a-new-engine-still-loads-with-no-warning-and-runs-slower-from-ordinary-memory)). The [GPU memory ledger](https://github.com/lemonade-sdk/lemonnetes/issues/32) proposes a GPU-memory resource Kubernetes counts.
 
 ### Under memory pressure
 
-The kernel's OOM killer and the kubelet act alone, and an OOM kill in Lemonade's pod ends every engine on the host. GTT counts in no process's memory, so on a workstation the OOM killer can pick the owner's desktop before the engine (from the kernel's rules, not measured). The [eviction ladder](proposals/gpu-memory-ledger.md#the-eviction-ladder) adds gentler steps.
+The kernel's OOM killer and the kubelet act alone, and an OOM kill in Lemonade's pod ends every engine on the host. GTT counts in no process's memory, so on a workstation the OOM killer can pick the owner's desktop before the engine (from the kernel's rules, not measured). The [eviction ladder](https://github.com/lemonade-sdk/lemonnetes/issues/32) adds gentler steps.
 
 ## Releases and tests
 
