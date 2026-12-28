@@ -23,12 +23,13 @@ from conftest import (
     pinned,
     release,
     restricted,
+    roll_back,
+    upgrade,
     values,
 )
 
 pytestmark = pytest.mark.hosts
 
-CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 SERVER = "k3d-l8s-server-0"
 TRUSTED = "k3d-l8s-agent-0"
 UNTRUSTED = "k3d-l8s-agent-1"
@@ -37,8 +38,8 @@ REGISTRY = f"{SERVER}:30050"
 MODEL_IMAGE = "l8s/models/unsloth/qwen3-0.6b-gguf"
 GGUF = "Qwen3-0.6B-Q4_0.gguf"
 SNAPSHOTS = "*/models--unsloth--Qwen3-0.6B-GGUF/snapshots/*"
-# Seconds a test with one upgrade may take: Helm's 15 minutes, then 10 for every host's Lemonade.
-UPGRADE_TIMEOUT = 25 * 60 + 60
+# Seconds a test with one upgrade may take: Helm's 20 minutes, and a minute more.
+UPGRADE_TIMEOUT = 21 * 60
 BUSYBOX = pinned("docker.io/library/busybox")
 SLEEP = ["sleep", "600"]
 READY = '{.status.conditions[?(@.type=="Ready")].reason}'
@@ -83,57 +84,6 @@ def placed() -> dict[str, set[str]]:
             node
         )
     return found
-
-
-def upgrade(*args: str) -> None:
-    """Upgrades the release with its values, and `args`, and waits for every host's Lemonade, within
-    `UPGRADE_TIMEOUT`; one that doesn't roll out prints its pods' state and the namespace's events."""
-    subprocess.run(
-        [
-            "helm",
-            "-n",
-            "lemonade",
-            "upgrade",
-            "lemonade",
-            str(CHART),
-            "--reset-then-reuse-values",
-            "--timeout",
-            "15m",
-            *args,
-        ],
-        check=True,
-    )
-    selector = "app.kubernetes.io/component=lemonade"
-    for lemonade in kubectl("get", "deploy", "-l", selector, "-o", "name").split():
-        rolled = subprocess.run(
-            [
-                "kubectl",
-                "-n",
-                "lemonade",
-                "rollout",
-                "status",
-                lemonade,
-                "--timeout=10m",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if rolled.returncode != 0:
-            for what in [
-                ["get", "pods", "-l", selector, "-o", "wide"],
-                ["describe", "pods", "-l", selector],
-                ["get", "events", "--sort-by=.lastTimestamp"],
-            ]:
-                print(
-                    subprocess.run(
-                        ["kubectl", "-n", "lemonade", *what],
-                        capture_output=True,
-                        text=True,
-                        check=False,
-                    ).stdout
-                )
-            raise AssertionError(f"{lemonade} didn't roll out: {rolled.stderr}")
 
 
 def scale(node: str, replicas: int) -> None:
@@ -912,20 +862,8 @@ def test_a_second_pack_of_the_same_files_makes_the_same_images_wherever_lemonade
     kubectl("delete", "pvc", "lemonade-pvc-l8s-registry-0")
     kubectl("scale", "statefulset/l8s-registry", "--replicas=1")
     kubectl("rollout", "status", "statefulset/l8s-registry", "--timeout=5m")
-    subprocess.run(
-        [
-            "helm",
-            "-n",
-            "lemonade",
-            "upgrade",
-            "lemonade",
-            str(CHART),
-            "--reset-then-reuse-values",
-            "--timeout",
-            "15m",
-        ],
-        check=True,
-    )
+    upgraded = upgrade()
+    assert upgraded.returncode == 0, upgraded.stderr
     assert snapshots() == [earlier], "Lemonade used the earlier snapshot's file"
     assert digests() == packed
     # Available stayed True throughout, so its transition time didn't move.
@@ -935,27 +873,13 @@ def test_a_second_pack_of_the_same_files_makes_the_same_images_wherever_lemonade
 @pytest.mark.upgrades
 def test_a_rollback_starts_a_host_that_a_failed_upgrade_left_stopped():
     node = "k3d-l8s-agent-0"
-    upgrade = ["helm", "-n", "lemonade", "upgrade", "lemonade", str(CHART)]
-    subprocess.run(
-        [*upgrade, "--reset-then-reuse-values", "--timeout", "15m"], check=True
-    )
+    upgraded = upgrade()
+    assert upgraded.returncode == 0, upgraded.stderr
     revision = release()["version"]
     # As a ROCm build's stop leaves its host when the build, and so the upgrade, fails.
     scale(node, 0)
     try:
-        subprocess.run(
-            [
-                "helm",
-                "-n",
-                "lemonade",
-                "rollback",
-                "lemonade",
-                str(revision),
-                "--timeout",
-                "15m",
-            ],
-            check=True,
-        )
+        roll_back(revision)
         replicas = kubectl(
             "get", "deploy", f"lemonade-{node}", "-o", "jsonpath={.spec.replicas}"
         )
@@ -983,12 +907,8 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it():
     ]
     kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}embed=true")
     try:
-        upgrade(
-            "--set-json",
-            f"models={json.dumps(models)}",
-            "--set-json",
-            f"engines={json.dumps(engines)}",
-        )
+        upgraded = upgrade(models=models, engines=engines)
+        assert upgraded.returncode == 0, upgraded.stderr
         try:
             assert placed()["embed"] == {UNTRUSTED}
             added = [
@@ -1002,12 +922,8 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it():
                 available()[added[0]]["reason"],
             ) == ("True", "InRegistry")
         finally:
-            upgrade(
-                "--set-json",
-                f"models={json.dumps(installed['models'])}",
-                "--set-json",
-                f"engines={json.dumps(installed['engines'])}",
-            )
+            upgraded = upgrade(models=installed["models"], engines=installed["engines"])
+            assert upgraded.returncode == 0, upgraded.stderr
     finally:
         subprocess.run(
             ["kubectl", "label", "node", UNTRUSTED, f"{TAG_LABEL}embed-"], check=False
@@ -1023,7 +939,8 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
     legal = {"name": "legal", "model": "Qwen3-0.6B", "tags": ["legal"], "ctxSize": 512}
     kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}legal=true")
     try:
-        upgrade("--set-json", f"engines={json.dumps([*installed['engines'], legal])}")
+        upgraded = upgrade(engines=[*installed["engines"], legal])
+        assert upgraded.returncode == 0, upgraded.stderr
         assert placed()["legal"] == {TRUSTED, UNTRUSTED}
         # Control may not yet see the new engines ready just after the rollout.
         status, answer, _ = gateway.retried(
@@ -1056,9 +973,11 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
         subprocess.run(
             ["kubectl", "label", "node", UNTRUSTED, f"{TAG_LABEL}legal-"], check=False
         )
-    upgrade("--set-json", f"engines={json.dumps([*installed['engines'], legal])}")
+    upgraded = upgrade(engines=[*installed["engines"], legal])
+    assert upgraded.returncode == 0, upgraded.stderr
     assert placed()["legal"] == {TRUSTED}
-    upgrade("--set-json", f"engines={json.dumps(installed['engines'])}")
+    upgraded = upgrade(engines=installed["engines"])
+    assert upgraded.returncode == 0, upgraded.stderr
     assert "legal" not in placed()
 
 
@@ -1074,41 +993,6 @@ def lemonades() -> dict[str, str]:
     }
 
 
-def upgraded_with(added: dict) -> int:
-    """Upgrades the install with one more engine, of a model it declares, and returns the revision to roll back to."""
-    installed = values()
-    revision = release()["version"]
-    subprocess.run(
-        [
-            "helm",
-            "-n",
-            "lemonade",
-            "upgrade",
-            "lemonade",
-            str(CHART),
-            "--reset-then-reuse-values",
-            "--wait",
-            "--timeout",
-            "20m",
-            "--set-json",
-            f"engines={json.dumps([*installed['engines'], added])}",
-        ],
-        check=True,
-    )
-    return revision
-
-
-def rolled_back(revision: int) -> None:
-    """Rolls the install back to `revision`, and waits for every host's Lemonade."""
-    subprocess.run(
-        ["helm", "-n", "lemonade", "rollback", "lemonade", str(revision), "--wait"]
-        + ["--timeout", "20m"],
-        check=True,
-    )
-    for node in ("k3d-l8s-agent-0", "k3d-l8s-agent-1"):
-        kubectl("rollout", "status", f"deploy/lemonade-{node}", "--timeout=10m")
-
-
 @pytest.mark.upgrades
 @pytest.mark.timeout(2400, method="thread")
 def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
@@ -1118,14 +1002,15 @@ def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
     ) as load:
         time.sleep(5)
         started = time.monotonic()
-        revision = upgraded_with(
-            {
-                "name": "legal-0",
-                "model": "Qwen3-0.6B",
-                "tags": ["legal"],
-                "ctxSize": 512,
-            }
-        )
+        revision = release()["version"]
+        added = {
+            "name": "legal-0",
+            "model": "Qwen3-0.6B",
+            "tags": ["legal"],
+            "ctxSize": 512,
+        }
+        upgraded = upgrade(engines=[*values()["engines"], added])
+        assert upgraded.returncode == 0, upgraded.stderr
         try:
             status, answer, _ = gateway.call(
                 "/v1/chat/completions",
@@ -1142,7 +1027,7 @@ def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
             ended = time.monotonic()
         finally:
             after = lemonades()
-            rolled_back(revision)
+            roll_back(revision)
     assert after == before, "an engine of a model its host has restarted a Lemonade"
     load.whole(started, ended)
 
@@ -1158,14 +1043,15 @@ def test_a_model_new_to_a_host_restarts_only_that_host_and_drops_no_request(
     ) as load:
         time.sleep(5)
         started = time.monotonic()
-        revision = upgraded_with(
-            {
-                "name": "embeddings-1",
-                "model": "nomic-embed-text-v1-GGUF",
-                "tags": [],
-                "ctxSize": 2048,
-            }
-        )
+        revision = release()["version"]
+        added = {
+            "name": "embeddings-1",
+            "model": "nomic-embed-text-v1-GGUF",
+            "tags": [],
+            "ctxSize": 2048,
+        }
+        upgraded = upgrade(engines=[*values()["engines"], added])
+        assert upgraded.returncode == 0, upgraded.stderr
         try:
             kubectl(
                 "rollout",
@@ -1176,7 +1062,7 @@ def test_a_model_new_to_a_host_restarts_only_that_host_and_drops_no_request(
             ended = time.monotonic()
         finally:
             after = lemonades()
-            rolled_back(revision)
+            roll_back(revision)
     assert after["k3d-l8s-agent-0"] == before["k3d-l8s-agent-0"], (
         "another host's Lemonade restarted"
     )

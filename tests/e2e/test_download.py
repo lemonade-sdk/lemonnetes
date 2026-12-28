@@ -18,6 +18,7 @@ import urllib.request
 
 import pytest
 from conftest import (
+    CHART,
     Lemonade,
     Load,
     ended_as_a_removal_allows,
@@ -26,12 +27,13 @@ from conftest import (
     lemonade_api,
     release,
     restricted,
+    roll_back,
+    upgrade,
     values,
 )
 
 pytestmark = pytest.mark.upgrades
 
-CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 LEMONADE = "app.kubernetes.io/component=lemonade"
 ASIDE = "/var/lib/lemonade/l8s-moved-aside"
 # Flips the lowest bit of a file's last byte, so a second run restores it.
@@ -106,31 +108,6 @@ finally:
 """
 
 
-def upgrade_models(
-    tmp_path: pathlib.Path,
-    models: list[dict],
-    engines: list[dict] | None = None,
-    flags: tuple[str, ...] = (),
-) -> subprocess.CompletedProcess:
-    """Upgrades the install with these models, and `engines` in place of its own if given, keeping its other values; the
-    upgrade may have failed."""
-    path = tmp_path / "models.json"
-    chosen = {"models": models}
-    if engines is not None:
-        chosen["engines"] = engines
-    path.write_text(json.dumps(chosen))
-    return helm(
-        "upgrade",
-        "lemonade",
-        str(CHART),
-        "--reset-then-reuse-values",
-        "--timeout=10m",
-        "-f",
-        str(path),
-        *flags,
-    )
-
-
 def l8s_install(
     tmp_path: pathlib.Path, values: dict, env: dict | None = None
 ) -> subprocess.CompletedProcess:
@@ -183,18 +160,6 @@ def on_its_builds() -> None:
         "-e",
         f"/var/lib/lemonade/builds/{key}/l8s-installed",
     )
-
-
-def roll_back(revision: int | None = None) -> None:
-    """Rolls the install back to `revision`, by default the one before the latest, and waits for Lemonade."""
-    rolled = helm(
-        "rollback",
-        "lemonade",
-        *([] if revision is None else [str(revision)]),
-        "--timeout=10m",
-    )
-    assert rolled.returncode == 0, rolled.stderr
-    kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
 
 
 def downloaded(name: str) -> bool:
@@ -262,13 +227,7 @@ def settled() -> None:
     """Upgrades the install once with its own values, so a rollback returns to a revision Helm rendered after a
     download: the install's own revision stops Lemonade again at a rollback, since its hooks were rendered before any
     download had run."""
-    upgraded = helm(
-        "upgrade",
-        "lemonade",
-        str(CHART),
-        "--reset-then-reuse-values",
-        "--timeout=10m",
-    )
+    upgraded = upgrade()
     assert upgraded.returncode == 0, upgraded.stderr
 
 
@@ -346,7 +305,7 @@ def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollba
         ) as load:
             time.sleep(5)
             started = time.monotonic()
-            upgraded = upgrade_models(tmp_path, wrong_pin)
+            upgraded = upgrade(models=wrong_pin)
             ended = time.monotonic()
         assert upgraded.returncode != 0, upgraded.stdout
         assert "pre-upgrade hooks failed" in upgraded.stderr, upgraded.stderr
@@ -411,7 +370,7 @@ def test_helm_s_rollback_on_failure_after_a_wrong_pin_ends_deployed_with_lemonad
     tmp_path, wrong_pin
 ):
     revision = release()["version"]
-    upgraded = upgrade_models(tmp_path, wrong_pin, flags=("--rollback-on-failure",))
+    upgraded = upgrade("--rollback-on-failure", models=wrong_pin)
     try:
         assert upgraded.returncode != 0, upgraded.stdout
         assert "has been rolled back" in upgraded.stderr, upgraded.stderr
@@ -811,7 +770,7 @@ def test_a_changed_file_keeps_only_its_engines_unregistered(tmp_path, declared):
         assert f"l8s: user.{name} differs from its pins" in log, log
     finally:
         # The download Job deletes the file that differs, and downloads it again.
-        upgraded = upgrade_models(tmp_path, declared)
+        upgraded = upgrade(models=declared)
         assert upgraded.returncode == 0, upgraded.stderr
     until_ready(of_model + others)
     checked = kubectl(
@@ -837,7 +796,7 @@ def test_a_revision_pin_downloads_its_snapshot_over_another_commit_s_with_the_sa
     pinning[0]["checkpoints"]["main"]["revision"] = revision
     engines = values()["engines"]
     try:
-        upgraded = upgrade_models(tmp_path, pinning)
+        upgraded = upgrade(models=pinning)
         assert upgraded.returncode == 0, upgraded.stderr
         checked = kubectl(
             "exec", "deploy/lemonade", "-c", "lemonade", "--", "sha256sum", path
@@ -1002,7 +961,7 @@ def test_adding_a_model_downloads_it_and_lemonade_registers_it_without_restartin
 ):
     before = lemonade_pod()["metadata"]["uid"]
     again = {**declared[0], "name": f"{declared[0]['name']}-Again"}
-    upgraded = upgrade_models(tmp_path, [*declared, again])
+    upgraded = upgrade(models=[*declared, again])
     try:
         assert upgraded.returncode == 0, upgraded.stderr
         deadline = time.monotonic() + 180
@@ -1049,7 +1008,7 @@ def test_an_offline_an_older_lemonade_saved_on_the_volume_doesnt_stop_the_downlo
             }
         },
     }
-    upgraded = upgrade_models(tmp_path, [*declared, uncached])
+    upgraded = upgrade(models=[*declared, uncached])
     try:
         assert upgraded.returncode == 0, upgraded.stderr
         deadline = time.monotonic() + 180
@@ -1083,7 +1042,7 @@ def test_a_changed_checkpoint_under_a_declared_name_registers_again_without_a_re
     engines = [
         e["name"] for e in values()["engines"] if e["model"] == declared[0]["name"]
     ]
-    upgraded = upgrade_models(tmp_path, changed)
+    upgraded = upgrade(models=changed)
     try:
         assert upgraded.returncode == 0, upgraded.stderr
         until_ready(engines)
@@ -1184,8 +1143,9 @@ def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
         with Load(gateway, finance_key, model["name"], threads=4, name="add") as load:
             time.sleep(5)
             started = time.monotonic()
-            added = upgrade_models(
-                tmp_path, [*installed["models"], again], [*installed["engines"], e2]
+            added = upgrade(
+                models=[*installed["models"], again],
+                engines=[*installed["engines"], e2],
             )
             assert added.returncode == 0, added.stderr
             first = time.monotonic() - started
@@ -1194,10 +1154,9 @@ def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
                 f"e2 answered {asked(gateway, finance_key, again['name']):.1f} s later"
             )
             started_second = time.monotonic()
-            added = upgrade_models(
-                tmp_path,
-                [*installed["models"], again],
-                [*installed["engines"], e2, e3],
+            added = upgrade(
+                models=[*installed["models"], again],
+                engines=[*installed["engines"], e2, e3],
             )
             assert added.returncode == 0, added.stderr
             print(f"adding an engine took {time.monotonic() - started_second:.1f} s")
@@ -1346,9 +1305,7 @@ def test_removing_an_engine_waits_for_its_answers(tmp_path, gateway, finance_key
     before = lemonade_pod()["metadata"]["uid"]
     e3 = {"name": "e3", "model": model, "tags": ["legal"], "ctxSize": 4096}
     try:
-        added = upgrade_models(
-            tmp_path, installed["models"], [*installed["engines"], e3]
-        )
+        added = upgrade(engines=[*installed["engines"], e3])
         assert added.returncode == 0, added.stderr
         asked(gateway, keys["legal"], model)
         (removed,) = [
@@ -1375,9 +1332,7 @@ def test_removing_an_engine_waits_for_its_answers(tmp_path, gateway, finance_key
                         )
                     time.sleep(2)
                 started = present = time.monotonic()
-                upgrading = pool.submit(
-                    upgrade_models, tmp_path, installed["models"], installed["engines"]
-                )
+                upgrading = pool.submit(upgrade, engines=installed["engines"])
                 while True:
                     looked = time.monotonic()
                     if not kubectl(
@@ -1454,7 +1409,7 @@ def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key):
         ):
             time.sleep(5)
             started = time.monotonic()
-            upgraded = upgrade_models(tmp_path, installed["models"], changed)
+            upgraded = upgrade(engines=changed)
             assert upgraded.returncode == 0, upgraded.stderr
             until_ready([e["name"] for e in changed])
             time.sleep(10)
@@ -1487,7 +1442,7 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
         {**e, "ctxSize": e["ctxSize"] // 2} if e["model"] == model else e
         for e in installed["engines"]
     ]
-    upgraded = upgrade_models(tmp_path, installed["models"], changed)
+    upgraded = upgrade(engines=changed)
     assert upgraded.returncode == 0, upgraded.stderr
     until_ready([e["name"] for e in changed])
     now = {
@@ -1554,25 +1509,8 @@ def test_a_settings_change_drains_and_drops_no_request(tmp_path, gateway, financ
         with Load(gateway, finance_key, model, threads=4, name="settings") as load:
             time.sleep(5)
             started = time.monotonic()
-            changed = tmp_path / "settings.json"
-            changed.write_text(
-                json.dumps(
-                    {
-                        "settings": {
-                            **settings,
-                            "ctx_size": settings.get("ctx_size", 4096) // 2,
-                        }
-                    }
-                )
-            )
-            upgraded = helm(
-                "upgrade",
-                "lemonade",
-                str(CHART),
-                "--reset-then-reuse-values",
-                "--timeout=10m",
-                "-f",
-                str(changed),
+            upgraded = upgrade(
+                settings={**settings, "ctx_size": settings.get("ctx_size", 4096) // 2}
             )
             assert upgraded.returncode == 0, upgraded.stderr
             after = lemonade_pod()["metadata"]["uid"]
@@ -1607,14 +1545,8 @@ def test_a_build_change_restarts_lemonade_once_onto_its_new_builds_with_no_stop(
         with Load(gateway, finance_key, model, threads=4, name="builds") as load:
             time.sleep(5)
             started = time.monotonic()
-            upgraded = helm(
-                "upgrade",
-                "lemonade",
-                str(CHART),
-                "--reset-then-reuse-values",
-                "--timeout=10m",
-                "--set-json",
-                f"settings.llamacpp={json.dumps(llamacpp)}",
+            upgraded = upgrade(
+                "--set-json", f"settings.llamacpp={json.dumps(llamacpp)}"
             )
             assert upgraded.returncode == 0, upgraded.stderr
             until_ready([e["name"] for e in installed["engines"]])

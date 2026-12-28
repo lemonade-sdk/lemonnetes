@@ -27,6 +27,7 @@ from typing import Self
 import pytest
 import pytest_timeout
 
+CHART = pathlib.Path(__file__).parents[1] / "deploy/chart/lemonnetes"
 # Git's bash, as CI's steps run scripts: on Windows, the bash.exe in System32 and WindowsApps is WSL's.
 BASH = shutil.which(
     "bash",
@@ -423,6 +424,40 @@ def helm(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["helm", "-n", "lemonade", *args], check=False, capture_output=True, text=True
     )
+
+
+def upgrade(
+    *flags: str, timeout: str = "20m", **values: object
+) -> subprocess.CompletedProcess:
+    """Upgrades the install from this checkout's chart, keeping its values but `values`, each set whole, and waits for
+    what it changes; the upgrade may have failed."""
+    sets = [
+        arg
+        for name, value in values.items()
+        for arg in ("--set-json", f"{name}={json.dumps(value)}")
+    ]
+    return helm(
+        "upgrade",
+        "lemonade",
+        str(CHART),
+        "--reset-then-reuse-values",
+        "--wait",
+        f"--timeout={timeout}",
+        *sets,
+        *flags,
+    )
+
+
+def roll_back(revision: int | None = None) -> None:
+    """Rolls the install back to `revision`, by default the one before the latest, and waits for what it changes."""
+    rolled = helm(
+        "rollback",
+        "lemonade",
+        *([] if revision is None else [str(revision)]),
+        "--wait",
+        "--timeout=20m",
+    )
+    assert rolled.returncode == 0, rolled.stderr
 
 
 def values() -> dict:

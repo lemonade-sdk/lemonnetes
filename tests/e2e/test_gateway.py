@@ -13,7 +13,6 @@ import random
 import re
 import secrets
 import struct
-import subprocess
 import time
 import urllib.request
 import uuid
@@ -22,6 +21,7 @@ import wave
 import fastjsonschema
 import pytest
 from conftest import (
+    CHART,
     Lemonade,
     Load,
     engine_cache,
@@ -29,10 +29,11 @@ from conftest import (
     grants,
     kubectl,
     masked,
+    roll_back,
+    upgrade,
     values,
 )
 
-CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 # The label header's schema, as the chart ships it.
 validate_label = fastjsonschema.compile(
     json.loads((CHART / "label.schema.json").read_text())
@@ -1414,8 +1415,7 @@ def test_no_engine_of_another_engines_model_for_the_label_is_forbidden(gateway, 
 @pytest.mark.slow
 @pytest.mark.upgrades
 @pytest.mark.timeout(2400, method="thread")
-def test_stable_diffusion_draws_an_image_of_the_requested_size(tmp_path, gateway, keys):
-    helm = ["helm", "-n", "lemonade"]
+def test_stable_diffusion_draws_an_image_of_the_requested_size(gateway, keys):
     images = {
         "name": "SD-Turbo-GGUF",
         "recipe": "sd-cpp",
@@ -1432,26 +1432,12 @@ def test_stable_diffusion_draws_an_image_of_the_requested_size(tmp_path, gateway
         },
     }
     # Served alone until the rollback, as a 1024x1024 image's memory beside CI's other engines is past the runner's.
-    (tmp_path / "images.json").write_text(
-        json.dumps(
-            {
-                "models": [images],
-                "engines": [
-                    {"name": "images", "model": images["name"], "tags": ["finance"]},
-                ],
-            }
-        )
-    )
-    upgraded = subprocess.run(
-        [*helm, "upgrade", "lemonade", str(CHART), "--reset-then-reuse-values"]
-        + ["--timeout=20m", "-f", str(tmp_path / "images.json")],
-        check=False,
-        capture_output=True,
-        text=True,
+    upgraded = upgrade(
+        models=[images],
+        engines=[{"name": "images", "model": images["name"], "tags": ["finance"]}],
     )
     try:
         assert upgraded.returncode == 0, upgraded.stderr
-        kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
         status, body, headers = gateway.retried(
             "/v1/images/generations",
             {
@@ -1471,14 +1457,7 @@ def test_stable_diffusion_draws_an_image_of_the_requested_size(tmp_path, gateway
         assert png[:8] == b"\x89PNG\r\n\x1a\n"
         assert struct.unpack(">II", png[16:24]) == (256, 256)
     finally:
-        rolled = subprocess.run(
-            [*helm, "rollback", "lemonade", "--timeout=10m"],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        assert rolled.returncode == 0, rolled.stderr
-        kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
+        roll_back()
 
 
 @pytest.mark.parametrize(
@@ -1503,32 +1482,23 @@ def test_other_routes_are_not_served(gateway, keys, method, path):
 
 @pytest.mark.upgrades
 def test_an_upgrade_that_changes_an_engines_tags_replaces_it_and_routing_follows(
-    tmp_path, gateway, model, keys
+    gateway, model, keys
 ):
-    helm = ["helm", "-n", "lemonade"]
     engines = [
         {**engine, "tags": ["legal"]}
         if sorted(engine["tags"]) == ["finance", "legal"]
         else engine
         for engine in values()["engines"]
     ]
-    (tmp_path / "engines.json").write_text(json.dumps({"engines": engines}))
     before = {
         item["metadata"]["name"]: item["spec"]["trustedFor"]
         for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
             "items"
         ]
     }
-    upgraded = subprocess.run(
-        [*helm, "upgrade", "lemonade", str(CHART), "--reset-then-reuse-values"]
-        + ["--timeout=10m", "-f", str(tmp_path / "engines.json")],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    upgraded = upgrade(engines=engines)
     try:
         assert upgraded.returncode == 0, upgraded.stderr
-        kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
         after = {
             item["metadata"]["name"]: item["spec"]["trustedFor"]
             for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
@@ -1557,14 +1527,7 @@ def test_an_upgrade_that_changes_an_engines_tags_replaces_it_and_routing_follows
         assert status == 403, refused
         assert refused["error"]["code"] == "no_deployment_for_label", refused
     finally:
-        rolled = subprocess.run(
-            [*helm, "rollback", "lemonade", "--timeout=10m"],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        assert rolled.returncode == 0, rolled.stderr
-        kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
+        roll_back()
 
 
 @pytest.mark.upgrades
