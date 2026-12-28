@@ -45,6 +45,7 @@ struct Answered {
     route: &'static str,
     tags: String,
     outcome: &'static str,
+    code: String,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
@@ -150,7 +151,7 @@ impl Metrics {
         let registry = root.sub_registry_with_prefix("l8s_gateway");
         registry.register(
             "requests",
-            "Requests by route, the tags of their key, and how they ended: ok, cut, engine_error, or the refusal's code",
+            "Requests by route, the tags of their key, how they ended (ok, cut, engine_error, or the refusal's code), and the HTTP status sent, or its class (5xx) if unregistered",
             self.requests.clone(),
         );
         registry.register_with_unit(
@@ -215,12 +216,25 @@ impl Metrics {
 }
 
 impl Metrics {
-    pub fn request(&self, route: &'static str, tags: &str, outcome: &'static str) {
+    /// An engine's or agentgateway's status passes through, so one no registry lists counts by
+    /// its class alone.
+    pub fn request(
+        &self,
+        route: &'static str,
+        tags: &str,
+        outcome: &'static str,
+        sent: StatusCode,
+    ) {
+        let code = match sent.canonical_reason() {
+            Some(_) => sent.as_str().to_owned(),
+            None => format!("{}xx", sent.as_u16() / 100),
+        };
         self.requests
             .get_or_create(&Answered {
                 route,
                 tags: tags.to_owned(),
                 outcome,
+                code,
             })
             .inc();
     }
@@ -327,6 +341,7 @@ impl Metrics {
                     route,
                     tags: tags.to_owned(),
                     outcome: "ok",
+                    code: StatusCode::OK.as_str().to_owned(),
                 }));
             }
         }

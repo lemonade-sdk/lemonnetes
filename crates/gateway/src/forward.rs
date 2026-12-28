@@ -274,7 +274,7 @@ impl Gateway {
                         Err(refusal) => (refusal.code, Err(refusal.code)),
                     },
                 };
-                metrics.request(route.as_str(), &tags, outcome);
+                metrics.request(route.as_str(), &tags, outcome, parts.status);
                 passed
             };
             if streamed {
@@ -327,7 +327,8 @@ impl Gateway {
                 guard.complete(Answer::Held)?;
             }
             let outcome = if succeeded { "ok" } else { "engine_error" };
-            self.metrics.request(route.as_str(), tags, outcome);
+            self.metrics
+                .request(route.as_str(), tags, outcome, parts.status);
             self.metrics.duration(route.as_str(), arrived.elapsed());
             Response::new(Full::new(answer).map_err(|never| match never {}).boxed())
         };

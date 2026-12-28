@@ -431,8 +431,8 @@ async fn mcp_is_counted_as_its_own_route_and_never_as_a_models_first_output() {
     let text = metrics.into_body().collect().await.unwrap().to_bytes();
     let text = String::from_utf8(text.to_vec()).unwrap();
     for sample in [
-        r#"l8s_gateway_requests_total{route="mcp",tags="finance",outcome="ok"} 1"#,
-        r#"l8s_gateway_requests_total{route="mcp",tags="finance",outcome="unknown_tool"} 1"#,
+        r#"l8s_gateway_requests_total{route="mcp",tags="finance",outcome="ok",code="200"} 1"#,
+        r#"l8s_gateway_requests_total{route="mcp",tags="finance",outcome="unknown_tool",code="200"} 1"#,
         r#"l8s_gateway_first_token_seconds_count{kind="agent"} 0"#,
         r#"l8s_gateway_first_token_seconds_count{kind="chat"} 0"#,
     ] {

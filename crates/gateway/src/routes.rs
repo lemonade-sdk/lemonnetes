@@ -284,7 +284,7 @@ impl Gateway {
         };
         // A caller without a valid key gets its refusal and loses the connection.
         let unauthenticated = |refusal: &Refusal| {
-            self.metrics.request(name, "", refusal.code);
+            self.metrics.request(name, "", refusal.code, refusal.status);
             let mut response = refused(refusal, anthropic, trace_id);
             response
                 .headers_mut()
@@ -302,7 +302,7 @@ impl Gateway {
         let answered = match served {
             Served::Models => self
                 .models(&key, trace_id, path.strip_prefix(MODEL_PATH))
-                .inspect(|_| self.metrics.request(name, &tags, "ok")),
+                .inspect(|r| self.metrics.request(name, &tags, "ok", r.status())),
             Served::Engine(route) => {
                 self.forward(route, key, trace_id, &user, &tags, arrived, request)
                     .await
@@ -320,7 +320,8 @@ impl Gateway {
                     None if response.status().is_success() => "ok",
                     None => "tools_error",
                 };
-                self.metrics.request(name, &tags, outcome);
+                self.metrics
+                    .request(name, &tags, outcome, response.status());
                 Ok(response)
             }
         };
@@ -329,7 +330,8 @@ impl Gateway {
                 self.control
                     .refused_before_open(&key, trace_id, refusal.code);
             }
-            self.metrics.request(name, &tags, refusal.code);
+            self.metrics
+                .request(name, &tags, refusal.code, refusal.status);
             refused(&refusal, anthropic, trace_id)
         });
         // Once the session is known, every answer carries its label, refusals included.

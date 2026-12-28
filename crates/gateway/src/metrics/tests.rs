@@ -38,14 +38,14 @@ async fn before_any_request_every_known_series_is_listed_at_zero_and_what_isnt_k
         }
         // Known only once control can decide.
         for sample in [
-            r#"l8s_gateway_requests_total{route="chat_completions",tags="finance",outcome="ok"} 0"#,
-            r#"l8s_gateway_requests_total{route="responses",tags="finance",outcome="ok"} 0"#,
-            r#"l8s_gateway_requests_total{route="messages",tags="finance",outcome="ok"} 0"#,
-            r#"l8s_gateway_requests_total{route="models",tags="finance",outcome="ok"} 0"#,
-            r#"l8s_gateway_requests_total{route="mcp",tags="finance",outcome="ok"} 0"#,
-            r#"l8s_gateway_requests_total{route="embeddings",tags="finance",outcome="ok"} 0"#,
-            r#"l8s_gateway_requests_total{route="audio_transcriptions",tags="finance",outcome="ok"} 0"#,
-            r#"l8s_gateway_requests_total{route="images_generations",tags="finance",outcome="ok"} 0"#,
+            r#"l8s_gateway_requests_total{route="chat_completions",tags="finance",outcome="ok",code="200"} 0"#,
+            r#"l8s_gateway_requests_total{route="responses",tags="finance",outcome="ok",code="200"} 0"#,
+            r#"l8s_gateway_requests_total{route="messages",tags="finance",outcome="ok",code="200"} 0"#,
+            r#"l8s_gateway_requests_total{route="models",tags="finance",outcome="ok",code="200"} 0"#,
+            r#"l8s_gateway_requests_total{route="mcp",tags="finance",outcome="ok",code="200"} 0"#,
+            r#"l8s_gateway_requests_total{route="embeddings",tags="finance",outcome="ok",code="200"} 0"#,
+            r#"l8s_gateway_requests_total{route="audio_transcriptions",tags="finance",outcome="ok",code="200"} 0"#,
+            r#"l8s_gateway_requests_total{route="images_generations",tags="finance",outcome="ok",code="200"} 0"#,
             r#"l8s_gateway_engine_requests{engine="engine-finance",state="running"} 0"#,
             r#"l8s_gateway_engine_requests{engine="engine-finance",state="waiting"} 0"#,
             "l8s_users 1",
@@ -83,6 +83,9 @@ async fn metrics_count_by_route_tags_outcome_and_engine_and_name_no_person_or_ke
         let sent = engine.take().await;
         sent.answer(200, "text/event-stream", streamed).await;
         engine.take().await.json(whole).await;
+        for status in [500, 599] {
+            engine.take().await.answer(status, "text/html", "").await;
+        }
     });
     let agent =
         r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true, "tools": [{"name": "ls"}]}"#;
@@ -97,6 +100,18 @@ async fn metrics_count_by_route_tags_outcome_and_engine_and_name_no_person_or_ke
             StatusCode::UNAUTHORIZED,
         ),
         ("/v1/chat/completions", KEY, other, StatusCode::FORBIDDEN),
+        (
+            "/v1/chat/completions",
+            KEY,
+            CHAT,
+            StatusCode::INTERNAL_SERVER_ERROR,
+        ),
+        (
+            "/v1/chat/completions",
+            KEY,
+            CHAT,
+            StatusCode::from_u16(599).unwrap(),
+        ),
     ] {
         let (got, _) = called(&gateway, post(path, key, body)).await;
         assert_eq!(got, status, "{path} {body}");
@@ -114,10 +129,12 @@ async fn metrics_count_by_route_tags_outcome_and_engine_and_name_no_person_or_ke
         assert!(!text.contains(value), "/metrics holds {what}");
     }
     for sample in [
-        r#"l8s_gateway_requests_total{route="messages",tags="finance",outcome="ok"} 1"#,
-        r#"l8s_gateway_requests_total{route="chat_completions",tags="finance",outcome="ok"} 1"#,
-        r#"l8s_gateway_requests_total{route="chat_completions",tags="",outcome="invalid_api_key"} 1"#,
-        r#"l8s_gateway_requests_total{route="chat_completions",tags="finance",outcome="no_deployment_for_label"} 1"#,
+        r#"l8s_gateway_requests_total{route="messages",tags="finance",outcome="ok",code="200"} 1"#,
+        r#"l8s_gateway_requests_total{route="chat_completions",tags="finance",outcome="ok",code="200"} 1"#,
+        r#"l8s_gateway_requests_total{route="chat_completions",tags="",outcome="invalid_api_key",code="401"} 1"#,
+        r#"l8s_gateway_requests_total{route="chat_completions",tags="finance",outcome="no_deployment_for_label",code="403"} 1"#,
+        r#"l8s_gateway_requests_total{route="chat_completions",tags="finance",outcome="engine_error",code="500"} 1"#,
+        r#"l8s_gateway_requests_total{route="chat_completions",tags="finance",outcome="engine_error",code="5xx"} 1"#,
         r#"l8s_gateway_first_token_seconds_count{kind="agent"} 1"#,
         r#"l8s_gateway_first_token_seconds_count{kind="chat"} 0"#,
         r#"l8s_gateway_engine_requests{engine="engine-finance",state="running"} 0"#,
