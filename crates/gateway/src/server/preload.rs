@@ -1,8 +1,7 @@
-//! Which engines each Lemonade has registered, which control's readiness needs; each ready engine,
-//! loaded once ahead of its first request; and which engines Lemonade has loaded, so routing
-//! prefers them.
+//! Which engines each Lemonade has registered and loaded, which control's readiness needs; and each
+//! ready engine, loaded once ahead of its first request.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,15 +18,6 @@ use super::{Gateway, MAX_ANSWER};
 const PRELOAD_EVERY: Duration = Duration::from_secs(5);
 /// How long a Lemonade gets to answer a GET, within Prometheus's 10 s scrape timeout for its metrics.
 const ASK_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Which engines are loaded, and where each was last asked to load.
-#[derive(Default)]
-pub struct Loaded {
-    pub engines: HashSet<String>,
-    /// By engine, the endpoint it was asked to load at, so a failed load isn't asked again until
-    /// its Lemonade is replaced: Lemonade unloads every engine to retry a failed load.
-    asked: HashMap<String, String>,
-}
 
 #[derive(Deserialize)]
 struct Health {
@@ -101,26 +91,19 @@ impl Gateway {
             let Some(names) = held.get(endpoint) else {
                 continue;
             };
-            let mut loaded = self.loaded.lock();
+            let mut asked = self.load_asked.lock();
             for engine in engines {
-                if names.contains(engine) {
-                    loaded.engines.insert(engine.to_owned());
-                    continue;
-                }
-                loaded.engines.remove(engine);
-                if loaded.asked.get(engine).map(String::as_str) != Some(endpoint) {
-                    loaded.asked.insert(engine.to_owned(), endpoint.to_owned());
+                if !names.contains(engine)
+                    && asked.get(engine).map(String::as_str) != Some(endpoint)
+                {
+                    asked.insert(engine.to_owned(), endpoint.to_owned());
                     tokio::spawn(Arc::clone(self).load(engine.to_owned(), endpoint.to_owned()));
                 }
             }
         }
-        let mut loaded = self.loaded.lock();
-        loaded
-            .engines
-            .retain(|engine| ready.iter().any(|(ready, _)| ready == engine));
         // An engine that leaves and comes back, as in a rollback, is loaded ahead again.
-        loaded
-            .asked
+        self.load_asked
+            .lock()
             .retain(|engine, _| ready.iter().any(|(ready, _)| ready == engine));
     }
 
@@ -191,7 +174,6 @@ impl Gateway {
         let started = tokio::time::Instant::now();
         match tokio::time::timeout(self.headers_timeout, self.client.request(request)).await {
             Ok(Ok(response)) if response.status().is_success() => {
-                self.loaded.lock().engines.insert(engine.clone());
                 tracing::info!(
                     deployment = engine,
                     seconds = started.elapsed().as_secs_f64(),

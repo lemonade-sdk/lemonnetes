@@ -1,7 +1,7 @@
 //! The routes the gateway serves, and how a request reaches its engine: the key decides, control
 //! places the request, and the answer comes back carrying its label.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -207,8 +207,9 @@ pub struct Gateway {
     waits: Mutex<HashMap<String, Waits>>,
     /// Each session's last engine, so its prompt cache stays warm.
     sticky: Mutex<Sticky>,
-    /// Which engines Lemonade has loaded.
-    loaded: Mutex<preload::Loaded>,
+    /// By engine, the endpoint it was asked to load at, so a failed load isn't asked again until
+    /// its Lemonade is replaced: Lemonade unloads every engine to retry a failed load.
+    load_asked: Mutex<HashMap<String, String>>,
     metrics: Arc<Metrics>,
     /// agentgateway, if this install serves tools.
     tools: Option<mcp::Tools>,
@@ -549,7 +550,7 @@ impl Gateway {
             engines: Mutex::default(),
             waits: Mutex::default(),
             sticky: Mutex::default(),
-            loaded: Mutex::default(),
+            load_asked: Mutex::default(),
             metrics: Arc::default(),
             tools: None,
         }
@@ -581,8 +582,7 @@ impl Gateway {
     /// The session's last engine while it has a free slot, since it holds the session's prompt
     /// cache, or while no engine has one and it admits more; otherwise the one with the most free
     /// slots, then the most free waiting places, then the fewest sessions whose last engine it is,
-    /// so sessions that start one at a time spread across idle engines, then one already loaded,
-    /// then the first by name.
+    /// so sessions that start one at a time spread across idle engines, then the first by name.
     fn choose(&self, session: &str, candidates: &[Candidate]) -> Option<Candidate> {
         let (stuck, sessions): (_, HashMap<&str, usize>) = {
             let sticky = self.sticky.lock();
@@ -595,14 +595,6 @@ impl Gateway {
                     })
                     .collect(),
             )
-        };
-        let loaded: HashSet<&str> = {
-            let loaded = self.loaded.lock();
-            candidates
-                .iter()
-                .map(|c| c.deployment.as_str())
-                .filter(|d| loaded.engines.contains(*d))
-                .collect()
         };
         let engines = self.engines.lock();
         let room = |deployment: &str| {
@@ -625,10 +617,6 @@ impl Gateway {
                         .then_with(|| {
                             let held = sessions.get(a.deployment.as_str()).unwrap_or(&0);
                             sessions.get(b.deployment.as_str()).unwrap_or(&0).cmp(held)
-                        })
-                        .then_with(|| {
-                            let warm = |c: &Candidate| loaded.contains(c.deployment.as_str());
-                            warm(a).cmp(&warm(b))
                         })
                         .then_with(|| b.deployment.cmp(&a.deployment))
                 })
@@ -1363,9 +1351,6 @@ impl Gateway {
             .audited());
         }
         let succeeded = parts.status.is_success();
-        if succeeded {
-            self.loaded.lock().engines.insert(engine.deployment.clone());
-        }
         let media = parts
             .headers
             .get(CONTENT_TYPE)
@@ -2754,13 +2739,6 @@ mod tests {
             .into_iter()
             .map(|e| tokio::net::TcpListener::from_std(e).unwrap())
             .collect();
-        // Both loaded, as their preloads leave them.
-        gateway
-            .loaded
-            .lock()
-            .engines
-            .extend(["engine-finance".to_owned(), "engine-finance-1".to_owned()]);
-
         let (call, first, socket) = chat_on(&gateway, &engines, KEY).await;
         answer(call, socket).await;
         let (call, second, socket) = chat_on(&gateway, &engines, OTHER_KEY).await;
@@ -2828,27 +2806,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn each_ready_engine_is_loaded_once_ahead_or_by_its_first_answer() {
-        let chat = || {
-            Request::post("/v1/chat/completions")
-                .header(AUTHORIZATION, format!("Bearer {KEY}"))
-                .body(Full::new(Bytes::from_static(
-                    br#"{"model": "Qwen3-0.6B", "messages": []}"#,
-                )))
-                .unwrap()
-        };
-        let (first, _first_sessions, engine) = control();
-        let (gateway, engine) = gateway_and_engine(first, engine);
-        let asked = lemonade(engine);
-        assert!(gateway.loaded.lock().engines.is_empty(), "none loaded yet");
-        gateway.clone().handle(chat()).await.unwrap();
-        assert!(
-            gateway.loaded.lock().engines.contains("engine-finance"),
-            "loaded by its first answer"
-        );
-
-        let (second, _second_sessions, engine) = control();
-        let (gateway, engine) = gateway_and_engine(second, engine);
+    async fn each_ready_engine_is_loaded_once_ahead_of_its_first_request() {
+        let (control, _sessions, engine) = control();
+        let (gateway, engine) = gateway_and_engine(control, engine);
         let asked_again = lemonade(engine);
         gateway.preload_once().await;
         for _ in 0..50 {
@@ -2864,8 +2824,6 @@ mod tests {
             ["user.engine-finance"],
             "once"
         );
-        assert!(gateway.loaded.lock().engines.contains("engine-finance"));
-        assert!(asked.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -2893,7 +2851,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_new_session_takes_the_idler_engine_and_a_loaded_one_only_among_equals() {
+    async fn a_new_session_takes_the_idler_engine_then_the_first_by_name() {
         let (control, _sessions, _models, engines) = hosts(2);
         let gateway = Arc::new(Gateway::new(
             control,
@@ -2914,30 +2872,24 @@ mod tests {
         let chosen = |gateway: &Gateway, session: &str| {
             gateway.choose(session, &candidates).unwrap().deployment
         };
-        gateway
-            .loaded
-            .lock()
-            .engines
-            .insert("engine-finance-1".to_owned());
+        assert_eq!(
+            chosen(&gateway, "uid-new"),
+            "engine-finance",
+            "both idle: the first by name"
+        );
+        let (call, on, socket) = chat_on(&gateway, &engines, OTHER_KEY).await;
+        assert_eq!(on, 0);
         assert_eq!(
             chosen(&gateway, "uid-new"),
             "engine-finance-1",
-            "both idle: the loaded one, over the first by name"
+            "the idler engine"
         );
-        // Another session's request, on the loaded engine, holds one of its slots.
-        let (call, on, socket) = chat_on(&gateway, &engines, OTHER_KEY).await;
-        assert_eq!(on, 1);
-        assert_eq!(
-            chosen(&gateway, "uid-new"),
-            "engine-finance",
-            "the idler engine, though it must load, over sharing a loaded one's host"
-        );
-        gateway.remember("uid-stuck".to_owned(), "engine-finance".to_owned());
+        gateway.remember("uid-stuck".to_owned(), "engine-finance-1".to_owned());
         answer(call, socket).await;
         assert_eq!(
             chosen(&gateway, "uid-stuck"),
-            "engine-finance",
-            "a session's own engine with a free slot, over a loaded one"
+            "engine-finance-1",
+            "a session's own engine with a free slot, over the first by name"
         );
     }
 
