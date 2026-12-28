@@ -592,14 +592,17 @@ def declared_engines() -> set[str] | None:
     """The engines the install declares in its values.
 
     Returns:
-        Their names, or `None` if Helm can't read the install.
+        Their names, or `None` without Helm, or if it can't read the install.
     """
-    read = subprocess.run(
-        ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
-        check=False,
-        capture_output=True,
-        encoding="utf-8",
-    )
+    try:
+        read = subprocess.run(
+            ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
+            check=False,
+            capture_output=True,
+            encoding="utf-8",
+        )
+    except FileNotFoundError:
+        return None
     if read.returncode != 0:
         return None
     return {engine["name"] for engine in json.loads(read.stdout).get("engines") or []}
