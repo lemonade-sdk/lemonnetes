@@ -85,11 +85,11 @@ pub fn relay(scraped: &[(&str, &str)]) -> String {
     text
 }
 
-/// Keeps only the first of each label in `LEMONADE_LABELS`.
+/// Keeps only the first of each label in `LEMONADE_LABELS`, sorted, so a series is one text however
+/// its labels were ordered.
 fn relabeled<'a>(line: &'a str, service: &str) -> Option<(&'a str, String, &'a str)> {
     let (name, mut rest) = line.split_at(line.find(['{', ' '])?);
-    let mut labels = vec![format!("engine_service=\"{service}\"")];
-    let mut named = BTreeSet::new();
+    let mut kept = BTreeMap::new();
     if let Some(pairs) = rest.strip_prefix('{') {
         rest = pairs;
         loop {
@@ -105,13 +105,18 @@ fn relabeled<'a>(line: &'a str, service: &str) -> Option<(&'a str, String, &'a s
                 escaped = c == '\\' && !escaped;
                 closes
             })?;
-            if LEMONADE_LABELS.contains(&label.trim()) && named.insert(label.trim()) {
-                labels.push(format!("{}=\"{}\"", label.trim(), quoted.get(..close)?));
+            if LEMONADE_LABELS.contains(&label.trim()) {
+                kept.entry(label.trim()).or_insert(quoted.get(..close)?);
             }
             rest = quoted.get(close + 1..)?;
         }
     }
-    Some((name, format!("{name}{{{}}}", labels.join(",")), rest))
+    let mut labeled = format!("{name}{{engine_service=\"{service}\"");
+    for (label, value) in kept {
+        labeled.extend([",", label, "=\"", value, "\""]);
+    }
+    labeled.push('}');
+    Some((name, labeled, rest))
 }
 
 impl Gateway {

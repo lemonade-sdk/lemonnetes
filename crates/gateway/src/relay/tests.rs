@@ -46,7 +46,7 @@ fn lemonades_metrics_are_relayed_by_family_with_their_service_and_only_kept_labe
         r#"lemonade_loaded_models{engine_service="lemonade-a"} 1"#,
         r#"lemonade_model_requests_total{engine_service="lemonade-a",device="gpu",model_name="lemonade-qwen-public-35d0ff72",recipe="llamacpp",type="llm"} 38"#,
         r#"lemonade_max_loaded_models{engine_service="lemonade-a",type="llm"} 1"#,
-        r#"lemonade_wait_seconds_bucket{engine_service="lemonade-b",model_name="a \"b\" {c}",le="+Inf"} 3"#,
+        r#"lemonade_wait_seconds_bucket{engine_service="lemonade-b",le="+Inf",model_name="a \"b\" {c}"} 3"#,
         r#"lemonade_wait_seconds_count{engine_service="lemonade-b",model_name="a \"b\" {c}"} 3"#,
     ] {
         assert!(
@@ -77,6 +77,8 @@ fn a_repeated_label_or_a_series_the_dropped_labels_told_apart_is_relayed_once() 
         "lemonade_model_loaded{model_name=\"a\",model_name=\"b\",checkpoint=\"x/one\"} 1\n",
         "lemonade_model_loaded{model_name=\"a\",checkpoint=\"x/two\"} 0\n",
         "lemonade_model_loaded{model_name=\"c\"} 1\n",
+        "lemonade_model_loaded{device=\"gpu\",model_name=\"d\"} 1\n",
+        "lemonade_model_loaded{model_name=\"d\",checkpoint=\"y\",device=\"gpu\"} 0\n",
     );
     let relayed = relay(&[("lemonade-a", text)]);
     let samples: Vec<&str> = relayed.lines().filter(|l| !l.starts_with('#')).collect();
@@ -85,6 +87,7 @@ fn a_repeated_label_or_a_series_the_dropped_labels_told_apart_is_relayed_once() 
         [
             r#"lemonade_model_loaded{engine_service="lemonade-a",model_name="a"} 1"#,
             r#"lemonade_model_loaded{engine_service="lemonade-a",model_name="c"} 1"#,
+            r#"lemonade_model_loaded{engine_service="lemonade-a",device="gpu",model_name="d"} 1"#,
         ],
         "{relayed}"
     );
