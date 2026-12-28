@@ -68,8 +68,6 @@ const PING_EVERY: Duration = Duration::from_secs(1);
 const PING: &[u8] = b"event: ping\ndata: {\"type\": \"ping\"}\n\n";
 /// Requests that may wait for an engine, beyond those it works on, until the queue by band.
 const ENGINE_WAITING: usize = 32;
-/// How far back an engine's longest wait for a slot reaches, as the dashboard's 5-minute lines do.
-const LONGEST_WAIT_WINDOW: Duration = Duration::from_secs(300);
 /// The most of the body budget one person holds, across all their keys: a quarter, so one
 /// person's stalled bodies leave the rest to everyone else.
 const USER_SHARE: u32 = 4;
@@ -279,52 +277,28 @@ impl Sticky {
 /// Admission to one engine: the first answers at once, the second those and the ones waiting.
 type Admission = (Arc<Semaphore>, Arc<Semaphore>);
 
-/// One engine's requests waiting for a slot now, and the waits that ended within
-/// `LONGEST_WAIT_WINDOW`.
+/// One engine's requests waiting for a slot now: when each began, with how many began then.
 #[derive(Default)]
 struct Waits {
-    /// When each request waiting now began, with how many began then.
     waiting: BTreeMap<Instant, usize>,
-    /// When each wait ended, and how long it was: each longer than every later one, so the first
-    /// is the window's longest.
-    ended: VecDeque<(Instant, Duration)>,
 }
 
 impl Waits {
-    /// Ends the wait that `began`, at `now`.
-    fn end(&mut self, began: Instant, now: Instant) {
+    fn end(&mut self, began: Instant) {
         if let Some(count) = self.waiting.get_mut(&began) {
             *count -= 1;
             if *count == 0 {
                 self.waiting.remove(&began);
             }
         }
-        let waited = now - began;
-        while self.ended.back().is_some_and(|(_, w)| *w <= waited) {
-            self.ended.pop_back();
-        }
-        self.ended.push_back((now, waited));
-        // Drops waits past the window, so an engine no one scrapes keeps few.
-        self.longest(now);
     }
 
-    /// The longest wait at `now`: the oldest request's still waiting, or one that ended within the
-    /// window.
-    fn longest(&mut self, now: Instant) -> Duration {
-        while self
-            .ended
-            .front()
-            .is_some_and(|(at, _)| now - *at > LONGEST_WAIT_WINDOW)
-        {
-            self.ended.pop_front();
-        }
-        let ended = self.ended.front().map_or(Duration::ZERO, |(_, w)| *w);
-        let waiting = self
-            .waiting
+    /// The oldest waiting request's wait at `now`.
+    fn longest(&self, now: Instant) -> Duration {
+        self.waiting
             .keys()
             .next()
-            .map_or(Duration::ZERO, |began| now - *began);
-        ended.max(waiting)
+            .map_or(Duration::ZERO, |began| now - *began)
     }
 }
 
@@ -357,13 +331,12 @@ impl<'a> Waiting<'a> {
 
 impl Drop for Waiting<'_> {
     fn drop(&mut self) {
-        let now = Instant::now();
         if let Some(waits) = self.gateway.waits.lock().get_mut(self.engine) {
-            waits.end(self.began, now);
+            waits.end(self.began);
         }
         self.gateway
             .metrics
-            .engine_wait(self.engine, now - self.began);
+            .engine_wait(self.engine, self.began.elapsed());
     }
 }
 
@@ -709,7 +682,7 @@ impl Gateway {
             loads.insert(engine.clone(), (running, held.saturating_sub(running)));
         }
         let now = Instant::now();
-        let mut waits = self.waits.lock();
+        let waits = self.waits.lock();
         let engines: Vec<EngineLoad> = loads
             .iter()
             .map(|(engine, (running, waiting))| EngineLoad {
@@ -717,9 +690,7 @@ impl Gateway {
                 tags: reported.get(engine).map(String::as_str),
                 running: *running,
                 waiting: *waiting,
-                longest_wait: waits
-                    .get_mut(engine)
-                    .map_or(Duration::ZERO, |w| w.longest(now)),
+                longest_wait: waits.get(engine).map_or(Duration::ZERO, |w| w.longest(now)),
             })
             .collect();
         drop(waits);
@@ -4322,11 +4293,14 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
-        assert!((longest - 1.5).abs() < f64::EPSILON, "{longest}\n{text}");
+        assert!(
+            longest.abs() < f64::EPSILON,
+            "none waits: {longest}\n{text}"
+        );
     }
 
     #[test]
-    fn an_engines_longest_wait_is_its_oldest_waiting_requests_or_the_longest_in_5_minutes() {
+    fn an_engines_longest_wait_is_its_oldest_waiting_requests() {
         let start = Instant::now();
         let at = |seconds: u64| start + Duration::from_secs(seconds);
         let mut waits = Waits::default();
@@ -4335,27 +4309,17 @@ mod tests {
             *waits.waiting.entry(began).or_default() += 1;
         }
         assert_eq!(waits.longest(at(20)), Duration::from_secs(20));
-        waits.end(at(0), at(30));
+        waits.end(at(0));
         assert_eq!(
             waits.longest(at(40)),
             Duration::from_secs(40),
             "one still waits from 0"
         );
-        waits.end(at(0), at(292));
-        assert_eq!(waits.longest(at(300)), Duration::from_secs(292));
-        waits.end(at(10), at(310));
-        assert_eq!(waits.longest(at(320)), Duration::from_secs(300));
-        assert_eq!(
-            waits.longest(at(600)),
-            Duration::from_secs(300),
-            "ended 290 s ago"
-        );
-        assert_eq!(
-            waits.longest(at(611)),
-            Duration::ZERO,
-            "ended over 5 minutes ago"
-        );
-        assert!(waits.waiting.is_empty() && waits.ended.is_empty());
+        waits.end(at(0));
+        assert_eq!(waits.longest(at(300)), Duration::from_secs(290));
+        waits.end(at(10));
+        assert_eq!(waits.longest(at(320)), Duration::ZERO, "none waits");
+        assert!(waits.waiting.is_empty());
     }
 
     #[tokio::test]

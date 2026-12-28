@@ -84,7 +84,7 @@ struct RouteName {
 }
 
 /// An engine at a scrape: the tags of the keys it serves, once control reports it, its requests
-/// running and waiting, and its longest wait for a slot, now or lately.
+/// running and waiting, and its oldest waiting request's wait for a slot.
 pub struct EngineLoad<'a> {
     pub name: &'a str,
     pub tags: Option<&'a str>,
@@ -187,7 +187,7 @@ impl Metrics {
         );
         registry.register_with_unit(
             "engine_longest_wait",
-            "Each engine's longest wait for a slot: the oldest request's still waiting, or one that ended in the last 5 minutes",
+            "Each engine's longest wait for a slot: the oldest request's still waiting",
             Unit::Seconds,
             self.longest_wait.clone(),
         );

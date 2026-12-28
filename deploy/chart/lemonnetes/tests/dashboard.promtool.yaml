@@ -275,7 +275,7 @@ tests:
         exp_samples:
           - labels: '{engine="engine-a"}'
             value: 291
-      - expr: "max by (engine) (l8s_gateway_engine_longest_wait_seconds)"
+      - expr: "max by (engine) (max_over_time(l8s_gateway_engine_longest_wait_seconds[5m]))"
         eval_time: 10m
         exp_samples:
           - labels: '{engine="engine-a"}'
