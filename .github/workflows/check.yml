@@ -129,10 +129,11 @@ jobs:
               -strict -summary -kubernetes-version "${kubernetes#v}" -schema-location default -schema-location "$crds" \
               -skip Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool - < "$RUNNER_TEMP/chart.yaml"
           done
-          # The unit tests run in the agents' workspace image, without its Claude Code, offline, as an agent there runs them.
+          # The unit tests and the refusals table run in the agents' workspace image, without its Claude Code, offline, as
+          # an agent there runs them.
           docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
           docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart \
-            l8s-workspace-tools helm unittest lemonnetes
+            l8s-workspace-tools sh -c 'helm unittest lemonnetes && sh lemonnetes/tests/refusals.sh lemonnetes'
           # A bot writes the catalog, so its models give engines only the arguments the chart allows: every model
           # renders, and a catalog changed to give any other is refused.
           names=$(yq -o=json -I=0 '[.models[].name]' deploy/chart/lemonnetes/catalog.yaml)
@@ -278,7 +279,7 @@ jobs:
             grep -q '^i/lf ' < <(git ls-files --eol -- "$file") || { echo "::error file=$file::$file has CRLF in the index"; exit 1; }
           done
           docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck \
-            "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh deploy/coder/claude-code/git tests/e2e/workspace/*.sh
+            "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh deploy/coder/claude-code/git tests/e2e/workspace/*.sh deploy/chart/lemonnetes/tests/*.sh
           docker run --rm -v "$PWD:/repo:ro" -w /repo \
             "$(grep -om1 'ghcr.io/zizmorcore/zizmor:[^ ]*' .github/pins/Dockerfile)" --offline .
 

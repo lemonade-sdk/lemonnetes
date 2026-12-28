@@ -38,14 +38,6 @@ tests:
         template: cluster.yaml
         documentSelector: {path: kind, value: SandboxTemplate, skipEmptyTemplates: true}
 
-  - it: refuses tools without the gateway
-    template: tools.yaml
-    set:
-      gateway.enabled: false
-    asserts:
-      - failedTemplate:
-          errorPattern: "tools need the gateway"
-
   - it: runs agentgateway pinned by digest, as a non-root user with no token, resolving its tools' name.namespace.svc in the cluster before as given
     template: tools.yaml
     documentIndex: 2
@@ -379,22 +371,6 @@ tests:
           value: "6"
         documentSelector: {path: kind, value: ResourceQuota}
 
-  - it: refuses a sandbox namespace that holds anything but sandboxes
-    template: tools.yaml
-    set:
-      tools.sandboxNamespace: lemonade
-    asserts:
-      - failedTemplate:
-          errorPattern: "tools.sandboxNamespace can't be lemonade"
-
-  - it: refuses kube-system as the sandbox namespace too
-    template: tools.yaml
-    set:
-      tools.sandboxNamespace: kube-system
-    asserts:
-      - failedTemplate:
-          errorPattern: "tools.sandboxNamespace can't be kube-system"
-
   - it: labels sandbox pods as sandboxes, never with the code runner's selector labels
     template: cluster.yaml
     documentSelector: {path: kind, value: SandboxTemplate}
@@ -405,30 +381,6 @@ tests:
             app.kubernetes.io/name: l8s
             app.kubernetes.io/instance: lemonade
             app.kubernetes.io/component: sandbox
-
-  - it: lets a program run at most 480 s, so a call ends before the gateway stops waiting at 600 s
-    template: tools.yaml
-    set:
-      tools.codeRunner.runSeconds: 481
-    asserts:
-      - failedTemplate:
-          errorPattern: "runSeconds"
-
-  - it: refuses to guess cluster DNS's address when Helm can't read it
-    template: tools.yaml
-    set:
-      clusterDNS.serviceIP: ""
-    asserts:
-      - failedTemplate:
-          errorPattern: "set clusterDNS.serviceIP"
-
-  - it: refuses a release name that would make the tools' Services longer than 63 characters
-    template: tools.yaml
-    release:
-      name: a-release-name-of-fifty-three-characters-xxxxxxxxxxxx
-    asserts:
-      - failedTemplate:
-          errorPattern: "the Service a-release-name-of-fifty-three-characters-xxxxxxxxxxxx-agentgateway would be longer than Kubernetes's 63 characters"
 
   - it: makes the tools' Services for a release name that keeps them within 63 characters
     template: tools.yaml
@@ -512,15 +464,6 @@ tests:
     asserts:
       - notExists:
           path: spec.podTemplate.spec.affinity
-
-  - it: refuses tools on a cluster that doesn't serve agent-sandbox's SandboxTemplate, naming the playbook
-    template: tools.yaml
-    # A cluster's discovery, which a namespace admin may read too, lists each kind; helm template's lists none.
-    capabilities:
-      apiVersions: [v1/ServiceAccount]
-    asserts:
-      - failedTemplate:
-          errorPattern: "tools.enabled needs agent-sandbox v1.0.12, whose SandboxTemplate .* this cluster doesn't serve: install it as docs/playbooks/shared-tools.md says"
 
   - it: makes tools on a cluster that serves agent-sandbox's SandboxTemplate
     template: tools.yaml

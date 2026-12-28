@@ -119,7 +119,7 @@ for kubernetes in 1.36.0 "${k3s#v}"; do
   docker run --rm -i "$kubeconform" -strict -summary -kubernetes-version "$kubernetes" -schema-location default -schema-location "$crds" -skip "$skip" - < "$out/chart.yaml"
 done
 docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
-docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart l8s-workspace-tools helm unittest lemonnetes
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart l8s-workspace-tools sh -c 'helm unittest lemonnetes && sh lemonnetes/tests/refusals.sh lemonnetes'
 ```
 
 ### The workflows and scripts
@@ -127,7 +127,7 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/
 ```bash
 actionlint=$(pin docker.io/rhysd/actionlint:)
 docker run --rm -v "$PWD:/repo" -w /repo "$actionlint" -color
-docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck "$actionlint" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh tests/e2e/workspace/*.sh
+docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck "$actionlint" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh tests/e2e/workspace/*.sh deploy/chart/lemonnetes/tests/*.sh
 docker run --rm -v "$PWD:/repo:ro" -w /repo "$(pin ghcr.io/zizmorcore/zizmor:)" --offline .
 ```
 

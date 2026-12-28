@@ -68,11 +68,3 @@ tests:
       - equal:
           path: metadata.namespace
           value: "123"
-
-  - it: refuses the dashboard without Perses's namespace
-    set:
-      gateway.enabled: true
-      metrics.dashboard: true
-    asserts:
-      - failedTemplate:
-          errorPattern: "metrics.dashboard needs metrics.namespace"

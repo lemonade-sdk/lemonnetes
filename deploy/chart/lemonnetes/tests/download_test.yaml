@@ -631,22 +631,6 @@ tests:
           path: spec.template.spec.containers[0].env
           content: {name: HTTPS_PROXY, value: http://10.1.2.3:3128}
 
-  - it: refuses a password in proxy.https, which belongs in proxy.existingSecret's Secret
-    template: download.yaml
-    set:
-      proxy.https: http://alice:s3cret@10.1.2.3:3128
-    asserts:
-      - failedTemplate:
-          errorMessage: "proxy.https: keep the proxy's user, password, or token out of the chart's values, in the Secret proxy.existingSecret names, under url"
-
-  - it: refuses a token in proxy.https's user, with no password, too
-    template: download.yaml
-    set:
-      proxy.https: http://TOKEN@10.1.2.3:3128
-    asserts:
-      - failedTemplate:
-          errorMessage: "proxy.https: keep the proxy's user, password, or token out of the chart's values, in the Secret proxy.existingSecret names, under url"
-
   - it: behind a proxy, reaches the internet only through it, at its address and port
     template: download.yaml
     documentIndex: 1
@@ -679,29 +663,6 @@ tests:
               - ipBlock: {cidr: "fd00::3/128"}
             ports:
               - {port: 443, protocol: TCP}
-
-  - it: refuses a proxy named by its host name without its addresses, which the NetworkPolicy needs
-    template: download.yaml
-    set:
-      proxy.https: http://proxy.corp.example:8080
-    asserts:
-      - failedTemplate:
-          errorMessage: "proxy.cidrs: list proxy.corp.example's addresses, which the download Job's NetworkPolicy lets it reach"
-
-  - it: refuses a proxy that isn't an http or https URL
-    template: download.yaml
-    set:
-      proxy.https: socks5://10.1.2.3:1080
-    asserts:
-      - failedTemplate: {}
-
-  - it: has no value that removes the default ranges
-    template: download.yaml
-    set:
-      egress.excludedCIDRs: []
-    asserts:
-      - failedTemplate:
-          errorPattern: "additional properties 'excludedCIDRs' not allowed"
 
   - it: stops Lemonade before an upgrade's or a rollback's download, and waits for its pod to go; an install's download runs before Lemonade exists
     template: scale.yaml
@@ -836,14 +797,6 @@ tests:
                 - ipBlock: {cidr: 192.0.2.1/32}
               ports:
                 - {port: 6443, protocol: TCP}
-
-  - it: needs the API server's address where Helm can't read it
-    template: scale.yaml
-    set:
-      gateway.apiServer.cidrs: []
-    asserts:
-      - failedTemplate:
-          errorPattern: "set gateway.apiServer.cidrs and gateway.apiServer.ports"
 
   - it: makes no download or turn-taking Jobs without models
     set:
