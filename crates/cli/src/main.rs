@@ -362,9 +362,6 @@ struct Join {
     /// A file holding the join token [default: standard input].
     #[arg(long, value_name = "FILE")]
     token_file: Option<PathBuf>,
-    /// A time server for this host's timesyncd, such as one on the K3s server.
-    #[arg(long, value_name = "HOST")]
-    time_server: Option<String>,
     #[command(flatten)]
     host: HostFlags,
 }
@@ -768,7 +765,6 @@ impl Join {
             settings,
             &self.name,
             self.token_file,
-            self.time_server.as_deref(),
             (self.host.panic(), self.host.gpu_isolation()),
             dry_run,
         )

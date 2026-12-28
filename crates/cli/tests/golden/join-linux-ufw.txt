@@ -3,8 +3,6 @@ Steps that need root (each runs through sudo):
   sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from server.example.lan:30050 with that CA]
   sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.l8s.json < [the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {"mirrors":["*","server.example.lan:30050"],"configs":["server.example.lan:30050"]}]
   sudo install -D -m 0600 /dev/stdin /etc/rancher/k3s/join-token < [K3s's token, from the join token]
-  sudo install -D -m 0644 /dev/stdin /etc/systemd/timesyncd.conf.d/l8s.conf < [timesyncd's NTP=server.example.lan]
-  sudo systemctl restart systemd-timesyncd
   sudo ufw allow in on cni0 from 198.18.0.0/16 to any comment 'K3s pods'
   sudo ufw allow in on flannel-wg from 198.18.0.0/16 to any comment 'K3s pods'
   sudo ufw allow in on cni0 from 198.19.0.0/17 to any comment 'K3s services'
@@ -28,8 +26,6 @@ Plan:
   [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from server.example.lan:30050 with that CA]
   [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.l8s.json < [the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {"mirrors":["*","server.example.lan:30050"],"configs":["server.example.lan:30050"]}]
   [sudo]  sudo install -D -m 0600 /dev/stdin /etc/rancher/k3s/join-token < [K3s's token, from the join token]
-  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/systemd/timesyncd.conf.d/l8s.conf < [timesyncd's NTP=server.example.lan]
-  [sudo]  sudo systemctl restart systemd-timesyncd
   [sudo]  sudo ufw allow in on cni0 from 198.18.0.0/16 to any comment 'K3s pods'
   [sudo]  sudo ufw allow in on flannel-wg from 198.18.0.0/16 to any comment 'K3s pods'
   [sudo]  sudo ufw allow in on cni0 from 198.19.0.0/17 to any comment 'K3s services'

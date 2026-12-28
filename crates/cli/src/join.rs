@@ -33,7 +33,6 @@ use crate::registry::{Existing, REGISTRIES, REGISTRY_CA, registries_steps};
 
 /// K3s's token, which the agent reads at every start, so it stays.
 pub const TOKEN_FILE: &str = "/etc/rancher/k3s/join-token";
-pub const TIMESYNCD: &str = "/etc/systemd/timesyncd.conf.d/l8s.conf";
 const UFW: &str = "/etc/ufw/ufw.conf";
 /// The flags of `K3S_NETWORKS` naming the pods' and Services' networks, which ufw must let in, as
 /// K3s's requirements say, with each one's ufw comment.
@@ -574,9 +573,8 @@ impl NewHost {
         })
     }
 
-    /// Refuses a host `l8s join` doesn't set up, a Node `name` Kubernetes wouldn't take, and a
-    /// `time_server` that isn't one host.
-    pub fn check(&self, name: &str, time_server: Option<&str>) -> Result<(), String> {
+    /// Refuses a host `l8s join` doesn't set up, and a Node `name` Kubernetes wouldn't take.
+    pub fn check(&self, name: &str) -> Result<(), String> {
         match self.os {
             Os::Linux => {}
             Os::Windows => {
@@ -601,11 +599,6 @@ impl NewHost {
             return Err(format!(
                 "{name} can't name a Node: use lowercase letters, digits, and -, such as host-2"
             ));
-        }
-        if time_server.is_some_and(|host| !is_host_name(host)) {
-            return Err(
-                "--time-server takes one time server's DNS name or IPv4 address".to_owned(),
-            );
         }
         Ok(())
     }
@@ -644,14 +637,13 @@ fn ufw_steps(lan: &str) -> Vec<Step> {
 }
 
 /// The steps that join this host, as `NewHost::check` allows, to the cluster `token` names, as
-/// Node `name`, with `time_server`, if any, for its clock, and with ufw on, letting in K3s's
+/// Node `name`, and with ufw on, letting in K3s's
 /// networks, and its ports from `lan`, the hosts' LAN; the registry's entries go into `host`'s
 /// registries.yaml as it is, and a kernel panic then does as `panic` says on `host`, and its GPUs
 /// run one process at a time as `gpu_isolation` says.
 pub fn plan(
     token: &JoinToken,
     name: &str,
-    time_server: Option<&str>,
     lan: Option<&str>,
     (panic, gpu_isolation): (Panic, GpuIsolation),
     host: &NewHost,
@@ -675,19 +667,6 @@ pub fn plan(
         token.token.clone(),
         "K3s's token, from the join token".to_owned(),
     ));
-    if let Some(time_server) = time_server {
-        before.push(root_file(
-            TIMESYNCD,
-            "0644",
-            format!("[Time]\nNTP={time_server}\n"),
-            format!("timesyncd's NTP={time_server}"),
-        ));
-        before.push(Step::Run(Run::root([
-            "systemctl",
-            "restart",
-            "systemd-timesyncd",
-        ])));
-    }
     if let Some(lan) = lan {
         if !token.on_k3s_networks {
             return Err(format!(
@@ -771,7 +750,6 @@ pub async fn join(
     settings: &Settings,
     name: &str,
     token_file: Option<PathBuf>,
-    time_server: Option<&str>,
     (panic, gpu_isolation): (Panic, GpuIsolation),
     dry_run: bool,
 ) -> Result<(), String> {
@@ -781,7 +759,7 @@ pub async fn join(
     {
         eprintln!("l8s: {note}");
     }
-    host.check(name, time_server)?;
+    host.check(name)?;
     check_panic(panic, systemd())?;
     let text = if let Some(path) = token_file {
         fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?
@@ -806,7 +784,6 @@ pub async fn join(
     let plan = plan(
         &token,
         name,
-        time_server,
         lan.as_deref(),
         (panic, gpu_isolation),
         &host,
@@ -965,7 +942,6 @@ mod tests {
             &token(),
             "host-2",
             None,
-            None,
             (Panic::Reboot, GpuIsolation::On),
             &linux(),
             &settings(Flags::default()),
@@ -977,18 +953,17 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn ufw_lets_in_k3s_s_networks_and_ports_from_the_lan_and_timesyncd_takes_the_time_server() {
+    fn ufw_lets_in_k3s_s_networks_and_its_ports_from_the_lan() {
         let plan = plan(
             &token(),
             "host-3",
-            Some("server.example.lan"),
             Some("192.168.1.0/24"),
             (Panic::Reboot, GpuIsolation::On),
             &linux(),
             &settings(Flags::default()),
         )
         .unwrap();
-        golden("join-linux-ufw-time", &plan);
+        golden("join-linux-ufw", &plan);
     }
 
     #[cfg(unix)]
@@ -997,7 +972,6 @@ mod tests {
         let plan = plan(
             &token(),
             "host-2",
-            None,
             None,
             (Panic::Hang, GpuIsolation::On),
             &linux(),
@@ -1018,7 +992,6 @@ mod tests {
             &token(),
             "host-2",
             None,
-            None,
             (Panic::Reboot, GpuIsolation::On),
             &earlier,
             &settings(Flags::default()),
@@ -1036,7 +1009,6 @@ mod tests {
             plan(
                 &token(),
                 "host-2",
-                None,
                 None,
                 (Panic::Reboot, gpu_isolation),
                 host,
@@ -1078,7 +1050,6 @@ mod tests {
             &token(),
             "host-2",
             None,
-            None,
             (Panic::Reboot, GpuIsolation::On),
             &host,
             &settings(Flags::default()),
@@ -1097,7 +1068,6 @@ mod tests {
         let refused = plan(
             &other,
             "host-3",
-            None,
             Some("192.168.1.0/24"),
             (Panic::Reboot, GpuIsolation::On),
             &linux(),
@@ -1112,7 +1082,6 @@ mod tests {
             plan(
                 &other,
                 "host-3",
-                None,
                 None,
                 (Panic::Reboot, GpuIsolation::On),
                 &linux(),
@@ -1141,7 +1110,6 @@ mod tests {
         let refused = plan(
             &upgraded,
             "host-2",
-            None,
             Some("192.168.1.0/24"),
             (Panic::Reboot, GpuIsolation::On),
             &linux(),
@@ -1156,7 +1124,6 @@ mod tests {
             plan(
                 &upgraded,
                 "host-2",
-                None,
                 None,
                 (Panic::Reboot, GpuIsolation::On),
                 &linux(),
@@ -1180,7 +1147,6 @@ mod tests {
         let plan = plan(
             &token(),
             "host-2",
-            None,
             None,
             (Panic::Reboot, GpuIsolation::On),
             &linux(),
@@ -1227,13 +1193,13 @@ mod tests {
             os: Os::Windows,
             ..linux()
         };
-        let refused = windows.check("host-2", None).unwrap_err();
+        let refused = windows.check("host-2").unwrap_err();
         golden("join-windows", &format!("{refused}\n"));
         let k3s = NewHost {
             k3s: true,
             ..linux()
         };
-        let refused = k3s.check("host-2", None).unwrap_err();
+        let refused = k3s.check("host-2").unwrap_err();
         assert!(refused.contains("k3s-agent-uninstall.sh"), "{refused}");
     }
 
@@ -1248,10 +1214,9 @@ mod tests {
             "a;b",
             &"a".repeat(64),
         ] {
-            assert!(linux().check(name, None).is_err(), "{name}");
+            assert!(linux().check(name).is_err(), "{name}");
         }
-        assert_eq!(linux().check("host-2.lab", Some("192.168.1.10")), Ok(()));
-        assert!(linux().check("host-2", Some("ntp; reboot")).is_err());
+        assert_eq!(linux().check("host-2.lab"), Ok(()));
         let with = |field: &str, value: &str| {
             let mut json = serde_json::to_value(token()).unwrap();
             json[field] = serde_json::json!(value);

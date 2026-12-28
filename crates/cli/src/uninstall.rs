@@ -37,7 +37,7 @@ use crate::install::{
     K3S_PROXY_ENV, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os,
     RANCHER_DESKTOP_CONTEXT, helm, kubelet_runs,
 };
-use crate::join::{K3S_PORTS, K3S_RANGES, TIMESYNCD, TOKEN_FILE};
+use crate::join::{K3S_PORTS, K3S_RANGES, TOKEN_FILE};
 use crate::plan::{Kube, Plan, Run, Step};
 use crate::registry::{
     Owned, REGISTRIES, REGISTRIES_BACKUP, REGISTRIES_OWNED, Unmerged, read_root, unmerged,
@@ -132,8 +132,6 @@ pub struct ThisHost {
     pub gpu_isolation_rule: GpuRule,
     /// This host's amdgpu GPUs.
     pub gpus: Vec<AmdGpu>,
-    /// The time server l8s join set for timesyncd.
-    pub timesyncd: bool,
     /// The registry's CA, in l8s's config directory.
     pub registry_ca: bool,
     /// systemd runs this host, rather than `OpenRC`, as K3s's install script supports both.
@@ -152,13 +150,12 @@ impl ThisHost {
     /// the kubelet's kernel settings.
     pub fn this(settings: &Settings, kubeconfig_env: Option<&OsStr>, root: &Path) -> Self {
         let os = Os::this();
-        let [server, agent, token, before, panic_unit, timesyncd] = [
+        let [server, agent, token, before, panic_unit] = [
             K3S_UNINSTALL,
             K3S_AGENT_UNINSTALL,
             TOKEN_FILE,
             KERNEL_BEFORE,
             NO_PANIC_REBOOT_UNIT,
-            TIMESYNCD,
         ]
         .map(|path| os == Os::Linux && root.join(path.trim_start_matches('/')).exists());
         let gpu_isolation_rule = if os == Os::Linux {
@@ -233,7 +230,6 @@ impl ThisHost {
             } else {
                 Vec::new()
             },
-            timesyncd,
             registry_ca: settings.dirs.config.join(REGISTRY_CA_FILES[0]).exists(),
             systemd: root.join("run/systemd/system").exists(),
             // K3s keeps its agent directory for root alone, so one l8s can't look in may hold it:
@@ -378,12 +374,6 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Result<Pl
     steps.extend(GpuIsolation::Off.steps(&here.gpus, here.gpu_isolation_rule)?);
     if joined {
         steps.push(Step::JoinFirewall);
-        if here.timesyncd {
-            steps.extend([
-                Step::Run(Run::root(["rm", "-f", TIMESYNCD])),
-                Step::Run(Run::root(["systemctl", "restart", "systemd-timesyncd"])),
-            ]);
-        }
     }
     // Last, since its record can be the last file that shows l8s set this host up: a run that
     // stops before it finds the host's cleanup still to finish.
@@ -1035,7 +1025,6 @@ mod tests {
             } else {
                 Vec::new()
             },
-            timesyncd: true,
             registry_ca: true,
             registries: Ok(None),
             systemd: true,
@@ -1141,7 +1130,6 @@ mod tests {
                 files.contains(&NO_PANIC_REBOOT_UNIT),
                 "{name}"
             );
-            assert!(!here.timesyncd, "{name}");
         }
     }
 
@@ -1826,7 +1814,6 @@ mod tests {
             panic_unit: false,
             gpu_isolation_rule: GpuRule::Absent,
             gpus: Vec::new(),
-            timesyncd: false,
             registry_ca: false,
             registries: Ok(None),
             systemd: true,
