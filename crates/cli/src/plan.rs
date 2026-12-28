@@ -13,14 +13,15 @@ use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
-use control::crd::ModelDeployment;
+use control::crd::{ModelDeployment, Session, Tool};
 use k8s_openapi::ByteString;
 use k8s_openapi::api::apps::v1::{DaemonSet, Deployment, StatefulSet};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
-use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
+use kube::api::{ApiResource, DynamicObject, ListParams, ObjectMeta, Patch, PatchParams};
 use kube::runtime::wait::await_condition;
 use kube::{Api, Client};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::cluster::fits::{Fits, may_run_on};
@@ -1845,6 +1846,10 @@ async fn apply_definitions(client: Client, path: &Path, chart: &Path) -> Result<
     )
     .map_err(|e| format!("{}: {e}", chart.display()))?
     .version;
+    let refused = unreadable(&client).await?;
+    if !refused.is_empty() {
+        return Err(refused.join("\n"));
+    }
     let api: Api<CustomResourceDefinition> = Api::all(client);
     let apply = PatchParams::apply("helm").force();
     for definition in definitions {
@@ -1909,6 +1914,54 @@ async fn apply_definitions(client: Client, path: &Path, chart: &Path) -> Result<
     Ok(())
 }
 
+/// Why the upgrade stops, for Sessions and Tools this version can't read, which would make the
+/// gateway refuse every request.
+async fn unreadable(client: &Client) -> Result<Vec<String>, String> {
+    let list = async |resource: ApiResource| match Api::<DynamicObject>::all_with(
+        client.clone(),
+        &resource,
+    )
+    .list(&ListParams::default())
+    .await
+    {
+        Ok(list) => Ok(list.items),
+        Err(kube::Error::Api(status)) if status.is_not_found() || status.is_forbidden() => {
+            Ok(Vec::new())
+        }
+        Err(e) => Err(format!("reading {}s: {e}", resource.kind)),
+    };
+    let sessions = list(ApiResource::erase::<Session>(&())).await?;
+    let tools = list(ApiResource::erase::<Tool>(&())).await?;
+    Ok(refusals(
+        failing::<Session>(&sessions),
+        failing::<Tool>(&tools),
+    ))
+}
+
+/// How many of `objects` don't read as a `K`.
+fn failing<K: DeserializeOwned>(objects: &[DynamicObject]) -> usize {
+    objects
+        .iter()
+        .filter(|object| {
+            serde_json::to_value(object)
+                .and_then(serde_json::from_value::<K>)
+                .is_err()
+        })
+        .count()
+}
+
+/// The lines that stop an upgrade over `sessions` Sessions and `tools` Tools it can't read.
+fn refusals(sessions: usize, tools: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    if sessions > 0 {
+        lines.push(format!("{sessions} Sessions were issued by an earlier version, and this one can't read them, so the gateway would refuse every request: delete them with kubectl delete sessions.l8s.lemonade-server.ai -A --all, then issue new keys after the upgrade with l8s key create"));
+    }
+    if tools > 0 {
+        lines.push(format!("{tools} Tools are in a shape this version can't read, and their fields can't change in place, so the gateway would refuse every request: delete them with kubectl delete tools.l8s.lemonade-server.ai -A --all; the upgrade re-creates the chart's, and re-apply any you made in the new shape"));
+    }
+    lines
+}
+
 /// A chart's version, from the metadata helm show chart prints.
 #[derive(serde::Deserialize)]
 struct ChartVersion {
@@ -1933,6 +1986,35 @@ pub fn golden(name: &str, output: &impl fmt::Display) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tool_in_a_shape_this_version_can_t_read_stops_the_upgrade() {
+        let tool = |isolation: &str| -> DynamicObject {
+            serde_json::from_value(json!({
+                "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+                "kind": "Tool",
+                "metadata": {"name": isolation, "namespace": "lemonade"},
+                "spec": {
+                    "server": {"service": {"name": "lemonade-code-runner"}, "port": 8080},
+                    "capabilities": {"internet": false},
+                    "approvedFor": [],
+                    "isolation": isolation,
+                    "tools": ["run"],
+                    "descriptions": {"run": "Runs a program."},
+                    "inputSchemas": {"run": {"type": "object"}}
+                }
+            }))
+            .unwrap()
+        };
+        let tools = [tool("perCall"), tool("Teleport")];
+        assert_eq!(failing::<Tool>(&tools), 1);
+        assert_eq!(
+            refusals(0, failing::<Tool>(&tools)),
+            [
+                "1 Tools are in a shape this version can't read, and their fields can't change in place, so the gateway would refuse every request: delete them with kubectl delete tools.l8s.lemonade-server.ai -A --all; the upgrade re-creates the chart's, and re-apply any you made in the new shape"
+            ]
+        );
+    }
 
     #[cfg(unix)]
     #[test]
