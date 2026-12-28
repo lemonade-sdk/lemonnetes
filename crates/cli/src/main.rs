@@ -124,6 +124,9 @@ enum Command {
     ///
     /// On Linux, installs K3s, AMD's GPU device plugin, and Lemonnetes; on Windows, Lemonnetes in
     /// Rancher Desktop.
+    #[command(
+        after_help = "Examples:\n  l8s install                                  the default model, on the GPU\n  l8s install --cpu --model Qwen3-0.6B-GGUF    a small model, on the CPU\n  l8s install --model Qwen3-0.6B-GGUF --no-k3s on the cluster your kubeconfig reaches"
+    )]
     Install {
         #[command(flatten)]
         chart: ChartArgs,
@@ -239,7 +242,8 @@ enum Command {
         gateway_url: Option<String>,
     },
     #[command(
-        about = "Print OPENAI_BASE_URL, L8S_MCP_URL, OPENAI_API_KEY, and the certificate to trust, for apps"
+        about = "Print OPENAI_BASE_URL, L8S_MCP_URL, OPENAI_API_KEY, and the certificate to trust, for apps",
+        after_help = "Examples:\n  eval \"$(l8s env --user alice)\"            in bash, for apps started from it\n  l8s env --user alice | Invoke-Expression    in PowerShell"
     )]
     Env {
         /// The shell to print for [default: powershell on Windows, sh elsewhere].
@@ -545,13 +549,20 @@ struct Key {
 #[derive(Args)]
 struct Operator {
     /// The user to act as [default: config.json's, which l8s install records].
-    #[arg(long = "as", global = true, value_name = "USER", env = "L8S_AS")]
+    #[arg(
+        long = "as",
+        global = true,
+        value_name = "USER",
+        env = "L8S_AS",
+        display_order = 90
+    )]
     as_user: Option<String>,
     /// A group to act in, such as l8s:operators; give it again for more [default:
     /// config.json's, which l8s install records].
     #[arg(
         long = "as-group",
         global = true,
+        display_order = 90,
         value_name = "GROUP",
         env = "L8S_AS_GROUPS",
         value_delimiter = ','
@@ -561,6 +572,9 @@ struct Operator {
 
 #[derive(Subcommand)]
 enum KeyCommand {
+    #[command(
+        after_help = "Examples:\n  l8s key create --user alice                 saved for l8s env and l8s chat\n  l8s key create --user alice --label legal   for legal's engines alone\n  l8s key create --user alice --print         printed once, for a script"
+    )]
     /// Issue a key to a User, and save it for l8s env, readable only by you, print it once, or write
     /// it into a Secret: Lemonnetes keeps only its SHA-256.
     Create {

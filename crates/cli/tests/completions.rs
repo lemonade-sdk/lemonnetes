@@ -196,3 +196,29 @@ fn a_closed_pipe_or_a_full_disk_ends_without_a_panic() {
         );
     }
 }
+
+#[test]
+fn help_leads_newcomers_with_examples_and_the_person_before_the_operator() {
+    for (args, example) in [
+        (
+            &["install", "--help"][..],
+            "l8s install --model Qwen3-0.6B-GGUF",
+        ),
+        (
+            &["key", "create", "--help"],
+            "l8s key create --user alice --label legal",
+        ),
+        (&["env", "--help"], r#"eval "$(l8s env --user alice)""#),
+    ] {
+        let help = l8s(args);
+        assert!(
+            help.contains("Examples:") && help.contains(example),
+            "{args:?}: {help}"
+        );
+    }
+    let help = l8s(&["key", "create", "--help"]);
+    assert!(
+        help.find("--user").unwrap() < help.find("--as ").unwrap(),
+        "{help}"
+    );
+}
