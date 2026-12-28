@@ -884,11 +884,7 @@ impl Options {
     /// Installs Lemonnetes, or upgrades its release with `values` alone, or with `dry_run`, prints how.
     pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         let k3s_server = Path::new(K3S_SERVER);
-        // A plain install on a stopped K3s or Rancher Desktop goes on to the steps that start it.
-        let bootstrap =
-            !self.no_k3s && self.values.is_empty() && self.several_hosts == SeveralHosts::No;
-        let existing =
-            self.serves_hosts_alone() && on_release(self, settings, k3s_server, bootstrap)?;
+        let existing = self.serves_hosts_alone() && on_release(self, settings, k3s_server)?;
         let hosts = existing && crate::grow::hosts_in_play(self, settings)?;
         if hosts
             && self.values.is_empty()
@@ -1964,34 +1960,26 @@ fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [St
 pub fn upgrades(options: &Options, settings: &Settings, k3s_server: &Path) -> Result<bool, String> {
     Ok(
         (!options.values.is_empty() || options.several_hosts != SeveralHosts::No)
-            && on_release(options, settings, k3s_server, false)?,
+            && on_release(options, settings, k3s_server)?,
     )
 }
 
 /// Whether the release exists on the cluster l8s installed here before, or on the one the
-/// kubeconfig reaches with `--no-k3s`. On a first run, or once `k3s-uninstall.sh` removed
-/// `k3s_server`, the datastore of the K3s whose kubeconfig l8s keeps, the kubeconfig's cluster
-/// isn't the one the install would make, so `helm status` never runs then. config.json pins no
-/// context for the K3s l8s installs, so a kubeconfig there with a pinned context, as `--no-k3s`
-/// leaves, is another cluster's. With `bootstrap`, a cluster Helm can't connect to counts as no
-/// release, as `found` says.
-fn on_release(
-    options: &Options,
-    settings: &Settings,
-    k3s_server: &Path,
-    bootstrap: bool,
-) -> Result<bool, String> {
-    let uninstalled = settings.file.context.is_none()
-        && settings.kubeconfig.as_deref()
-            == Some(settings.dirs.config.join("kubeconfig").as_path())
-        && !k3s_server.exists();
-    Ok(
-        (options.no_k3s || (settings.dirs.file().exists() && !uninstalled))
-            && found(
-                helm_output(settings, &["status", &settings.release]),
-                bootstrap,
-            )?,
-    )
+/// kubeconfig reaches with `--no-k3s`: none on a first run, or where config.json records a K3s
+/// l8s created whose datastore, `k3s_server`, is gone, as after `k3s-uninstall.sh`.
+fn on_release(options: &Options, settings: &Settings, k3s_server: &Path) -> Result<bool, String> {
+    if !options.no_k3s
+        && (!settings.dirs.file().exists() || (settings.file.k3s.is_some() && !k3s_server.exists()))
+    {
+        return Ok(false);
+    }
+    installed(settings).map_err(|e| {
+        if options.no_k3s {
+            e
+        } else {
+            format!("{e}\nIf this host's K3s or Rancher Desktop is stopped, start it, and run l8s install again.")
+        }
+    })
 }
 
 /// Upgrades the existing release with `options.values` alone, from the chart and version it
@@ -2439,31 +2427,12 @@ pub async fn recover(settings: &Settings, failed: String, attempt: &str) -> Stri
     message
 }
 
-/// Whether the release exists where `settings` point, as Helm sees it. `upgrades` only calls
-/// this once a cluster is already expected to answer, so an error here, such as a lost API
-/// server or an expired kubeconfig, is a real failure, not an absent release, and comes back as
-/// one; only Helm's own "release: not found" does.
+/// Whether the release exists where `settings` point, as Helm sees it: only Helm's own "release:
+/// not found" is none, and any other error, such as an unreachable cluster, stays one.
 pub fn installed(settings: &Settings) -> Result<bool, String> {
-    found(helm_output(settings, &["status", &settings.release]), false)
-}
-
-/// Whether `helm status` found the release, from its `status`; with `bootstrap`, a cluster Helm
-/// can't connect to counts as none, as a stopped local K3s or Rancher Desktop is, which the
-/// install then starts. Any other error, such as a refused credential, stays one.
-fn found(status: Result<String, String>, bootstrap: bool) -> Result<bool, String> {
-    match status {
+    match helm_output(settings, &["status", &settings.release]) {
         Ok(_) => Ok(true),
         Err(e) if e.contains("release: not found") => Ok(false),
-        Err(e)
-            if bootstrap
-                && e.to_lowercase().contains("kubernetes cluster unreachable")
-                && e.contains("dial tcp")
-                && !["Unauthorized", "forbidden", "credentials"]
-                    .iter()
-                    .any(|refusal| e.contains(refusal)) =>
-        {
-            Ok(false)
-        }
         Err(e) => Err(e),
     }
 }
@@ -4900,9 +4869,9 @@ mod tests {
         assert!(!upgrades(&options, &first, Path::new(K3S_SERVER)).unwrap());
     }
 
-    /// After `k3s-uninstall.sh`, config.json still names the kubeconfig l8s copied from the removed
-    /// K3s, whose server no longer answers; real Helm runs against it, so only the datastore's
-    /// absence keeps the install from failing as unreachable.
+    /// After `k3s-uninstall.sh`, config.json still records the K3s l8s created, and names the
+    /// kubeconfig it copied, whose server no longer answers; real Helm runs against it, so only the
+    /// datastore's absence keeps the install from failing as unreachable.
     #[cfg(unix)]
     #[test]
     fn values_files_install_afresh_once_k3s_s_datastore_is_gone_whatever_config_json_says() {
@@ -4913,6 +4882,7 @@ mod tests {
         fs::copy(&cluster.0, &kubeconfig).unwrap();
         let file = File {
             kubeconfig: Some(kubeconfig),
+            k3s: Some(K3sOrigin::Created),
             ..File::default()
         };
         file.write(&dir.join("config.json")).unwrap();
@@ -4942,6 +4912,10 @@ mod tests {
         assert_eq!(fresh, Ok(false));
         let refused = unreachable.unwrap_err();
         assert!(refused.contains("cluster unreachable"), "{refused}");
+        assert!(
+            refused.ends_with("start it, and run l8s install again."),
+            "{refused}"
+        );
     }
 
     /// `--no-k3s` pins the context of the kubeconfig it used, which may sit where l8s keeps the
@@ -5220,27 +5194,6 @@ mod tests {
         }
         .unwrap_err();
         assert!(refused.contains("cluster unreachable"), "{refused}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_plain_install_on_a_stopped_local_cluster_goes_on_to_start_it_and_a_refusal_stops_it() {
-        // As Helm 4.3 says it.
-        let down = Err("helm status lemonade failed: Error: kubernetes cluster unreachable: Get \"https://127.0.0.1:6443/version\": dial tcp 127.0.0.1:6443: connect: connection refused".to_owned());
-        assert_eq!(found(down.clone(), true), Ok(false));
-        assert!(
-            found(down, false).is_err(),
-            "--no-k3s or --values reach the cluster they name"
-        );
-        let refused = Err("helm status lemonade failed: Error: kubernetes cluster unreachable: the server has asked for the client to provide credentials".to_owned());
-        assert!(found(refused, true).is_err());
-        let forbidden = Err("helm status lemonade failed: Error: query: failed to query with labels: secrets is forbidden: User \"bob\" cannot list resource \"secrets\"".to_owned());
-        assert!(found(forbidden, true).is_err());
-        assert_eq!(
-            found(Err("Error: release: not found".to_owned()), false),
-            Ok(false)
-        );
-        assert_eq!(found(Ok("STATUS: deployed".to_owned()), false), Ok(true));
     }
 
     #[cfg(unix)]
