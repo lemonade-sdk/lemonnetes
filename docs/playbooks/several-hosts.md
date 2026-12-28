@@ -403,7 +403,13 @@ helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alph
 
 **Then upgrade.** The chart refuses two upgrades whose Jobs would run before their passwords exist: one that builds for ROCm from a release before the ROCm build Jobs' own registry password, and one with hosts from a release that gave `registry.existingSecret`. Uninstall such a release with `helm -n lemonade uninstall lemonade`, which keeps the custom resource definitions and both volumes, then install as above.
 
-It also refuses a release whose registry is on port 30500, the chart's default before 30050, until its values keep the hosts' port: add `zot.service.nodePort: 30500`, through `l8s install --values` or Helm's `--set`.
+It also refuses a release whose registry is on port 30500, the chart's default before 30050, until its values keep the hosts' port. Add this to the values file you upgrade with, through `l8s install --values` or Helm's `-f`:
+
+```yaml
+zot:
+  service:
+    nodePort: 30500
+```
 
 **Good to know:**
 

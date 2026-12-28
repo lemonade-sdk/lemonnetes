@@ -133,6 +133,10 @@ jobs:
             echo ---
             helm template lemonade deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
           } > "$RUNNER_TEMP/chart.yaml"
+          # The several-hosts playbook's values that keep a release's registry on port 30500, which the chart otherwise refuses.
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Upgrade" "$RUNNER_TEMP/zot-port" --language yaml --containing nodePort --count 1
+          helm template lemonade deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true \
+            --set registry.address=registry.example:30500 -f "$RUNNER_TEMP/zot-port/1.yaml" --kube-version "$k3s" > /dev/null
           # With apiKey.existingSecret set, as GitOps tools need it, a second render matches the first.
           helm template lemonade deploy/chart/lemonnetes -f "$every" | diff "$RUNNER_TEMP/every.yaml" -
           # The PodMonitor's schema comes from the CRDs catalog, and Lemonnetes's own kinds' from its CRDs. agent-sandbox's
