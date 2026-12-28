@@ -92,11 +92,6 @@ VAULT = (
 
 
 @pytest.fixture(scope="module")
-def model(pytestconfig: pytest.Config) -> str:
-    return pytestconfig.getoption("--model")
-
-
-@pytest.fixture(scope="module")
 def people() -> list[str]:
     """Keys issued by the workflow to several people at label finance."""
     issued = os.environ.get("KEYS_PEOPLE", "").split()
@@ -485,6 +480,7 @@ def test_the_messages_api_calls_a_tool_and_answers_from_its_result(
     assert called["stop_reason"] == "tool_use", called
     (call,) = [block for block in called["content"] if block["type"] == "tool_use"]
     assert call["name"] == "multiply", called
+    fastjsonschema.validate(MULTIPLY["input_schema"], call["input"])
     assert sorted(call["input"].values()) == [6, 7], called
     asked["messages"] += [
         {"role": "assistant", "content": called["content"]},

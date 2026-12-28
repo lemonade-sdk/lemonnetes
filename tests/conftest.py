@@ -896,6 +896,11 @@ def backend(pytestconfig: pytest.Config) -> str:
 
 
 @pytest.fixture(scope="session")
+def model(pytestconfig: pytest.Config) -> str:
+    return pytestconfig.getoption("--model")
+
+
+@pytest.fixture(scope="session")
 def lemonade() -> Lemonade:
     base_url = os.environ.get("OPENAI_BASE_URL")
     key = os.environ.get("OPENAI_API_KEY")
@@ -907,18 +912,17 @@ def lemonade() -> Lemonade:
 
 
 @pytest.fixture(scope="session")
-def loaded_model(pytestconfig: pytest.Config, lemonade: Lemonade) -> LoadedModel:
-    name = pytestconfig.getoption("--model")
+def loaded_model(model: str, lemonade: Lemonade) -> LoadedModel:
     status, body, _ = lemonade.call("unload", {})
     assert status == 200, body
     before = lemonade.gpu_gb_used()
-    status, body, _ = lemonade.call("load", {"model_name": name}, timeout=1800)
+    status, body, _ = lemonade.call("load", {"model_name": model}, timeout=1800)
     assert status == 200, body
     after = lemonade.gpu_gb_used()
     status, health, _ = lemonade.call("health")
     assert status == 200, health
-    entries = [m for m in health["all_models_loaded"] if m["model_name"] == name]
-    assert entries, f"health doesn't list {name} as loaded: {health}"
+    entries = [m for m in health["all_models_loaded"] if m["model_name"] == model]
+    assert entries, f"health doesn't list {model} as loaded: {health}"
     return LoadedModel(
         entry=entries[0],
         gpu_gb_gained=None if before is None else after - before,
