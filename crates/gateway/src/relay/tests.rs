@@ -4,7 +4,6 @@ use bytes::Bytes;
 use http::header::CONTENT_TYPE;
 use http::{Request, StatusCode};
 use http_body_util::{BodyExt, Empty};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::*;
 use crate::harness::*;
@@ -98,16 +97,14 @@ fn a_repeated_label_or_a_series_the_dropped_labels_told_apart_is_relayed_once() 
 
 #[tokio::test]
 async fn the_gateway_says_whether_each_lemonade_answered_its_last_relay() {
-    let (control, _sessions, engine) = control();
-    let (gateway, engine) = gateway_and_engine(control, engine);
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
     let served = tokio::spawn(async move {
-        let (mut socket, _) = engine.accept().await.unwrap();
-        let mut request = [0u8; 4096];
-        let _ = socket.read(&mut request).await.unwrap();
-        socket
-            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 19\r\n\r\nlemonade_server_up 1")
+        engine
+            .take()
             .await
-            .unwrap();
+            .answer(200, "text/plain", "lemonade_server_up 1")
+            .await;
     });
     let get = |path: &str| Request::get(path).body(Empty::<Bytes>::new()).unwrap();
     let reached = || async {
@@ -145,29 +142,15 @@ async fn the_gateway_says_whether_each_lemonade_answered_its_last_relay() {
 
 #[tokio::test]
 async fn lemonades_metrics_are_read_with_its_key_and_relayed_with_none() {
-    let (control, _sessions, engine) = control();
-    let (gateway, engine) = gateway_and_engine(control, engine);
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
     let lemonade = include_str!("../../tests/lemonade-metrics.txt");
     let served = tokio::spawn(async move {
-        let (mut socket, _) = engine.accept().await.unwrap();
-        let mut request = Vec::new();
-        while !request.ends_with(b"\r\n\r\n") {
-            let mut chunk = [0u8; 4096];
-            let n = socket.read(&mut chunk).await.unwrap();
-            assert!(n > 0);
-            request.extend_from_slice(&chunk[..n]);
-        }
-        socket
-            .write_all(
-                format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: text/plain; version=0.0.4\r\ncontent-length: {}\r\n\r\n{lemonade}",
-                    lemonade.len()
-                )
-                .as_bytes(),
-            )
-            .await
-            .unwrap();
-        String::from_utf8(request).unwrap().to_ascii_lowercase()
+        let sent = engine.take().await;
+        let request = sent.text.to_ascii_lowercase();
+        sent.answer(200, "text/plain; version=0.0.4", lemonade)
+            .await;
+        request
     });
     let scrape = || {
         Request::get("/metrics/lemonade")

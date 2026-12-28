@@ -102,8 +102,8 @@ async fn a_path_not_served_or_a_method_its_route_doesnt_take_is_refused() {
 
 #[tokio::test]
 async fn each_route_lemonade_serves_under_api_v1_answers_there_as_under_v1() {
-    let (control, _sessions, engine) = control();
-    let (gateway, engine) = gateway_and_engine(control, engine);
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
     let send = |method: Method, path: &str, body: &'static str| {
         let request = Request::builder()
             .method(method)
@@ -158,13 +158,16 @@ async fn each_route_lemonade_serves_under_api_v1_answers_there_as_under_v1() {
     }
     // An alias reaches the engine at the route's /v1 path.
     let call = tokio::spawn(send(Method::POST, "/api/v1/chat/completions", CHAT));
-    let (mut socket, _) = engine.accept().await.unwrap();
-    let request = received(&mut socket).await;
+    let taken = engine.take().await;
     assert!(
-        request.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"),
-        "{request}"
+        taken
+            .text
+            .starts_with("POST /v1/chat/completions HTTP/1.1\r\n"),
+        "{}",
+        taken.text
     );
-    answer(call, socket).await;
+    taken.json(r#"{"model": "x", "choices": []}"#).await;
+    assert_eq!(call.await.unwrap().unwrap().status(), StatusCode::OK);
 }
 
 #[tokio::test]
@@ -397,29 +400,12 @@ async fn an_unknown_key_is_refused_before_its_body_is_read() {
 
 #[test]
 fn a_request_refused_before_it_opens_is_audited_under_its_key() {
-    let logged = Captured::default();
-    let seen = logged.clone();
-    let _logging = log_json(move || seen.clone());
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    runtime.block_on(async {
-        let gateway = Arc::new(Gateway::new(control().0, config()));
-        let response = gateway
-            .handle(
-                Request::post("/v1/chat/completions")
-                    .header(AUTHORIZATION, format!("Bearer {KEY}"))
-                    .body(Full::new(Bytes::from_static(
-                        br#"{"model": "Qwen3-0.6B", "messages": [], "id_slot": 0}"#,
-                    )))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let text = logged(|_| async {
+        let gateway = World::alice().0.gateway(config());
+        let body = r#"{"model": "Qwen3-0.6B", "messages": [], "id_slot": 0}"#;
+        let (status, _) = called(&gateway, post("/v1/chat/completions", KEY, body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
     });
-    let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
     let line = text
         .lines()
         .find(|line| line.contains("request_refused"))
