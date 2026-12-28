@@ -464,3 +464,20 @@ tests:
       apiVersions: [v1/ServiceAccount, extensions.agents.x-k8s.io/v1beta1/SandboxTemplate]
     asserts:
       - notFailedTemplate: {}
+
+  - it: gives agentgateway and the code runner the gateway's PriorityClass
+    template: tools.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.priorityClassName
+          value: l8s-lemonade-lemonade-100000
+        documentSelector: {path: kind, value: Deployment, matchMany: true}
+
+  - it: gives agentgateway and the code runner no PriorityClass with priority 0
+    template: tools.yaml
+    set:
+      priority: 0
+    asserts:
+      - notExists:
+          path: spec.template.spec.priorityClassName
+        documentSelector: {path: kind, value: Deployment, matchMany: true}

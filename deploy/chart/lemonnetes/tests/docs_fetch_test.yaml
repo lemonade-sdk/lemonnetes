@@ -200,3 +200,20 @@ tests:
       - notExists:
           path: spec.template.spec.affinity
         documentSelector: {path: kind, value: Deployment, matchMany: true}
+
+  - it: gives the docs fetcher and its proxy the gateway's PriorityClass
+    template: docs-fetch.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.priorityClassName
+          value: l8s-lemonade-lemonade-100000
+        documentSelector: {path: kind, value: Deployment, matchMany: true}
+
+  - it: gives the docs fetcher and its proxy no PriorityClass with priority 0
+    template: docs-fetch.yaml
+    set:
+      priority: 0
+    asserts:
+      - notExists:
+          path: spec.template.spec.priorityClassName
+        documentSelector: {path: kind, value: Deployment, matchMany: true}

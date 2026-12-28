@@ -232,7 +232,7 @@ A namespace admin without cluster-wide rights follows [Install as a namespace ad
   - **The chart's own** is self-signed and lasts 825 days. The `lemonade-gateway-tls` Secret keeps it across upgrades and uninstalls. A rollback reapplies the old one.
   - **cert-manager's** is signed by the install's own CA and renewed by cert-manager, so apps notice only a new CA.
   - **Expiry:** `l8s status` shows when it expires, and for the chart's own, when an upgrade starts replacing it.
-- **Priority:** the gateway and Lemonade share the chart's PriorityClass, which keeps them on a node short of memory and never preempts other pods.
+- **Priority:** the gateway, Lemonade, and the tools share the chart's PriorityClass, which keeps them on a node short of memory and never preempts other pods.
 - **What the gateway does with each request** is in [design.md](../design.md#the-gateway). It adds the `L8s-Label` header to every answer to a valid key, as [label.schema.json](../../deploy/chart/lemonnetes/label.schema.json) describes, and shares its prompt cache within the same tags, never across them ([a stated risk](../security.md#threats)). [Errors from the gateway](troubleshooting.md#errors-from-the-gateway) lists each refusal.
 
 ### Tune the gateway

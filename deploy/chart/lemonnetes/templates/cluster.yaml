@@ -105,7 +105,7 @@ metadata:
 value: {{ .Values.priority }}
 preemptionPolicy: Never
 globalDefault: false
-description: Lemonnetes's gateway and Lemonade, in {{ .Release.Namespace }}
+description: Lemonnetes's gateway, Lemonade, and tools, in {{ .Release.Namespace }}
 {{- end }}
 {{- if .Values.tools.enabled }}
 {{- $sandboxes := include "l8s.sandboxNamespace" . }}

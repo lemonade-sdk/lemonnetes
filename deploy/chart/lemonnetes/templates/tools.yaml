@@ -56,6 +56,9 @@ spec:
       {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
+      {{- if .Values.priority }}
+      priorityClassName: {{ include "l8s.priorityClass" . }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -172,6 +175,9 @@ spec:
       {{- if .Values.hostKinds }}
       # On the server, where the gateway's image is imported and the gateway runs, rather than on a workstation.
       {{- include "l8s.onServer" . | nindent 6 }}
+      {{- end }}
+      {{- if .Values.priority }}
+      priorityClassName: {{ include "l8s.priorityClass" . }}
       {{- end }}
       securityContext:
         runAsNonRoot: true

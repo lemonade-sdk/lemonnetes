@@ -37,7 +37,7 @@ gpuMemoryMiB: 0
 # gpuMemoryMiB counts: docs/playbooks/models.md, On a GPU.
 engineOverheadMiB: 1536
 
-# With the gateway, the PriorityClass value of its pod and Lemonade's, which never preempts. 0: none.
+# With the gateway, the PriorityClass value of its pod, Lemonade's, and the tools', which never preempts. 0: none.
 priority: 100000
 
 # The Node for Lemonade and its engines, or with hostKinds, the server's. Empty: the cluster's only Node.
