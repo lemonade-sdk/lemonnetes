@@ -12,8 +12,7 @@ use bytes::Bytes;
 use control::policy::Denial;
 use control::{Answer, Candidate, Control, ErrorCode, ErrorReply, KeyHash, Name, RequestOpened};
 use http::header::{
-    ACCEPT, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_TYPE,
-    RETRY_AFTER,
+    ACCEPT, ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_TYPE, RETRY_AFTER,
 };
 use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
 use http_body::Frame;
@@ -42,7 +41,7 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 pub type Body = BoxBody<Bytes, BoxError>;
 
 /// The largest request body accepted: prompts are text, and long ones are still well below this.
-pub const MAX_BODY: usize = 16 << 20;
+const MAX_BODY: usize = 16 << 20;
 /// The largest JSON answer, or line of a streamed one, read whole, to give back its `model` as the
 /// client named it.
 const MAX_ANSWER: usize = 8 << 20;
@@ -194,19 +193,6 @@ pub fn key(headers: &HeaderMap) -> Option<KeyHash> {
         .map(KeyHash::of)
 }
 
-/// The most body bytes a request with `headers` may send: its `Content-Length`, or `max` without
-/// one. `None` if that length is malformed or past `max`.
-pub fn body_limit(headers: &HeaderMap, max: usize) -> Option<usize> {
-    match headers.get(CONTENT_LENGTH) {
-        Some(value) => value
-            .to_str()
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .filter(|n| *n <= max),
-        None => Some(max),
-    }
-}
-
 /// Told once how an engine's streamed answer ended.
 type End = Box<dyn FnOnce(Ended) + Send + Sync>;
 
@@ -222,7 +208,7 @@ pub struct Gateway {
     control: Control,
     lemonade_key: String,
     /// Bytes of request bodies held at once, from before one is read until it's sent on: each
-    /// takes twice its `Content-Length`, or `MAX_BODY`, while it's read and checked, then the
+    /// takes twice its declared length, or `MAX_BODY`, while it's read and checked, then the
     /// size of the body sent on.
     body_budget: Arc<Semaphore>,
     body_budget_size: u32,
@@ -996,7 +982,11 @@ impl Gateway {
                 "the request body is too large or was cut off",
             )
         };
-        let length = body_limit(request.headers(), max).ok_or_else(too_large)?;
+        // hyper refuses a malformed Content-Length, and its body's size hint is the one it gives.
+        let declared = http_body::Body::size_hint(request.body()).upper();
+        let length = declared
+            .map_or(Some(max), |n| usize::try_from(n).ok().filter(|n| *n <= max))
+            .ok_or_else(too_large)?;
         let share_size = (self.body_budget_size / USER_SHARE).max(1);
         let (share, reads) = {
             let mut shares = self.user_shares.lock();
@@ -2020,6 +2010,39 @@ mod tests {
     const IDLE: Duration = Duration::from_secs(60);
     const ROOMY: u32 = 1 << 30;
     const PARALLEL: usize = 4;
+
+    /// A body that declares `length` bytes, as hyper's does from a Content-Length, and never sends
+    /// them; `polled` is set once it's read.
+    pub(super) struct Stalled {
+        pub(super) length: u64,
+        pub(super) polled: Arc<AtomicBool>,
+    }
+
+    impl Stalled {
+        pub(super) fn new(length: u64) -> Self {
+            Self {
+                length,
+                polled: Arc::default(),
+            }
+        }
+    }
+
+    impl http_body::Body for Stalled {
+        type Data = Bytes;
+        type Error = Infallible;
+
+        fn poll_frame(
+            self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+            self.polled.store(true, Ordering::SeqCst);
+            Poll::Pending
+        }
+
+        fn size_hint(&self) -> http_body::SizeHint {
+            http_body::SizeHint::with_exact(self.length)
+        }
+    }
 
     fn tracked<B>(inner: B) -> (Tracked<B>, Arc<StdMutex<Vec<bool>>>) {
         let ends = Arc::new(StdMutex::new(Vec::new()));
@@ -5373,15 +5396,10 @@ mod tests {
             IDLE,
             PARALLEL,
         ));
-        let request = |length: usize, polled: Arc<AtomicBool>| {
-            let body = StreamBody::new(stream::poll_fn(move |_| {
-                polled.store(true, Ordering::SeqCst);
-                Poll::<Option<Result<Frame<Bytes>, Infallible>>>::Pending
-            }));
+        let request = |length: u64, polled: Arc<AtomicBool>| {
             Request::post("/v1/chat/completions")
                 .header(AUTHORIZATION, format!("Bearer {KEY}"))
-                .header(CONTENT_LENGTH, length)
-                .body(body)
+                .body(Stalled { length, polled })
                 .unwrap()
         };
         let (first, second) = (Arc::default(), Arc::<AtomicBool>::default());
@@ -5422,13 +5440,11 @@ mod tests {
         assert_eq!(held().await.as_deref(), Some("0"));
     }
 
-    /// A chat request under `key` with `body`, and its `Content-Length`.
+    /// A chat request under `key` with `body`.
     fn sized(key: &str, body: impl Into<Bytes>) -> Request<Full<Bytes>> {
-        let body = body.into();
         Request::post("/v1/chat/completions")
             .header(AUTHORIZATION, format!("Bearer {key}"))
-            .header(CONTENT_LENGTH, body.len())
-            .body(Full::new(body))
+            .body(Full::new(body.into()))
             .unwrap()
     }
 
@@ -5520,13 +5536,11 @@ mod tests {
             .iter()
             .chain(alice)
             .map(|key| {
-                let body = StreamBody::new(stream::pending::<Result<Frame<Bytes>, Infallible>>());
                 tokio::spawn(
                     gateway.clone().handle(
                         Request::post("/v1/chat/completions")
                             .header(AUTHORIZATION, format!("Bearer {key}"))
-                            .header(CONTENT_LENGTH, 16 << 20)
-                            .body(body)
+                            .body(Stalled::new(16 << 20))
                             .unwrap(),
                     ),
                 )
@@ -5677,14 +5691,18 @@ mod tests {
     async fn an_upload_past_the_largest_body_is_refused_before_its_parts_are_read() {
         let (control, _sessions, engine) = control();
         let (gateway, _engine) = gateway_and_engine(control, engine);
-        let upload = |length: Option<usize>, body: Bytes| {
-            let mut request = Request::post("/v1/audio/transcriptions")
+        let upload = |declared: bool, body: Bytes| {
+            let request = Request::post("/v1/audio/transcriptions")
                 .header(AUTHORIZATION, format!("Bearer {KEY}"))
                 .header(CONTENT_TYPE, "multipart/form-data; boundary=b0");
-            if let Some(length) = length {
-                request = request.header(CONTENT_LENGTH, length);
-            }
-            request.body(Full::new(body)).unwrap()
+            let body = if declared {
+                Full::new(body).boxed()
+            } else {
+                BodyExt::boxed(StreamBody::new(stream::iter([Ok::<_, Infallible>(
+                    Frame::data(body),
+                )])))
+            };
+            request.body(body).unwrap()
         };
         let mut past =
             b"--b0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\r\n"
@@ -5692,16 +5710,16 @@ mod tests {
         past.resize(MAX_BODY + 1, b'a');
         let past = Bytes::from(past);
         // Said up front, refused unread; sent without a length, refused once it passes the bound.
-        for length in [Some(past.len()), None] {
+        for declared in [true, false] {
             let response = gateway
                 .clone()
-                .handle(upload(length, past.clone()))
+                .handle(upload(declared, past.clone()))
                 .await
                 .unwrap();
             assert_eq!(
                 response.status(),
                 StatusCode::PAYLOAD_TOO_LARGE,
-                "{length:?}"
+                "{declared}"
             );
             let body = response.into_body().collect().await.unwrap().to_bytes();
             let refusal: Value = serde_json::from_slice(&body).unwrap();
@@ -5828,11 +5846,10 @@ mod tests {
             }
             let past = Request::post(path)
                 .header(AUTHORIZATION, format!("Bearer {KEY}"))
-                .header(CONTENT_LENGTH, MAX_BODY + 1)
-                .body(Full::new(Bytes::new()))
+                .body(Stalled::new(MAX_BODY as u64 + 1))
                 .unwrap();
             check(
-                refusal_code(send(past).await.unwrap()).await,
+                refusal_code(gateway.clone().handle(past).await.unwrap()).await,
                 "body_too_large",
             );
             let tools = Request::post("/mcp")
@@ -6024,10 +6041,7 @@ mod tests {
             let stalled = |key: &str| {
                 Request::post("/v1/chat/completions")
                     .header(AUTHORIZATION, format!("Bearer {key}"))
-                    .header(CONTENT_LENGTH, 10)
-                    .body(StreamBody::new(stream::pending::<
-                        Result<Frame<Bytes>, Infallible>,
-                    >()))
+                    .body(Stalled::new(10))
                     .unwrap()
             };
             check(
@@ -6117,7 +6131,6 @@ mod tests {
         let _holder = queue(&gateway, [sized(KEY, LONG_CHAT)]).await;
         let waiting = Request::post("/v1/chat/completions")
             .header(AUTHORIZATION, "Bearer l8s-b")
-            .header(CONTENT_LENGTH, 10)
             .body(Full::new(Bytes::from_static(b"0123456789")))
             .unwrap();
         let (status, after) = retry_after(&gateway, waiting).await;
@@ -6964,10 +6977,7 @@ data: {"type":"message_start","message":{"content":[]}}
         let stalled = |key: &str| {
             Request::post("/v1/chat/completions")
                 .header(AUTHORIZATION, format!("Bearer {key}"))
-                .header(CONTENT_LENGTH, 10)
-                .body(StreamBody::new(stream::pending::<
-                    Result<Frame<Bytes>, Infallible>,
-                >()))
+                .body(Stalled::new(10))
                 .unwrap()
         };
         let reading: Vec<_> = (0..16)
@@ -7005,10 +7015,7 @@ data: {"type":"message_start","message":{"content":[]}}
         let stalled = |key: &str| {
             Request::post("/v1/chat/completions")
                 .header(AUTHORIZATION, format!("Bearer {key}"))
-                .header(CONTENT_LENGTH, 10)
-                .body(StreamBody::new(stream::pending::<
-                    Result<Frame<Bytes>, Infallible>,
-                >()))
+                .body(Stalled::new(10))
                 .unwrap()
         };
         let alice = tokio::spawn(gateway.clone().handle(stalled("l8s-a")));

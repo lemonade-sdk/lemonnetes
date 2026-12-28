@@ -1,13 +1,12 @@
 //! A request's headers, one `name: value` per line: the key the gateway reads is one a bearer
-//! token or an x-api-key header carries, and no other header changes it; a key a client sends
-//! either way reads back; and the body limit is at most the largest body, and is the
-//! Content-Length a client sends.
+//! token or an x-api-key header carries, and no other header changes it; and a key a client sends
+//! either way reads back.
 
 #![no_main]
 
 use control::KeyHash;
-use gateway::server::{self, MAX_BODY};
-use http::header::{AUTHORIZATION, CONTENT_LENGTH};
+use gateway::server;
+use http::header::AUTHORIZATION;
 use http::{HeaderMap, HeaderName, HeaderValue};
 use libfuzzer_sys::fuzz_target;
 
@@ -71,24 +70,4 @@ fuzz_target!(|data: &[u8]| {
         let alone = HeaderMap::from_iter([(X_API_KEY, anthropic)]);
         assert_eq!(server::key(&alone), expected, "an x-api-key misread");
     }
-
-    let limit = server::body_limit(&headers, MAX_BODY);
-    assert!(
-        limit.is_none_or(|n| n <= MAX_BODY),
-        "a limit past the largest body"
-    );
-    if !headers.contains_key(CONTENT_LENGTH) {
-        assert_eq!(limit, Some(MAX_BODY));
-    }
-    // A Content-Length as a client sends it, on either side of the largest body.
-    let declared = data
-        .iter()
-        .fold(0u64, |n, &b| n.wrapping_mul(31).wrapping_add(u64::from(b)))
-        % (2 * MAX_BODY as u64);
-    let sized = HeaderMap::from_iter([(CONTENT_LENGTH, HeaderValue::from(declared))]);
-    assert_eq!(
-        server::body_limit(&sized, MAX_BODY),
-        usize::try_from(declared).ok().filter(|n| *n <= MAX_BODY),
-        "Content-Length {declared} misread"
-    );
 });

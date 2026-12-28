@@ -499,9 +499,9 @@ mod tests {
 
     use control::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User, UserSpec};
     use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, Stores};
-    use http::header::{AUTHORIZATION, CONTENT_LENGTH};
+    use http::header::AUTHORIZATION;
     use http_body::Frame;
-    use http_body_util::{Empty, StreamBody};
+    use http_body_util::Empty;
     use hyper::server::conn::http1;
     use hyper::service::service_fn;
     use hyper_util::rt::TokioIo;
@@ -941,10 +941,7 @@ mod tests {
             Request::post("/mcp")
                 .header(AUTHORIZATION, format!("Bearer {key}"))
                 .header(ACCEPT, "application/json, text/event-stream")
-                .header(CONTENT_LENGTH, 10)
-                .body(StreamBody::new(futures::stream::pending::<
-                    Result<Frame<Bytes>, Infallible>,
-                >()))
+                .body(super::super::tests::Stalled::new(10))
                 .unwrap()
         };
         let reading: Vec<_> = (0..16)
