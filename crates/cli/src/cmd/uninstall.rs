@@ -232,7 +232,7 @@ impl ThisHost {
     fn has_release(&self, keep_k3s: bool) -> bool {
         match self.k3s {
             K3s::Elsewhere => true,
-            K3s::Server { present } => present && keep_k3s,
+            K3s::Server { .. } => keep_k3s,
             K3s::Agent { .. } => false,
         }
     }
@@ -518,28 +518,17 @@ pub fn kept(here: &ThisHost, options: Options, settings: &Settings, sandbox: boo
                 "l8s: --keep-k3s keeps K3s, and the files l8s wrote for it, on this host; on the cluster's server, l8s uninstall removes Lemonnetes.{registries}"
             );
         }
-        K3s::Agent { present: true } => {
-            return "l8s: removed K3s's agent from this host, with the files and firewall rules l8s join added. Its Node stays on the server, NotReady: kubectl delete node <name> there removes it.".to_owned();
-        }
-        K3s::Agent { present: false } => {
+        K3s::Agent { .. } => {
             return format!(
-                "l8s: K3s isn't on this host; removed the files and firewall rules l8s install or join left{ca}."
+                "l8s: removed K3s's agent, if it was here, with the files and firewall rules l8s install or join added{ca}. Its Node stays on the server, NotReady: kubectl delete node <name> there removes it."
             );
         }
-        K3s::Server { present: true } if !options.keep_k3s => {
+        K3s::Server { .. } if !options.keep_k3s => {
             return format!(
-                "l8s: removed K3s, and with all it stored, {release}, its models, the Users and keys, and the gateway's certificate{ca}."
+                "l8s: removed K3s, if it was here, and with all it stored, {release}, its models, the Users and keys, and the gateway's certificate{ca}."
             );
         }
-        K3s::Server { present: false } if !options.keep_k3s => {
-            return format!(
-                "l8s: K3s was gone from this host already; removed the files l8s install left{ca}."
-            );
-        }
-        K3s::Server { present: false } => {
-            return "l8s: K3s is gone from this host already, so --keep-k3s keeps nothing; l8s uninstall without it removes the files l8s install left.".to_owned();
-        }
-        K3s::Elsewhere | K3s::Server { present: true } => {}
+        K3s::Elsewhere | K3s::Server { .. } => {}
     }
     let mut kept = Vec::new();
     if !options.remove_models {
@@ -1791,7 +1780,9 @@ mod tests {
         assert!(!said.contains("Users and keys"), "{said}");
         let said = kept(&host(SERVER, false), Options::default(), &ours(), false);
         assert!(
-            said.contains("removed K3s, and with all it stored, lemonade, its models"),
+            said.contains(
+                "removed K3s, if it was here, and with all it stored, lemonade, its models"
+            ),
             "{said}"
         );
         assert!(
@@ -1804,20 +1795,16 @@ mod tests {
         };
         let said = kept(&host(SERVER, false), kept_k3s, &ours(), false);
         assert!(said.contains("K3s, as --keep-k3s asks"), "{said}");
-        for (k3s, says) in [
-            (
-                K3s::Agent { present: true },
-                "removed K3s's agent from this host",
-            ),
-            (K3s::Agent { present: false }, "K3s isn't on this host"),
-            (
-                K3s::Server { present: false },
-                "K3s was gone from this host already",
-            ),
-        ] {
-            let said = kept(&host(k3s, false), Options::default(), &ours(), false);
-            assert!(said.contains(says), "{said}");
-        }
+        let said = kept(
+            &host(K3s::Agent { present: false }, false),
+            Options::default(),
+            &ours(),
+            false,
+        );
+        assert!(
+            said.contains("removed K3s's agent, if it was here"),
+            "{said}"
+        );
     }
 
     #[test]
