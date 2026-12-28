@@ -177,10 +177,10 @@ Without `engines`, the chart makes one engine per chat model in `models`, for ke
 
    Run it again to change alice's clearance. `l8s user list` lists Users, and `l8s user remove alice` removes alice and closes every key alice holds.
 
-4. Issue a key. `l8s key create` prints it once, or writes it into a Secret with `--secret <namespace>/<name>`. Lemonnetes keeps only its SHA-256:
+4. Issue a key. `l8s key create` saves it for your own `l8s env`, `--print` prints it once to hand on, and `--secret <namespace>/<name>` writes it into a Secret. Lemonnetes keeps only its SHA-256:
 
    ```bash
-   l8s key create --user alice --label finance --expires 30d
+   l8s key create --user alice --label finance --expires 30d --print
    ```
 
    `--label` sets the key's tags, within alice's clearance. A key without one reaches only engines with no tags, such as the default ones. A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. `l8s key list` lists keys by ID, and `l8s key close <ID>` closes one; or pipe the key in, `l8s key close < key.txt`, to keep it out of your shell history.
@@ -201,7 +201,7 @@ Without `engines`, the chart makes one engine per chat model in `models`, for ke
 
    The answer lists the models alice's key reaches, here `Qwen3-4B-Instruct-2507-GGUF`.
 
-   `l8s env` sets `OPENAI_BASE_URL`; `L8S_MCP_URL`, the gateway's `/mcp`; `OPENAI_API_KEY`, from `L8S_KEY`; and `L8S_CA`, the certificate's path: the CA with cert-manager, or else the gateway's own. On Windows it prints PowerShell, and sets nothing without a key. Apps trust the certificate for this URL only, never system-wide:
+   `l8s env` sets `OPENAI_BASE_URL`; `L8S_MCP_URL`, the gateway's `/mcp`; `OPENAI_API_KEY`, from `L8S_KEY`, else the key `l8s key create` saved; and `L8S_CA`, the certificate's path: the CA with cert-manager, or else the gateway's own. On Windows it prints PowerShell, and sets nothing without a key. Apps trust the certificate for this URL only, never system-wide:
 
    - **Python's OpenAI SDK** reads the URL and key from the same variables. Outside a namespace `l8s connect` set up, give it a client that trusts only `L8S_CA`, and leave Python's certificate bundle and `SSL_CERT_FILE` alone:
 

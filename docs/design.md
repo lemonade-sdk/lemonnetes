@@ -211,7 +211,7 @@ In a namespace `l8s connect` set up, a MutatingAdmissionPolicy points each new c
 
 A key is `l8s-` and 32 random bytes in hex. Only its SHA-256 is kept, as the Session's name.
 
-- **Issuing:** `l8s key create` runs with the operator's own Kubernetes credentials. It checks the label against the person's clearance, creates the Session, and prints the key once or writes it into a Secret ([steps](playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)). An admission policy lets only `l8s:operators` create Sessions, so the API server's audit log names each key's issuer.
+- **Issuing:** `l8s key create` runs with the operator's own Kubernetes credentials. It checks the label against the person's clearance, creates the Session, and saves the key for the operator's `l8s env`, prints it once, or writes it into a Secret ([steps](playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)). An admission policy lets only `l8s:operators` create Sessions, so the API server's audit log names each key's issuer.
 - **Lifetimes** are capped at `sessions.maxLifetimeDays`, 30 by default.
 - **At every request,** control checks the clearance again, and each Session's owner by UID, since a deleted User's Sessions are deleted later.
 - **Rotating:** `l8s key rotate` writes a Secret a new key, then closes the old one. A Session never changes, so there's no grace period: pods holding the old key get 401 until they restart.

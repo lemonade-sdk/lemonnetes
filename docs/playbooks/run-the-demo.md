@@ -127,7 +127,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
      ```bash
      eval "$(l8s env)"
      l8s user add bob --clearance legal
-     BOB_KEY=$(l8s key create --user bob --label legal --expires 1h)
+     BOB_KEY=$(l8s key create --user bob --label legal --expires 1h --print)
      printf 'Authorization: Bearer %s\n' "$BOB_KEY" | curl -s --cacert "$L8S_CA" "$L8S_MCP_URL" -d @fetch.json -H @- -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream'
      ```
 

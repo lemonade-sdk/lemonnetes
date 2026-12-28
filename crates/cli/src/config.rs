@@ -127,6 +127,11 @@ impl Dirs {
     pub fn file(&self) -> PathBuf {
         self.config.join("config.json")
     }
+
+    /// Where `l8s key create` saves keys for the install in `namespace`, a file per person.
+    pub fn keys(&self, namespace: &str) -> PathBuf {
+        self.config.join("keys").join(namespace)
+    }
 }
 
 /// What the command line or its `L8S_*` variables give.

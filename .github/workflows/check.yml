@@ -1299,7 +1299,7 @@ jobs:
           # The playbook's steps left the gateway off; a key is issued through it, to show keys outlast the uninstall.
           printf 'gateway: {enabled: true}\n' > gateway-on.yaml
           helm -n lemonade upgrade lemonade "$L8S_CHART" --reset-then-reuse-values -f gateway-on.yaml --wait --timeout 15m
-          key=$(l8s key create --user alice --expires 1h)
+          key=$(l8s key create --user alice --expires 1h --print)
           l8s uninstall --keep-k3s
           # Nothing of the release's stays, cluster-wide or in another namespace; in lemonade, only the volume, the
           # certificate, and the keys.
@@ -1672,7 +1672,7 @@ jobs:
           kubectl -n open-webui rollout status statefulset/open-webui --timeout=10m
           Test-OpenWebUI 'signin'
 
-          $key = l8s key create --user alice --expires 1h
+          $key = l8s key create --user alice --expires 1h --print
           . "$env:RUNNER_TEMP\mcp\1.ps1"
           $listed = claude mcp list
           Write-Output $listed
@@ -1879,7 +1879,7 @@ jobs:
           python .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Give each person a key" "$RUNNER_TEMP/key" --count 1 --replace "'<the key>'" "\$key"
           python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/key.ps1" <<'EOF'
           $env:Path = "$env:LOCALAPPDATA\Programs\l8s;$env:Path"
-          $key = l8s key create --user alice --expires 1h
+          $key = l8s key create --user alice --expires 1h --print
           $models = . "$env:RUNNER_TEMP\key\1.ps1"
           $ids = (($models -join "`n") | ConvertFrom-Json).data.id
           Write-Output "The gateway lists these models for alice's key: $ids"
@@ -1894,7 +1894,9 @@ jobs:
           source .github/scripts/annotate-failures.sh "The Quickstart's Windows steps"
           blocks=$RUNNER_TEMP/quickstart
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$blocks/hello" --containing 'alice.key' --count 2
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$blocks/hello" --containing 'chat/completions' --count 1
+          grep -qxF 'l8s env | Invoke-Expression' "$blocks/hello/1.ps1" ||
+            { echo "::error::The Quickstart's hello no longer loads alice's key with 'l8s env | Invoke-Expression' as this job expects; update the job with it"; exit 1; }
           # Open WebUI's settings file from this pull request, which l8s connect's objects match, in place of the release's.
           python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 4. Chat in your browser" "$blocks/browser" --count 2 \
             --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" "file:///$(cygpath -m "$GITHUB_WORKSPACE")/deploy/open-webui/values.yaml"
@@ -1906,15 +1908,10 @@ jobs:
           $ProgressPreference = 'SilentlyContinue'
           $env:Path = "$env:LOCALAPPDATA\Programs\l8s;$env:Path"
           $blocks = "$env:RUNNER_TEMP\quickstart"
-          # The terminal the hello leaves, with alice's key loaded.
-          $env:L8S_KEY = l8s key create --user alice --expires 1h
+          # A new terminal, after the hello's l8s key create saved alice's key.
           l8s env | Invoke-Expression
-          . "$blocks\hello\1.ps1"
-          # A new terminal.
-          Remove-Item Env:L8S_KEY, Env:OPENAI_API_KEY, Env:OPENAI_BASE_URL, Env:L8S_CA
-          . "$blocks\hello\2.ps1"
           $status = curl.exe -s -o NUL -w '%{http_code}' --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
-          Write-Output "The gateway answers alice's key, loaded again from alice.key, with $status"
+          Write-Output "The gateway answers alice's saved key, loaded again, with $status"
           if ($status -ne '200') { throw "The gateway answered alice's key, loaded again, with $status" }
 
           # A person's own folder, where the settings file goes.
@@ -2005,7 +2002,7 @@ jobs:
           Write-Output "Lemonade's image: $lemonade"
           if ($lemonade -ne 'l8s-lemonade:dev') { throw "Lemonade doesn't run the slim image the clone built" }
           l8s user add alice
-          $env:L8S_KEY = l8s key create --user alice --expires 1h
+          $env:L8S_KEY = l8s key create --user alice --expires 1h --print
           l8s env | Invoke-Expression
           Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507-GGUF", "max_tokens": 16, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}'
           $answer = curl.exe -sSf --max-time 900 --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' -H "Content-Type: application/json" --data-binary "@hello.json"
@@ -2022,7 +2019,7 @@ jobs:
           kubectl -n lemonade get pods -o wide || true
           python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/hello-again.ps1" <<'EOF'
           $env:Path = "$env:LOCALAPPDATA\Programs\l8s;$env:Path"
-          $env:L8S_KEY = l8s key create --user alice --expires 1h
+          $env:L8S_KEY = l8s key create --user alice --expires 1h --print
           l8s env | Invoke-Expression
           Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "content": "Hello"}]}'
           curl.exe -sS -i --max-time 900 --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/chat/completions" -H "Content-Type: application/json" --data-binary "@hello.json" -w "`nstatus %{http_code}, %{size_download} bytes in %{time_total} s, the first after %{time_starttransfer} s, curl exit %{exitcode}: %{errormsg}`n"; $global:LASTEXITCODE = 0
@@ -2494,7 +2491,7 @@ jobs:
             [ "$(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o name)" = deployment.apps/lemonade ]
           fi
           l8s user add alice
-          (umask 077 && l8s key create --user alice --expires 3h > "$RUNNER_TEMP/key")
+          (umask 077 && l8s key create --user alice --expires 3h --print > "$RUNNER_TEMP/key")
           eval "$(l8s env --shell sh --gateway-url "https://$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}'):13308/v1")"
           echo "$OPENAI_BASE_URL" > "$RUNNER_TEMP/url"
           cp "$L8S_CA" "$RUNNER_TEMP/gateway-ca.crt"
@@ -3167,7 +3164,7 @@ jobs:
             jq -r '.choices[0].message.content')
           echo "Open WebUI's answer, through the gateway: $answer"
           grep -q 42 <<< "$answer"
-          L8S_KEY=$(./l8s key create --user alice --expires 1h)
+          L8S_KEY=$(./l8s key create --user alice --expires 1h --print)
           export L8S_KEY
           ./l8s forward > "$RUNNER_TEMP/forward.log" 2>&1 &
           eval "$(./l8s env)"
@@ -3317,7 +3314,6 @@ jobs:
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$dir/try-it-hello" --language bash --containing 'chat/completions' --count 1 \
             --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/install" --language bash --containing 'l8s status' --count 1 --replace 'l8s status' "$status"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$dir/hello" --language bash --containing 'alice.key' --count 2
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 3. Add a model" "$dir/model" --language bash --count 3
           # Open WebUI's settings file from this pull request, which l8s connect's objects match, in place of the release's.
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 4. Chat in your browser" "$dir/browser" --language bash --count 2 \
@@ -3350,13 +3346,14 @@ jobs:
           l8s forward > "$RUNNER_TEMP/forward.log" 2>&1 &
           timeout 120 bash -c "until grep -q 'l8s: forwarding' '$RUNNER_TEMP/forward.log'; do sleep 1; done"
 
-          # 2. Say hello, save the key, and load it again in a new terminal.
+          # 2. Say hello, then load alice's saved key again in a new terminal.
           source "$dir/try-it-hello/1.sh" > hello-answer.json
           jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' hello-answer.json
-          source "$dir/hello/1.sh"
-          [ "$(stat -c %a ~/alice.key)" = 600 ]
+          [ "$(stat -c %a "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/keys/lemonade/alice")" = 600 ]
+          # shellcheck disable=SC2016 # the Quickstart's own line, as written
+          load=$(grep -xF 'eval "$(l8s env)"' "$dir/try-it-hello/1.sh")
           hello=$(grep -F '/chat/completions' "$dir/try-it-hello/1.sh")
-          env -u L8S_KEY -u OPENAI_API_KEY -u OPENAI_BASE_URL -u L8S_CA bash -euo pipefail -c "source '$dir/hello/2.sh'; $hello" > reloaded.json
+          env -u L8S_KEY -u OPENAI_API_KEY -u OPENAI_BASE_URL -u L8S_CA bash -euo pipefail -c "$load; $hello" > reloaded.json
           jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' reloaded.json
 
           # 3. The catalog lists the model, add it, and asked with a reasoning effort, it answers, thinking aloud.
@@ -3400,6 +3397,7 @@ jobs:
           bob=$(awk '$2 == "bob" && $3 == "legal" {print $1}' keys.txt)
           [ -n "$bob" ]
           source "$dir/close/2.sh"
+          [ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/keys/lemonade/bob" ]
           eval "$models" > bob-closed.json
           jq -e '.error.code == "invalid_api_key"' bob-closed.json
 

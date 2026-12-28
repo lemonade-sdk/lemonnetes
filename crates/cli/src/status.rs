@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 
@@ -775,21 +776,48 @@ async fn save_ca(client: Client, settings: &Settings, dry_run: bool) -> Result<P
 pub async fn env(
     settings: &Settings,
     shell: Shell,
-    key_file: Option<PathBuf>,
+    user: Option<String>,
     dry_run: bool,
 ) -> Result<String, String> {
-    let key = match key_file {
-        Some(path) => Some(
-            fs::read_to_string(&path)
-                .map_err(|e| format!("{}: {e}", path.display()))?
-                .trim()
-                .to_owned(),
-        ),
-        None => std::env::var("L8S_KEY").ok().filter(|k| !k.is_empty()),
+    let saved = settings.dirs.keys(&settings.namespace);
+    let namespace = &settings.namespace;
+    let read = |user: &str| match fs::read_to_string(saved.join(user)) {
+        Ok(key) => Ok(Some(key.trim().to_owned())),
+        Err(e) if e.kind() == ErrorKind::NotFound => Err(format!(
+            "no key saved for {user} in {namespace}: l8s key create --user {user} saves one"
+        )),
+        Err(e) => Err(format!("{}: {e}", saved.join(user).display())),
+    };
+    let key = match (
+        user,
+        std::env::var("L8S_KEY").ok().filter(|k| !k.is_empty()),
+    ) {
+        (Some(user), _) => read(&user)?,
+        (None, Some(key)) => Some(key),
+        (None, None) => {
+            let mut users: Vec<String> = fs::read_dir(&saved)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| !name.starts_with('.'))
+                .collect();
+            users.sort();
+            match users.as_slice() {
+                [] => None,
+                [user] => read(user)?,
+                _ => {
+                    return Err(format!(
+                        "keys are saved for several people, so pick one with --user: {}",
+                        users.join(", ")
+                    ));
+                }
+            }
+        }
     };
     // PowerShell runs a person's next line after a failed one, so with no key, nothing is set.
     if key.is_none() && shell == Shell::Powershell {
-        return Err("no key for OPENAI_API_KEY: set $env:L8S_KEY to a key l8s key create printed, or pass --key-file".to_owned());
+        return Err("no key for OPENAI_API_KEY: l8s key create --user <name> saves one, or set $env:L8S_KEY".to_owned());
     }
     let mut forwarded = settings
         .gateway_url
@@ -829,7 +857,9 @@ pub async fn env(
     ));
     match key {
         Some(key) => out.push_str(&shell.set("OPENAI_API_KEY", &key)),
-        None => eprintln!("l8s: no key: pass --key-file, or set L8S_KEY, for OPENAI_API_KEY"),
+        None => eprintln!(
+            "l8s: no key for OPENAI_API_KEY: l8s key create --user <name> saves one, or set L8S_KEY"
+        ),
     }
     out.push_str(&shell.set("L8S_CA", &ca));
     out.push_str(&shell.set("NODE_EXTRA_CA_CERTS", &ca));

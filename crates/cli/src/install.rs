@@ -3004,33 +3004,27 @@ pub fn next_steps(os: Os, model: Option<&str>, gateway: bool) -> String {
     let mut text = String::from(
         "l8s: installed. Give alice a key, load the gateway's URL and certificate, and say hello:\n",
     );
-    let commands: Vec<String> = if os == Os::Windows {
-        let mut commands = vec![
-            "l8s user add alice".to_owned(),
-            "$env:L8S_KEY = l8s key create --user alice".to_owned(),
-            "l8s env | Invoke-Expression".to_owned(),
-        ];
+    let mut commands = vec![
+        "l8s user add alice".to_owned(),
+        "l8s key create --user alice".to_owned(),
+    ];
+    if os == Os::Windows {
+        commands.push("l8s env | Invoke-Expression".to_owned());
         if let Some(model) = model {
             commands.extend([
                 format!("Set-Content hello.json '{}'", hello(model)),
                 r#"curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/chat/completions" -H "Content-Type: application/json" --data-binary "@hello.json""#.to_owned(),
             ]);
         }
-        commands
     } else {
-        let mut commands = vec![
-            "l8s user add alice".to_owned(),
-            "export L8S_KEY=$(l8s key create --user alice)".to_owned(),
-            r#"eval "$(l8s env)""#.to_owned(),
-        ];
+        commands.push(r#"eval "$(l8s env)""#.to_owned());
         if let Some(model) = model {
             commands.extend([
                 format!("echo '{}' > hello.json", hello(model)),
                 r#"printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H @- -H "Content-Type: application/json" -d @hello.json"#.to_owned(),
             ]);
         }
-        commands
-    };
+    }
     for command in commands {
         let _ = writeln!(text, "  {command}");
     }

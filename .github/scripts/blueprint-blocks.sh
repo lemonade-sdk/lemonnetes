@@ -54,7 +54,7 @@ mkdir -p "$out"
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Install it" "$out/install-powershell" --language powershell --count 3
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Add people" "$out/run1-bash" --language bash --count 1 --replace "read -rsp \"alice's first password: \" password && echo" 'password=$CHAT_PASSWORD'
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Add people" "$out/run1-powershell" --language powershell --count 1 --replace "[Net.NetworkCredential]::new(\"\", (Read-Host \"alice's first password\" -AsSecureString)).Password" '$env:CHAT_PASSWORD'
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Give each person their key" "$out/run2-bash" --language bash --count 1 --replace 'l8s key create --user alice --label finance --expires 30d' 'key=$(l8s key create --user alice --label finance --expires 30d)'
+      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Give each person their key" "$out/run2-bash" --language bash --count 1 --replace 'l8s key create --user alice --label finance --expires 30d --print' 'key=$(l8s key create --user alice --label finance --expires 30d --print)'
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Reach it" "$out/run3-bash" --language bash --containing 'port-forward' --count 1
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Check it from the shell" "$out/run4-bash" --language bash --count 1
       # Replacing the certificate restarts Envoy, which ends the port-forward, so it runs after the check.
