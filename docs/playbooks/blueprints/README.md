@@ -96,7 +96,7 @@ Blueprints' own defaults, such as Llama 3.3 70B, aren't in the [catalog](../mode
 - **Models that think first,** such as Qwen3.6-35B-A3B, can run out of a blueprint's token or time limits, as in [preventative healthcare](preventative-healthcare.md).
 - **Blueprints at one tag share its engines,** with each other and with people's chats and agents. A blueprint adds no GPU memory unless it needs a model or tags no engine serves.
 - **Each further engine of Qwen3.6-35B-A3B** takes about 25 to 28 GiB of GPU memory, by its `ctxSize` and slots. [Size engines](../models.md#size-engines) has the rest.
-- **An engine runs 4 requests at once,** `engineParallel`, and holds 32 more waiting. A request that waits 300 seconds for a slot, `gateway.slotWaitSeconds`, gets 429 `engine_busy`. A blueprint that sends many at once takes its turn with everyone else at its tags.
+- **An engine runs 4 requests at once,** `engineParallel`, and holds 32 more waiting. A request that waits 300 seconds for a slot, `gateway.slotWaitSeconds`, gets 503 `engine_busy`. A blueprint that sends many at once takes its turn with everyone else at its tags.
 
 ## Build a blueprint's image
 

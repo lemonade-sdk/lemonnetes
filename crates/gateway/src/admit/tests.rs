@@ -273,7 +273,7 @@ async fn a_request_waits_for_a_slot_as_long_as_the_slot_wait_and_no_longer_and_i
         if held_past_the_wait {
             let refused = second.await.unwrap().unwrap();
             assert_eq!(started.elapsed(), wait);
-            assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
             assert_eq!(refused.headers()[RETRY_AFTER], "1");
             end(first, streaming).await;
             let body = refused.into_body().collect().await.unwrap().to_bytes();

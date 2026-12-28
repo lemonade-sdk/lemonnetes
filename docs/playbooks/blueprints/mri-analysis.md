@@ -85,7 +85,7 @@ $run.result.report
 
 **What you should see:** with Gemma-3-4b-it on the CPU, in kind on a Strix Halo host's 32 threads, the report came 122 seconds after the upload, from 1 request, and the app used at most 207 MiB.
 
-- **On a busier CPU,** it took about 15 minutes: the first request passed 600 seconds and got 502 `engine_timeout`, and the OpenAI library's second try finished. It tries three times, so a CPU slower still fails.
+- **On a busier CPU,** it took about 15 minutes: the first request passed 600 seconds and got `engine_timeout`, and the OpenAI library's second try finished. It tries three times, so a CPU slower still fails.
 - **With Qwen3.6-35B-A3B** on Strix Halo GPUs, each analysis took about 50 seconds, and failed as [What it needs](#what-it-needs) says.
 
 ## How it's wired

@@ -57,7 +57,7 @@ fn a_refused_key_learns_where_its_fix_is_documented() {
 #[test]
 fn only_the_429s_and_503s_say_when_to_retry() {
     for (status, code, after) in [
-        (StatusCode::TOO_MANY_REQUESTS, "engine_busy", Some(1)),
+        (StatusCode::SERVICE_UNAVAILABLE, "engine_busy", Some(1)),
         (StatusCode::TOO_MANY_REQUESTS, "user_bodies_busy", Some(1)),
         (StatusCode::SERVICE_UNAVAILABLE, "gateway_busy", Some(1)),
         (

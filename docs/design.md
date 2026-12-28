@@ -261,8 +261,8 @@ Once the gateway knows a request's Session, the answer, refusals included, carri
 
 - **Before the key:** a client has 10 s to send its headers, and one address holds at most 64 of 512 connections (`gateway.connectionsPerSource`). Bodies held at once total at most 128 MiB; a body counts twice its size while it's checked, then the size the gateway sends on. The gateway closes the connection after any answer before a valid key.
 - **Per person:** a quarter of the body budget, and 16 bodies at once, else 429 `user_bodies_busy`.
-- **Per label:** requests waiting for a slot hold at most a quarter of the body budget, else 429 `engine_busy` at once.
-- **Per engine:** `engineParallel` running (4 by default, 2 from `l8s install` on the CPU) and 32 waiting, each waiting up to 300 s (`gateway.slotWaitSeconds`), else 429 `engine_busy`, with `Retry-After`.
+- **Per label:** requests waiting for a slot hold at most a quarter of the body budget, else 503 `engine_busy` at once.
+- **Per engine:** `engineParallel` running (4 by default, 2 from `l8s install` on the CPU) and 32 waiting, each waiting up to 300 s (`gateway.slotWaitSeconds`), else 503 `engine_busy`, with `Retry-After`.
 - **Timeouts:** 120 s waiting for an engine to be ready (`gateway.holdSeconds`), then 503 `not_ready`; 600 s to an unstreamed answer's headers (`gateway.headersTimeoutSeconds`); and 60 s of a stream's silence, or of a client reading none (`gateway.idleTimeoutSeconds`), then the connection is cut.
 
 An `engine_busy` message names only the key's label's engine, so it reveals no other. A slot frees when its answer ends, while the gateway holds up to 256 KiB for a slow client. The gateway's pod requests 128 MiB, under a limit of 1 GiB, and peaked at 13.4 MiB in tests.

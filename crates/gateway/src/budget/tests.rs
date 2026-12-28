@@ -227,7 +227,7 @@ async fn requests_waiting_at_one_label_hold_at_most_a_quarter_and_the_next_is_to
         .expect("told at once")
         .unwrap()
         .unwrap();
-        assert_eq!(refused.status(), StatusCode::TOO_MANY_REQUESTS, "{key}");
+        assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE, "{key}");
         assert_eq!(refused.headers()[RETRY_AFTER], "1", "{key}");
         assert_eq!(refusal_code(refused).await, "engine_busy", "{key}");
     }

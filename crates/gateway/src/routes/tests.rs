@@ -288,8 +288,8 @@ async fn a_refusal_says_to_retry_in_1_second_when_busy_in_5_when_not_ready_and_e
         (&unready, MESSAGES, KEY, CHAT, 503, Some("5")),
         (&gateway, CHAT_PATH, KEY, missing, 400, None),
         (&gateway, CHAT_PATH, "l8s-unknown", CHAT, 401, None),
-        (&gateway, CHAT_PATH, KEY, CHAT, 429, Some("1")),
-        (&gateway, MESSAGES, KEY, CHAT, 429, Some("1")),
+        (&gateway, CHAT_PATH, KEY, CHAT, 503, Some("1")),
+        (&gateway, MESSAGES, KEY, CHAT, 503, Some("1")),
     ] {
         let shown = format!("{path} {key} {body}");
         let response = gateway.clone().handle(post(path, key, body)).await.unwrap();
@@ -298,13 +298,12 @@ async fn a_refusal_says_to_retry_in_1_second_when_busy_in_5_when_not_ready_and_e
         assert_eq!(retry, after.map(HeaderValue::from_static), "{shown}");
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let refusal: Value = serde_json::from_slice(&body).unwrap();
-        match (status, path) {
-            (429, CHAT_PATH) => {
-                assert_eq!(refusal["error"]["message"], full);
-                assert_eq!(refusal["error"]["code"], "engine_busy");
-            }
-            (429, _) => assert_eq!(refusal["error"]["message"], format!("engine_busy: {full}")),
-            _ => {}
+        if after == Some("1") && path == CHAT_PATH {
+            assert_eq!(refusal["error"]["message"], full);
+            assert_eq!(refusal["error"]["code"], "engine_busy");
+        } else if after == Some("1") {
+            assert_eq!(refusal["error"]["type"], "overloaded_error");
+            assert_eq!(refusal["error"]["message"], format!("engine_busy: {full}"));
         }
     }
     for anthropic in [false, true] {
@@ -389,6 +388,29 @@ async fn the_messages_api_refuses_in_anthropics_shape_with_the_code_in_its_messa
     let (_, body) = call(CHAT_PATH, "l8s-unknown", "{}").await;
     let refusal: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(refusal["error"]["code"], "invalid_api_key", "{refusal}");
+}
+
+#[tokio::test]
+async fn the_messages_api_names_each_status_by_anthropics_error_type() {
+    for (status, kind) in [
+        (400, "invalid_request_error"),
+        (401, "authentication_error"),
+        (403, "permission_error"),
+        (404, "not_found_error"),
+        (408, "invalid_request_error"),
+        (413, "request_too_large"),
+        (429, "rate_limit_error"),
+        (500, "api_error"),
+        (502, "api_error"),
+        (503, "overloaded_error"),
+        (504, "timeout_error"),
+    ] {
+        let refusal = Refusal::new(StatusCode::from_u16(status).unwrap(), "x", "m");
+        let response = refused(&refusal, true);
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let error: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(error["error"]["type"], kind, "{status}");
+    }
 }
 
 #[test]

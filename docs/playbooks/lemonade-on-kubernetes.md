@@ -244,7 +244,7 @@ Five of the gateway's [bounds](../design.md#bounds-before-and-after-the-key) are
 
 - `gateway.connectionsPerSource`, 64: one address's share of the gateway's 512 connections. Behind a LoadBalancer that rewrites clients' addresses, all clients share it; `service: {externalTrafficPolicy: Local}` keeps them apart, where your distribution supports it.
 - `gateway.idleTimeoutSeconds`, 60: how long a stream may be silent, or a client read nothing, before the gateway cuts it off.
-- `gateway.slotWaitSeconds`, 300: how long a request waits for a slot before 429 `engine_busy`.
+- `gateway.slotWaitSeconds`, 300: how long a request waits for a slot before 503 `engine_busy`.
 - `gateway.holdSeconds`, 120: how long a request waits for its engine to be ready, as while Lemonade restarts, before 503 `not_ready`.
 - `gateway.headersTimeoutSeconds`, 600: how long an answer that isn't streamed gets, and `/v1/messages` may be silent. Raise it on the CPU.
 

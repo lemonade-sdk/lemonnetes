@@ -262,6 +262,30 @@ async fn no_route_tells_its_client_how_much_of_the_prompt_was_cached_streamed_or
     }
 }
 
+#[tokio::test]
+async fn an_engine_that_doesnt_answer_in_time_is_a_gateway_timeout_in_either_shape() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(Config {
+        headers_timeout: Duration::from_millis(100),
+        ..config()
+    });
+    for path in [CHATS, "/v1/messages"] {
+        let (call, _silent) = through(&gateway, &engine, post(path, KEY, ANY)).await;
+        let response = call.await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT, "{path}");
+        assert!(response.headers().get(RETRY_AFTER).is_none(), "{path}");
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let refusal: Value = serde_json::from_slice(&body).unwrap();
+        if path == CHATS {
+            assert_eq!(refusal["error"]["code"], "engine_timeout", "{refusal}");
+        } else {
+            assert_eq!(refusal["error"]["type"], "timeout_error", "{refusal}");
+            let message = refusal["error"]["message"].as_str().unwrap();
+            assert!(message.starts_with("engine_timeout: "), "{refusal}");
+        }
+    }
+}
+
 #[test]
 fn an_engine_that_fails_a_request_gets_the_gateways_own_refusal_and_ends_it_as_failed() {
     let failures = [

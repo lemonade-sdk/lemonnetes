@@ -83,7 +83,7 @@ While the agents talk, the app answers nothing, so the page and `curl` wait.
 **What you should see:** on two Strix Halo hosts, each with an engine of Qwen3.6-35B-A3B for keys with no tags, at `engineParallel` 2 and a `ctxSize` of 131,072, the campaign that finished took 14 minutes 23 seconds: about 4 for the agents, and the rest for 25 emails.
 
 > [!WARNING]
-> The emails all go at once. In that run, 11 of the 25 waited 300 seconds for a slot, got 429 `engine_busy`, and were sent again. The OpenAI library tries three times, so a larger CSV or busier engines can fail the campaign. More slots at the tag, or a longer `gateway.slotWaitSeconds`, give it room.
+> The emails all go at once. In that run, 11 of the 25 waited 300 seconds for a slot, got `engine_busy`, and were sent again. The OpenAI library tries three times, so a larger CSV or busier engines can fail the campaign. More slots at the tag, or a longer `gateway.slotWaitSeconds`, give it room.
 
 ## How it's wired
 

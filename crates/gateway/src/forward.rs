@@ -207,10 +207,10 @@ impl Gateway {
                     ));
                 }
                 Err(_) => {
-                    return Err(unreachable(
-                        "engine_timeout",
-                        "the model's engine didn't answer in time",
-                    ));
+                    return Err(Refusal {
+                        status: StatusCode::GATEWAY_TIMEOUT,
+                        ..unreachable("engine_timeout", "the model's engine didn't answer in time")
+                    });
                 }
             };
         let (parts, incoming) = response.into_parts();

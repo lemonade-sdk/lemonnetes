@@ -21,8 +21,9 @@ Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s
 | 404 | `model_not_found` | `/v1/models/{id}` names no model the key's tags may use. `/v1/models` lists those |
 | 405 | `method_not_allowed` | Send `/v1/models` as GET, `/mcp` as POST or DELETE, and other paths as POST |
 | 408, 413 | `body_timeout`, `body_too_large` | Send the body within 30 seconds, and under 16 MiB |
-| 429, 503 | `engine_busy`, `user_bodies_busy`, `gateway_busy` | The engine's slots and queue are full, or the person's or gateway's share of request bodies is ([bounds](../design.md#bounds-before-and-after-the-key)). Retry after `Retry-After` |
-| 502 | `engine_unreachable`, `engine_timeout`, `engine_answer_truncated`, `engine_answer_unreadable` | Lemonade stopped, hung, or answered what the gateway can't read, such as unstreamed JSON past 8 MiB. `l8s logs` shows why |
+| 429 | `user_bodies_busy` | The person's share of request bodies is full, across their keys ([bounds](../design.md#bounds-before-and-after-the-key)). Retry after `Retry-After` |
+| 503 | `engine_busy`, `gateway_busy` | The engine's slots and queue are full, or the gateway's share of request bodies is ([bounds](../design.md#bounds-before-and-after-the-key)). Retry after `Retry-After` |
+| 502, 504 | `engine_unreachable`, `engine_timeout`, `engine_answer_truncated`, `engine_answer_unreadable` | Lemonade stopped, hung (504), or answered what the gateway can't read, such as unstreamed JSON past 8 MiB. `l8s logs` shows why |
 | Lemonade's status | `engine_error` | Lemonade answered a failure with no JSON body to say why. `l8s logs` shows why |
 | 502 | `engine_misconfigured` | Lemonade refused the gateway's key, or didn't know the engine. After replacing Lemonade's keys, restart the gateway |
 | 503 | `deployment_not_ready`, `node_not_ready`, `not_ready`, `unavailable` | The engine or gateway is starting or stopped. Retry after `Retry-After`; `l8s status` shows each engine's readiness, and why |

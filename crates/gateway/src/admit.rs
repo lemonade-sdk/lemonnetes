@@ -326,7 +326,7 @@ impl Gateway {
 
     fn stayed_full(&self, model: &Name) -> Refusal {
         Refusal::new(
-            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::SERVICE_UNAVAILABLE,
             "engine_busy",
             format!(
                 "the engine serving {model} at this key's label stayed full: this request waited {} s for one of its {} slots; try again shortly",
@@ -348,7 +348,7 @@ impl Gateway {
         guard: Opened,
     ) -> Result<Dispatched, Refusal> {
         let busy =
-            |message: String| Refusal::new(StatusCode::TOO_MANY_REQUESTS, "engine_busy", message);
+            |message: String| Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "engine_busy", message);
         let until = Instant::now() + self.config.slot_wait;
         let mut room = None;
         loop {
