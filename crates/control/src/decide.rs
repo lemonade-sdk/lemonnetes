@@ -651,7 +651,8 @@ impl Control {
 
     /// Re-authorizes the request, binds it to `deployment` and starts it. Returns the deployment
     /// as it authorized it, endpoint included, which may have changed since the request
-    /// opened. Refused because its key no longer holds, the request ends with that refusal.
+    /// opened. Refused for anything but `Denial::engine_unavailable`, an unstarted request ends
+    /// with that refusal.
     pub fn dispatch(
         &self,
         key: &KeyHash,
@@ -727,6 +728,10 @@ impl Control {
                 Ok(Candidate::new(engine, endpoint))
             }
             Err(denial) => {
+                // A second dispatch leaves the started request running.
+                if !denial.engine_unavailable() && denial != Denial::RequestNotUnstarted {
+                    requests.open.remove(&request);
+                }
                 audit.write(Err(&denial));
                 Err(denial.into())
             }

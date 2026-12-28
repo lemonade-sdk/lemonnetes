@@ -58,6 +58,17 @@ pub enum Denial {
 }
 
 impl Denial {
+    /// Whether it refuses only the engine dispatch named, so the request may go on to another:
+    /// any other refusal of a dispatch ends the request.
+    pub fn engine_unavailable(&self) -> bool {
+        matches!(
+            self,
+            Denial::UnknownDeployment
+                | Denial::DeploymentNotReady { .. }
+                | Denial::NodeNotReady { .. }
+        )
+    }
+
     /// The denial's kind, for logs and error replies.
     pub fn reason(&self) -> &'static str {
         match self {

@@ -456,21 +456,32 @@ fn a_request_whose_engine_or_session_goes_while_it_waits_is_refused_once_and_nev
         ("through the hold", SLOT_WAIT, ms(200), "not_ready"),
         ("past the slot wait", ms(1000), ms(10_000), "engine_busy"),
         ("session closed", SLOT_WAIT, ms(200), "session_closed"),
+        (
+            "clearance lowered",
+            SLOT_WAIT,
+            ms(200),
+            "label_exceeds_clearance",
+        ),
     ] {
         let closed = reason == "session_closed";
-        let log = logged(|log| async move {
+        let lowered = reason == "label_exceeds_clearance";
+        let log = logged(|_| async move {
             let (mut world, engine, gateway, first, streaming) = held(wait, hold).await;
             let queued = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
             queued_at(&gateway, "engine-finance").await;
             if closed {
                 let gone = watcher::Event::Delete(objects(0).1);
                 world.sessions.apply_watcher_event(&gone);
+            } else if lowered {
+                let mut alice = objects(0).0;
+                alice.spec.clearance.clear();
+                put(&mut world.users, alice);
             } else {
                 listed(&world, &engine, &[]);
             }
             tokio::time::sleep(wait.min(hold) + ms(200)).await;
             end(first, streaming).await;
-            if !closed {
+            if !closed && !lowered {
                 listed(&world, &engine, &["engine-finance"]);
             }
             let refused = tokio::select! {
@@ -479,16 +490,18 @@ fn a_request_whose_engine_or_session_goes_while_it_waits_is_refused_once_and_nev
             };
             let code = if closed { "invalid_api_key" } else { reason };
             assert_eq!(refusal_code(refused).await, code, "{label}");
-            forbade_once(&log, &mut 0, reason);
         });
+        // A lowered clearance forbids the held stream's end too, as request 0.
         let refused: Vec<Value> = log
             .lines()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter(|line| line["fields"]["l8s.reason"] == reason)
+            .filter(|line| line["fields"]["l8s.decision"] == "forbid")
+            .filter(|line| line["fields"]["l8s.request"] == 1)
             .collect();
         assert_eq!(refused.len(), 1, "{label}: {log}");
+        assert_eq!(refused[0]["fields"]["l8s.reason"], reason, "{label}: {log}");
         assert_eq!(lines_with(&log, "request_failed"), 0, "{label}: {log}");
-        if closed {
+        if closed || lowered {
             let named = &refused[0]["fields"]["l8s.deployment"];
             assert_eq!(named, "engine-finance", "the engine it waited for: {log}");
         }

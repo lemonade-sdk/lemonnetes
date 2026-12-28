@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use control::policy::Denial;
 use control::{Candidate, ErrorCode, ErrorReply, KeyHash, Name, RequestOpened, TraceId};
 use http::StatusCode;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
@@ -414,14 +413,9 @@ impl Gateway {
                     });
                 }
                 Err(ErrorReply {
-                    denial:
-                        Some(
-                            Denial::UnknownDeployment
-                            | Denial::DeploymentNotReady { .. }
-                            | Denial::NodeNotReady { .. },
-                        ),
+                    denial: Some(denial),
                     ..
-                }) => {
+                }) if denial.engine_unavailable() => {
                     drop((place, slot));
                     opened.candidates = match self.reread(key, model, until).await {
                         Ok(ready) => ready,
