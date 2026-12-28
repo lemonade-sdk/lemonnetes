@@ -290,11 +290,17 @@ jobs:
           # Each finding's listed date, by its image's repository and then by date, as its ID and package: a finding is
           # its image's repository, its ID, and its package, so a bump that keeps it keeps its listed date. A file, since
           # an image with hundreds of findings is past the 128 KiB a command's argument can be.
-          jq -r '.body // ""' <<< "$issue" | tr -d '\r' | sed -n 's/^<!-- listed: \(.*\) -->$/\1/p' > "$RUNNER_TEMP/listed.json"
-          findings=$(jq -cs --slurpfile listed "$RUNNER_TEMP/listed.json" --arg today "$today" '
-            ([$listed[0] // {} | to_entries[] | .key as $repository | .value | to_entries[] | .key as $date | .value[]
-              | {key: "\($repository) \(.)", value: $date}] | from_entries) as $listed |
-            add | map((.image | sub("@sha256:[0-9a-f]{64}$"; "") | sub(":[^:/]+$"; "")) as $repository
+          jq -r '.body // ""' <<< "$issue" | tr -d '\r' > "$RUNNER_TEMP/issue-before.md"
+          sed -n 's/^<!-- listed: \(.*\) -->$/\1/p' "$RUNNER_TEMP/issue-before.md" > "$RUNNER_TEMP/listed.json"
+          # The issue's earlier form, each finding whole with its listed date, until a run rewrites it.
+          sed -n 's/^<!-- findings: \(.*\) -->$/\1/p' "$RUNNER_TEMP/issue-before.md" > "$RUNNER_TEMP/legacy.json"
+          findings=$(jq -cs --slurpfile listed "$RUNNER_TEMP/listed.json" --slurpfile legacy "$RUNNER_TEMP/legacy.json" \
+            --arg today "$today" 'def repository: sub("@sha256:[0-9a-f]{64}$"; "") | sub(":[^:/]+$"; "");
+            ([($listed[0] // {} | to_entries[] | .key as $repository | .value | to_entries[] | .key as $date | .value[]
+              | {key: "\($repository) \(.)", value: $date}),
+              ($legacy[0] // [] | .[] | {key: "\(.image | repository) \(.id) \(.package)", value: .listed})]
+              | group_by(.key) | map(min_by(.value)) | from_entries) as $listed |
+            add | map((.image | repository) as $repository
               | $listed["\($repository) \(.id) \(.package)"] as $date | . + {repository: $repository, new: ($date == null),
                 listed: ($date // $today)} | . + {due: (.listed + "T00:00:00Z" | fromdateiso8601 + 7 * 86400 | strftime("%Y-%m-%d"))})
           ' "$RUNNER_TEMP"/findings/*.json)
