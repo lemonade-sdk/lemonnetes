@@ -291,12 +291,13 @@ impl Catalog {
     }
 }
 
-/// The release's own values.
-pub fn release_values(settings: &Settings) -> Result<Value, String> {
-    let json = helm_output(
-        settings,
-        &["get", "values", &settings.release, "--output", "json"],
-    )?;
+/// The release's own values, or with `all`, merged over its chart's.
+pub fn release_values(settings: &Settings, all: bool) -> Result<Value, String> {
+    let mut args = vec!["get", "values", &settings.release, "--output", "json"];
+    if all {
+        args.push("--all");
+    }
+    let json = helm_output(settings, &args)?;
     serde_json::from_str(&json).map_err(|e| e.to_string())
 }
 
@@ -468,7 +469,7 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
 
 /// The release's declared models, and the Models it serves, with their engines.
 pub async fn list(settings: &Settings) -> Result<String, String> {
-    let declared = array(&release_values(settings)?, "models");
+    let declared = array(&release_values(settings, false)?, "models");
     let declared: Vec<&str> = declared.iter().filter_map(name_of).collect();
     let client = settings.client(false).await?;
     let served: BTreeMap<String, String> = list_kind(
@@ -688,7 +689,7 @@ pub fn add_plan(
     names: &[String],
     tags: &[String],
 ) -> Result<(Plan, Option<String>), String> {
-    let values = release_values(settings)?;
+    let values = release_values(settings, false)?;
     let declared = array(&values, "models");
     let catalog = catalog(settings)?;
     for name in names {

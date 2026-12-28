@@ -17,6 +17,7 @@ use rustls_pki_types::pem::PemObject;
 use serde_json::{Value, json};
 
 use crate::config::Settings;
+use crate::models::release_values;
 use crate::people::{self, Held, ISSUER, Issuer, KeySecret, SECRET_KEY, create_key, holder, tags};
 use crate::plan::FIELD_MANAGER;
 use crate::status::{certified_address, gateway_certificates, gateway_url, service_port};
@@ -28,28 +29,6 @@ const BUNDLE: &str = "l8s-ca-bundle";
 const NETWORK_POLICY: &str = "l8s-gateway";
 /// The policy's annotation naming the key whose run opened it to the internet.
 const INTERNET_FOR: &str = "l8s.lemonade-server.ai/internet-for-key";
-/// The addresses `--internet` leaves out, as the chart's download does: private, shared, loopback,
-/// link-local, IETF protocol, benchmarking, reserved, and NAT64 ranges.
-const NOT_INTERNET_V4: [&str; 10] = [
-    "0.0.0.0/8",
-    "10.0.0.0/8",
-    "100.64.0.0/10",
-    "127.0.0.0/8",
-    "169.254.0.0/16",
-    "172.16.0.0/12",
-    "192.0.0.0/24",
-    "192.168.0.0/16",
-    "198.18.0.0/15",
-    "240.0.0.0/4",
-];
-const NOT_INTERNET_V6: [&str; 5] = [
-    "::1/128",
-    "64:ff9b::/96",
-    "64:ff9b:1::/48",
-    "fc00::/7",
-    "fe80::/10",
-];
-
 #[derive(Args)]
 pub struct Request {
     /// The apps' namespace, made if it's missing.
@@ -225,6 +204,11 @@ impl Request {
             ..PatchParams::apply(FIELD_MANAGER).force()
         };
         let policies = Api::<NetworkPolicy>::namespaced(issuer.own.clone(), namespace);
+        let excluded = if self.internet {
+            excluded(&release_values(settings, true)?)?
+        } else {
+            Vec::new()
+        };
         if !self.internet {
             self.close(settings, target, &policies, &force, policy)
                 .await?;
@@ -276,8 +260,15 @@ impl Request {
             webpki_root_certs::TLS_SERVER_ROOT_CERTS.len()
         );
         if self.internet {
-            self.open(issuer, settings, target, &policies, &force, &key)
-                .await?;
+            self.open(
+                issuer,
+                settings,
+                target,
+                &policies,
+                &force,
+                (&key, &excluded),
+            )
+            .await?;
         }
         Ok(())
     }
@@ -326,7 +317,7 @@ impl Request {
         Ok(())
     }
 
-    /// Opens the network policy to the internet for `key`, then checks that `target` still holds
+    /// Opens the network policy to the internet for `key`, outside the `excluded` ranges, then checks that `target` still holds
     /// it, and closes the policy again if not, or if it can't tell: a tagged run that wrote the
     /// Secret since closed the policy before it wrote, and this run may have opened it after.
     async fn open(
@@ -336,14 +327,14 @@ impl Request {
         target: &KeySecret,
         policies: &Api<NetworkPolicy>,
         force: &PatchParams,
-        key: &str,
+        (key, excluded): (&str, &[String]),
     ) -> Result<(), String> {
         let namespace = &self.namespace;
         policies
             .patch(
                 NETWORK_POLICY,
                 force,
-                &Patch::Apply(&network_policy(settings, Some(key))),
+                &Patch::Apply(&network_policy(settings, Some((key, excluded)))),
             )
             .await
             .map_err(|e| format!("applying NetworkPolicy {namespace}/{NETWORK_POLICY}: {e}"))?;
@@ -387,10 +378,29 @@ impl Request {
     }
 }
 
+/// The ranges `--internet` leaves out, as the release's download does: its values'
+/// `egress.excludedCIDRs` and `egress.extraExcludedCIDRs`.
+fn excluded(values: &Value) -> Result<Vec<String>, String> {
+    let listed = |key: &str| -> Vec<String> {
+        values
+            .pointer(&format!("/egress/{key}"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|cidr| cidr.as_str().map(str::to_owned))
+            .collect()
+    };
+    let excluded = listed("excludedCIDRs");
+    if excluded.is_empty() {
+        return Err("the release's chart has no egress.excludedCIDRs, the private ranges --internet leaves out: upgrade it with this l8s's l8s install first".to_owned());
+    }
+    Ok([excluded, listed("extraExcludedCIDRs")].concat())
+}
+
 /// Egress from every pod in the namespace to cluster DNS, the gateway, the namespace's own pods,
-/// and with `internet_for`, a key's ID, HTTPS outside private addresses. The policy names that key,
-/// so opening it for a new key always changes it.
-fn network_policy(settings: &Settings, internet_for: Option<&str>) -> Value {
+/// and with `internet`, a key's ID and the ranges left out, HTTPS outside those. The policy names
+/// that key, so opening it for a new key always changes it.
+fn network_policy(settings: &Settings, internet: Option<(&str, &[String])>) -> Value {
     let mut egress = vec![
         json!({
             "to": [{
@@ -413,11 +423,13 @@ fn network_policy(settings: &Settings, internet_for: Option<&str>) -> Value {
         json!({"to": [{"podSelector": {}}]}),
     ];
     let mut annotations = BTreeMap::new();
-    if let Some(key) = internet_for {
+    if let Some((key, excluded)) = internet {
+        let (v6, v4): (Vec<&String>, Vec<&String>) =
+            excluded.iter().partition(|cidr| cidr.contains(':'));
         egress.push(json!({
             "to": [
-                {"ipBlock": {"cidr": "0.0.0.0/0", "except": NOT_INTERNET_V4}},
-                {"ipBlock": {"cidr": "::/0", "except": NOT_INTERNET_V6}},
+                {"ipBlock": {"cidr": "0.0.0.0/0", "except": v4}},
+                {"ipBlock": {"cidr": "::/0", "except": v6}},
             ],
             "ports": [{"port": 443, "protocol": "TCP"}],
         }));
@@ -527,12 +539,40 @@ mod tests {
             egress[1]["ports"],
             json!([{"port": "https", "protocol": "TCP"}])
         );
-        let open = network_policy(&settings, Some("0123"));
+        let values: Value =
+            serde_saphyr::from_str(include_str!("../../../deploy/chart/lemonnetes/values.yaml"))
+                .unwrap();
+        let mut given = values.clone();
+        given["egress"]["extraExcludedCIDRs"] = json!(["203.0.113.0/24", "2001:db8::/32"]);
+        let excluded = excluded(&given).unwrap();
+        let open = network_policy(&settings, Some(("0123", &excluded)));
         assert_eq!(open["metadata"]["annotations"][INTERNET_FOR], "0123");
         let https = &open["spec"]["egress"][3];
         assert_eq!(https["ports"], json!([{"port": 443, "protocol": "TCP"}]));
-        assert_eq!(https["to"][0]["ipBlock"]["except"][1], "10.0.0.0/8");
+        let v4 = https["to"][0]["ipBlock"]["except"].as_array().unwrap();
+        assert_eq!(
+            (&v4[1], v4.last().unwrap()),
+            (&json!("10.0.0.0/8"), &json!("203.0.113.0/24"))
+        );
         assert_eq!(https["to"][1]["ipBlock"]["cidr"], "::/0");
+        assert_eq!(
+            https["to"][1]["ipBlock"]["except"]
+                .as_array()
+                .unwrap()
+                .last()
+                .unwrap(),
+            "2001:db8::/32"
+        );
+        let mut older = values;
+        older["egress"]
+            .as_object_mut()
+            .unwrap()
+            .remove("excludedCIDRs");
+        assert!(
+            super::excluded(&older)
+                .unwrap_err()
+                .contains("egress.excludedCIDRs")
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -691,7 +731,7 @@ mod tests {
             .patch(
                 NETWORK_POLICY,
                 &force,
-                &Patch::Apply(&network_policy(&settings, Some("first"))),
+                &Patch::Apply(&network_policy(&settings, Some(("first", &[])))),
             )
             .await
             .unwrap();
@@ -708,7 +748,7 @@ mod tests {
             .patch(
                 NETWORK_POLICY,
                 &force,
-                &Patch::Apply(&network_policy(&settings, Some("second"))),
+                &Patch::Apply(&network_policy(&settings, Some(("second", &[])))),
             )
             .await
             .unwrap();
@@ -745,7 +785,7 @@ mod tests {
             kept.annotations().get(INTERNET_FOR).map(String::as_str),
             Some("second")
         );
-        assert_eq!(kept.spec, applied(Some("second")).unwrap().spec);
+        assert_eq!(kept.spec, applied(Some(("second", &[]))).unwrap().spec);
         assert_eq!(current, Ok(()));
         assert!(closed.annotations().get(INTERNET_FOR).is_none());
         assert_eq!(closed.spec, applied(None).unwrap().spec);
