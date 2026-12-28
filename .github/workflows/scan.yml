@@ -305,9 +305,18 @@ jobs:
               "image, or list it in trivyignore.yaml with a statement and an expiry. The daily scan updates this issue, and" \
               "closes it when none is left. Last run: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
             echo
-            echo "| Image | Vulnerability | Package | Installed | Fixed | Listed | Due |"
-            echo "| --- | --- | --- | --- | --- | --- | --- |"
-            jq -r '.[] | "| `\(.image)` | \(.id) | \(.package) | \(.installed) | \(.fixed) | \(.listed) | \(.due) |"' <<< "$findings"
+            echo "| Image | Vulnerability | Package | Installed | Fixed | Listed | Due | Action |"
+            echo "| --- | --- | --- | --- | --- | --- | --- | --- |"
+            jq -r '.[] | "| `\(.image)` | \(.id) | \(.package) | \(.installed) | \(.fixed) | \(.listed) | \(.due) | \(
+              if .image | startswith("ghcr.io/lemonade-sdk/l8s-") then "Fix its Dockerfile, or bump its base image"
+              else "Bump the pin to a release with \(.package) \(.fixed)" end) |"' <<< "$findings"
+            echo
+            echo "Accepted in trivyignore.yaml until each expires:"
+            echo
+            echo "| Vulnerability | Packages | Expires | Why |"
+            echo "| --- | --- | --- | --- |"
+            docker run --rm -i "$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)" -o=json -I=0 < .github/trivyignore.yaml |
+              jq -r '.[][] | "| \(.id) | \(.purls // [] | join(", ")) | \(.expired_at) | \(.statement | gsub("\\s+"; " ") | gsub("\\|"; "\\|")) |"'
             echo
             echo "<!-- findings: $findings -->"
           } > "$body"
