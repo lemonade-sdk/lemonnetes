@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::*;
-use crate::harness::*;
+use crate::fields::tests::*;
 
 #[test]
 fn an_answer_gives_back_the_model_as_the_client_named_it() {

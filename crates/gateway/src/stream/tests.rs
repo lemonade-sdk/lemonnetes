@@ -377,3 +377,21 @@ async fn a_passed_answer_refused_at_its_end_ends_with_an_error_in_place_of_its_l
     drop(body);
     assert_eq!(*ends.lock().unwrap(), [false], "a client gone first");
 }
+
+fn tracked<B>(inner: B) -> (Passed<B>, Arc<StdMutex<Vec<bool>>>) {
+    streamed(inner, IDLE, false)
+}
+
+fn passed<B>(inner: B, refuse: bool) -> (Passed<B>, Arc<StdMutex<Vec<bool>>>) {
+    let ends = Arc::new(StdMutex::new(Vec::new()));
+    let seen = Arc::clone(&ends);
+    let end: End = Box::new(move |ended| {
+        seen.lock().unwrap().push(ended.whole);
+        if refuse {
+            Err("refused".into())
+        } else {
+            Ok(())
+        }
+    });
+    (Passed::new(inner, IDLE, None, Some(end)), ends)
+}

@@ -13,8 +13,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::Instant;
 use tokio_rustls::client::TlsStream;
 
-use super::*;
 use crate::Config;
+
+use super::*;
 use crate::harness::*;
 
 /// A client of the gateway's front door, with a small receive buffer, that has sent a chat
@@ -267,4 +268,49 @@ async fn a_client_that_stops_reading_a_stream_loses_its_connection_and_its_engin
     assert!(read.is_ok(), "the gateway closed the connection");
     engine_wrote.await.unwrap();
     drop(graceful);
+}
+
+/// The gateway behind `serve_tls` on a free port of 127.0.0.1, with the CLI's test
+/// certificate and `stall` as its write timeout, a client that trusts it, and the shutdown its
+/// connection watches.
+async fn front_door(
+    gateway: &Arc<Gateway>,
+    stall: Duration,
+) -> (
+    std::net::SocketAddr,
+    tokio_rustls::TlsConnector,
+    hyper_util::server::graceful::GracefulShutdown,
+) {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cli/tests/fixtures");
+    let certificate = crate::transport::Reloading::new(
+        fixtures.join("gateway.pem"),
+        fixtures.join("gateway.key"),
+    )
+    .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(certificate.server_config().unwrap());
+    let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = front.local_addr().unwrap();
+    let graceful = hyper_util::server::graceful::GracefulShutdown::new();
+    let watcher = graceful.watcher();
+    let serving = Arc::clone(gateway);
+    tokio::spawn(async move {
+        let (stream, _) = front.accept().await.unwrap();
+        crate::transport::serve_tls(stream, stall, &acceptor, serving, watcher).await;
+    });
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(
+            rustls::pki_types::CertificateDer::from_pem_file(fixtures.join("gateway.pem")).unwrap(),
+        )
+        .unwrap();
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(
+        rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth(),
+    ));
+    (address, connector, graceful)
 }

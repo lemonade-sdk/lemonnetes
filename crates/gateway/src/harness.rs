@@ -15,7 +15,7 @@ use control::crd::{
     Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, ServiceRef, Session,
     SessionSpec, Tool, User, UserSpec,
 };
-use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, KeyHash, Stores, ThinkingSwitch};
+use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, KeyHash, Stores};
 use http::header::AUTHORIZATION;
 use http::{Request, Response, StatusCode};
 use http_body::Frame;
@@ -27,11 +27,9 @@ use k8s_openapi::jiff::{SignedDuration, Timestamp};
 use kube::Resource;
 use kube::runtime::reflector::store::Writer;
 use kube::runtime::{reflector, watcher};
-use rustls::pki_types::pem::PemObject;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use crate::fields::{Route, check, check_form, for_engine};
 use crate::stream::{End, Passed};
 
 use crate::*;
@@ -92,10 +90,6 @@ impl http_body::Body for Stalled {
     fn size_hint(&self) -> http_body::SizeHint {
         http_body::SizeHint::with_exact(self.length)
     }
-}
-
-pub(crate) fn tracked<B>(inner: B) -> (Passed<B>, Arc<StdMutex<Vec<bool>>>) {
-    streamed(inner, IDLE, false)
 }
 
 /// An event stream read from `inner`, silent at most `timeout`, with pings if `pings`, and
@@ -499,8 +493,6 @@ where
     String::from_utf8(log.0.lock().unwrap().clone()).unwrap()
 }
 
-// Shims over `World` and `Engine` for the tests not yet written over them.
-
 pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node, EndpointSlice) {
     let alice = User {
         metadata: meta("alice"),
@@ -652,127 +644,6 @@ pub(crate) async fn ended(ends: &Arc<StdMutex<Vec<bool>>>) -> Vec<bool> {
     }
     ends.lock().unwrap().clone()
 }
-
-/// The gateway behind `serve_tls` on a free port of 127.0.0.1, with the CLI's test
-/// certificate and `stall` as its write timeout, a client that trusts it, and the shutdown its
-/// connection watches.
-pub(crate) async fn front_door(
-    gateway: &Arc<Gateway>,
-    stall: Duration,
-) -> (
-    std::net::SocketAddr,
-    tokio_rustls::TlsConnector,
-    hyper_util::server::graceful::GracefulShutdown,
-) {
-    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cli/tests/fixtures");
-    let certificate = crate::transport::Reloading::new(
-        fixtures.join("gateway.pem"),
-        fixtures.join("gateway.key"),
-    )
-    .unwrap();
-    let acceptor = tokio_rustls::TlsAcceptor::from(certificate.server_config().unwrap());
-    let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = front.local_addr().unwrap();
-    let graceful = hyper_util::server::graceful::GracefulShutdown::new();
-    let watcher = graceful.watcher();
-    let serving = Arc::clone(gateway);
-    tokio::spawn(async move {
-        let (stream, _) = front.accept().await.unwrap();
-        crate::transport::serve_tls(stream, stall, &acceptor, serving, watcher).await;
-    });
-    let mut roots = rustls::RootCertStore::empty();
-    roots
-        .add(
-            rustls::pki_types::CertificateDer::from_pem_file(fixtures.join("gateway.pem")).unwrap(),
-        )
-        .unwrap();
-    let connector = tokio_rustls::TlsConnector::from(Arc::new(
-        rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(roots)
-        .with_no_client_auth(),
-    ));
-    (address, connector, graceful)
-}
-
-pub(crate) fn passed<B>(inner: B, refuse: bool) -> (Passed<B>, Arc<StdMutex<Vec<bool>>>) {
-    let ends = Arc::new(StdMutex::new(Vec::new()));
-    let seen = Arc::clone(&ends);
-    let end: End = Box::new(move |ended| {
-        seen.lock().unwrap().push(ended.whole);
-        if refuse {
-            Err("refused".into())
-        } else {
-            Ok(())
-        }
-    });
-    (Passed::new(inner, IDLE, None, Some(end)), ends)
-}
-
-pub(crate) fn sent(route: Route, body: &Value) -> Value {
-    let bytes = body.to_string();
-    let checked = check(route, bytes.as_bytes()).unwrap();
-    serde_json::from_slice(&checked.body_for("user.engine")).unwrap()
-}
-
-/// What reaches an engine of a model whose thinking is optional, with Qwen3.6's card's sampling.
-pub(crate) fn sent_switching(route: Route, body: &Value) -> Value {
-    let switch = ThinkingSwitch {
-        off: json!({"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5})
-            .as_object()
-            .unwrap()
-            .clone(),
-        on: json!({"temperature": 1.0, "top_p": 0.95, "presence_penalty": 1.5})
-            .as_object()
-            .unwrap()
-            .clone(),
-    };
-    let bytes = body.to_string();
-    let checked = check(route, bytes.as_bytes()).unwrap();
-    let sent = checked.body_for("user.engine");
-    serde_json::from_slice(&for_engine(route, &sent, "user.engine", Some(&switch)).unwrap())
-        .unwrap()
-}
-
-pub(crate) fn check_refused(route: Route, body: &str) -> &'static str {
-    match check(route, body.as_bytes()) {
-        Ok(_) => "",
-        Err(refusal) => refusal.code,
-    }
-}
-
-pub(crate) fn form(boundary: &str, parts: &[(&str, Option<&str>, &[u8])]) -> Bytes {
-    let mut out = Vec::new();
-    for (name, file, data) in parts {
-        out.extend_from_slice(
-            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"").as_bytes(),
-        );
-        if let Some(file) = file {
-            out.extend_from_slice(
-                format!("; filename=\"{file}\"\r\nContent-Type: audio/wav").as_bytes(),
-            );
-        }
-        out.extend_from_slice(b"\r\n\r\n");
-        out.extend_from_slice(data);
-        out.extend_from_slice(b"\r\n");
-    }
-    out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
-    Bytes::from(out)
-}
-
-pub(crate) async fn form_refused(content_type: Option<&str>, body: Bytes) -> &'static str {
-    match check_form(Route::Transcriptions, content_type, body).await {
-        Ok(_) => "",
-        Err(refusal) => refusal.code,
-    }
-}
-
-/// llama-server's timings, as it adds them to an answer's last event or, with
-/// `timings_per_token`, to every event.
-pub(crate) const TIMINGS: &str = r#"{"cache_n":2092,"prompt_n":1,"prompt_ms":17.0,"prompt_per_token_ms":17.0,"prompt_per_second":58.8,"predicted_n":3,"predicted_ms":30.1,"predicted_per_token_ms":10.0,"predicted_per_second":99.7}"#;
 
 /// Returns once a request waits for a slot of `engine`, or fails after 5 s.
 pub(crate) async fn waits_at(gateway: &Gateway, engine: &str) {

@@ -1,8 +1,9 @@
 use serde_json::json;
 
-use crate::fields::Route::*;
 use crate::fields::tests::checks;
-use crate::harness::*;
+
+use crate::fields::Route::*;
+use crate::fields::tests::*;
 
 #[test]
 fn responses_are_never_stored() {

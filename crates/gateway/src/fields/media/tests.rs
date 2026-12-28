@@ -5,8 +5,7 @@ use serde_json::json;
 
 use super::*;
 use crate::fields::Route::*;
-use crate::fields::tests::{checks, for_the_engine};
-use crate::harness::*;
+use crate::fields::tests::*;
 
 #[test]
 fn the_other_engines_routes_take_only_the_fields_lemonade_lists_for_them() {

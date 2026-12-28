@@ -1,8 +1,8 @@
+use control::ThinkingSwitch;
 use serde_json::{Value, json};
 
 use super::Route::*;
 use super::*;
-use crate::harness::*;
 
 pub(super) const CHATS: [Route; 3] = [ChatCompletions, Responses, Messages];
 
@@ -258,3 +258,65 @@ fn a_field_the_gateway_doesnt_read_goes_on_raw_even_past_f64s_range() {
     let want = br#"{"model":"user.engine","store":[5e2207]}"#;
     assert_eq!(checked.body_for("user.engine"), want);
 }
+
+pub(super) fn sent(route: Route, body: &Value) -> Value {
+    let bytes = body.to_string();
+    let checked = check(route, bytes.as_bytes()).unwrap();
+    serde_json::from_slice(&checked.body_for("user.engine")).unwrap()
+}
+
+/// What reaches an engine of a model whose thinking is optional, with Qwen3.6's card's sampling.
+pub(super) fn sent_switching(route: Route, body: &Value) -> Value {
+    let switch = ThinkingSwitch {
+        off: json!({"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5})
+            .as_object()
+            .unwrap()
+            .clone(),
+        on: json!({"temperature": 1.0, "top_p": 0.95, "presence_penalty": 1.5})
+            .as_object()
+            .unwrap()
+            .clone(),
+    };
+    let bytes = body.to_string();
+    let checked = check(route, bytes.as_bytes()).unwrap();
+    let sent = checked.body_for("user.engine");
+    serde_json::from_slice(&for_engine(route, &sent, "user.engine", Some(&switch)).unwrap())
+        .unwrap()
+}
+
+pub(super) fn check_refused(route: Route, body: &str) -> &'static str {
+    match check(route, body.as_bytes()) {
+        Ok(_) => "",
+        Err(refusal) => refusal.code,
+    }
+}
+
+pub(super) fn form(boundary: &str, parts: &[(&str, Option<&str>, &[u8])]) -> Bytes {
+    let mut out = Vec::new();
+    for (name, file, data) in parts {
+        out.extend_from_slice(
+            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"").as_bytes(),
+        );
+        if let Some(file) = file {
+            out.extend_from_slice(
+                format!("; filename=\"{file}\"\r\nContent-Type: audio/wav").as_bytes(),
+            );
+        }
+        out.extend_from_slice(b"\r\n\r\n");
+        out.extend_from_slice(data);
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    Bytes::from(out)
+}
+
+pub(super) async fn form_refused(content_type: Option<&str>, body: Bytes) -> &'static str {
+    match check_form(Route::Transcriptions, content_type, body).await {
+        Ok(_) => "",
+        Err(refusal) => refusal.code,
+    }
+}
+
+/// llama-server's timings, as it adds them to an answer's last event or, with
+/// `timings_per_token`, to every event.
+pub(super) const TIMINGS: &str = r#"{"cache_n":2092,"prompt_n":1,"prompt_ms":17.0,"prompt_per_token_ms":17.0,"prompt_per_second":58.8,"predicted_n":3,"predicted_ms":30.1,"predicted_per_token_ms":10.0,"predicted_per_second":99.7}"#;
