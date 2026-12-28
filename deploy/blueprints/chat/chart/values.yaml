@@ -7,10 +7,6 @@ mongodb:
   enabled: false
 meilisearch:
   enabled: false
-redis:
-  enabled: false
-librechat-rag-api:
-  enabled: false
 ingress:
   enabled: false
 serviceAccount:

@@ -23,24 +23,11 @@ Checked with its chart 0.3.0 and image 0.3.0, from the commit [Run AMD's solutio
    $ns = "bp-report"
    ```
 
-2. Download the blueprint's chart into its folder, check its SHA-256, and unpack it:
+2. Download the blueprint's chart by its digest, and unpack it beside its kustomization. The same lines run in either shell:
 
    ```bash
-   cd deploy/blueprints/ai-report-generator/chart
-   mkdir -p charts
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-ai-report-generator --version 0.3.0 -d charts
-   echo "0e7e798cb3ee6a24fffda741e2ce17112937e2ea76f2f5a75b9aac92c03721fd  charts/aimsb-ai-report-generator-0.3.0.tgz" | sha256sum -c &&
-   tar -xzf charts/aimsb-ai-report-generator-0.3.0.tgz -C charts
-   cd - >/dev/null
-   ```
-
-   ```powershell
-   Push-Location deploy/blueprints/ai-report-generator/chart
-   New-Item -ItemType Directory -Force charts | Out-Null
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-ai-report-generator --version 0.3.0 -d charts
-   if ((Get-FileHash charts/aimsb-ai-report-generator-0.3.0.tgz).Hash -ne "0e7e798cb3ee6a24fffda741e2ce17112937e2ea76f2f5a75b9aac92c03721fd") { throw "aimsb-ai-report-generator-0.3.0.tgz doesn't match its SHA-256" }
-   tar -xzf charts/aimsb-ai-report-generator-0.3.0.tgz -C charts
-   Pop-Location
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-ai-report-generator@sha256:c20b96e6e7123ff7a75952bf09293fc887117d96b5506410aaa1124a3305c611 -d deploy/blueprints/ai-report-generator/chart
+   tar -xzf deploy/blueprints/ai-report-generator/chart/aimsb-ai-report-generator@sha256-c20b96e6e7123ff7a75952bf09293fc887117d96b5506410aaa1124a3305c611.tgz -C deploy/blueprints/ai-report-generator/chart
    ```
 
 3. Install it, and wait for it. The same lines run in either shell:
