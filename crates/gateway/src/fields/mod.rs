@@ -121,6 +121,14 @@ const OPERATOR_FIELDS: [&str; 6] = [
     "lora",
 ];
 
+/// The only template argument a request may set, read without building any other.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OnlyEnableThinking {
+    #[serde(default, rename = "enable_thinking")]
+    _on: bool,
+}
+
 pub struct Checked<'a> {
     route: Route,
     body: Body<'a>,
@@ -240,13 +248,8 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
     // enable_thinking would undo the mode `Checked::body_for` picks the sampling for.
     let in_extra = extra.iter().any(|(k, _)| k == "chat_template_kwargs");
     if in_extra
-        || raw("chat_template_kwargs").is_some_and(|kwargs| {
-            !serde_json::from_str::<serde_json::Map<String, Value>>(kwargs).is_ok_and(|kwargs| {
-                kwargs
-                    .iter()
-                    .all(|(k, v)| k == "enable_thinking" && v.is_boolean())
-            })
-        })
+        || raw("chat_template_kwargs")
+            .is_some_and(|kwargs| serde_json::from_str::<OnlyEnableThinking>(kwargs).is_err())
     {
         return Err(Refusal::new(
             StatusCode::BAD_REQUEST,

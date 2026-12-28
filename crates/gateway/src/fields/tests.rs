@@ -45,10 +45,12 @@ fn a_requests_chat_template_arguments_take_only_enable_thinking() {
         r#"{"enable_thinking": true, "preserve_thinking": true}"#,
         r#"{"enable_thinking": "true"}"#,
         r#""enable_thinking""#,
+        r#"{"enable_thinking": null}"#,
     ];
     let served = [
         r#"{"enable_thinking": true}"#,
         r#"{"enable_thinking": false}"#,
+        "{}",
     ];
     for route in CHATS {
         checks(route, around, "template_argument", &refused);

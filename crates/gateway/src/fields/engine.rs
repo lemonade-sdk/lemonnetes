@@ -1,7 +1,10 @@
 //! What a request's body gets once its engine is known: thinking on or off, and that mode's sampling.
 
+use std::fmt;
+
 use control::ThinkingSwitch;
 use serde::Deserialize;
+use serde::de::{Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 
 use crate::fields::{MAX_FIELDS, Route, TopLevel, object};
@@ -16,6 +19,107 @@ struct TemplateArguments {
 #[derive(Deserialize)]
 struct Reasoning {
     effort: String,
+}
+
+/// What a chat request's `enable_thinking` or `thinking` says: a switch, an object whose `type`
+/// may be `disabled`, or anything else, read without building the rest of its value.
+enum Flag {
+    Switch(bool),
+    Object { disabled: bool },
+    Other,
+}
+
+impl<'de> Deserialize<'de> for Flag {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(Read { top: true })
+    }
+}
+
+/// Reads a `Flag`, or below its top level, whether a value is the string `disabled`.
+struct Read {
+    top: bool,
+}
+
+impl Read {
+    fn other(&self) -> Flag {
+        if self.top {
+            Flag::Other
+        } else {
+            Flag::Object { disabled: false }
+        }
+    }
+}
+
+impl<'de> Visitor<'de> for Read {
+    type Value = Flag;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("any JSON value")
+    }
+
+    fn visit_bool<E>(self, on: bool) -> Result<Flag, E> {
+        Ok(if self.top {
+            Flag::Switch(on)
+        } else {
+            self.other()
+        })
+    }
+
+    fn visit_str<E>(self, text: &str) -> Result<Flag, E> {
+        Ok(if self.top {
+            Flag::Other
+        } else {
+            Flag::Object {
+                disabled: text == "disabled",
+            }
+        })
+    }
+
+    fn visit_i64<E>(self, _: i64) -> Result<Flag, E> {
+        Ok(self.other())
+    }
+
+    fn visit_u64<E>(self, _: u64) -> Result<Flag, E> {
+        Ok(self.other())
+    }
+
+    fn visit_f64<E>(self, _: f64) -> Result<Flag, E> {
+        Ok(self.other())
+    }
+
+    fn visit_unit<E>(self) -> Result<Flag, E> {
+        Ok(self.other())
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Flag, A::Error> {
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(self.other())
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Flag, A::Error> {
+        if !self.top {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            return Ok(self.other());
+        }
+        let mut disabled = false;
+        while let Some(key) = map.next_key::<String>()? {
+            if key == "type" {
+                let read = map.next_value_seed(Read { top: false })?;
+                disabled = matches!(read, Flag::Object { disabled: true });
+            } else {
+                map.next_value::<IgnoredAny>()?;
+            }
+        }
+        Ok(Flag::Object { disabled })
+    }
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for Read {
+    type Value = Flag;
+
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Flag, D::Error> {
+        deserializer.deserialize_any(self)
+    }
 }
 
 /// A request that waited may have found its engine after `body_for` built the body. A reasoning
@@ -61,13 +165,11 @@ pub fn for_engine(
         // else thinking, of false (thinking_controls.cpp), and llama-server for an effort of
         // none or off, over the template switch (server-common.cpp).
         let flag =
-            |name: &str| raw(name).and_then(|value| serde_json::from_str::<Value>(value).ok());
+            |name: &str| raw(name).and_then(|value| serde_json::from_str::<Flag>(value).ok());
         let lemonade_off = route == Route::ChatCompletions
             && match (flag("enable_thinking"), flag("thinking")) {
-                (Some(Value::Bool(on)), _) | (None, Some(Value::Bool(on))) => !on,
-                (None, Some(Value::Object(thinking))) => {
-                    thinking.get("type").and_then(Value::as_str) == Some("disabled")
-                }
+                (Some(Flag::Switch(on)), _) | (None, Some(Flag::Switch(on))) => !on,
+                (None, Some(Flag::Object { disabled })) => disabled,
                 _ => false,
             };
         let effort_off = effort

@@ -38,6 +38,7 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 x509-cert = { version = "0.3", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+stats_alloc = "0.1"
 aws-lc-rs = "1.19"
 base64 = "0.23"
 kube = { version = "5.3", default-features = false, features = ["runtime"] }
