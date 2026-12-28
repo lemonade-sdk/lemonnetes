@@ -39,7 +39,7 @@ tests:
       registry.address: registry.example:30500
     asserts:
       - failedTemplate:
-          errorPattern: "registry.address, registry.example:30500, names port 30500, but zot would listen on zot.service.nodePort, 30050: .* keep the hosts' port with zot.service.nodePort: 30500"
+          errorPattern: "registry.address, registry.example:30500, names port 30500, but zot would listen on zot.service.nodePort, 30050: .* keep the hosts' port with zot: \\{service: \\{nodePort: 30500\\}\\} in your values"
 
   - it: keeps the port a release's hosts pull from when its values name it
     template: registry.yaml
