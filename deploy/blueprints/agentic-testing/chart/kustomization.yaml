@@ -1,9 +1,8 @@
 helmGlobals:
-  chartHome: charts
+  chartHome: .
 helmCharts:
   - name: aimsb-agentic-testing
     releaseName: at
-    namespace: bp-testing
     valuesFile: values.yaml
 images:
   - name: python

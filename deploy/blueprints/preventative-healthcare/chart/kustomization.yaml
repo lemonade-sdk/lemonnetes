@@ -1,9 +1,8 @@
 helmGlobals:
-  chartHome: charts
+  chartHome: .
 helmCharts:
   - name: aimsb-preventative-healthcare
     releaseName: ph
-    namespace: bp-health
     valuesFile: values.yaml
 images:
   - name: curlimages/curl

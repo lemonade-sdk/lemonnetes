@@ -1,9 +1,8 @@
 helmGlobals:
-  chartHome: charts
+  chartHome: .
 helmCharts:
   - name: aimsb-clinical-diagnostic-assistant
     releaseName: clinical
-    namespace: bp-clinical
     valuesFile: values.yaml
 images:
   - name: registry-1.docker.io/amdenterpriseai/image-aimsb-clinical-diagnostic-assistant-ner
