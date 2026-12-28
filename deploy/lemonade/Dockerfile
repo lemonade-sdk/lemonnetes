@@ -5,15 +5,15 @@
 # whisper.cpp's ROCm build loads, and the Vulkan loader and Mesa's AMD driver, which llama.cpp's Vulkan builds load.
 # Engines arrive as the builds the download Job installs, so none is here.
 # Lemonade's image is amd64 only; its resources are the same files on every architecture.
-FROM --platform=linux/amd64 ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c AS lemonade
+FROM --platform=linux/amd64 ghcr.io/lemonade-sdk/lemonade-server:v2026.52.0@sha256:9d9bb0813fed04a0c65944ad31e53284deb61063d73c4cf39961dc3994a2e60d AS lemonade
 
 # lemond and its CLI for each architecture, from the same release's embeddable archives, which Lemonade's release
 # builds from the tag, as it builds its image.
 FROM --platform=$BUILDPLATFORM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS lemond
-ADD --checksum=sha256:56deab304c058da23d435bb090baa3ea5af731d76d72b9e68b3798479e357909 \
-    https://github.com/lemonade-sdk/lemonade/releases/download/v2026.50.10/lemonade-embeddable-2026.50.10-ubuntu-x64.tar.gz /src/amd64.tar.gz
-ADD --checksum=sha256:e7304dfcfcd21ae0256ed6d3e6d3ad642817adca9b16200b11aea59d9ca4d4d7 \
-    https://github.com/lemonade-sdk/lemonade/releases/download/v2026.50.10/lemonade-embeddable-2026.50.10-ubuntu-arm64.tar.gz /src/arm64.tar.gz
+ADD --checksum=sha256:8072987e5696494bd812352b0feda26c42929a16bae5497803072e9b7564af8c \
+    https://github.com/lemonade-sdk/lemonade/releases/download/v2026.52.0/lemonade-embeddable-2026.52.0-ubuntu-x64.tar.gz /src/amd64.tar.gz
+ADD --checksum=sha256:6128a3f640904943ba797eb00e170a9e06a2aba95c621c4b70c5469174c62a7c \
+    https://github.com/lemonade-sdk/lemonade/releases/download/v2026.52.0/lemonade-embeddable-2026.52.0-ubuntu-arm64.tar.gz /src/arm64.tar.gz
 ARG TARGETARCH
 RUN mkdir /out && \
     tar -xzf "/src/$TARGETARCH.tar.gz" -C /out --strip-components=1 --no-same-owner \
@@ -90,6 +90,12 @@ RUN apt-get update; \
 COPY --from=radv /out/ /
 COPY --from=lemond /out/lemond /out/lemonade /opt/lemonade/
 COPY --from=lemonade /opt/lemonade/resources /opt/lemonade/resources
+# Each engine build the chart selects, pinned by SHA-256, so Lemonade refuses any other bytes under its name.
+SHELL ["/bin/sh", "-eu", "-c"]
+RUN --mount=type=bind,source=engine-pins.json,target=/tmp/engine-pins.json \
+    --mount=type=bind,source=pin-engines.pl,target=/tmp/pin-engines.pl \
+    perl /tmp/pin-engines.pl /tmp/engine-pins.json /opt/lemonade/resources/backend_versions.json; \
+    touch -d @0 /opt/lemonade/resources/backend_versions.json
 # Lemonade's license, which its image doesn't carry.
 COPY --from=lemond /out/LICENSE /usr/share/doc/lemonade/LICENSE
 

@@ -608,7 +608,7 @@ tests:
             - name: no_proxy
               value: localhost,127.0.0.1,::1,.svc,.cluster.local,mirror.corp.example
             - name: LEMONADE_CACHE_DIR
-              value: /var/lib/lemonade/builds/4d06e4786bf8af4b
+              value: /var/lib/lemonade/builds/4d57eb5f30a89a7e
 
   - it: behind a proxy with a password, takes its URL from proxy.existingSecret, so the password stays out of the values and the Job
     template: download.yaml
@@ -947,8 +947,8 @@ tests:
                 echo "l8s: set kernel.yama.ptrace_scope to 1 or more on the host, with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it; at 0, one engine can read another's memory through ptrace"
                 exit 1
               fi
-              [ -e /var/lib/lemonade/builds/4d06e4786bf8af4b/l8s-installed ] ||
-                { echo "l8s: this revision's engine builds, key 4d06e4786bf8af4b, aren't on the models' volume; l8s logs download says why"; exit 1; }
+              [ -e /var/lib/lemonade/builds/4d57eb5f30a89a7e/l8s-installed ] ||
+                { echo "l8s: this revision's engine builds, key 4d57eb5f30a89a7e, aren't on the models' volume; l8s logs download says why"; exit 1; }
               exec lemond --host 0.0.0.0 --no-broadcast
         template: deployment.yaml
       - contains:

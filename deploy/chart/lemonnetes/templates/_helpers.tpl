@@ -1169,7 +1169,7 @@ answers: verbosity past trace, at which llama-server logs each request and strea
 {{- end }}
 {{- end }}
 
-{{- /* llama-server arguments, a string or model (.)'s own, as Lemonade v2026.50.10's parse_custom_args and
+{{- /* llama-server arguments, a string or model (.)'s own, as Lemonade v2026.52.0's parse_custom_args and
 build_custom_args_map read them, as JSON: each flag, without an =value and with a long option's underscores
 as dashes, to its last occurrence's values.
 Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  2048 are both -ub 2048. */}}
