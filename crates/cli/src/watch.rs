@@ -251,18 +251,29 @@ pub struct Trace {
 }
 
 impl Trace {
-    /// Takes one line of `pod`'s log, and returns the request it ended, if it ended one.
-    pub fn take(&mut self, pod: &str, text: &str) -> Option<Row> {
-        let logged: Logged = serde_json::from_str(text).ok()?;
+    /// Takes one line of `pod`'s log, and returns the requests it ended: the one an audit line
+    /// ends, or, once the gateway in `pod` starts again, each its last run left open.
+    pub fn take(&mut self, pod: &str, text: &str) -> Vec<Row> {
+        let Ok(logged) = serde_json::from_str::<Logged>(text) else {
+            return Vec::new();
+        };
         let seen = self.seen.entry(pod.to_owned()).or_default();
         if !seen.insert((logged.timestamp, text.to_owned())) {
-            return None;
+            return Vec::new();
         }
         if let Some(&(newest, _)) = seen.last()
             && let Ok(oldest) = newest.saturating_sub(REPLAYED)
         {
             *seen = seen.split_off(&(oldest, String::new()));
         }
+        if logged.target == "l8s_gateway" && logged.fields.message.as_deref() == Some("serving") {
+            return self.lose(|other| other == pod, logged.timestamp);
+        }
+        self.decide(pod, &logged).into_iter().collect()
+    }
+
+    /// The request `logged`, a line of `pod`'s log, ended, if it ended one.
+    fn decide(&mut self, pod: &str, logged: &Logged) -> Option<Row> {
         let at = logged.timestamp;
         let fields = &logged.fields;
         if logged.target != "audit" {
@@ -377,12 +388,11 @@ impl Trace {
         Some(row.clone())
     }
 
-    /// Ends each request still open on a gateway pod not in `live`, neither running nor with its log
-    /// still being read, at `now`, and returns them.
-    fn lose(&mut self, live: &BTreeSet<String>, now: Timestamp) -> Vec<Row> {
+    /// Ends each request still open on a gateway pod `gone` names, at `now`, and returns them.
+    fn lose(&mut self, gone: impl Fn(&str) -> bool, now: Timestamp) -> Vec<Row> {
         let mut lost = Vec::new();
         for row in &mut self.rows {
-            if row.ended.is_none() && !live.contains(&row.pod) {
+            if row.ended.is_none() && gone(&row.pod) {
                 row.ended = Some((now, Outcome::Lost));
                 lost.push(row.clone());
             }
@@ -663,10 +673,10 @@ impl Watcher {
     fn handle(&mut self, message: Message) -> bool {
         match message {
             Message::Line { pod, text } => {
-                if let Some(row) = self.app.trace.take(&pod, &text)
-                    && self.plain
-                {
-                    println!("{}", row.plain(&self.app.snapshot.people, &self.zone));
+                for row in self.app.trace.take(&pod, &text) {
+                    if self.plain {
+                        println!("{}", row.plain(&self.app.snapshot.people, &self.zone));
+                    }
                 }
             }
             Message::Followed { pod, error } => {
@@ -680,8 +690,12 @@ impl Watcher {
             }
             Message::Snapshot(snapshot, now) => {
                 if let Ok(gateways) = &snapshot.gateways {
-                    let live = gateways.union(&self.following).cloned().collect();
-                    for row in self.app.trace.lose(&live, now) {
+                    let live: BTreeSet<&str> = gateways
+                        .iter()
+                        .chain(&self.following)
+                        .map(String::as_str)
+                        .collect();
+                    for row in self.app.trace.lose(|pod| !live.contains(pod), now) {
                         if self.plain {
                             println!("{}", row.plain(&self.app.snapshot.people, &self.zone));
                         }
@@ -826,7 +840,7 @@ mod tests {
         let mut trace = Trace::default();
         let lines: Vec<String> = LOG
             .lines()
-            .filter_map(|line| trace.take("lemonade-gateway-0", line))
+            .flat_map(|line| trace.take("lemonade-gateway-0", line))
             .map(|row| row.plain(&people(), &TimeZone::UTC))
             .collect();
         crate::plan::golden("watch-plain", &(lines.join("\n") + "\n"));
@@ -844,21 +858,21 @@ mod tests {
         let open = trace.rows().filter(|row| row.ended.is_none()).count();
         assert_eq!(open, 3);
         for line in &opened {
-            assert_eq!(trace.take("lemonade-gateway-0", line), None);
+            assert_eq!(trace.take("lemonade-gateway-0", line), []);
         }
         assert_eq!(trace.rows().count(), 4);
         let now = Timestamp::from_second(1_797_652_000).unwrap();
         let running = BTreeSet::from(["lemonade-gateway-0".to_owned()]);
-        assert_eq!(trace.lose(&running, now), []);
+        assert_eq!(trace.lose(|pod| !running.contains(pod), now), []);
         assert_eq!(trace.rows().filter(|row| row.ended.is_none()).count(), 3);
         let lost: Vec<String> = trace
-            .lose(&BTreeSet::new(), now)
+            .lose(|_| true, now)
             .iter()
             .map(|row| row.plain(&people(), &TimeZone::UTC))
             .collect();
         assert_eq!(lost.len(), 3);
         assert!(trace.rows().all(|row| row.ended.is_some()));
-        assert_eq!(trace.lose(&BTreeSet::new(), now), []);
+        assert_eq!(trace.lose(|_| true, now), []);
         assert!(
             lost[0].ends_with("  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  lost: its gateway pod stopped"),
             "{lost:?}"
@@ -1023,6 +1037,58 @@ mod tests {
         );
     }
 
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_gateway_restarted_in_its_pod_loses_the_requests_its_last_run_left_open() {
+        let pod = "lemonade-gateway-0";
+        let unreachable = kube::Config::new("http://127.0.0.1:1".parse().unwrap());
+        let started = Timestamp::from_second(1_797_652_000).unwrap();
+        let snapshot = Snapshot {
+            hosts: Vec::new(),
+            engines: Vec::new(),
+            people: people(),
+            problems: Vec::new(),
+            gateways: Ok(BTreeSet::from([pod.to_owned()])),
+        };
+        let mut watcher = Watcher {
+            pods: Api::namespaced(Client::try_from(unreachable).unwrap(), "lemonade"),
+            sender: mpsc::unbounded_channel().0,
+            following: BTreeSet::from([pod.to_owned()]),
+            started,
+            plain: false,
+            zone: TimeZone::UTC,
+            app: screen::App::new(snapshot, TimeZone::UTC, started),
+        };
+        let serving = r#"{"timestamp":"2026-12-19T03:50:00.000000Z","level":"INFO","fields":{"message":"serving","listen":"0.0.0.0:13308","health":"0.0.0.0:13309","metrics":"0.0.0.0:13310"},"target":"l8s_gateway"}"#;
+        let restarted = LOG
+            .lines()
+            .take(3)
+            .map(|line| line.replace("2026-12-19T03:47:", "2026-12-19T03:51:"));
+        let lines = LOG.lines().take(9).map(str::to_owned);
+        for text in lines.chain([serving.to_owned()]).chain(restarted) {
+            let line = Message::Line {
+                pod: pod.to_owned(),
+                text,
+            };
+            assert!(!watcher.handle(line));
+        }
+        let ended: Vec<_> = watcher
+            .app
+            .trace
+            .rows()
+            .map(|row| (row.request, row.ended.as_ref().map(|(_, how)| how.clone())))
+            .collect();
+        assert_eq!(
+            ended,
+            [
+                (Some(1), Some(Outcome::Completed)),
+                (Some(2), Some(Outcome::Lost)),
+                (Some(3), Some(Outcome::Lost)),
+                (Some(4), Some(Outcome::Lost)),
+                (Some(1), Some(Outcome::Completed)),
+            ]
+        );
+    }
+
     #[test]
     fn a_line_stamped_with_or_before_the_last_still_counts_and_a_log_read_again_counts_once() {
         let pod = "lemonade-gateway-0";
@@ -1032,7 +1098,7 @@ mod tests {
         let mut trace = Trace::default();
         let ended: Vec<Row> = lines
             .iter()
-            .filter_map(|line| trace.take(pod, line))
+            .flat_map(|line| trace.take(pod, line))
             .collect();
         assert_eq!(ended.len(), 1, "{ended:?}");
         assert_eq!(
@@ -1040,7 +1106,7 @@ mod tests {
             Some(&Outcome::Completed)
         );
         for line in &lines {
-            assert_eq!(trace.take(pod, line), None);
+            assert_eq!(trace.take(pod, line), []);
         }
         assert_eq!(trace.rows().count(), 1);
     }
@@ -1052,18 +1118,20 @@ mod tests {
             .lines()
             .find(|line| line.contains("request_completed"))
             .unwrap();
-        let row = trace.take("lemonade-gateway-0", ended).unwrap();
+        let [row] = &trace.take("lemonade-gateway-0", ended)[..] else {
+            panic!("{ended}");
+        };
         assert_eq!(
             row.plain(&BTreeMap::new(), &TimeZone::UTC),
             "03:47:20  user aae58171  a request -> lemonade-finance-5304c89c  completed"
         );
-        assert_eq!(trace.take("lemonade-gateway-0", "not JSON"), None);
+        assert_eq!(trace.take("lemonade-gateway-0", "not JSON"), []);
         assert_eq!(
             trace.take(
                 "lemonade-gateway-0",
                 r#"{"timestamp":"2026-12-19T03:43:59.925235Z","level":"INFO","fields":{"message":"serving","listen":"0.0.0.0:13308","health":"0.0.0.0:13309","metrics":"0.0.0.0:13310"},"target":"l8s_gateway"}"#
             ),
-            None
+            []
         );
     }
 }
