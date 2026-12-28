@@ -4,8 +4,8 @@
 
 ## What it needs
 
-- **A chat model that follows instructions and answers without thinking first:** [chart/values.yaml](../../../deploy/blueprints/preventative-healthcare/chart/values.yaml) names AMD's choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, in `llm.model`, not yet run here on a GPU. CI runs Qwen3-4B-Instruct-2507-GGUF on the CPU. To use another, change `llm.model` before you install. Qwen3-0.6B is too small: it returned no criteria.
-- **Models that think first can fail it.** With Qwen3.6-35B-A3B, 2 of 3 campaigns failed with `LLM did not return valid JSON for filter parameters`: its thinking used up the 1,024 tokens the blueprint gives the criteria.
+- **A chat model that follows instructions and answers without thinking first:** [chart/values.yaml](../../../deploy/blueprints/preventative-healthcare/chart/values.yaml) names AMD's choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, in `llm.model`, not yet run here on a GPU. CI runs Qwen3-4B-Instruct-2507-GGUF on the CPU. To use another, change `llm.model` before you install.
+- **Models that think first can fail it,** with `LLM did not return valid JSON for filter parameters`: with Qwen3.6-35B-A3B, 2 of 3 campaigns did, as its thinking used up the 1,024 tokens the blueprint gives the criteria.
 
 ## Install it
 

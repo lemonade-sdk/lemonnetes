@@ -4,8 +4,7 @@
 
 ## What it needs
 
-- **A chat model that follows a fixed outline:** [chart/values.yaml](../../../deploy/blueprints/financial-stock-intelligence/chart/values.yaml) names AMD's choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, in `llm.model`, not yet run here on a GPU. Qwen3-30B-A3B-Instruct-2507-GGUF ran it on a GPU, and CI runs Qwen3-4B-Instruct-2507-GGUF on the CPU. To use another, change `llm.model` before you install.
-- **Models that think first** work too, more slowly: with Qwen3.6-35B-A3B, analyses took 78 and 85 seconds. AMD's default for Instinct GPUs, gpt-oss-120b, takes nearly all of a Strix Halo's GPU memory ([findings](../../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)), so it can't share one with another engine.
+- **A chat model that follows a fixed outline:** [chart/values.yaml](../../../deploy/blueprints/financial-stock-intelligence/chart/values.yaml) names AMD's choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, in `llm.model`, not yet run here on a GPU. Qwen3-30B-A3B-Instruct-2507-GGUF ran it on a GPU, and CI runs Qwen3-4B-Instruct-2507-GGUF on the CPU. Models that think first work too, more slowly: with Qwen3.6-35B-A3B, analyses took 78 and 85 seconds. To use another, change `llm.model` before you install.
 - **The internet, for public data only.** The app reads Yahoo Finance, so its namespace is connected with `--internet`, at no tags. Each analysis sends Yahoo the stock's symbol, and Yahoo can see the cluster's public address. A pod with the internet can send anything it holds to any site, so don't add `--label`, and don't type private data, such as your holdings, into its chat.
 - **An image you build,** with Docker.
 
@@ -84,11 +83,10 @@ $chat[1][-1].content[0].text
 
 ## How it's wired
 
-Each analysis sends the model, through the [key sidecar](README.md#point-a-blueprint-at-the-gateway), one request per stock with Yahoo Finance's data for it, and each chat question one with the latest analysis, its data, and the chat so far. The analyses and the chat stay in the app's memory, which a restart clears.
+Each analysis sends the model one request per stock with Yahoo Finance's data for it, and each chat question one with the latest analysis, its data, and the chat so far. The analyses and the chat stay in the app's memory, which a restart clears.
 
-- **What it reaches:** `--internet` lets the namespace's pods reach any HTTPS site. On kind, through a start, an analysis, and a chat question, the pod looked up only Yahoo's hosts and the gateway.
+- **What it reaches:** `--internet` lets the namespace's pods reach any HTTPS site. On kind, through a start, an analysis, and a chat question, the pod looked up only Yahoo's hosts and the gateway. [The blueprint's folder](../../../deploy/blueprints/financial-stock-intelligence) builds the chart's packages into the image, so the app installs nothing as it starts, and turns off Gradio's analytics, which otherwise report to `api.gradio.app`.
 - **Web pages:** by Gradio's CORS settings, its API answers pages at any `localhost` address, such as another app you serve on your computer, and no other site's. Stop the port-forward when you're done.
-- **[The blueprint's folder](../../../deploy/blueprints/financial-stock-intelligence)** builds the image with the chart's packages pinned by hash, so the app installs nothing as it starts, and turns off Gradio's analytics, which otherwise report to `api.gradio.app`.
 
 ## Remove it
 

@@ -5,7 +5,7 @@
 ## What it needs
 
 - **A chat model that calls tools:** AMD's choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, in `llm.model` in [values.yaml](../../../deploy/blueprints/agentic-testing/chart/values.yaml). CI uses Qwen3-4B-Instruct-2507-GGUF on the CPU.
-- **A `ctxSize` of 32,768,** or more for long scenarios ([Size engines](../models.md#size-engines)). Each step's request carries the scenario so far, with each page's accessibility tree: at the CPU's default of 4,096, AMD's first scenario failed with `request (7579 tokens) exceeds the available context size`.
+- **A `ctxSize` of 32,768,** or more for long scenarios ([Size engines](../models.md#size-engines)). At the CPU's default of 4,096, AMD's first scenario failed with `request (7579 tokens) exceeds the available context size`.
 - **The internet,** at no tags. The model chooses each URL the browser opens, so a page or a scenario can send what the model has seen to any website. Test only sites that may see it.
 - **An image you build,** with Docker.
 
@@ -102,16 +102,11 @@ $run.results | Select-Object scenario, status, iterations, result
 Select-String "Page URL" testing.log
 ```
 
-**What you should see:** on kind on the CPU, with an engine of Qwen3-4B-Instruct-2507 for keys with no tags, at `engineParallel` 1 and a `ctxSize` of 32,768, the scenario took 50 seconds on Wikipedia's live pages.
-
-> [!WARNING]
-> Small models can claim a pass. Qwen3-4B-Instruct-2507 answered `PASS` in two runs where the browser never opened a page of results. Read the log's `Page URL` lines, not the verdict alone.
+**What you should see:** on kind on the CPU, with an engine of Qwen3-4B-Instruct-2507 for keys with no tags, at `engineParallel` 1 and a `ctxSize` of 32,768, the scenario took 50 seconds on Wikipedia's live pages. Small models can claim a pass: Qwen3-4B-Instruct-2507 answered `PASS` in two runs where the browser never opened a page of results, so read the log's `Page URL` lines, not the verdict alone.
 
 ## How it's wired
 
-The UI drives the browser through Playwright's MCP server. Through the [key sidecar](README.md#point-a-blueprint-at-the-gateway), it sends the model one request per step, at most 20 per scenario, each carrying the tested pages' text, then one for the pytest module. The scenarios, logs, and pytest module live in the UI's memory, so a restart loses them: copy the pytest module out. `--internet` lets the UI's pod, too, reach any HTTPS site.
-
-[The blueprint's folder](../../../deploy/blueprints/agentic-testing) builds the UI's image with its packages pinned by hash, pins the browser's image by digest, turns off Streamlit's usage statistics from your browser, and sets `ui.sseReadTimeout` to 900 seconds, in place of 120, so the UI's connection to the browser's server waits through a slow first answer instead of closing with `Error in sse_reader`.
+The UI drives the browser through Playwright's MCP server, and sends the model one request per step, at most 20 per scenario, each carrying the tested pages' text, then one for the pytest module. The scenarios, logs, and pytest module live in the UI's memory, so a restart loses them: copy the pytest module out. `--internet` lets the UI's pod, too, reach any HTTPS site. [The blueprint's folder](../../../deploy/blueprints/agentic-testing) turns off Streamlit's usage statistics from your browser, and sets `ui.sseReadTimeout` to 900 seconds, so a slow first answer doesn't end in `Error in sse_reader`.
 
 ## Remove it
 

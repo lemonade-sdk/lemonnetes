@@ -66,7 +66,7 @@ $answer.citations.Count
 
 ## How it's wired
 
-The agent searches through an MCP server over a ChromaDB vector store. Every model call goes through the [key sidecar](README.md#point-a-blueprint-at-the-gateway) and the gateway: the agent's chat, and an embedding of each chunk and each search. The documents, their chunks, and their embeddings stay on ChromaDB's volume until you clear the collection or delete the namespace. The pods have no internet. The app takes the first model `/v1/models` lists as its embedding model, with no setting for it, so [chart/values.yaml](../../../deploy/blueprints/agentic-rag/chart/values.yaml) points `embedding.existingService` at the sidecar's `/m/Qwen3-Embedding-0.6B-GGUF`, which lists that model alone.
+The agent searches through an MCP server over a ChromaDB vector store. Every model call goes through the gateway: the agent's chat, and an embedding of each chunk and each search. The documents, their chunks, and their embeddings stay on ChromaDB's volume until you clear the collection or delete the namespace. The pods have no internet.
 
 ## Remove it
 

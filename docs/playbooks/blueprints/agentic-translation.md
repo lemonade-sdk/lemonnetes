@@ -4,7 +4,7 @@
 
 ## What it needs
 
-- **A chat model that writes the target language:** AMD's choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, in `llm.model` in [values.yaml](../../../deploy/blueprints/agentic-translation/chart/values.yaml). CI uses Qwen3-4B-Instruct-2507-GGUF on the CPU, whose requests on kind stayed under the CPU's default `ctxSize` of 4,096.
+- **A chat model that writes the target language:** AMD's choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, in `llm.model` in [values.yaml](../../../deploy/blueprints/agentic-translation/chart/values.yaml). CI uses Qwen3-4B-Instruct-2507-GGUF on the CPU.
 - **An image you build,** with Docker.
 - **Text only:** transcribing recorded speech needs Qwen3-ASR, which Lemonade doesn't serve, so it stays off, as in AMD's chart.
 
@@ -76,9 +76,9 @@ $turns = (Invoke-RestMethod -Method Post -ContentType "application/json" -Body $
 
 ## How it's wired
 
-The app runs two rounds, one model call at a time through the [key sidecar](README.md#point-a-blueprint-at-the-gateway): a translation, its critique, and in the second round the judge's verdict. A text of 2,000 tokens or more goes in chunks. Nothing is stored: texts and translations pass through the app's memory to the model and back to the page.
+The app runs two rounds, one model call at a time: a translation, its critique, and in the second round the judge's verdict. A text of 2,000 tokens or more goes in chunks. Nothing is stored: texts and translations pass through the app's memory to the model and back to the page.
 
-- **No internet.** The image holds what the app would otherwise download, such as tiktoken's `cl100k_base` encoding, which it counts tokens with.
+- **No internet.** The image holds what the app would otherwise download, such as tiktoken's encoding.
 - **Other sites' pages** can't run a translation through your port-forward: the app sends no CORS headers, and `/translate` takes only JSON.
 
 ## Remove it

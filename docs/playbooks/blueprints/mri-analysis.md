@@ -5,7 +5,7 @@
 ## What it needs
 
 - **A vision model that answers without thinking first:** [chart/values.yaml](../../../deploy/blueprints/mri-analysis/chart/values.yaml) names AMD's choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, in `llm.model`, not yet run here on a GPU. CI runs Gemma-3-4b-it-GGUF on the CPU. To use another, change `llm.model` before you install. A model needs its `mmproj` file to read the scan; without one, Lemonade refuses the request.
-- **Models that think first fail it,** such as Qwen3.6-35B-A3B, the catalog's other vision model. The report gets 2,048 tokens, and the thinking counts against them. With Qwen3.6-35B-A3B, both of 2 reports ran out: one stopped at its third heading, and the other came back empty, as the error `MRI Analysis Completed Successfully`.
+- **Models that think first fail it,** such as Qwen3.6-35B-A3B, the catalog's other vision model. Their thinking uses up the report's 2,048 tokens, so the report stops short, or comes back empty as the error `MRI Analysis Completed Successfully`.
 - **A tag of its own, for patients' scans:** a scan reaches only the engines at the key's tags, and at the empty label, as for bob here, every key without tags shares them. Connect the namespace with `--label`, at a tag served by an engine of a vision model, as [Give each person a key](../lemonade-on-kubernetes.md#give-each-person-a-key) says.
 
 ## Install it
@@ -74,9 +74,7 @@ $run.result.report
 
 The app measures the scan on the CPU, with OpenCV, scikit-learn, and SciPy: it enhances the contrast, sorts the pixels into 4 tissue clusters, and boxes regions much brighter or darker than the tissue around them. Then it calls the model through the [key sidecar](README.md#point-a-blueprint-at-the-gateway) and the gateway:
 
-- **One request per scan,** for the report, with the measurements, the notes on the patient, and a DICOM file's patient ID, study date, modality, body part, slice thickness, and pixel spacing.
-- **One request per chat question,** with the report and the last 10 messages.
-- **Each request carries the scan,** contrast-enhanced, as a JPEG of at most 896 pixels a side.
+- **One request per scan,** with the measurements, the notes on the patient, and a DICOM file's patient ID, study date, modality, body part, slice thickness, and pixel spacing, and **one per chat question,** with the report and the last 10 messages. Each carries the scan, contrast-enhanced, as a JPEG of at most 896 pixels a side.
 - **The scans** stay in the app's pod: each upload in `/tmp` until its analysis ends, and the last 8 results in memory, which a restart loses. Anyone who reaches the app's port can read a result with its ID.
 - **Web pages:** while the port-forward runs, a page open in your browser can send the app a scan, as bob, though it can't read the result. Stop the port-forward when you're done.
 - **No internet.** The image downloads nothing as it starts.

@@ -4,9 +4,9 @@
 
 ## What it needs
 
-- **A chat model that follows instructions and returns JSON when asked:** [chart/values.yaml](../../../deploy/blueprints/ai-report-generator/chart/values.yaml) names AMD's choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, in `llm.model`, not yet run here on a GPU. Qwen3-30B-A3B-Instruct-2507-GGUF did, and CI runs Qwen3-4B-Instruct-2507-GGUF on the CPU. To use another, change `llm.model` there before you install.
+- **A chat model that follows instructions and returns JSON when asked:** [chart/values.yaml](../../../deploy/blueprints/ai-report-generator/chart/values.yaml) names AMD's choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, in `llm.model`, not yet run here on a GPU. Qwen3-30B-A3B-Instruct-2507-GGUF did, and CI runs Qwen3-4B-Instruct-2507-GGUF on the CPU. To use another, change `llm.model` there before you install. Qwen3-0.6B failed with `Could not generate report sections`.
 - **A `ctxSize` of 16,384.** The introduction and summary read the whole draft: at the CPU's default of 4,096, a request of 4,340 tokens failed, and the introduction read "Content generation failed for this section."
-- **Patience.** Models that think first work, slowly: with Qwen3.6-35B-A3B, a report took 17 minutes 18 seconds. On a shared 32-core CPU, Qwen3-4B-Instruct-2507 took about 5 and 9 minutes for reports of 4 sections. Qwen3-0.6B is faster, but failed with `Could not generate report sections`.
+- **Patience.** Models that think first work, slowly: with Qwen3.6-35B-A3B, a report took 17 minutes 18 seconds.
 
 ## Install it
 
@@ -63,7 +63,7 @@ $report.final_report -split "`n" | Select-Object -First 40
 
 ## How it's wired
 
-Without a Tavily key, as here, the app's sources are 17 summaries of AMD's pages on EPYC CPUs, Instinct GPUs, and ROCm, bundled in its image. On any other subject, it writes from the model's own knowledge, without citations. Every model call goes through the [key sidecar](README.md#point-a-blueprint-at-the-gateway), one at a time, and carries the topic, the structure, the bundled sources, and, for the introduction and conclusion, the sections already written.
+Without a Tavily key, as here, the app's sources are 17 summaries of AMD's pages on EPYC CPUs, Instinct GPUs, and ROCm, bundled in its image. On any other subject, it writes from the model's own knowledge, without citations. Every model call goes through the gateway, one at a time, and carries the topic, the structure, the bundled sources, and, for the introduction and conclusion, the sections already written.
 
 - **The reports:** the API returns each in its answer and keeps none. The web page keeps its reports in the app's memory while the page is open.
 - **The internet:** none. As it starts, the web page asks a public site for the pod's address, and `l8s connect`'s NetworkPolicy blocks it, so its log shows `Did not auto detect external IP.`
