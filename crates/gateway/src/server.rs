@@ -30,7 +30,7 @@ use shuttle_parking_lot::Mutex;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::{Instant, Sleep};
 
-use crate::fields::{self, Route, Usage};
+use crate::fields::{self, Route};
 use crate::label;
 use crate::metrics::{self, EngineLoad, MODELS, Metrics, Scrape, TOOLS};
 use crate::refusal::Refusal;
@@ -210,11 +210,10 @@ pub fn body_limit(headers: &HeaderMap, max: usize) -> Option<usize> {
 /// Told once how an engine's streamed answer ended.
 type End = Box<dyn FnOnce(Ended) + Send + Sync>;
 
-/// Whether a streamed answer was whole, the usage it reported, when its first output went on, and
-/// the kind of error it reported, if any.
+/// Whether a streamed answer was whole, when its first output went on, and the kind of error it
+/// reported, if any.
 struct Ended {
     whole: bool,
-    usage: Usage,
     first_output: Option<Instant>,
     error: Option<String>,
 }
@@ -1462,16 +1461,14 @@ impl Gateway {
             )
             .audited());
         }
-        // Only JSON names a model and reports usage, so only JSON is read whole: audio, or a
-        // plain-text transcript, goes on byte for byte as it comes, however long.
+        // Only JSON names a model, so only JSON is read whole: audio, or a plain-text transcript,
+        // goes on byte for byte as it comes, however long.
         let mut out = if streamed || !media.starts_with("application/json") {
             let metrics = Arc::clone(&self.metrics);
             let tags = tags.to_owned();
-            let deployment = engine.deployment.clone();
             let held = (admitted, running);
             let end = move |ended: Ended| {
                 metrics.duration(route.as_str(), arrived.elapsed());
-                metrics.tokens(&deployment, ended.usage);
                 if let Some(first) = ended.first_output.filter(|_| succeeded) {
                     metrics.first_token(agent, first - arrived);
                 }
@@ -1518,7 +1515,6 @@ impl Gateway {
                 let settle: Settle = Box::new(move |whole| {
                     end(Ended {
                         whole,
-                        usage: Usage::default(),
                         first_output: None,
                         error: None,
                     })
@@ -1543,10 +1539,6 @@ impl Gateway {
                 )
             })?
             .to_bytes();
-            self.metrics.tokens(
-                &engine.deployment,
-                fields::usage(&answer).unwrap_or_default(),
-            );
             let answer = match fields::for_client(&answer, &requested) {
                 Ok(given) => given.map_or(answer, Bytes::from),
                 Err(fields::Unreadable) => {
@@ -1659,7 +1651,6 @@ pub struct Events {
     /// Whether the last event closed by its blank line ends an answer; one left open is
     /// discarded, as the event stream format says.
     pub ended: bool,
-    pub usage: Usage,
     /// When the first event that carries generated output went on.
     pub first_output: Option<Instant>,
     /// The kind of error the first event that reports one gave, as `fields::engine_error` reads it.
@@ -1675,7 +1666,6 @@ impl Events {
             after_cr: false,
             event: None,
             ended: false,
-            usage: Usage::default(),
             first_output: None,
             error: None,
         }
@@ -1751,9 +1741,6 @@ impl Events {
             if self.first_output.is_none() && fields::carries_output(value) {
                 self.first_output = Some(Instant::now());
             }
-            if let Some(usage) = fields::usage(value) {
-                self.usage.update(usage);
-            }
             if self.error.is_none() {
                 self.error = reported;
             }
@@ -1778,8 +1765,8 @@ impl Events {
 }
 
 /// An engine's streamed answer, passed on line by line as each is whole, naming only the model the
-/// client asked for. `end` learns, once, its usage, when its first output went on, the kind of error
-/// it reported, and whether it was whole: yes at its end if its last event ends an answer and none
+/// client asked for. `end` learns, once, when its first output went on, the kind of error it
+/// reported, and whether it was whole: yes at its end if its last event ends an answer and none
 /// reported an error; no otherwise, on an error, after `idle_timeout` of silence, or if the client
 /// went away first. An answer that ends without that last event ends in an error, so its client sees
 /// it cut off rather than whole. With `ping`, a ping event goes out each `PING_EVERY` the engine is
@@ -1809,7 +1796,6 @@ impl<B> Tracked<B> {
         if let Some(end) = self.end.take() {
             end(Ended {
                 whole: whole && self.events.ended && self.events.error.is_none(),
-                usage: self.events.usage,
                 first_output: self.events.first_output,
                 error: self.events.error.take(),
             });
@@ -4180,8 +4166,6 @@ mod tests {
                 r#"l8s_gateway_requests_total{route="embeddings",tags="finance",outcome="ok"} 0"#,
                 r#"l8s_gateway_requests_total{route="audio_transcriptions",tags="finance",outcome="ok"} 0"#,
                 r#"l8s_gateway_requests_total{route="images_generations",tags="finance",outcome="ok"} 0"#,
-                r#"l8s_gateway_tokens_total{engine="engine-finance",kind="prompt"} 0"#,
-                r#"l8s_gateway_tokens_total{engine="engine-finance",kind="completion"} 0"#,
                 r#"l8s_gateway_engine_requests{engine="engine-finance",state="running"} 0"#,
                 r#"l8s_gateway_engine_requests{engine="engine-finance",state="waiting"} 0"#,
             ] {
@@ -4294,8 +4278,6 @@ mod tests {
             r#"l8s_gateway_requests_total{route="chat_completions",tags="finance",outcome="ok"} 1"#,
             r#"l8s_gateway_requests_total{route="chat_completions",tags="",outcome="invalid_api_key"} 1"#,
             r#"l8s_gateway_requests_total{route="chat_completions",tags="finance",outcome="no_deployment_for_label"} 1"#,
-            r#"l8s_gateway_tokens_total{engine="engine-finance",kind="prompt"} 17"#,
-            r#"l8s_gateway_tokens_total{engine="engine-finance",kind="completion"} 10"#,
             r#"l8s_gateway_first_token_seconds_count{kind="agent"} 1"#,
             r#"l8s_gateway_first_token_seconds_count{kind="chat"} 0"#,
             r#"l8s_gateway_engine_requests{engine="engine-finance",state="running"} 0"#,
@@ -6387,7 +6369,6 @@ data: {"type":"message_start","message":{"content":[]}}
             passed.extend(events.rest());
             assert_eq!(String::from_utf8(passed).unwrap(), out, "{chunks:?}");
             assert!(events.ended, "{chunks:?}");
-            assert_eq!(events.usage.prompt, Some(3), "{chunks:?}");
         }
     }
 

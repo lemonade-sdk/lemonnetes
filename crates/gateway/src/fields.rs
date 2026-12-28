@@ -178,34 +178,6 @@ pub struct Checked<'a> {
     pub(crate) tools: bool,
 }
 
-/// The tokens an answer reports, or a streamed event: each count is the total so far, as a
-/// stream's later events repeat it.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Usage {
-    pub(crate) prompt: Option<u64>,
-    pub(crate) completion: Option<u64>,
-}
-
-impl Usage {
-    pub(crate) fn update(&mut self, later: Usage) {
-        self.prompt = later.prompt.or(self.prompt);
-        self.completion = later.completion.or(self.completion);
-    }
-}
-
-/// A `usage` object, in the names of chat completions, or of the Responses and Messages APIs.
-#[derive(Deserialize)]
-struct Counts {
-    #[serde(rename = "prompt_tokens")]
-    prompt: Option<u64>,
-    #[serde(rename = "completion_tokens")]
-    completion: Option<u64>,
-    #[serde(rename = "input_tokens")]
-    input: Option<u64>,
-    #[serde(rename = "output_tokens")]
-    output: Option<u64>,
-}
-
 /// What a streamed event says of the output it carries, in the shapes of chat completions, the
 /// Responses API, and the Messages API; every other field is skipped unread.
 #[derive(Deserialize)]
@@ -1863,29 +1835,6 @@ pub fn carries_output(event: &[u8]) -> bool {
         }
 }
 
-/// The usage an answer, or one streamed event's data, reports: its own, or that of the `message`
-/// or `response` it carries, as Messages and Responses streams do.
-pub fn usage(answer: &[u8]) -> Option<Usage> {
-    if !answer.windows(7).any(|w| w == b"\"usage\"") {
-        return None;
-    }
-    let fields = top_level(answer).ok()?;
-    let usage = |fields: &[(String, &RawValue)]| {
-        let (_, value) = fields.iter().find(|(key, _)| key == "usage")?;
-        let counts: Counts = serde_json::from_str(value.get()).ok()?;
-        Some(Usage {
-            prompt: counts.prompt.or(counts.input),
-            completion: counts.completion.or(counts.output),
-        })
-    };
-    usage(&fields).or_else(|| {
-        fields
-            .iter()
-            .filter(|(key, _)| key == "message" || key == "response")
-            .find_map(|(_, value)| usage(&top_level(value.get().as_bytes()).ok()?))
-    })
-}
-
 /// The kind of error one streamed event's data reports, if it reports one: its `error`'s `type`, as
 /// chat completions and the Messages API give it, or the `code` of the Responses API's `error`
 /// event or of its failed response; `unknown` for an error that names neither.
@@ -3482,38 +3431,6 @@ mod tests {
             checked.body_for("user.engine"),
             br#"{"model":"user.engine","store":[5e2207]}"#
         );
-    }
-
-    #[test]
-    fn usage_is_read_in_each_apis_names_and_nothing_else_of_the_answer() {
-        let counts = |prompt, completion| Some(Usage { prompt, completion });
-        for (answer, usage) in [
-            (
-                r#"{"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":7,"total_tokens":19}}"#,
-                counts(Some(12), Some(7)),
-            ),
-            (
-                r#"{"type":"response.completed","response":{"output":[],"usage":{"input_tokens":12,"output_tokens":7}}}"#,
-                counts(Some(12), Some(7)),
-            ),
-            (
-                r#"{"type":"message_start","message":{"content":[],"usage":{"input_tokens":12,"output_tokens":1}}}"#,
-                counts(Some(12), Some(1)),
-            ),
-            (
-                r#"{"type":"message_delta","delta":{},"usage":{"output_tokens":7}}"#,
-                counts(None, Some(7)),
-            ),
-            (r#"{"choices":[{"delta":{"content":"\"usage\""}}]}"#, None),
-            (r#"{"choices":[]}"#, None),
-            ("[DONE]", None),
-        ] {
-            assert_eq!(super::usage(answer.as_bytes()), usage, "{answer}");
-        }
-        let mut stream = Usage::default();
-        stream.update(counts(Some(12), Some(1)).unwrap());
-        stream.update(counts(None, Some(7)).unwrap());
-        assert_eq!(Some(stream), counts(Some(12), Some(7)));
     }
 
     #[test]

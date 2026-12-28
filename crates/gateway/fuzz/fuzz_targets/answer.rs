@@ -120,10 +120,10 @@ fuzz_target!(|data: &[u8]| {
         _ => {}
     }
     // serde_json leaves the text of skipped strings unchecked, so this checks JSON's syntax alone.
-    if fields::usage(answer).is_some() || fields::carries_output(answer) {
+    if fields::carries_output(answer) {
         assert!(
             !shallow || serde_json::from_slice::<IgnoredAny>(answer).is_ok(),
-            "read usage or output from what isn't JSON"
+            "read output from what isn't JSON"
         );
     }
 
@@ -145,7 +145,6 @@ fuzz_target!(|data: &[u8]| {
     pieces.extend(chunked.rest());
     assert_eq!(once, pieces, "chunks read otherwise than the whole");
     assert_eq!(whole.ended, chunked.ended);
-    assert_eq!(whole.usage, chunked.usage);
     assert_eq!(whole.first_output.is_some(), chunked.first_output.is_some());
 
     let mut sent = lines(answer);
