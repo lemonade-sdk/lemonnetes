@@ -34,6 +34,10 @@ const KEPT: usize = 500;
 /// The samples each host's sparkline keeps, one a refresh.
 const SAMPLES: usize = 120;
 
+/// How far back from a pod's newest line its lines are kept, to drop when its log is followed again:
+/// that starts at the whole second, as the API server takes `sinceTime`.
+const REPLAYED: Duration = Duration::from_secs(2);
+
 /// One line of the gateway's JSON log; only its audit lines and its refused keys are read.
 #[derive(Deserialize)]
 struct Logged {
@@ -242,22 +246,23 @@ fn words(code: &str) -> String {
 #[derive(Debug, Clone, Default)]
 pub struct Trace {
     rows: VecDeque<Row>,
-    /// The last line's time from each pod, so a log followed again skips what it showed.
-    seen: BTreeMap<String, Timestamp>,
+    /// Each pod's latest lines, by time and text, so a log followed again skips what it showed.
+    seen: BTreeMap<String, BTreeSet<(Timestamp, String)>>,
 }
 
 impl Trace {
     /// Takes one line of `pod`'s log, and returns the request it ended, if it ended one.
     pub fn take(&mut self, pod: &str, text: &str) -> Option<Row> {
         let logged: Logged = serde_json::from_str(text).ok()?;
-        if self
-            .seen
-            .get(pod)
-            .is_some_and(|seen| logged.timestamp <= *seen)
-        {
+        let seen = self.seen.entry(pod.to_owned()).or_default();
+        if !seen.insert((logged.timestamp, text.to_owned())) {
             return None;
         }
-        self.seen.insert(pod.to_owned(), logged.timestamp);
+        if let Some(&(newest, _)) = seen.last()
+            && let Ok(oldest) = newest.saturating_sub(REPLAYED)
+        {
+            *seen = seen.split_off(&(oldest, String::new()));
+        }
         let at = logged.timestamp;
         let fields = &logged.fields;
         if logged.target != "audit" {
@@ -640,7 +645,8 @@ impl Watcher {
     fn follow(&mut self, pod: &str, since: Option<Timestamp>) -> oneshot::Receiver<()> {
         let (opened, streams) = oneshot::channel();
         if self.following.insert(pod.to_owned()) {
-            let since = self.app.trace.seen.get(pod).copied().or(since);
+            let newest = self.app.trace.seen.get(pod).and_then(BTreeSet::last);
+            let since = newest.map(|(at, _)| *at).or(since);
             let follow = follow(
                 self.pods.clone(),
                 pod.to_owned(),
@@ -1015,6 +1021,28 @@ mod tests {
                 (Some(4), Some(Outcome::Lost)),
             ]
         );
+    }
+
+    #[test]
+    fn a_line_stamped_with_or_before_the_last_still_counts_and_a_log_read_again_counts_once() {
+        let pod = "lemonade-gateway-0";
+        let mut lines: Vec<String> = LOG.lines().take(3).map(str::to_owned).collect();
+        lines[2] = lines[2].replace("03:47:20.431099Z", "03:47:20.337719Z");
+        assert!(lines[0].contains("03:47:20.337719Z") && lines[2].contains("request_completed"));
+        let mut trace = Trace::default();
+        let ended: Vec<Row> = lines
+            .iter()
+            .filter_map(|line| trace.take(pod, line))
+            .collect();
+        assert_eq!(ended.len(), 1, "{ended:?}");
+        assert_eq!(
+            ended[0].ended.as_ref().map(|(_, how)| how),
+            Some(&Outcome::Completed)
+        );
+        for line in &lines {
+            assert_eq!(trace.take(pod, line), None);
+        }
+        assert_eq!(trace.rows().count(), 1);
     }
 
     #[test]
