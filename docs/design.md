@@ -323,7 +323,7 @@ A Tool lists the tags it's approved for and the server's tools it approves, by n
 
 `/mcp` takes POST, one JSON-RPC 2.0 message of at most 1 MiB, and DELETE. GET gets 405, since an idle server stream would outlive a revoked key. An MCP session belongs to the key that began it, and expires after 30 minutes unused. The gateway refuses batches, and passes `initialize`, `ping`, `tools/list`, `tools/call`, and their notifications and responses, so clients speak MCP 2025-11-25 or earlier. Control decides each `tools/call` before it leaves, and audits it; a refusal is a JSON-RPC error the model reads.
 
-The gateway sets `l8s-tags` to the key's tags, dropping any such header a client sends. agentgateway v1.8.1 allows each Tool by a CEL rule on that header, from a ConfigMap control writes, up to about a minute after a Tool changes; control refuses a deleted Tool's calls at once. Only the gateway reaches agentgateway, which reaches only DNS and pods labeled `l8s.lemonade-server.ai/tool-server: "true"`.
+The gateway sets `l8s-tags` to the key's tags, dropping any such header a client sends. agentgateway v1.8.1 allows each Tool by a CEL rule on that header, from a ConfigMap control writes, up to about a minute after a Tool changes; control refuses a deleted Tool's calls as soon as its watch sees the deletion. Only the gateway reaches agentgateway, which reaches only DNS and pods labeled `l8s.lemonade-server.ai/tool-server: "true"`.
 
 ### The code runner, and a sandbox per call
 
