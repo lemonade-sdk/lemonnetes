@@ -2,14 +2,22 @@
 
 use std::process::Command;
 
-/// What the gateway logged before it stopped, with `slot_wait` and `headers` set as given.
-fn started_with(slot_wait: &str, headers: &str) -> String {
+/// What the gateway logged before it stopped, with the chart's settings and `changed` over them.
+fn started_with(changed: (&str, &str)) -> String {
     let output = Command::new(env!("CARGO_BIN_EXE_l8s-gateway"))
         .env_clear()
-        .env("LEMONADE_API_KEY", "lemonade-key")
-        .env("L8S_MAX_SESSION_DAYS", "30")
-        .env("L8S_SLOT_WAIT_SECONDS", slot_wait)
-        .env("L8S_HEADERS_TIMEOUT_SECONDS", headers)
+        .envs([
+            ("LEMONADE_API_KEY", "lemonade-key"),
+            ("L8S_MAX_SESSION_DAYS", "30"),
+            ("L8S_IDLE_TIMEOUT_SECONDS", "60"),
+            ("L8S_SLOT_WAIT_SECONDS", "300"),
+            ("L8S_HEADERS_TIMEOUT_SECONDS", "600"),
+            ("L8S_HOLD_SECONDS", "120"),
+            ("L8S_DRAIN_SECONDS", "600"),
+            ("L8S_CONNECTIONS_PER_SOURCE", "64"),
+            ("L8S_ENGINE_PARALLEL", "4"),
+        ])
+        .env(changed.0, changed.1)
         .output()
         .unwrap();
     assert!(!output.status.success());
@@ -17,14 +25,21 @@ fn started_with(slot_wait: &str, headers: &str) -> String {
 }
 
 #[test]
-fn an_empty_setting_takes_its_default_and_a_malformed_one_stops_the_gateway() {
-    // Past the settings, the gateway stops at its missing certificate.
-    let empty = started_with("", "");
-    assert!(empty.contains("the gateway stopped"), "{empty}");
-    assert!(!empty.contains("_SECONDS"), "{empty}");
-    let malformed = started_with("300", "ten");
-    assert!(
-        malformed.contains("L8S_HEADERS_TIMEOUT_SECONDS: invalid digit"),
-        "{malformed}"
-    );
+fn an_empty_or_malformed_setting_stops_the_gateway_naming_it() {
+    for (changed, why) in [
+        (
+            ("L8S_SLOT_WAIT_SECONDS", ""),
+            "L8S_SLOT_WAIT_SECONDS is unset",
+        ),
+        (("L8S_ENGINE_PARALLEL", ""), "L8S_ENGINE_PARALLEL is unset"),
+        (
+            ("L8S_HEADERS_TIMEOUT_SECONDS", "ten"),
+            "L8S_HEADERS_TIMEOUT_SECONDS: invalid digit",
+        ),
+        // Past the settings, the gateway stops at its missing certificate.
+        (("L8S_HOLD_SECONDS", "120"), "/etc/l8s/tls/tls.crt"),
+    ] {
+        let logged = started_with(changed);
+        assert!(logged.contains(why), "{changed:?}: {logged}");
+    }
 }

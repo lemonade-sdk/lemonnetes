@@ -47,12 +47,12 @@ const MAX_BODY: usize = 16 << 20;
 const MAX_ANSWER: usize = 8 << 20;
 const BODY_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long an answer that isn't streamed may take to load, prefill, and generate, unless the chart
-/// sets another: Lemonade sends its headers only once it's done.
-pub const HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
-/// How long an admitted request waits for one of its engine's slots, unless the chart sets another:
-/// long enough for a model's load and a long answer ahead of it.
-pub const SLOT_WAIT: Duration = Duration::from_secs(300);
+/// How long an answer that isn't streamed may take to load, prefill, and generate, as the chart's
+/// default: Lemonade sends its headers only once it's done.
+const HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
+/// How long an admitted request waits for one of its engine's slots, as the chart's default: long
+/// enough for a model's load and a long answer ahead of it.
+const SLOT_WAIT: Duration = Duration::from_secs(300);
 /// The most of an answer the gateway holds for a client reading slower than its engine writes, so
 /// the engine's slot frees once the engine is done though its client isn't, on top of hyper's
 /// buffer and the socket's.
@@ -63,9 +63,9 @@ const THINKING_ROOM: usize = 512;
 /// Room in a request's charge for its engine's name in Lemonade, `user.` and a Kubernetes name of
 /// at most 253 bytes.
 const NAME_ROOM: usize = 258;
-/// How long a request waits for its engine to become ready, unless the chart sets another: through
-/// the kubelet's delivery of a changed engine list, up to its 60 s sync, its pins, and a load.
-pub const HOLD: Duration = Duration::from_secs(120);
+/// How long a request waits for its engine to become ready, as the chart's default: through the
+/// kubelet's delivery of a changed engine list, up to its 60 s sync, its pins, and a load.
+const HOLD: Duration = Duration::from_secs(120);
 /// How often a Messages API stream gets a ping while its engine is silent between events.
 const PING_EVERY: Duration = Duration::from_secs(1);
 const PING: &[u8] = b"event: ping\ndata: {\"type\": \"ping\"}\n\n";

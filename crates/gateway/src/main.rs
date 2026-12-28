@@ -34,7 +34,7 @@ use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 use tracing_appender::non_blocking::NonBlockingBuilder;
 
-use gateway::server::{self, Gateway, HEADERS_TIMEOUT, HOLD, SLOT_WAIT};
+use gateway::server::{self, Gateway};
 use gateway::sources::Sources;
 use gateway::tls;
 use gateway::{HEADER_TIMEOUT, run_to_end, serve_tls};
@@ -49,21 +49,9 @@ const PLAIN_CONNECTIONS: usize = 4;
 const CERTIFICATE: &str = "/etc/l8s/tls/tls.crt";
 const KEY: &str = "/etc/l8s/tls/tls.key";
 const MAX_CONNECTIONS: usize = 512;
-/// Connections one address may hold, before any key is checked, unless the chart sets another.
-const CONNECTIONS_PER_SOURCE: usize = 64;
-/// Requests each engine works on at once, unless the chart sets another: Lemonade's llama-server
-/// has as many slots.
-const ENGINE_PARALLEL: usize = 4;
 /// Bytes of request bodies held at once, well under the gateway's memory limit: each counts
 /// twice while it's read and checked, then as sent on, and is never parsed into more.
 const BODY_BUDGET: u32 = 128 << 20;
-/// Lemonade sends `: ping` every second while a chat completions or Responses stream is open,
-/// prefill included, so a minute of silence means it's gone; a client that reads nothing for as
-/// long loses its connection.
-const IDLE_TIMEOUT_SECONDS: u64 = 60;
-/// How long answers in flight get to finish after Kubernetes asks the gateway to stop, unless the
-/// chart sets another: as long as an answer that isn't streamed may take.
-const DRAIN_SECONDS: u64 = 600;
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 fn main() -> ExitCode {
@@ -102,16 +90,15 @@ fn main() -> ExitCode {
     })
 }
 
-/// A setting the chart passes in the environment, or `default` without one or with an empty one, as
-/// a chart renders a value missing from an upgrade's `--reuse-values`.
-fn setting<T>(name: &str, default: Option<T>) -> Result<T, String>
+/// A setting the chart passes in the environment.
+fn setting<T>(name: &str) -> Result<T, String>
 where
     T: std::str::FromStr,
     T::Err: std::fmt::Display,
 {
     match std::env::var(name) {
         Ok(text) if !text.is_empty() => text.parse().map_err(|e| format!("{name}: {e}")),
-        _ => default.ok_or_else(|| format!("{name} is unset")),
+        _ => Err(format!("{name} is unset")),
     }
 }
 
@@ -130,18 +117,18 @@ struct Settings {
 
 impl Settings {
     fn from_env() -> Result<Self, String> {
-        let seconds = |name, default: u64| setting(name, Some(default)).map(Duration::from_secs);
-        let max_days: u64 = setting("L8S_MAX_SESSION_DAYS", None)?;
+        let seconds = |name| setting(name).map(Duration::from_secs);
+        let max_days: u64 = setting("L8S_MAX_SESSION_DAYS")?;
         Ok(Self {
-            lemonade_key: setting("LEMONADE_API_KEY", None)?,
+            lemonade_key: setting("LEMONADE_API_KEY")?,
             max_session: Duration::from_secs(max_days.saturating_mul(86_400)),
-            idle: seconds("L8S_IDLE_TIMEOUT_SECONDS", IDLE_TIMEOUT_SECONDS)?,
-            per_source: setting("L8S_CONNECTIONS_PER_SOURCE", Some(CONNECTIONS_PER_SOURCE))?,
-            engine_parallel: setting("L8S_ENGINE_PARALLEL", Some(ENGINE_PARALLEL))?,
-            headers: seconds("L8S_HEADERS_TIMEOUT_SECONDS", HEADERS_TIMEOUT.as_secs())?,
-            slot_wait: seconds("L8S_SLOT_WAIT_SECONDS", SLOT_WAIT.as_secs())?,
-            hold: seconds("L8S_HOLD_SECONDS", HOLD.as_secs())?,
-            drain: seconds("L8S_DRAIN_SECONDS", DRAIN_SECONDS)?,
+            idle: seconds("L8S_IDLE_TIMEOUT_SECONDS")?,
+            per_source: setting("L8S_CONNECTIONS_PER_SOURCE")?,
+            engine_parallel: setting("L8S_ENGINE_PARALLEL")?,
+            headers: seconds("L8S_HEADERS_TIMEOUT_SECONDS")?,
+            slot_wait: seconds("L8S_SLOT_WAIT_SECONDS")?,
+            hold: seconds("L8S_HOLD_SECONDS")?,
+            drain: seconds("L8S_DRAIN_SECONDS")?,
         })
     }
 }
@@ -152,7 +139,7 @@ fn agentgateway() -> Result<Option<Agentgateway>, String> {
     std::env::var("L8S_TOOLS_CONFIGMAP")
         .ok()
         .map(|config_map| {
-            setting("L8S_CLUSTER_DOMAIN", None).map(|cluster_domain| Agentgateway {
+            setting("L8S_CLUSTER_DOMAIN").map(|cluster_domain| Agentgateway {
                 config_map,
                 cluster_domain,
             })
