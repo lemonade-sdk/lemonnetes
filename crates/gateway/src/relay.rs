@@ -86,7 +86,7 @@ pub fn relay(scraped: &[(&str, &str)]) -> String {
 }
 
 /// Keeps only the first of each label in `LEMONADE_LABELS`, sorted, so a series is one text however
-/// its labels were ordered.
+/// its labels were ordered. `None` for a sample that doesn't parse.
 fn relabeled<'a>(line: &'a str, service: &str) -> Option<(&'a str, String, &'a str)> {
     let (name, mut rest) = line.split_at(line.find(['{', ' '])?);
     let mut kept = BTreeMap::new();
@@ -110,6 +110,17 @@ fn relabeled<'a>(line: &'a str, service: &str) -> Option<(&'a str, String, &'a s
             }
             rest = quoted.get(close + 1..)?;
         }
+    }
+    // A value, then at most a timestamp, as Prometheus parses them; one it can't fails the scrape.
+    let mut read = rest.split_ascii_whitespace();
+    let parsed = rest.starts_with([' ', '\t'])
+        && read
+            .next()
+            .is_some_and(|value| value.parse::<f64>().is_ok())
+        && read.next().is_none_or(|at| at.parse::<i64>().is_ok())
+        && read.next().is_none();
+    if !parsed {
+        return None;
     }
     let mut labeled = format!("{name}{{engine_service=\"{service}\"");
     for (label, value) in kept {

@@ -93,6 +93,32 @@ fn a_repeated_label_or_a_series_the_dropped_labels_told_apart_is_relayed_once() 
     );
 }
 
+#[test]
+fn a_sample_whose_value_or_timestamp_isnt_a_number_is_left_out() {
+    let text = concat!(
+        "# TYPE lemonade_server_up gauge\n",
+        "lemonade_server_up{model_name=\"a\"} 1\n",
+        "lemonade_server_up{model_name=\"b\"} 1 1767225600000\n",
+        "lemonade_server_up{model_name=\"c\"} +Inf\n",
+        "lemonade_server_up{model_name=\"d\"} up\n",
+        "lemonade_server_up{model_name=\"e\"} 1 soon\n",
+        "lemonade_server_up{model_name=\"f\"} 1 2 3\n",
+        "lemonade_server_up{model_name=\"g\"}1\n",
+        "lemonade_server_up{model_name=\"h\"}\n",
+    );
+    let relayed = relay(&[("lemonade-a", text)]);
+    let kept: Vec<&str> = relayed.lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(
+        kept,
+        [
+            r#"lemonade_server_up{engine_service="lemonade-a",model_name="a"} 1"#,
+            r#"lemonade_server_up{engine_service="lemonade-a",model_name="b"} 1 1767225600000"#,
+            r#"lemonade_server_up{engine_service="lemonade-a",model_name="c"} +Inf"#,
+        ],
+        "{relayed}"
+    );
+}
+
 #[tokio::test]
 async fn a_relay_reads_lemonade_with_its_key_passes_none_on_and_says_whether_it_answered() {
     let (world, engine) = World::alice();
