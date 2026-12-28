@@ -134,3 +134,21 @@ fn each_command_shows_the_global_flags_that_act_there() {
     assert!(!lone_yes.status.success());
     assert!(String::from_utf8_lossy(&lone_yes.stderr).contains("--remove-keys"));
 }
+
+#[test]
+fn a_typo_gets_the_command_or_flag_it_meant() {
+    for (args, tip) in [
+        (
+            &["install", "--modle", "x"][..],
+            "a similar argument exists: '--model'",
+        ),
+        (&["key", "cloze"], "a similar subcommand exists: 'close'"),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_l8s"))
+            .args(args)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(said.contains(tip), "{args:?}: {said}");
+    }
+}

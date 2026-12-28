@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 aws-lc-rs = "1.19"
-clap = { version = "4", default-features = false, features = ["derive", "env", "error-context", "help", "std", "usage"] }
+clap = { version = "4", default-features = false, features = ["derive", "env", "error-context", "help", "std", "suggestions", "usage"] }
 clap_complete = "4.6"
 clap_mangen = "0.3"
 control = { path = "../control" }
