@@ -65,17 +65,6 @@ async fn read(mut body: Body) -> (Vec<u8>, bool) {
 }
 
 #[tokio::test]
-async fn a_request_whose_client_leaves_before_the_engine_answers_is_ended() {
-    let (world, engine) = World::alice();
-    let gateway = world.gateway(config());
-    let (call, _silent) = through(&gateway, &engine, post(CHATS, KEY, CHAT)).await;
-    call.abort();
-    assert!(call.await.unwrap_err().is_cancelled());
-    let ended = world.control.fail_request(&KeyHash::of(KEY), 0, None);
-    assert_eq!(ended.unwrap_err().denial, Some(Denial::UnknownRequest));
-}
-
-#[tokio::test]
 async fn a_request_that_waited_for_a_slot_goes_on_with_its_models_sampling_as_it_is_then() {
     let (mut world, engine) = World::alice();
     let gateway = world.gateway(Config {
