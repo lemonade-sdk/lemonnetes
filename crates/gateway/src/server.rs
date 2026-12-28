@@ -21,11 +21,8 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
-#[cfg(not(all(test, feature = "shuttle")))]
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-#[cfg(all(test, feature = "shuttle"))]
-use shuttle_parking_lot::Mutex;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::{Instant, Sleep};
 
@@ -1906,10 +1903,7 @@ impl<B> Drop for Passed<B> {
     }
 }
 
-#[cfg(all(test, feature = "shuttle"))]
-mod schedules;
-
-#[cfg(all(test, not(feature = "shuttle")))]
+#[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::io;
@@ -2607,6 +2601,45 @@ mod tests {
         let response = call.await.unwrap().unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         response.into_body().collect().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn requests_for_the_last_places_take_one_on_each_engine_and_no_more() {
+        let gateway = Gateway::new(unlisted(), "lemonade-key".to_owned(), ROOMY, IDLE, 1);
+        let candidates: Vec<Candidate> = ["engine-a", "engine-b"]
+            .iter()
+            .enumerate()
+            .map(|(i, engine)| Candidate {
+                deployment: (*engine).to_owned(),
+                model: "model".to_owned(),
+                model_created: None,
+                node: format!("node-{i}"),
+                endpoint: format!("192.0.2.{}:8000", i + 1),
+                thinking: None,
+            })
+            .collect();
+        for candidate in &candidates {
+            gateway.engines.lock().insert(
+                candidate.deployment.clone(),
+                (Arc::new(Semaphore::new(1)), Arc::new(Semaphore::new(1))),
+            );
+        }
+        let placed: Vec<_> = (0..3)
+            .map(
+                |i| match gateway.admit(&format!("session-{i}"), &candidates) {
+                    Placed::Admitted {
+                        candidate, place, ..
+                    } => Some((candidate.deployment, place)),
+                    Placed::Busy => None,
+                    Placed::Nowhere => panic!("the request has candidates"),
+                },
+            )
+            .collect();
+        let on: Vec<&str> = placed
+            .iter()
+            .map(|p| p.as_ref().map_or("busy", |(deployment, _)| deployment))
+            .collect();
+        assert_eq!(on, ["engine-a", "engine-b", "busy"]);
     }
 
     #[tokio::test]

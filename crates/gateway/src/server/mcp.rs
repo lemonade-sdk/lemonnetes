@@ -490,7 +490,7 @@ impl Gateway {
     }
 }
 
-#[cfg(all(test, not(feature = "shuttle")))]
+#[cfg(test)]
 mod tests {
     use std::convert::Infallible;
     use std::pin::Pin;

@@ -41,9 +41,4 @@ x509-cert = { version = "0.3", default-features = false, features = ["std"] }
 aws-lc-rs = "1.19"
 base64 = "0.23"
 kube = { version = "5.3", default-features = false, features = ["runtime"] }
-shuttle = "0.9.10"
-shuttle-parking_lot = { version = "0.12.5", features = ["shuttle"] }
 tokio = { version = "1", features = ["io-util", "test-util"] }
-
-[features]
-shuttle = []
