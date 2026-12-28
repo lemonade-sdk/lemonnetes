@@ -444,6 +444,10 @@ async fn reconcile<K: Judged>(
                 &Patch::Apply(patch),
             )
             .await?;
+        // A shutdown lets this write finish, but nothing after it start.
+        if !context.control.live() {
+            return Ok(Action::await_change());
+        }
         let entered = conditions.iter().filter(|c| {
             NEEDS_ACTION.contains(&c.reason.as_str())
                 && !held
@@ -540,9 +544,10 @@ async fn configure_tools(
             );
         }
         tokio::select! {
+            biased;
+            () = &mut stopped => return,
             next = triggered.next() => if next.is_none() { return },
             () = tokio::time::sleep(RETRY) => {}
-            () = &mut stopped => return,
         }
     }
 }
@@ -566,7 +571,12 @@ mod tests {
     use tokio::net::TcpListener;
     use tokio::time::Instant;
 
-    use super::{Context, READ_TIMEOUT, Recorder, error_policy, older, sweeps};
+    use futures::channel::mpsc;
+
+    use super::{
+        Agentgateway, Context, READ_TIMEOUT, Recorder, configure_tools, error_policy, older,
+        reconcile, sweeps,
+    };
     use crate::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User};
     use crate::facts::{
         Control, PROBE_INTERVAL, PROBE_TIMEOUT, STALE_AFTER, Stores, api_failure, probe,
@@ -694,21 +704,24 @@ mod tests {
         assert!(sweeping.is_finished());
     }
 
-    #[tokio::test]
-    async fn a_sweep_already_running_deletes_nothing_once_control_stops_writing() {
+    /// Control through an API server that, at each request, stops control's writers, then
+    /// answers `status` with `body`; with the server's client and its count of requests.
+    async fn stopping_api_server(
+        status: &'static str,
+        body: &'static str,
+    ) -> (Control, Writer<Session>, Client, Arc<AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
-        let (control, mut sessions) =
-            control_through(Client::try_from(Config::new(url.parse().unwrap())).unwrap());
-        sessions.apply_watcher_event(&expired("key-1", false));
-        sessions.apply_watcher_event(&expired("key-2", false));
-        let deletes = Arc::new(AtomicUsize::new(0));
+        let client = Client::try_from(Config::new(url.parse().unwrap())).unwrap();
+        let (control, sessions) = control_through(client.clone());
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
+        let requests = Arc::new(AtomicUsize::new(0));
         tokio::spawn({
-            let (control, deletes) = (control.clone(), deletes.clone());
+            let (control, requests) = (control.clone(), requests.clone());
             async move {
                 loop {
                     let (mut socket, _) = listener.accept().await.unwrap();
-                    deletes.fetch_add(1, Ordering::SeqCst);
+                    requests.fetch_add(1, Ordering::SeqCst);
                     control.stop_writing();
                     let mut read = Vec::new();
                     while !read.ends_with(b"\r\n\r\n") {
@@ -718,17 +731,69 @@ mod tests {
                         }
                         read.push(byte[0]);
                     }
-                    let gone = r#"{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}"#;
+                    let headers = String::from_utf8_lossy(&read).to_ascii_lowercase();
+                    let length = headers
+                        .lines()
+                        .find_map(|line| line.strip_prefix("content-length: "))
+                        .map_or(0, |n| n.trim().parse().unwrap());
+                    socket.read_exact(&mut vec![0; length]).await.unwrap();
                     let answer = format!(
-                        "HTTP/1.1 404 Not Found\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{gone}",
-                        gone.len()
+                        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+                        body.len()
                     );
                     socket.write_all(answer.as_bytes()).await.unwrap();
                 }
             }
         });
+        (control, sessions, client, requests)
+    }
+
+    #[tokio::test]
+    async fn a_sweep_already_running_deletes_nothing_once_control_stops_writing() {
+        let gone = r#"{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}"#;
+        let (control, mut sessions, _, deletes) = stopping_api_server("404 Not Found", gone).await;
+        sessions.apply_watcher_event(&expired("key-1", false));
+        sessions.apply_watcher_event(&expired("key-2", false));
         control.sweep().await;
         assert_eq!(deletes.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_status_write_under_way_when_control_stops_writing_publishes_no_event() {
+        let deployment = r#"{"apiVersion":"l8s.lemonade-server.ai/v1alpha1","kind":"ModelDeployment","metadata":{"name":"engine","namespace":"lemonade","uid":"uid-engine"},"spec":{"node":"node-a","model":"qwen3","trustedFor":[],"engineService":{"name":"engine"}}}"#;
+        let (control, _, client, requests) = stopping_api_server("200 OK", deployment).await;
+        let context = Arc::new(Context {
+            control,
+            api: Api::namespaced(client.clone(), "lemonade"),
+            recorder: Recorder::new(client, "l8s-control".into()),
+        });
+        let deployment: ModelDeployment = serde_json::from_str(deployment).unwrap();
+        reconcile(Arc::new(deployment), context).await.unwrap();
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_queued_tools_change_writes_no_configuration_once_control_stops_writing() {
+        // Without an order between them, each round's two ready branches are picked about half
+        // the time each.
+        for _ in 0..16 {
+            let (control, _, client, requests) =
+                stopping_api_server("200 OK", r#"{"apiVersion":"v1","kind":"ConfigMap"}"#).await;
+            let (mut trigger, triggered) = mpsc::channel(1);
+            trigger.try_send(()).unwrap();
+            let agentgateway = Agentgateway {
+                config_map: "agentgateway".to_owned(),
+                cluster_domain: "cluster.local".to_owned(),
+            };
+            let api = Api::namespaced(client, "lemonade");
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                configure_tools(api, agentgateway, control, triggered),
+            )
+            .await
+            .unwrap();
+            assert_eq!(requests.load(Ordering::SeqCst), 1);
+        }
     }
 
     /// An API server that answers each list after `delay`, with no items, or never if `None`.
