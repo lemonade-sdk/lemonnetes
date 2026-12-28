@@ -20,9 +20,9 @@ pub(crate) const MAX_BODY: usize = 16 << 20;
 const BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A quarter, so one person's stalled bodies leave the rest of the body budget to everyone else.
-const USER_SHARE: u32 = 4;
+pub(crate) const USER_SHARE: u32 = 4;
 
-const USER_READS: usize = 16;
+pub(crate) const USER_READS: usize = 16;
 
 /// A quarter, so a queue behind one label's busy engines leaves the rest to the other labels.
 pub(crate) const WAITING_SHARE: u32 = 4;

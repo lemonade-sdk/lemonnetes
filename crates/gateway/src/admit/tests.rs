@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -8,7 +9,8 @@ use control::crd::{ModelDeployment, Sampling, Thinking};
 use control::{KeyHash, Name};
 use http::header::RETRY_AFTER;
 use http::{Request, Response, StatusCode};
-use http_body_util::BodyExt;
+use http_body::Frame;
+use http_body_util::{BodyExt, StreamBody};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use kube::runtime::watcher;
 use serde_json::Value;
@@ -17,7 +19,7 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use crate::budget::WAITING_SHARE;
+use crate::budget::{USER_READS, USER_SHARE, WAITING_SHARE};
 use crate::fields::{self, Route};
 use crate::forward::{NAME_ROOM, THINKING_ROOM};
 use crate::harness::*;
@@ -478,6 +480,79 @@ fn a_request_whose_engine_or_session_goes_while_it_waits_is_refused_once_and_nev
         if closed {
             let named = &refused[0]["fields"]["l8s.deployment"];
             assert_eq!(named, "engine-finance", "the engine it waited for: {log}");
+        }
+    }
+}
+
+#[test]
+fn a_request_dropped_at_any_await_ends_once_and_gives_back_all_it_held() {
+    let ms = Duration::from_millis;
+    for polls in 1.. {
+        let mut answered = false;
+        let log = logged(|_| async {
+            tokio::time::pause();
+            let (_world, engine, gateway, first, streaming) = held(SLOT_WAIT, HOLD).await;
+            let freed = tokio::spawn(async move {
+                tokio::time::sleep(ms(100)).await;
+                end(first, streaming).await;
+            });
+            let answering = tokio::spawn(async move {
+                let sent = engine.take().await;
+                tokio::time::sleep(ms(100)).await;
+                sent.json(ANSWER).await;
+            });
+            // Arriving after the first poll, so the body read is a drop point too.
+            let body = StreamBody::new(futures::stream::once(async move {
+                tokio::time::sleep(ms(5)).await;
+                Ok::<_, Infallible>(Frame::data(Bytes::from_static(CHAT.as_bytes())))
+            }));
+            let mut call = Box::pin(gateway.clone().handle(post(PATH, KEY, "").map(|_| body)));
+            for _ in 0..polls {
+                let mut context = Context::from_waker(Waker::noop());
+                if let Poll::Ready(response) = call.as_mut().poll(&mut context) {
+                    assert_eq!(response.unwrap().status(), StatusCode::OK);
+                    answered = true;
+                    break;
+                }
+                tokio::time::sleep(ms(10)).await;
+            }
+            drop(call);
+            answering.abort();
+            freed.await.unwrap();
+            tokio::time::sleep(ms(10)).await;
+            let roomy = ROOMY as usize;
+            assert_eq!(gateway.body_budget.available_permits(), roomy, "{polls}");
+            for (share, reads) in gateway.user_shares.lock().values() {
+                let full = (roomy / USER_SHARE as usize, USER_READS);
+                let left = (share.available_permits(), reads.available_permits());
+                assert_eq!(left, full, "{polls}");
+            }
+            for share in gateway.waiting_shares.lock().values() {
+                let full = roomy / WAITING_SHARE as usize;
+                assert_eq!(share.available_permits(), full, "{polls}");
+            }
+            let (admitted, running) = gateway.engines.lock()["engine-finance"].clone();
+            let left = (admitted.available_permits(), running.available_permits());
+            assert_eq!(left, (1 + ENGINE_WAITING, 1), "{polls}");
+            assert!(gateway.waits.lock()["engine-finance"].waiting.is_empty());
+        });
+        let lines: Vec<Value> = (log.lines())
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|line| line["fields"]["l8s.request"] == 1)
+            .collect();
+        let ends = |action: &str| {
+            let actions = lines.iter().map(|line| &line["fields"]["l8s.action"]);
+            actions.filter(|named| *named == action).count()
+        };
+        let ended = ["request_completed", "request_failed", "request_refused"].map(ends);
+        assert_eq!(
+            ended.iter().sum::<usize>(),
+            ends("request_opened"),
+            "{polls}: {log}"
+        );
+        if answered {
+            assert_eq!(ended, [1, 0, 0], "{log}");
+            break;
         }
     }
 }
