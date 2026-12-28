@@ -122,11 +122,11 @@ impl Gateway {
         let scraped =
             futures::future::join_all(services.iter().map(|(service, endpoint)| async move {
                 let Some(endpoint) = endpoint else {
-                    tracing::warn!(service, "no ready endpoint to read Lemonade's metrics from");
+                    tracing::debug!(service, "no ready endpoint to read Lemonade's metrics from");
                     return None;
                 };
                 let Some(body) = self.ask(endpoint, "/metrics").await else {
-                    tracing::warn!(service, "couldn't read Lemonade's metrics");
+                    tracing::debug!(service, "couldn't read Lemonade's metrics");
                     return None;
                 };
                 String::from_utf8(body.into())

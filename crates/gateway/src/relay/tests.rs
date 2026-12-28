@@ -155,3 +155,30 @@ async fn a_relay_reads_lemonade_with_its_key_passes_none_on_and_says_whether_it_
     );
     assert_eq!(answered().await.as_deref(), Some("0"));
 }
+
+#[test]
+fn a_scrape_while_an_engine_is_down_writes_no_log_line_and_its_metric_says_so() {
+    let text = logged(|_| async {
+        let (unready, _engine, _) = World::unready();
+        let (stopped, engine) = World::alice();
+        drop(engine);
+        for world in [unready, stopped] {
+            let gateway = world.gateway(config());
+            for _ in 0..4 {
+                let scrape = Request::get("/metrics/lemonade")
+                    .body(Empty::<Bytes>::new())
+                    .unwrap();
+                let response = gateway.metrics(&scrape, None).await;
+                assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+            }
+            let scrape = Request::get("/metrics")
+                .body(Empty::<Bytes>::new())
+                .unwrap();
+            let body = gateway.metrics(&scrape, None).await.into_body();
+            let text = String::from_utf8(body.collect().await.unwrap().to_bytes().to_vec());
+            let down = r#"l8s_gateway_lemonade_scrape_ok{engine_service="lemonade-lemonade"} 0"#;
+            assert!(text.unwrap().lines().any(|l| l == down));
+        }
+    });
+    assert_eq!(text, "");
+}
