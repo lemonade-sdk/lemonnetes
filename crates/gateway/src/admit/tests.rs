@@ -474,11 +474,10 @@ fn a_request_whose_engine_or_session_goes_while_it_waits_is_refused_once_and_nev
             .filter(|line| line["fields"]["l8s.reason"] == reason)
             .collect();
         assert_eq!(refused.len(), 1, "{label}: {log}");
+        assert_eq!(lines_with(&log, "request_failed"), 0, "{label}: {log}");
         if closed {
             let named = &refused[0]["fields"]["l8s.deployment"];
             assert_eq!(named, "engine-finance", "the engine it waited for: {log}");
-        } else {
-            assert_eq!(lines_with(&log, "request_failed"), 0, "{label}: {log}");
         }
     }
 }

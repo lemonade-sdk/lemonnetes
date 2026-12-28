@@ -647,7 +647,7 @@ impl Control {
 
     /// Re-authorizes the request, binds it to `deployment` and starts it. Returns the deployment
     /// as it authorized it, endpoint included, which may have changed since the request
-    /// opened.
+    /// opened. Refused because its key no longer holds, the request ends with that refusal.
     pub fn dispatch(
         &self,
         key: &KeyHash,
@@ -658,20 +658,22 @@ impl Control {
         let holder = match self.holder(key) {
             Ok(holder) => holder,
             Err(reply) => {
-                // Its session may have closed while it waited for a slot: refused by the identity
-                // it opened under. What `holder` checks beyond `still_allowed` is a current cache.
-                if let Some(open) = requests
+                // Its session may have closed while it waited for a slot: refused, and so ended, by
+                // the identity it opened under. What `holder` checks beyond `still_allowed` is a
+                // current cache.
+                if requests
                     .open
                     .get(&request)
-                    .filter(|r| r.session == String::from(*key))
+                    .is_some_and(|r| r.session == String::from(*key))
+                    && let Some(open) = requests.open.remove(&request)
                 {
                     let denial = self
-                        .still_allowed(open)
+                        .still_allowed(&open)
                         .err()
                         .unwrap_or(Denial::WatchFailing);
                     Audit {
                         deployment: Some(deployment.as_str()),
-                        ..Audit::ended("granted", request, open)
+                        ..Audit::ended("granted", request, &open)
                     }
                     .write(Err(&denial));
                 }
