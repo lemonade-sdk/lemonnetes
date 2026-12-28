@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::task::JoinHandle;
 
-use crate::routes::LABEL_HEADER;
+use crate::routes::{LABEL_HEADER, SHOULD_RETRY};
 use crate::stream::{PING, PING_EVERY, TAIL};
 
 use super::*;
@@ -196,12 +196,14 @@ async fn an_answer_the_gateway_cant_read_to_strip_ends_as_an_engine_failure_neve
         answer_bytes(sent, media, Bytes::from(answer.to_owned()));
         let response = call.await.unwrap().unwrap();
         let status = response.status();
+        let fails_again = response.headers().get(SHOULD_RETRY).cloned();
         let (given, cut) = read(response.into_body()).await;
         let given = String::from_utf8(given).unwrap();
         assert!(!given.contains("cache_n"), "{media}: {given}");
         assert_eq!(cut, refused.is_none(), "{media}: {given}");
         if let Some(code) = refused {
             assert_eq!(status, StatusCode::BAD_GATEWAY, "{code}");
+            assert_eq!(fails_again.unwrap(), "false", "{code}");
             let refusal: Value = serde_json::from_str(&given).unwrap();
             assert_eq!(refusal["error"]["code"], code);
         }
@@ -309,6 +311,12 @@ fn an_engine_that_fails_a_request_gets_the_gateways_own_refusal_and_ends_it_as_f
             assert_eq!(typed, "application/json", "{code}");
             let retries = response.headers().contains_key(RETRY_AFTER);
             assert_eq!(retries, status == 503, "{status}");
+            let fails_again = response
+                .headers()
+                .get(SHOULD_RETRY)
+                .map(|v| v.to_str().unwrap());
+            let misconfigured = code == "engine_misconfigured";
+            assert_eq!(fails_again, misconfigured.then_some("false"), "{code}");
             let body = response.into_body().collect().await.unwrap().to_bytes();
             let refusal: Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(refusal["error"]["code"], code, "{refusal}");

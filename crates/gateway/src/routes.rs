@@ -25,6 +25,9 @@ enum Served {
 }
 
 const MODEL_PATH: &str = "/v1/models/";
+/// `false` on a failure a retry would repeat: Anthropic's and `OpenAI`'s SDKs follow it before
+/// the status, so they don't run a whole generation again.
+pub(crate) const SHOULD_RETRY: &str = "x-should-retry";
 
 fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Response<Body>>> {
     let found = Route::ALL
@@ -148,6 +151,14 @@ fn refused(refusal: &Refusal, anthropic: bool) -> Response<Body> {
         response
             .headers_mut()
             .insert(RETRY_AFTER, HeaderValue::from(seconds));
+    }
+    if matches!(
+        refusal.code,
+        "engine_answer_unreadable" | "engine_answer_truncated" | "engine_misconfigured"
+    ) {
+        response
+            .headers_mut()
+            .insert(SHOULD_RETRY, HeaderValue::from_static("false"));
     }
     response
 }
