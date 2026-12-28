@@ -293,7 +293,7 @@ You may use AI tools under the same rules, and under [Lemonade's AI content poli
 
 A pull request merges once **Checks** and [the release's dry run](#the-releases-dry-run), **Package the chart, and check the release's files**, pass.
 
-A run that fails on its first attempt runs once more on its own, by [retry.yml](workflows/retry.yml): its failed jobs, or the whole run when a job was cancelled or timed out, as a hung checkout is. It doesn't when every failed job would fail the same way again: in an offline check, on a Trivy finding, or on a missing command or file. A job that fails both times has a real failure.
+A run that fails on its first attempt runs once more on its own, by [retry.yml](workflows/retry.yml): its failed jobs, or the whole run when a job was cancelled or timed out, as a hung checkout is. It doesn't when every failed job would fail the same way again: in an offline check, on a Trivy finding, or on a missing command or file. A job that fails both times has a real failure, and one that passes only the second time is listed in [an issue](workflows/failures.yml) labeled `flaky`.
 
 ### What every pull request runs
 
