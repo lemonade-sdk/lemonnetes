@@ -546,60 +546,41 @@ jobs:
           path: *cargo-paths
           key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
-  mutants:
-    name: Mutants (${{ matrix.shard }}/8)
+  mutants-plan:
+    name: Mutants' shards, one for each 20 mutants in the diff
     # Report only, while some mutants are reachable only from a cluster: a missed mutant or a timeout passes, listed in the
-    # summary. A pull request's own Rust, in 8 shards; nightly, 8 of the whole tree's 48, by the run's number, as its 4,017
-    # mutants take about 48 h of one runner, at 43.5 s each. Main's pushes skip it.
+    # summary. A pull request's own Rust; nightly, 8 of the whole tree's 48 shards, by the run's number, as its 4,017
+    # mutants take hours of one runner. Main's pushes skip it.
     if: github.event_name == 'pull_request' || inputs.full
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.full && 120 || 45 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    timeout-minutes: 15
     env:
-      CARGO_INCREMENTAL: 0
-      SHARDS: ${{ inputs.full && 48 || 8 }}
       BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
-      SHARD: ${{ matrix.shard }}
-      RUN_NUMBER: ${{ github.run_number }}
+      PER_SHARD: 20
+      MAX_SHARDS: 24
+    outputs:
+      count: ${{ steps.plan.outputs.count }}
+      shards: ${{ steps.plan.outputs.shards }}
+      total: ${{ steps.plan.outputs.total }}
     steps:
       - *checkout-history
 
-      # Without Rust in the diff, cargo-mutants has no mutant to test, so the shards skip the cache, the toolchain, and
-      # the run; shard 0 still tests mutants.sh, which needs only the runner's own Rust.
-      - name: Whether the pull request changes Rust
-        id: rust
-        run: |
-          if [ -z "$BASE" ] || ! git diff --quiet "$BASE...HEAD" -- 'crates/*.rs'; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "### Mutants, shard $SHARD of $SHARDS: no Rust changed, so no mutant to test" >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - if: steps.rust.outputs.changed
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: *cargo-cache
-
-      - name: Toolchain
-        if: steps.rust.outputs.changed
+      - &mutants-tools
+        name: Toolchain, cargo-mutants, and cargo-nextest
         timeout-minutes: 5
         working-directory: crates
-        run: rustup toolchain install
-
-      - name: cargo-mutants
-        if: steps.rust.outputs.changed || matrix.shard == 0
-        timeout-minutes: 5
         run: |
+          rustup toolchain install
           mkdir -p "$RUNNER_TEMP/bin"
           bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz \
             dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e "$RUNNER_TEMP/cargo-mutants.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-mutants.tar.gz" -C "$RUNNER_TEMP/bin" cargo-mutants
+          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-musl.tar.gz \
+            20e8811cceb5e48aadaec635b5f8429933d358ab701891f2eebb31a8e1c080a1 "$RUNNER_TEMP/cargo-nextest.tar.gz"
+          tar -xzf "$RUNNER_TEMP/cargo-nextest.tar.gz" -C "$RUNNER_TEMP/bin" cargo-nextest
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: mutants.sh's tests, with this job's cargo-mutants, none of them skipped
-        if: matrix.shard == 0
         timeout-minutes: 5
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
@@ -607,8 +588,44 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider -rs tests/test_mutants.py | tee "$RUNNER_TEMP/mutants-tests.txt"
           ! grep -q '^SKIPPED' "$RUNNER_TEMP/mutants-tests.txt"
 
+      - name: The diff's mutants, for a shard each 20
+        id: plan
+        run: |
+          if [ -z "$BASE" ]; then
+            echo "count=all shards=[0,1,2,3,4,5,6,7] total=48" | tr ' ' '\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          count=$(bash .github/scripts/mutants.sh count "$BASE")
+          total=$(((count + PER_SHARD - 1) / PER_SHARD))
+          [ "$total" -le "$MAX_SHARDS" ] || total=$MAX_SHARDS
+          echo "### Mutants: $count in the diff, in $total shards" >> "$GITHUB_STEP_SUMMARY"
+          printf 'count=%s\nshards=%s\ntotal=%s\n' "$count" "$(jq -cn --argjson total "$total" '[range($total)]')" "$total" >> "$GITHUB_OUTPUT"
+
+  mutants:
+    name: Mutants (${{ matrix.shard }}/${{ needs.mutants-plan.outputs.total }})
+    needs: mutants-plan
+    if: needs.mutants-plan.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.full && 120 || 45 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.mutants-plan.outputs.shards) }}
+    env:
+      CARGO_INCREMENTAL: 0
+      SHARDS: ${{ needs.mutants-plan.outputs.total }}
+      BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+      SHARD: ${{ matrix.shard }}
+      RUN_NUMBER: ${{ github.run_number }}
+    steps:
+      - *checkout-history
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *cargo-cache
+
+      - *mutants-tools
+
       - name: Mutants
-        if: steps.rust.outputs.changed
         run: |
           [ -n "$BASE" ] || SHARD=$((SHARD + 8 * (RUN_NUMBER % 6)))
           bash .github/scripts/mutants.sh "$SHARD" "$SHARDS" "$BASE"
@@ -3860,7 +3877,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants-plan, mutants]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
