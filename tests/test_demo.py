@@ -4,10 +4,21 @@ import json
 import pathlib
 import subprocess
 
-from conftest import BASH, NEEDS_BASH, NOWHERE
+from conftest import BASH, NEEDS_BASH
 
 DEMO = pathlib.Path(__file__).parent.parent / "deploy" / "coder" / "demo.sh"
 pytestmark = NEEDS_BASH
+# A cluster that nothing serves, so kubectl fails at once, saying why.
+NOWHERE = {
+    "apiVersion": "v1",
+    "kind": "Config",
+    "clusters": [{"name": "nowhere", "cluster": {"server": "https://127.0.0.1:1"}}],
+    "users": [{"name": "nobody", "user": {"token": "nobody"}}],
+    "contexts": [
+        {"name": "nowhere", "context": {"cluster": "nowhere", "user": "nobody"}}
+    ],
+    "current-context": "nowhere",
+}
 
 
 def test_an_unreachable_cluster_stops_the_demo_before_it_changes_anything(

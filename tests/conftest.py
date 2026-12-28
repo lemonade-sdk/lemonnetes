@@ -41,17 +41,6 @@ NEEDS_BASH = pytest.mark.skipif(
     BASH is None,
     reason="no bash but WSL's on PATH; CI's steps run the script with Git's",
 )
-# A cluster that nothing serves, so kubectl fails at once, saying why.
-NOWHERE = {
-    "apiVersion": "v1",
-    "kind": "Config",
-    "clusters": [{"name": "nowhere", "cluster": {"server": "https://127.0.0.1:1"}}],
-    "users": [{"name": "nobody", "user": {"token": "nobody"}}],
-    "contexts": [
-        {"name": "nowhere", "context": {"cluster": "nowhere", "user": "nobody"}}
-    ],
-    "current-context": "nowhere",
-}
 
 
 class Lemonade:

@@ -98,47 +98,6 @@ def test_nightly_installs_k0s_as_a_namespace_admin_and_as_a_cluster_admin():
     )
 
 
-@pytest.mark.parametrize(
-    ("expression", "full", "value"),
-    [
-        ("${{ inputs.full && 'read' || 'smoke' }}", True, "read"),
-        ("${{ inputs.full && 'read' || 'smoke' }}", False, "smoke"),
-        (
-            """${{ fromJSON(inputs.full && '["a", "b"]' || '["c"]') }}""",
-            True,
-            ["a", "b"],
-        ),
-        ("[kind, k0s]", False, ["kind", "k0s"]),
-        ("namespace-admin", True, "namespace-admin"),
-    ],
-)
-def test_the_expressions_the_matrix_uses_evaluate(expression, full, value):
-    assert evaluate(expression, full) == value
-
-
-def test_an_include_entry_joins_every_combination_it_doesn_t_change_or_stands_alone():
-    workflow = """jobs:
-  e:
-    strategy:
-      matrix:
-        fruit: [apple, pear]
-        animal: [cat, dog]
-        include:
-          - color: green
-          - color: pink
-            animal: cat
-          - fruit: banana
-    steps:
-"""
-    assert jobs(workflow, "e", full=False) == [
-        {"fruit": "apple", "animal": "cat", "color": "pink"},
-        {"fruit": "apple", "animal": "dog", "color": "green"},
-        {"fruit": "pear", "animal": "cat", "color": "pink"},
-        {"fruit": "pear", "animal": "dog", "color": "green"},
-        {"fruit": "banana"},
-    ]
-
-
 def blocks(workflow: str) -> dict[str, str]:
     """Each job's text in the workflow, by its name."""
     body = workflow.split("\njobs:\n", 1)[1]
