@@ -2476,20 +2476,7 @@ mod tests {
             "type": "PodScheduled", "status": "False", "reason": "Unschedulable",
             "message": "0/1 nodes are available: 1 Insufficient memory. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod."
         });
-        let node = |kernel: &str, allocatable: &str| -> Node {
-            serde_json::from_value(serde_json::json!({
-                "metadata": {"name": "host-a"},
-                "status": {
-                    "allocatable": {"cpu": "16", "memory": allocatable},
-                    "nodeInfo": {
-                        "kernelVersion": kernel, "architecture": "amd64", "bootID": "", "containerRuntimeVersion": "",
-                        "kubeProxyVersion": "", "kubeletVersion": "", "machineID": "", "operatingSystem": "linux",
-                        "osImage": "", "systemUUID": ""
-                    }
-                }
-            }))
-            .unwrap()
-        };
+        let node = |kernel, allocatable| crate::test_support::node("host-a", kernel, allocatable);
         let lemonade = pod("lemonade-5db48fcd7d-pkhhl", "7698Mi", short.clone());
         // Rancher Desktop's WSL at half of 16 GB: the request fits the Node, so other pods hold the rest.
         let Some(ShortOfMemory::ForNow(waits)) = short_of_memory(

@@ -1045,6 +1045,7 @@ mod tests {
     use super::*;
     use crate::config::Flags;
     use crate::test_support::FORK;
+    use crate::test_support::node;
     use std::fs;
     use std::process::Stdio;
 
@@ -1510,21 +1511,6 @@ mod tests {
         // The same disk, read twice, while other processes write to it.
         assert!(below.abs_diff(here) < 256 << 20, "{below} {here}");
         assert!(here > 0);
-    }
-
-    fn node(name: &str, kernel: &str, allocatable: &str) -> Node {
-        serde_json::from_value(serde_json::json!({
-            "metadata": {"name": name, "labels": {"kubernetes.io/arch": "amd64"}},
-            "status": {
-                "allocatable": {"memory": allocatable},
-                "nodeInfo": {
-                    "kernelVersion": kernel, "architecture": "amd64", "bootID": "", "containerRuntimeVersion": "",
-                    "kubeProxyVersion": "", "kubeletVersion": "", "machineID": "", "operatingSystem": "linux",
-                    "osImage": "", "systemUUID": ""
-                }
-            }
-        }))
-        .unwrap()
     }
 
     #[test]

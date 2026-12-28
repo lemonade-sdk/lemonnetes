@@ -92,3 +92,23 @@ pub(crate) fn model(served_as: &str, approved_for: &[&str]) -> control::crd::Mod
     }))
     .unwrap()
 }
+
+/// Node `name`, an amd64 Linux one on `kernel`, allocating `allocatable` of memory.
+pub(crate) fn node(
+    name: &str,
+    kernel: &str,
+    allocatable: &str,
+) -> k8s_openapi::api::core::v1::Node {
+    serde_json::from_value(serde_json::json!({
+        "metadata": {"name": name, "labels": {"kubernetes.io/arch": "amd64"}},
+        "status": {
+            "allocatable": {"memory": allocatable},
+            "nodeInfo": {
+                "kernelVersion": kernel, "architecture": "amd64", "bootID": "", "containerRuntimeVersion": "",
+                "kubeProxyVersion": "", "kubeletVersion": "", "machineID": "", "operatingSystem": "linux",
+                "osImage": "", "systemUUID": ""
+            }
+        }
+    }))
+    .unwrap()
+}

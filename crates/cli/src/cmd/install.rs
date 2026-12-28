@@ -1779,7 +1779,6 @@ mod tests {
     fn a_reinstall_without_no_panic_reboot_removes_its_unit_and_reboots_on_a_panic() {
         let host = Host {
             panic_unit: true,
-            kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             ..linux()
         };
         let options = Options {
@@ -3603,18 +3602,10 @@ mod tests {
     fn windows_starts_rancher_desktop_and_runs_on_the_cpu() {
         let host = Host {
             os: Os::Windows,
-            arch: "x86_64",
-            login: "alice".to_owned(),
             render_gid: None,
-            panic_unit: false,
-            gpus: Vec::new(),
-            gpu_isolation_rule: GpuRule::Absent,
-            kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
-            proxy: None,
             gpu_memory_mib: None,
             address: None,
-            registries: None,
-            k3s: K3sHere::None,
+            ..linux()
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
@@ -3860,18 +3851,10 @@ mod tests {
     fn a_released_l8s_installs_its_release_s_chart_on_windows() {
         let host = Host {
             os: Os::Windows,
-            arch: "x86_64",
-            login: "alice".to_owned(),
             render_gid: None,
-            panic_unit: false,
-            gpus: Vec::new(),
-            gpu_isolation_rule: GpuRule::Absent,
-            kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
-            proxy: None,
             gpu_memory_mib: None,
             address: None,
-            registries: None,
-            k3s: K3sHere::None,
+            ..linux()
         };
         let options = Options {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
