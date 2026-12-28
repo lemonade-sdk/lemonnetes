@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Fails on each HIGH or CRITICAL vulnerability with a fix, outside trivyignore.yaml, that Trivy finds in IMAGE and not
 # in BASE, a vulnerability and package BASE lacks, and annotates each. Without BASE, on every one. IMAGE and BASE are
-# image references, or paths of image archives. Both scans share one Trivy database, so a disclosure that reaches both
-# fails neither. With FINDINGS set, it also writes the findings there as JSON.
+# image references, or paths of image archives or OCI layouts. Both scans share one Trivy database, so a disclosure
+# that reaches both fails neither. With FINDINGS set, it also writes the findings there as JSON.
 set -euo pipefail
 
 usage='usage: new-findings.sh IMAGE [BASE]'
@@ -15,10 +15,10 @@ mkdir -p "$cache"
 
 findings() {
   local source=("$1") mount=() name=$1
-  if [ -f "$1" ]; then
+  if [ -e "$1" ]; then
     name=${1##*/}
-    source=(--input /image.tar)
-    mount=(-v "$(realpath "$1"):/image.tar:ro")
+    source=(--input /image)
+    mount=(-v "$(realpath "$1"):/image:ro")
   fi
   docker run --rm "${mount[@]}" -v "$cache:/root/.cache/trivy" -v "$repo/.github/trivyignore.yaml:/trivyignore.yaml:ro" "$trivy" \
     image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /trivyignore.yaml --format json \
