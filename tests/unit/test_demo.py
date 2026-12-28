@@ -1,12 +1,11 @@
 """deploy/coder/demo.sh's checks before it changes a cluster."""
 
 import json
-import pathlib
 import subprocess
 
-from conftest import BASH, NEEDS_BASH
+from conftest import BASH, NEEDS_BASH, ROOT
 
-DEMO = pathlib.Path(__file__).parent.parent / "deploy" / "coder" / "demo.sh"
+DEMO = ROOT / "deploy" / "coder" / "demo.sh"
 pytestmark = NEEDS_BASH
 # A cluster that nothing serves, so kubectl fails at once, saying why.
 NOWHERE = {

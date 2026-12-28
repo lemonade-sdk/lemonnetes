@@ -1,14 +1,13 @@
 """The annotations a failing end-to-end test leaves on a GitHub Actions run, which anyone can read."""
 
 import os
-import pathlib
 import re
 import subprocess
 
 import pytest
-from conftest import BASH, NEEDS_BASH, annotate
+from conftest import BASH, NEEDS_BASH, ROOT, annotate
 
-SCRIPTS = pathlib.Path(__file__).parent.parent / ".github" / "scripts"
+SCRIPTS = ROOT / ".github" / "scripts"
 STEP_SCRIPT = SCRIPTS / "annotate-failures.sh"
 ANNOTATE = SCRIPTS / "annotate.sh"
 

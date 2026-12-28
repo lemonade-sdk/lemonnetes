@@ -6,13 +6,11 @@ the nightly run check every pin against Hugging Face live.
 """
 
 import importlib.util
-import pathlib
 
 import pytest
+from conftest import ROOT
 
-SCRIPT = (
-    pathlib.Path(__file__).parent.parent / ".github" / "scripts" / "catalog-pins.py"
-)
+SCRIPT = ROOT / ".github" / "scripts" / "catalog-pins.py"
 # catalog-pins.py is a script, by its hyphenated name, so it loads from its path.
 SPEC = importlib.util.spec_from_file_location("catalog_pins", SCRIPT)
 catalog_pins = importlib.util.module_from_spec(SPEC)

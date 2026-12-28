@@ -1,17 +1,11 @@
 """The filter CI runs Rancher Desktop's logs through before printing or uploading them."""
 
-import pathlib
 import subprocess
 
 import pytest
-from conftest import BASH, NEEDS_BASH
+from conftest import BASH, NEEDS_BASH, ROOT
 
-SCRIPT = (
-    pathlib.Path(__file__).parent.parent
-    / ".github"
-    / "scripts"
-    / "redact-credentials.sh"
-)
+SCRIPT = ROOT / ".github" / "scripts" / "redact-credentials.sh"
 SECRET = "PRIVATE_SUFFIX"
 REDACTED = "<a line naming a credential, redacted>"
 pytestmark = NEEDS_BASH

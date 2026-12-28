@@ -37,7 +37,7 @@
 "l8s install --values models.yaml" = "The CPU jobs install with tests/e2e/models.yaml, which holds this models.yaml's full entry"
 
 ["docs/playbooks/models.md"."## Size engines"]
-"measure-compute.py --cache" = "Downloads the reader's model and runs llama.cpp on it at two contexts. tests/test_measure_compute.py tests the script"
+"measure-compute.py --cache" = "Downloads the reader's model and runs llama.cpp on it at two contexts. tests/unit/test_measure_compute.py tests the script"
 "/sys/class/kfd/kfd/topology/nodes" = "Reads a host's GPU memory from amdgpu's KFD, which CI's runners have no GPU for. live.rs's tests read the same files from a Strix Halo's capture"
 
 ["docs/playbooks/run-the-demo.md"."## Set it up"]

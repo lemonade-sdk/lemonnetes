@@ -8,15 +8,9 @@ import subprocess
 import sys
 
 import pytest
+from conftest import ROOT
 
-TEMPLATE = (
-    pathlib.Path(__file__).parent.parent
-    / "deploy"
-    / "chart"
-    / "lemonnetes"
-    / "templates"
-    / "deployment.yaml"
-)
+TEMPLATE = ROOT / "deploy" / "chart" / "lemonnetes" / "templates" / "deployment.yaml"
 # Lemonade's container runs the check with sh on Linux, against a sysfs of symlinks.
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="the check runs in Lemonade's Linux container"

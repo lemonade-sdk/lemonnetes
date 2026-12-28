@@ -8,14 +8,14 @@ expressions choosing on `inputs.full`, which is all this reads.
 
 import itertools
 import json
-import pathlib
 import re
 import subprocess
 import sys
 
 import pytest
+from conftest import ROOT
 
-WORKFLOW = pathlib.Path(__file__).parent.parent / ".github" / "workflows" / "check.yml"
+WORKFLOW = ROOT / ".github" / "workflows" / "check.yml"
 
 
 def evaluate(value: str, full: bool):
@@ -131,7 +131,7 @@ def test_each_job_with_the_build_s_files_waits_for_all_three_targets():
     assert "name: build-${{ matrix.target }}" in blocks(workflow)["build"]
 
 
-DOWNLOAD = pathlib.Path(__file__).parent / "e2e" / "test_download.py"
+DOWNLOAD = ROOT / "tests/e2e/test_download.py"
 SHARDS = [
     "download_upgrade",
     "download_change",
@@ -154,7 +154,7 @@ def collected(markers: str | None) -> set[str]:
     ]
     command += [str(DOWNLOAD)] + (["-m", markers] if markers else [])
     listed = subprocess.run(
-        command, check=False, capture_output=True, text=True, cwd=DOWNLOAD.parents[2]
+        command, check=False, capture_output=True, text=True, cwd=ROOT
     )
     assert listed.returncode in (0, 5), listed.stdout + listed.stderr
     return {line for line in listed.stdout.splitlines() if "::" in line}

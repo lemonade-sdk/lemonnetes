@@ -1,14 +1,14 @@
 """docs-blocks.py's check, on a repository of its own, and the PowerShell check it adds after each statement."""
 
 import importlib.util
-import pathlib
 import re
 import subprocess
 import sys
 
 import pytest
+from conftest import ROOT
 
-SCRIPT = pathlib.Path(__file__).parent.parent / ".github" / "scripts" / "docs-blocks.py"
+SCRIPT = ROOT / ".github" / "scripts" / "docs-blocks.py"
 # docs-blocks.py is a script, by its hyphenated name, so it loads from its path.
 SPEC = importlib.util.spec_from_file_location("docs_blocks", SCRIPT)
 docs_blocks = importlib.util.module_from_spec(SPEC)

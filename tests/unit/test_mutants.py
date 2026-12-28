@@ -2,14 +2,13 @@
 which lists each mutant no test caught, and its run, which waits for a slow baseline."""
 
 import os
-import pathlib
 import shutil
 import subprocess
 
 import pytest
-from conftest import BASH, NEEDS_BASH
+from conftest import BASH, NEEDS_BASH, ROOT
 
-SCRIPT = pathlib.Path(__file__).parent.parent / ".github" / "scripts" / "mutants.sh"
+SCRIPT = ROOT / ".github" / "scripts" / "mutants.sh"
 REPORT = SCRIPT.with_name("mutants-report.sh")
 REFUSED = "::error title=Mutants::the diff names Rust files"
 pytestmark = NEEDS_BASH

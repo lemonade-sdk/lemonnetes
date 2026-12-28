@@ -1,13 +1,12 @@
 """grow-requests.py's numbers, on requests as the grow job logs them: a request counts in the first
 part it ran during, and a pause lasts as long as its last failed request hung."""
 
-import pathlib
 import subprocess
 import sys
 
-SCRIPT = (
-    pathlib.Path(__file__).parent.parent / ".github" / "scripts" / "grow-requests.py"
-)
+from conftest import ROOT
+
+SCRIPT = ROOT / ".github" / "scripts" / "grow-requests.py"
 
 
 def summary(tmp_path, requests, marks):
