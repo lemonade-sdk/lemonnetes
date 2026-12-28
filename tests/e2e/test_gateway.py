@@ -947,7 +947,7 @@ def test_the_gateway_is_live_on_its_health_port_which_its_tls_port_doesnt_serve(
 
 @pytest.mark.parametrize("which", ["closed", "expired", "unknown", "missing"])
 def test_closed_expired_unknown_and_missing_keys_learn_only_that(gateway, keys, which):
-    key = {"unknown": "l8s-" + "0" * 64}.get(which, keys.get(which))
+    key = keys[which] if which in ("closed", "expired") else "l8s-" + "0" * 64
     status, body, headers = gateway.call(
         "/v1/models", key=key, authorized=which != "missing"
     )

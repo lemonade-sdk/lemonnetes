@@ -581,6 +581,13 @@ def pinned(image: str) -> str:
         )
 
 
+class Keys(dict):
+    """The keys issued for the tests, from each `KEY_<NAME>` set, by the person or state they stand for."""
+
+    def __missing__(self, name: str) -> str:
+        raise pytest.UsageError(f"set KEY_{name.upper()}")
+
+
 @dataclasses.dataclass(frozen=True)
 class LoadedModel:
     """A declared model the tests loaded, and the GPU memory loading it took."""
@@ -835,10 +842,11 @@ def gateway(pytestconfig: pytest.Config) -> Lemonade:
 
 
 @pytest.fixture(scope="session")
-def keys() -> dict[str, str]:
-    """Keys issued by the workflow, by the person or state they stand for."""
-    names = ["PUBLIC", "FINANCE", "FINANCE_LEGAL", "LEGAL", "CLOSED", "EXPIRED"]
-    missing = [n for n in names if not os.environ.get(f"KEY_{n}")]
-    if missing:
-        raise pytest.UsageError(f"set KEY_{', KEY_'.join(missing)}")
-    return {n.lower(): os.environ[f"KEY_{n}"] for n in names}
+def keys() -> "Keys":
+    return Keys(
+        {
+            name.removeprefix("KEY_").lower(): value
+            for name, value in os.environ.items()
+            if name.startswith("KEY_")
+        }
+    )

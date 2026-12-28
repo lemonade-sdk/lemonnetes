@@ -1132,19 +1132,8 @@ def gateway(pytestconfig: pytest.Config) -> Lemonade:
 
 
 @pytest.fixture(scope="module")
-def finance_key() -> str:
-    key = os.environ.get("KEY_FINANCE")
-    if not key:
-        raise pytest.UsageError("set KEY_FINANCE to a key of label finance")
-    return key
-
-
-@pytest.fixture(scope="module")
-def legal_key() -> str:
-    key = os.environ.get("KEY_LEGAL")
-    if not key:
-        raise pytest.UsageError("set KEY_LEGAL to a key of label legal")
-    return key
+def finance_key(keys: dict[str, str]) -> str:
+    return keys["finance"]
 
 
 def stopped_since(when: datetime.datetime) -> list[str]:
@@ -1203,7 +1192,7 @@ def asked(gateway: Lemonade, key: str, model: str, *, seconds: float = 300) -> f
 
 @pytest.mark.download_change
 def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
-    tmp_path, gateway, finance_key, legal_key
+    tmp_path, gateway, finance_key, keys
 ):
     installed = values()
     revision = release()["version"]
@@ -1234,7 +1223,9 @@ def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
             )
             assert added.returncode == 0, added.stderr
             print(f"adding an engine took {time.monotonic() - started_second:.1f} s")
-            print(f"e3 answered {asked(gateway, legal_key, model['name']):.1f} s later")
+            print(
+                f"e3 answered {asked(gateway, keys['legal'], model['name']):.1f} s later"
+            )
             ended = time.monotonic()
         window = load.whole(started, ended)
         longest = max(a.first_event - a.started for a in window)
@@ -1370,9 +1361,7 @@ def loaded(model_name: str) -> bool:
 @pytest.mark.download_removal
 # Past the long answers' own 900 s timeout.
 @pytest.mark.timeout(960, method="thread")
-def test_removing_an_engine_waits_for_its_answers(
-    tmp_path, gateway, finance_key, legal_key
-):
+def test_removing_an_engine_waits_for_its_answers(tmp_path, gateway, finance_key, keys):
     installed = values()
     revision = release()["version"]
     model = installed["models"][0]["name"]
@@ -1383,7 +1372,7 @@ def test_removing_an_engine_waits_for_its_answers(
             tmp_path, installed["models"], [*installed["engines"], e3]
         )
         assert added.returncode == 0, added.stderr
-        asked(gateway, legal_key, model)
+        asked(gateway, keys["legal"], model)
         (removed,) = [
             item["metadata"]["name"]
             for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
@@ -1403,7 +1392,7 @@ def test_removing_an_engine_waits_for_its_answers(
                     for stream, futures in chains.items():
                         futures.append(
                             pool.submit(
-                                chained, gateway, legal_key, model, stream, removing
+                                chained, gateway, keys["legal"], model, stream, removing
                             )
                         )
                     time.sleep(2)

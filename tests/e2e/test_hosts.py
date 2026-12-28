@@ -48,16 +48,6 @@ YES = {
 }
 
 
-@pytest.fixture(scope="module")
-def public_keys() -> tuple[str, str]:
-    """Two keys of the same person, each a session of its own, with no tags."""
-    names = ["KEY_PUBLIC", "KEY_PUBLIC_OTHER"]
-    missing = [n for n in names if not os.environ.get(n)]
-    if missing:
-        raise pytest.UsageError(f"set {', '.join(missing)}")
-    return os.environ["KEY_PUBLIC"], os.environ["KEY_PUBLIC_OTHER"]
-
-
 def ask(gateway: Lemonade, key: str, content: str) -> tuple[dict, str]:
     """Asks the public label's model once, and returns the answer and the node granted."""
     since = datetime.datetime.now(datetime.UTC)
@@ -385,9 +375,9 @@ def test_a_host_mounts_each_recipes_build_from_the_registry_and_lemonade_finds_i
 
 @pytest.mark.smoke
 def test_a_label_on_two_hosts_takes_the_idler_host_and_each_session_keeps_its_own(
-    gateway, public_keys
+    gateway, keys
 ):
-    first, second = public_keys
+    first, second = keys["public"], keys["public_other"]
     # The first session's answer streams on, holding a slot of the engine on the first host.
     holding = gateway.request(
         "/v1/chat/completions",
@@ -412,8 +402,8 @@ def test_a_label_on_two_hosts_takes_the_idler_host_and_each_session_keeps_its_ow
         assert ask(gateway, first, "Say yes.")[1] == held_on
 
 
-def test_a_session_reads_its_prompt_cache_on_its_own_host(gateway, public_keys):
-    _, second = public_keys
+def test_a_session_reads_its_prompt_cache_on_its_own_host(gateway, keys):
+    second = keys["public_other"]
     filler = "The quick brown fox jumps over the lazy dog. " * 20
     prompt = f"{os.urandom(8).hex()} {filler}Say yes."
     _, on = ask(gateway, second, prompt)
@@ -425,8 +415,8 @@ def test_a_session_reads_its_prompt_cache_on_its_own_host(gateway, public_keys):
     assert cached == prompt_tokens - 1, (prompt_tokens, cached)
 
 
-def test_a_label_answers_while_one_of_its_hosts_is_stopped(gateway, public_keys):
-    first, second = public_keys
+def test_a_label_answers_while_one_of_its_hosts_is_stopped(gateway, keys):
+    first, second = keys["public"], keys["public_other"]
     _, second_on = ask(gateway, second, "Say yes.")
     scale(second_on, 0)
     try:
@@ -1032,7 +1022,7 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it():
 @pytest.mark.upgrades
 @pytest.mark.timeout(3 * UPGRADE_TIMEOUT, method="thread")
 def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and_one_removed_takes_them_off(
-    gateway,
+    gateway, keys
 ):
     installed = values()
     legal = {"name": "legal", "model": "Qwen3-0.6B", "tags": ["legal"], "ctxSize": 512}
@@ -1042,7 +1032,7 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
         assert placed()["legal"] == {TRUSTED, UNTRUSTED}
         # Control may not yet see the new engines ready just after the rollout.
         status, answer, _ = gateway.retried(
-            "/v1/chat/completions", YES, key=os.environ["KEY_LEGAL"], seconds=30
+            "/v1/chat/completions", YES, key=keys["legal"], seconds=30
         )
         assert status == 200, answer
         # Removing the label stops requests to the host at once, before the upgrade that removes its engine.
@@ -1068,7 +1058,7 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
         since = datetime.datetime.now(datetime.UTC)
         for _ in range(4):
             status, answer, _ = gateway.call(
-                "/v1/chat/completions", YES, key=os.environ["KEY_LEGAL"], timeout=300
+                "/v1/chat/completions", YES, key=keys["legal"], timeout=300
             )
             assert status == 200, answer
         granted = grants(since, "legal")
@@ -1133,13 +1123,10 @@ def rolled_back(revision: int) -> None:
 
 @pytest.mark.upgrades
 @pytest.mark.timeout(2400, method="thread")
-def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, public_keys):
-    legal = os.environ.get("KEY_LEGAL")
-    if not legal:
-        raise pytest.UsageError("set KEY_LEGAL to a key of label legal")
+def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
     before = lemonades()
     with Load(
-        gateway, public_keys[0], "Qwen3-0.6B", threads=4, name="hosts-engine"
+        gateway, keys["public"], "Qwen3-0.6B", threads=4, name="hosts-engine"
     ) as load:
         time.sleep(5)
         started = time.monotonic()
@@ -1160,7 +1147,7 @@ def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, public_keys):
                     "max_tokens": 4,
                     "enable_thinking": False,
                 },
-                key=legal,
+                key=keys["legal"],
                 timeout=300,
             )
             assert status == 200, answer
@@ -1175,11 +1162,11 @@ def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, public_keys):
 @pytest.mark.upgrades
 @pytest.mark.timeout(2400, method="thread")
 def test_a_model_new_to_a_host_restarts_only_that_host_and_drops_no_request(
-    gateway, public_keys
+    gateway, keys
 ):
     before = lemonades()
     with Load(
-        gateway, public_keys[0], "Qwen3-0.6B", threads=4, name="hosts-model"
+        gateway, keys["public"], "Qwen3-0.6B", threads=4, name="hosts-model"
     ) as load:
         time.sleep(5)
         started = time.monotonic()
