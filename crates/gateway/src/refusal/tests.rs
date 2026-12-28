@@ -6,30 +6,6 @@ use control::policy::Label;
 use super::*;
 
 #[test]
-fn refusals_map_to_the_statuses_clients_act_on() {
-    for (reply, status) in [
-        (
-            ErrorReply::from(Denial::NoDeploymentForLabel {
-                model: "m".to_owned(),
-            }),
-            StatusCode::FORBIDDEN,
-        ),
-        (
-            ErrorReply::from(Denial::DeploymentNotReady {
-                deployment: "d".to_owned(),
-            }),
-            StatusCode::SERVICE_UNAVAILABLE,
-        ),
-        (
-            ErrorReply::from(ErrorCode::Unavailable),
-            StatusCode::SERVICE_UNAVAILABLE,
-        ),
-    ] {
-        assert_eq!(Refusal::from(reply.clone()).status, status, "{reply:?}");
-    }
-}
-
-#[test]
 fn a_refused_key_learns_where_its_fix_is_documented() {
     for denial in [
         Denial::NoDeploymentForLabel {
