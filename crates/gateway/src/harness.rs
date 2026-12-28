@@ -16,7 +16,7 @@ use control::crd::{
     SessionSpec, Tool, User, UserSpec,
 };
 use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, KeyHash, Stores, ThinkingSwitch};
-use http::header::{AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER};
+use http::header::{AUTHORIZATION, RETRY_AFTER};
 use http::{Request, Response, StatusCode};
 use http_body::Frame;
 use http_body_util::{BodyExt, Full};
@@ -506,23 +506,6 @@ pub(crate) fn control() -> (Control, Writer<Session>, std::net::TcpListener) {
     (world.control, world.sessions, engine.0)
 }
 
-pub(crate) fn hosts(
-    count: usize,
-) -> (
-    Control,
-    Writer<Session>,
-    Writer<Model>,
-    Vec<std::net::TcpListener>,
-) {
-    let (world, engines) = World::hosts(count);
-    (
-        world.control,
-        world.sessions,
-        world.models,
-        engines.into_iter().map(|e| e.0).collect(),
-    )
-}
-
 pub(crate) fn world(
     labels: &[&str],
     people: &[(&str, &str, &[&str])],
@@ -656,50 +639,6 @@ pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node
         }]),
     };
     (alice, session, model, deployment, node, slice)
-}
-
-/// Sends a speech request, and returns the call and the engine's socket once the engine has
-/// read it.
-pub(crate) async fn speak(
-    gateway: &Arc<Gateway>,
-    engine: &tokio::net::TcpListener,
-) -> (
-    tokio::task::JoinHandle<Result<Response<Body>, Infallible>>,
-    tokio::net::TcpStream,
-) {
-    let call = tokio::spawn(
-        gateway.clone().handle(
-            Request::post("/v1/audio/speech")
-                .header(AUTHORIZATION, format!("Bearer {KEY}"))
-                .header(CONTENT_TYPE, "application/json")
-                .body(Full::new(Bytes::from_static(
-                    br#"{"model": "Qwen3-0.6B", "input": "hi", "response_format": "wav"}"#,
-                )))
-                .unwrap(),
-        ),
-    );
-    let (mut socket, _) = engine.accept().await.unwrap();
-    received(&mut socket).await;
-    (call, socket)
-}
-
-/// Answers on `socket` with `length` bytes of `answer_type`, written as they're read; returns
-/// the bytes.
-pub(crate) fn answer_with(
-    mut socket: tokio::net::TcpStream,
-    answer_type: &str,
-    length: usize,
-) -> Bytes {
-    let sent: Bytes = (0..=250u8).cycle().take(length).collect();
-    let written = sent.clone();
-    let head = format!(
-        "HTTP/1.1 200 OK\r\ncontent-type: {answer_type}\r\ncontent-length: {length}\r\n\r\n"
-    );
-    tokio::spawn(async move {
-        socket.write_all(head.as_bytes()).await?;
-        socket.write_all(&written).await
-    });
-    sent
 }
 
 /// A chat request under `key` with `body`.
