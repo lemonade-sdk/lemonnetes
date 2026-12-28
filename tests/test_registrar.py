@@ -9,8 +9,8 @@ import subprocess
 import sys
 
 import pytest
+from conftest import rendered
 
-ROOT = pathlib.Path(__file__).parents[1]
 MODEL = "user.Qwen3-0.6B"
 REPO = "models--unsloth--Qwen3-0.6B-GGUF"
 FILE = "Qwen3-0.6B-Q4_0.gguf"
@@ -46,53 +46,10 @@ def literal(text: str, header: str) -> str:
 
 
 @pytest.fixture(scope="module")
-def rendered() -> tuple[str, dict[str, str]]:
-    """The registrar's script and the ConfigMap files it reads, as the chart renders them on the CPU with one engine."""
-    engines = json.loads((ROOT / "tests/e2e/engines.json").read_text())
-    finance = [e for e in engines["engines"] if e["name"] == "finance"]
-    command = ["helm", "template", "lemonade", str(ROOT / "deploy/chart/lemonnetes")]
-    command += [
-        "-f",
-        str(ROOT / "tests/e2e/models.yaml"),
-        "--set-json",
-        f"engines={json.dumps(finance)}",
-    ]
-    command += [
-        "--set",
-        "node=node-a",
-        "--set",
-        "devices=null",
-        "--set",
-        "backend=cpu",
-        "--set",
-        "tools.enabled=false",
-    ]
-    command += [
-        "--set",
-        "gateway.image=example.com/l8s-gateway:test",
-        "--set",
-        "slimImage=example.com/l8s-lemonade:test",
-        "--set",
-        "clusterDNS.serviceIP=10.96.0.10",
-    ]
-    command += [
-        "--set",
-        "gateway.apiServer.cidrs={192.0.2.1/32}",
-        "--set",
-        "gateway.apiServer.ports={6443}",
-    ]
-    deployment = subprocess.run(
-        [*command, "--show-only", "templates/deployment.yaml"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    config_map = subprocess.run(
-        [*command, "--show-only", "templates/configmap.yaml"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
+def script() -> tuple[str, dict[str, str]]:
+    """The registrar's script and the ConfigMap files it reads, as the chart renders them."""
+    deployment = rendered("deployment.yaml")
+    config_map = rendered("configmap.yaml")
     register = literal(deployment[deployment.index("- name: register\n") :], "- |")
     files = {
         name: literal(config_map, f"  {name}: |")
@@ -103,7 +60,7 @@ def rendered() -> tuple[str, dict[str, str]]:
 
 def registrar(
     tmp_path: pathlib.Path,
-    rendered: tuple[str, dict[str, str]],
+    script: tuple[str, dict[str, str]],
     served: str,
     call: str,
     mmproj: bool = False,
@@ -113,7 +70,7 @@ def registrar(
 
     Args:
         tmp_path: Holds the snapshots, and the ConfigMap's files in place of /etc/lemonade, as `tmp_path/etc`.
-        rendered: From the `rendered` fixture.
+        script: From the `script` fixture.
         served: The snapshot the model's files last passed in.
         call: The function and its arguments, such as `precheck MODEL tmp_path/etc/model-0.json`.
         mmproj: Whether the model also has a vision projector, `MMPROJ`, pinned to `PINNED`, as a second role.
@@ -122,7 +79,7 @@ def registrar(
     Returns:
         The function's status, and what it printed.
     """
-    script, files = rendered
+    script, files = script
     etc = tmp_path / "etc"
     etc.mkdir(exist_ok=True)
     for name, text in files.items():
@@ -167,142 +124,81 @@ def registrar(
     return status, done.stdout
 
 
-def snapshot(tmp_path: pathlib.Path, name: str, content: bytes | None) -> None:
-    """Makes a snapshot of the model's repository.
-
-    Args:
-        tmp_path: Holds the hub.
-        name: The snapshot's directory.
-        content: Its file's bytes, or `None` for a snapshot without the file.
-    """
-    directory = tmp_path / "hub" / REPO / "snapshots" / name
-    directory.mkdir(parents=True)
-    if content is not None:
-        (directory / FILE).write_bytes(content)
+CHANGED = b"the weights, changed"
+MISSING = "l8s: {model}'s main files are missing from {hub}/{repo}/snapshots/a-served"
+DIFFERS = "l8s: {model} differs from its pins"
 
 
-def test_a_served_file_that_differs_is_changed_though_another_snapshot_lacks_it(
-    tmp_path, rendered
+@pytest.mark.parametrize(
+    ("snapshots", "mmproj", "revision", "status", "said"),
+    [
+        ({"a-served": {FILE: CHANGED}, "b-older": {}}, False, None, 2, DIFFERS),
+        ({"a-served": {}, "b-older": {FILE: CHANGED}}, False, None, 3, MISSING),
+        ({"a-served": {FILE: PINNED}, "b-older": {}}, False, None, 0, ""),
+        ({"a-served": {MMPROJ: b"the projector, changed"}}, True, None, 2, DIFFERS),
+        (
+            {"a-served": {}},
+            True,
+            None,
+            3,
+            "l8s: {model}'s mmproj files are missing",
+        ),
+        ({}, False, None, 3, MISSING),
+        ({"b-pinned-next": {FILE: PINNED}}, False, "a-served", 3, MISSING),
+        ({"b-pinned-next": {FILE: PINNED}}, False, "b-pinned-next", 0, ""),
+    ],
+    ids=[
+        "a served file that differs, though another snapshot lacks it",
+        "a served file moved aside, though another snapshot's differs",
+        "a served file that matches its pin",
+        "a changed projector, though the main file beside it is missing",
+        "a model whose roles are all only missing",
+        "a served snapshot gone whole",
+        "a snapshot of another revision than the pinned one",
+        "the pinned revision's snapshot",
+    ],
+)
+def test_the_precheck_passes_only_the_served_or_pinned_snapshot_whose_files_match(
+    tmp_path, script, snapshots, mmproj, revision, status, said
 ):
-    snapshot(tmp_path, "a-served", b"the weights, changed")
-    snapshot(tmp_path, "b-older", None)
-    status, said = registrar(
-        tmp_path, rendered, "a-served", f"precheck {MODEL} {tmp_path}/etc/model-0.json"
-    )
-    assert status == 2, said
-    assert f"l8s: {MODEL} differs from its pins" in said
-
-
-def test_a_served_file_moved_aside_is_missing_though_another_snapshot_differs(
-    tmp_path, rendered
-):
-    snapshot(tmp_path, "a-served", None)
-    snapshot(tmp_path, "b-older", b"the weights, changed")
-    status, said = registrar(
-        tmp_path, rendered, "a-served", f"precheck {MODEL} {tmp_path}/etc/model-0.json"
-    )
-    assert status == 3, said
-    assert (
-        f"l8s: {MODEL}'s main files are missing from {tmp_path}/hub/{REPO}/snapshots/a-served"
-        in said
-    )
-
-
-def test_a_served_file_that_matches_its_pin_passes(tmp_path, rendered):
-    snapshot(tmp_path, "a-served", PINNED)
-    snapshot(tmp_path, "b-older", None)
-    status, said = registrar(
-        tmp_path, rendered, "a-served", f"precheck {MODEL} {tmp_path}/etc/model-0.json"
-    )
-    assert status == 0, said
-
-
-def test_a_changed_projector_is_changed_though_the_main_file_beside_it_is_missing(
-    tmp_path, rendered
-):
-    snapshot(tmp_path, "a-served", None)
-    (tmp_path / "hub" / REPO / "snapshots" / "a-served" / MMPROJ).write_bytes(
-        b"the projector, changed"
-    )
-    status, said = registrar(
+    for name, files in snapshots.items():
+        directory = tmp_path / "hub" / REPO / "snapshots" / name
+        directory.mkdir(parents=True)
+        for file, content in files.items():
+            (directory / file).write_bytes(content)
+    checked, printed = registrar(
         tmp_path,
-        rendered,
+        script,
         "a-served",
         f"precheck {MODEL} {tmp_path}/etc/model-0.json",
-        mmproj=True,
+        mmproj=mmproj,
+        revision=revision,
     )
-    assert status == 2, said
-    assert f"l8s: {MODEL} differs from its pins" in said
+    assert checked == status, printed
+    assert said.format(model=MODEL, hub=tmp_path / "hub", repo=REPO) in printed
+    if status == 0:
+        (passed,) = [
+            name for name, files in snapshots.items() if files.get(FILE) == PINNED
+        ]
+        assert (
+            tmp_path / "state" / "roots" / MODEL
+        ).read_text() == f"main {tmp_path}/hub/{REPO}/snapshots/{passed}\n"
 
 
-def test_a_model_whose_roles_are_all_only_missing_is_missing(tmp_path, rendered):
-    snapshot(tmp_path, "a-served", None)
-    status, said = registrar(
-        tmp_path,
-        rendered,
-        "a-served",
-        f"precheck {MODEL} {tmp_path}/etc/model-0.json",
-        mmproj=True,
-    )
-    assert status == 3, said
-    assert f"l8s: {MODEL}'s mmproj files are missing" in said
-
-
-def test_a_served_snapshot_gone_whole_is_missing(tmp_path, rendered):
-    status, said = registrar(
-        tmp_path, rendered, "a-served", f"precheck {MODEL} {tmp_path}/etc/model-0.json"
-    )
-    assert status == 3, said
-    assert (
-        f"l8s: {MODEL}'s main files are missing from {tmp_path}/hub/{REPO}/snapshots/a-served"
-        in said
-    )
-
-
-def test_a_revision_pin_alone_changes_the_model_s_tag(tmp_path, rendered):
-    snapshot(tmp_path, "a-served", PINNED)
+def test_a_revision_pin_alone_changes_the_model_s_tag(tmp_path, script):
+    (tmp_path / "hub" / REPO / "snapshots" / "a-served").mkdir(parents=True)
+    (tmp_path / "hub" / REPO / "snapshots" / "a-served" / FILE).write_bytes(PINNED)
     call = f"tag {MODEL} model-0.json"
-    _, before = registrar(tmp_path, rendered, "a-served", call, revision="a-served")
-    _, after = registrar(tmp_path, rendered, "a-served", call, revision="b-pinned")
+    _, before = registrar(tmp_path, script, "a-served", call, revision="a-served")
+    _, after = registrar(tmp_path, script, "a-served", call, revision="b-pinned")
     assert before.splitlines()[0] != after.splitlines()[0], (before, after)
 
 
-def test_a_snapshot_of_another_revision_is_not_the_pinned_one(tmp_path, rendered):
-    snapshot(tmp_path, "b-pinned-next", PINNED)
-    status, said = registrar(
-        tmp_path,
-        rendered,
-        "a-served",
-        f"precheck {MODEL} {tmp_path}/etc/model-0.json",
-        revision="a-served",
-    )
-    assert status == 3, said
-    assert (
-        f"l8s: {MODEL}'s main files are missing from {tmp_path}/hub/{REPO}/snapshots/a-served"
-        in said
-    )
-
-
-def test_the_pinned_revision_s_snapshot_passes(tmp_path, rendered):
-    snapshot(tmp_path, "b-pinned-next", PINNED)
-    status, said = registrar(
-        tmp_path,
-        rendered,
-        "a-served",
-        f"precheck {MODEL} {tmp_path}/etc/model-0.json",
-        revision="b-pinned-next",
-    )
-    assert status == 0, said
-    assert (
-        tmp_path / "state" / "roots" / MODEL
-    ).read_text() == f"main {tmp_path}/hub/{REPO}/snapshots/b-pinned-next\n"
-
-
-def test_a_pipe_in_a_served_file_s_place_differs_without_being_read(tmp_path, rendered):
-    snapshot(tmp_path, "a-served", None)
+def test_a_pipe_in_a_served_file_s_place_differs_without_being_read(tmp_path, script):
+    (tmp_path / "hub" / REPO / "snapshots" / "a-served").mkdir(parents=True)
     os.mkfifo(tmp_path / "hub" / REPO / "snapshots" / "a-served" / FILE)
     status, said = registrar(
-        tmp_path, rendered, "a-served", f"precheck {MODEL} {tmp_path}/etc/model-0.json"
+        tmp_path, script, "a-served", f"precheck {MODEL} {tmp_path}/etc/model-0.json"
     )
     assert status == 2, said
     assert f"{FILE}: FAILED" in said, said
@@ -310,17 +206,18 @@ def test_a_pipe_in_a_served_file_s_place_differs_without_being_read(tmp_path, re
 
 
 def test_a_pipe_beside_a_changed_file_fails_both_and_the_changed_file_is_still_hashed(
-    tmp_path, rendered
+    tmp_path, script
 ):
-    snapshot(tmp_path, "a-served", b"the weights, changed")
     served = tmp_path / "hub" / REPO / "snapshots" / "a-served"
+    served.mkdir(parents=True)
+    (served / FILE).write_bytes(CHANGED)
     os.mkfifo(served / MMPROJ)
     pins = tmp_path / "etc" / "model-0-main.sha256"
     call = (
         f"printf '%s  %s\\n' {hashlib.sha256(PINNED).hexdigest()} {MMPROJ} >> {pins}; "
         f"cd {served} && pinned_sums {pins} --strict"
     )
-    status, said = registrar(tmp_path, rendered, "a-served", call)
+    status, said = registrar(tmp_path, script, "a-served", call)
     assert status != 0, said
     assert f"{FILE}: FAILED" in said, said
     assert f"{MMPROJ}: FAILED" in said, said

@@ -357,6 +357,34 @@ def ended_as_a_removal_allows(answer: dict, removing: float) -> bool:
     )
 
 
+def rendered(template: str) -> str:
+    """One of the chart's templates, as it renders on the CPU with the e2e models and their finance engine."""
+    root = pathlib.Path(__file__).parents[1]
+    engines = json.loads((root / "tests/e2e/engines.json").read_text())["engines"]
+    finance = [e for e in engines if e["name"] == "finance"]
+    sets = [
+        "node=node-a",
+        "devices=null",
+        "backend=cpu",
+        "tools.enabled=false",
+        "gateway.image=example.com/l8s-gateway:test",
+        "slimImage=example.com/l8s-lemonade:test",
+        "clusterDNS.serviceIP=10.96.0.10",
+        "gateway.apiServer.cidrs={192.0.2.1/32}",
+        "gateway.apiServer.ports={6443}",
+    ]
+    return subprocess.run(
+        ["helm", "template", "lemonade", str(root / "deploy/chart/lemonnetes")]
+        + ["-f", str(root / "tests/e2e/models.yaml")]
+        + ["--set-json", f"engines={json.dumps(finance)}"]
+        + [arg for value in sets for arg in ("--set", value)]
+        + ["--show-only", f"templates/{template}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
 def masked(text: str, secrets: dict[str, str]) -> list[str]:
     """The lines of `text` that hold any of `secrets`, each by its number, with every secret it
     holds replaced by its name, so a failure never prints one.
