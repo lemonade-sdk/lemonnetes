@@ -19,8 +19,10 @@ on:
 
 permissions: {}
 
+# A branch's runs queue: main's uploads, stale categories, and issue are shared, so an older run's image list could
+# clear a newer run's category. A pull request's newer commit cancels its older one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -258,10 +260,6 @@ jobs:
     needs: images
     # Main's images only: a run dispatched on another branch renders that branch's chart.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    # One run at a time reads and writes the issue, so a push's and the schedule's can't open two or undo each other.
-    concurrency:
-      group: image-scan-issue
-      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
