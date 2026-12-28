@@ -205,7 +205,7 @@ tests:
                           trustedFor: {type: array}
     asserts:
       - failedTemplate:
-          errorPattern: "the cluster's ModelDeployment definition predates hostKinds"
+          errorPattern: "this cluster's ModelDeployment CRD predates hostKinds"
 
   - it: places hosts once the cluster's ModelDeployment definition has hostKind
     kubernetesProvider:

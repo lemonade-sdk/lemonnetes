@@ -84,7 +84,7 @@ engines are what the gateway sends each key's requests to, so without the gatewa
 set node to the Node Lemonade and its engines run on: the chart picks the cluster's only Node, but the cluster has more than one, or Helm can't read them here, as with helm template	{"node": "", "models": ["Qwen3-0.6B-GGUF"], "engines": [{"name": "finance", "model": "Qwen3-0.6B-GGUF", "tags": ["finance"]}]}
 engine other serves Missing, which models doesn't list	{"engines": [{"name": "other", "model": "Missing", "tags": [], "ctxSize": 4096}]}
 tls.source is cert-manager, but the cluster doesn't serve cert-manager.io/v1	{"tls": {"source": "cert-manager"}}
-with hostKinds, the chart reads the hosts from the cluster's Node labels, but Helm read no Node, as under helm template or a GitOps tool such as Argo CD, so it would render no host and serve no engine	{}	-f tests/hosts-values.yaml
+with hostKinds, Helm must read the cluster's Nodes, which helm template and GitOps tools don't	{}	-f tests/hosts-values.yaml
 engine qwen's hostKind npu isn't in hostKinds	{"engines": [{"name": "qwen", "model": "Qwen3-0.6B", "tags": [], "ctxSize": 4096, "hostKind": "npu"}]}	-f tests/hosts-values.yaml
 engine qwen names a hostKind, so define it in hostKinds	{"hostKinds": null, "node": "node-a", "engines": [{"name": "qwen", "model": "Qwen3-0.6B", "tags": [], "ctxSize": 4096, "hostKind": "gpu"}]}	-f tests/hosts-values.yaml
 tag finance/eu can't be in a node label, so no host can be trusted for it	{"engines": [{"name": "qwen", "model": "Qwen3-0.6B", "tags": ["finance/eu"], "ctxSize": 4096}]}	-f tests/hosts-values.yaml
@@ -96,9 +96,9 @@ with hostKinds, set registry.address	{"registry": {"address": ""}}	-f tests/host
 with hostKinds, set node to the server's Node	{"node": ""}	-f tests/hosts-values.yaml
 hostKinds needs the gateway	{"gateway": {"enabled": false}}	-f tests/hosts-values.yaml
 with hostKinds, set zot.enabled=true	{"zot": {"enabled": false}}	-f tests/hosts-values.yaml
-pin zot to the node registry.address names by its Node's name, in zot.affinity's required node affinity, as matchFields: [{key: metadata.name, operator: In, values: [server-a]	{"zot": {"affinity": null}}	-f tests/hosts-values.yaml
-a host's kubelet may set its own labels, kubernetes.io/hostname among them, to the server's	{"zot": {"affinity": null, "nodeSelector": {"kubernetes.io/hostname": "server-a"}}}	-f tests/hosts-values.yaml
-pin zot to the node registry.address names by its Node's name	{"zot": {"affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": ["server-a"]}]}, {"matchExpressions": [{"key": "kubernetes.io/hostname", "operator": "In", "values": ["server-a"]}]}]}}}}}	-f tests/hosts-values.yaml
+pin zot to the server by Node name: set zot.affinity's required nodeSelectorTerms to [{matchFields: [{key: metadata.name, operator: In, values: [server-a]}]}]	{"zot": {"affinity": null}}	-f tests/hosts-values.yaml
+leave zot.nodeSelector empty	{"zot": {"affinity": null, "nodeSelector": {"kubernetes.io/hostname": "server-a"}}}	-f tests/hosts-values.yaml
+pin zot to the server by Node name	{"zot": {"affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [{"matchFields": [{"key": "metadata.name", "operator": "In", "values": ["server-a"]}]}, {"matchExpressions": [{"key": "kubernetes.io/hostname", "operator": "In", "values": ["server-a"]}]}]}}}}}	-f tests/hosts-values.yaml
 set hostKinds.gpu.family to its GPU's	{"hostKinds": {"gpu": {"backend": "rocm", "devices": null}}}	-f tests/hosts-values.yaml
 hostKinds.gpu sets family, which only a rocm kind takes	{"hostKinds": {"gpu": {"family": "gfx1100", "devices": null}}}	-f tests/hosts-values.yaml
 model Qwen3-0.6B's source is modelscope, but hosts get models from Hugging Face only, for now	{"models": [{"name": "Qwen3-0.6B", "recipe": "llamacpp", "weightsMiB": 365, "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 0, "source": "modelscope", "checkpoints": {"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {"Qwen3-0.6B-Q4_0.gguf": "33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb"}}}}], "engines": [{"name": "qwen", "model": "Qwen3-0.6B", "tags": [], "ctxSize": 4096}]}	-f tests/hosts-values.yaml
@@ -130,7 +130,7 @@ registry.address, registry.example:30500, names port 30500, but zot would listen
 registry.address, registry.example:30500, names port 30500, but zot would listen on zot.service.nodePort, 30050	{"registry": {"address": "registry.example:30500"}, "zot": {"service": {"type": "LoadBalancer"}}}	-f tests/hosts-values.yaml
 with zot, set registry.clients	{"registry": {"clients": []}, "renderWithoutCluster": true}	-f tests/hosts-values.yaml
 registry/clients/0': '192.0.2.0' does not match pattern	{"registry": {"clients": ["192.0.2.0"]}}	-f tests/hosts-values.yaml
-pin zot to the node registry.address names by its Node's name, in zot.affinity's required node affinity, as matchFields: [{key: metadata.name, operator: In, values: [node-a]	{"hostKinds": null, "engines": [], "node": "node-a"}	-f tests/hosts-values.yaml
+pin zot to the server by Node name: set zot.affinity's required nodeSelectorTerms to [{matchFields: [{key: metadata.name, operator: In, values: [node-a]}]}]	{"hostKinds": null, "engines": [], "node": "node-a"}	-f tests/hosts-values.yaml
 at '/service/port': maximum	{"service": {"port": 70000}}
 set slimImage: a released chart pins it, and a chart from the repository needs one built from deploy/lemonade; or set slim=false to run image	{"slimImage": null}
 at '/storage/size': '100GB' does not match pattern	{"storage": {"size": "100GB"}}

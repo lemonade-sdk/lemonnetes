@@ -1178,7 +1178,7 @@ tests:
           spec: {nodeName: server-a}
     asserts:
       - failedTemplate:
-          errorPattern: "these pods are mirrors of hosts' static pods, .*: lemonade/l8s-probe-host-b on host-b, coder/probe-host-a on host-a\\. Delete each"
+          errorPattern: "delete these mirror pods of hosts' static pods, .*: lemonade/l8s-probe-host-b on host-b, coder/probe-host-a on host-a \\(kubectl"
 
   - it: installs the policy beside mirrors from before it, and says to delete them once it's there
     template: cluster.yaml

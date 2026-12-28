@@ -245,7 +245,7 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- end }}
 {{- end }}
 {{- if not $current }}
-{{- fail (printf "the cluster's ModelDeployment definition predates hostKinds, so the API server would drop each ModelDeployment's spec.hostKind, and control would serve engines without checking their hosts' labels: apply this chart's definitions first, with helm show crds <this chart> --version %s | kubectl apply --server-side --force-conflicts --field-manager=helm -f -" $.Chart.Version) }}
+{{- fail (printf "this cluster's ModelDeployment CRD predates hostKinds and would drop spec.hostKind: first run helm show crds <this chart> --version %s | kubectl apply --server-side --force-conflicts --field-manager=helm -f -" $.Chart.Version) }}
 {{- end }}
 {{- end }}
 {{- $settings := .Values.settings | default dict }}
@@ -313,7 +313,7 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- end }}
 {{- /* Helm reads no Node where it can't reach the cluster, as with helm template or a GitOps tool, and would render no host. */}}
 {{- if and (not $nodes) (not .Values.renderWithoutCluster) }}
-{{- fail "with hostKinds, the chart reads the hosts from the cluster's Node labels, but Helm read no Node, as under helm template or a GitOps tool such as Argo CD, so it would render no host and serve no engine: install and upgrade with the Helm CLI against the cluster, as docs/playbooks/several-hosts.md says, or set renderWithoutCluster=true to render without hosts for checks only" }}
+{{- fail "with hostKinds, Helm must read the cluster's Nodes, which helm template and GitOps tools don't: install with the Helm CLI (docs/playbooks/several-hosts.md), or set renderWithoutCluster=true to render for checks only" }}
 {{- end }}
 {{- if and $nodes (not (hasKey $nodes .Values.node)) }}
 {{- fail (printf "node is %s, which isn't one of the cluster's Nodes; kubectl get nodes lists them" .Values.node) }}
@@ -1615,7 +1615,7 @@ kubernetes.io/hostname among them, to the server's, and zot holds every image ho
 {{- end }}
 {{- end }}
 {{- if or .Values.zot.nodeSelector (not $byName) }}
-{{- fail (printf "pin zot to the node registry.address names by its Node's name, in zot.affinity's required node affinity, as matchFields: [{key: metadata.name, operator: In, values: [%s]}], and leave zot.nodeSelector empty: a host's kubelet may set its own labels, kubernetes.io/hostname among them, to the server's, and zot holds every image hosts mount" .Values.node) }}
+{{- fail (printf "pin zot to the server by Node name: set zot.affinity's required nodeSelectorTerms to [{matchFields: [{key: metadata.name, operator: In, values: [%s]}]}], and leave zot.nodeSelector empty" .Values.node) }}
 {{- end }}
 {{- if ne .Values.zot.service.type "ClusterIP" }}
 {{- with .Values.registry.address }}

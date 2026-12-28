@@ -356,7 +356,7 @@ spec:
 {{- if .Values.hostKinds }}
 {{- with include "l8s.mirrorPods" . | trim }}
 {{- if lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicy" "" (printf "%s-no-node-pods" $name) }}
-{{- fail (printf "these pods are mirrors of hosts' static pods, which the no-node-pods policy refuses only as they're created, so they keep the labels NetworkPolicy trusts: %s. Delete each, such as with kubectl -n <namespace> delete pod <name>; the policy keeps its kubelet from creating it again, and its static pod, which runs on, has no Pod for NetworkPolicy to admit" (splitList "\n" . | join ", ")) }}
+{{- fail (printf "delete these mirror pods of hosts' static pods, which predate the no-node-pods policy: %s (kubectl -n <namespace> delete pod <name>)" (splitList "\n" . | join ", ")) }}
 {{- end }}
 {{- end }}
 ---

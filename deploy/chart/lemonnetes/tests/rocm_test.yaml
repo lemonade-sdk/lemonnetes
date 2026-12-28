@@ -255,7 +255,7 @@ tests:
           data: {username: bDhzLXJvY20tcHVzaA==, password: cHVzaA==}
     asserts:
       - failedTemplate:
-          errorPattern: "this release predates the download Job's own registry credential, as one that gave registry.existingSecret does, and an upgrade runs that Job before it creates the credential: uninstall it"
+          errorPattern: "this release predates the download Job's own registry credential, and an upgrade runs that Job before it creates the credential: uninstall it"
 
   - it: lets the stop Job read only the Deployments it stops
     template: scale.yaml
