@@ -280,30 +280,53 @@ if [ -n "$server" ]; then
     kubectl -n "$ns" get pods -o jsonpath='{range .items[*]}{.metadata.namespace} {.metadata.name} {.spec.nodeName}{"\n"}{end}'
   done | awk -v server="$server" 'NF == 3 && $3 != server')
 fi
-# The file stays from finding such pods until the commands below have replaced alice's key, so a run after the pods
-# moved, but before the key's rotation, stops too.
+keys=
+[ -z "$agents" ] || keys=$(kubectl -n agents get secret -o name | sed -n 's|^secret/\(l8s-key-.*\)|\1|p')
+# Each live key such a host could read is labeled on its Session, which closing or rotating the key deletes, so every
+# later run, from any folder, stops until it's gone. An earlier demo kept this record in .demo/key-exposed.
 if [ -n "$off" ] || [ -f .demo/key-exposed ]; then
-  [ -z "$off" ] || : > .demo/key-exposed
+  for key in $keys; do
+    live_key "$key"
+    [ -z "$session" ] ||
+      kubectl -n "$issuer" label sessions.l8s.lemonade-server.ai "$session" l8s.lemonade-server.ai/exposed=true --overwrite >/dev/null
+  done
+  rm -f .demo/key-exposed
+fi
+exposed=$(kubectl get sessions.l8s.lemonade-server.ai -A -l l8s.lemonade-server.ai/exposed=true -o json |
+  jq -b -r '.items[] | select(.metadata.deletionTimestamp == null and (.spec.expiresAt | fromdateiso8601) > now) |
+    "\(.metadata.namespace) \(.metadata.name)"')
+if [ -n "$off" ] || [ -n "$exposed" ]; then
   {
     if [ -n "$off" ]; then
       echo "Pods run off the K3s server, $server, where their hosts could read alice's key or Coder's token:"
       awk '{print "  " $1 "/" $2 " on " $3}' <<< "$off"
-      echo "Move them, replace alice's key once they're gone, restart the workspaces with it, and run the demo again:"
+    fi
+    if [ -n "$exposed" ]; then
+      echo "Keys a host off the K3s server could read, which still work, by namespace and ID:"
+      awk '{print "  " $1 "/" $2}' <<< "$exposed"
+    fi
+    if [ -n "$off" ]; then
+      echo "Run these, which move the pods, replace or close the keys once the pods are gone, and restart the workspaces"
+      echo "with the new keys, then run the demo again:"
     else
-      echo "An earlier run found pods off the K3s server, whose hosts could read alice's key, and the key hasn't been replaced"
-      echo "since, as .demo/key-exposed records. Replace it, restart the workspaces with it, and run the demo again:"
+      echo "Run these, which replace or close the keys and restart the workspaces with the new keys, then run the demo again:"
     fi
     for ns in coder agents; do
       pods=$(awk -v ns="$ns" '$1 == ns {printf " pod/%s", $2}' <<< "$off")
       [ -z "$pods" ] || echo "  kubectl -n $ns rollout restart deployment && kubectl -n $ns wait --for=delete$pods --timeout=5m"
     done
-    # A key that closed or expired works nowhere, and the demo's next run issues alice another.
-    for key in $(kubectl -n agents get secret -o name | sed -n 's|^secret/\(l8s-key-.*\)|\1|p'); do
+    held=
+    for key in $keys; do
       live_key "$key"
-      [ -z "$session" ] || echo "  $l8s -n $issuer key rotate --as l8s-demo --as-group l8s:operators --secret agents/$key --expires 7d"
+      if [ -n "$session" ] && grep -qxF "$issuer $session" <<< "$exposed"; then
+        echo "  $l8s -n $issuer key rotate --as l8s-demo --as-group l8s:operators --secret agents/$key --expires 7d"
+        held+="$issuer $session"$'\n'
+      fi
     done
+    # A key whose Secret holds another now, as after a rotation that couldn't close it.
+    grep -vxF -f <(printf '%s' "$held") <<< "$exposed" |
+      awk -v l8s="$l8s" 'NF == 2 {print "  " l8s " -n " $1 " key close --as l8s-demo --as-group l8s:operators " $2}' || true
     echo "  kubectl -n agents rollout restart deployment"
-    echo "  rm .demo/key-exposed"
     [ -z "$off" ] || echo "A pod whose local-path volume is bound to its host stays there until the volume's data moves."
   } >&2
   exit 2
