@@ -42,13 +42,13 @@ jobs:
             --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")')
           failed=$(jq -r '"\(.conclusion)\t\(.name)"' <<< "$jobs")
           # A job that fails again the same way: an offline check's step, a Trivy finding, or a missing command or file,
-          # unless docker couldn't run (exit 125, a pull that failed). Checks fails because another job did. Anything
-          # else, such as a cluster or an end-to-end job, may flake.
+          # unless docker couldn't run (exit 125, a pull that failed). Checks fails because another job did, unless it's
+          # the only one. Anything else, such as a cluster or an end-to-end job, may flake.
           offline="^(Markdown|Python format|Format|The targets' format|Workflows and scripts)$"
           may_flake=
           while read -r job; do
             name=$(jq -r '.name' <<< "$job")
-            [ "$name" != Checks ] || continue
+            [ "$name" != Checks ] || [ "$(jq -s length <<< "$jobs")" = 1 ] || continue
             step=$(jq -r '[.steps[]? | select(.conclusion == "failure") | .name][0] // ""' <<< "$job")
             annotations=$(gh api "$(jq -r '.check_run_url | sub("^https://[^/]+/"; "")' <<< "$job")/annotations?per_page=100" \
               --jq '[.[] | select(.annotation_level == "failure") | {title, line: (.message | split("\n") | map(select(test("\\S"))) | last // "")}]') ||

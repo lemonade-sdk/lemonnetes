@@ -136,8 +136,10 @@ jobs:
           bash .github/scripts/failed-jobs.sh "$RUN" "$((ATTEMPT - 1))" > "$RUNNER_TEMP/before.json"
           bash .github/scripts/retry.sh gh api "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" --paginate \
             --jq '.jobs[] | select(.conclusion == "success") | .name' > "$RUNNER_TEMP/passed.txt"
-          jq --rawfile passed "$RUNNER_TEMP/passed.txt" '($passed | split("\n")) as $passed
-            | map(select(.name != "Checks" and (.name as $name | $passed | index([$name]))))' "$RUNNER_TEMP/before.json" > "$RUNNER_TEMP/flaky.json"
+          # Checks fails on its own only when it's the only job that failed.
+          jq --rawfile passed "$RUNNER_TEMP/passed.txt" '($passed | split("\n")) as $passed | length as $failed
+            | map(select((.name != "Checks" or $failed == 1) and (.name as $name | $passed | index([$name]))))' \
+            "$RUNNER_TEMP/before.json" > "$RUNNER_TEMP/flaky.json"
           [ "$(jq length "$RUNNER_TEMP/flaky.json")" != 0 ] || exit 0
           today=$(date -u +%F)
           issue=$(bash .github/scripts/retry.sh gh issue list --label flaky --state open --json number,body --jq '.[0] // {}')
