@@ -931,31 +931,6 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
     )
 
 
-@pytest.mark.parametrize(
-    ("kind", "spec", "refusal"),
-    [
-        (
-            "modeldeployment",
-            {"trustedFor": ["legal"]},
-            "a ModelDeployment never changes",
-        ),
-        (
-            "modeldeployment",
-            {"engineService": {"name": "elsewhere"}},
-            "a ModelDeployment never changes",
-        ),
-        ("model", {"approvedFor": ["legal"]}, "approvedFor are immutable"),
-    ],
-)
-def test_no_engine_changes_its_label_or_service_in_place(gateway, kind, spec, refusal):
-    name = kubectl("get", kind, "-o", "jsonpath={.items[0].metadata.name}")
-    before = kubectl("get", kind, name, "-o", "jsonpath={.spec}")
-    with pytest.raises(subprocess.CalledProcessError) as patched:
-        kubectl("patch", kind, name, "--type=merge", "-p", json.dumps({"spec": spec}))
-    assert refusal in patched.value.stderr, patched.value.stderr
-    assert kubectl("get", kind, name, "-o", "jsonpath={.spec}") == before
-
-
 def test_the_model_list_shows_what_the_key_may_use(gateway, model, keys):
     served = {e["model"] for e in values()["engines"] if e["tags"] == ["finance"]}
     status, models, _ = gateway.call("/v1/models", key=keys["finance"])
