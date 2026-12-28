@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::fs;
+use std::io::IsTerminal;
 use std::path::Path;
 use std::str::FromStr;
 
@@ -441,17 +442,50 @@ impl Issuer {
 }
 
 /// Closes the key with `id`, or the key itself on standard input.
+/// The ID of the key to close, from the key on standard input: on a terminal, after asking, with
+/// what's typed or pasted never shown.
+pub fn key_to_close() -> Result<String, String> {
+    use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+    use ratatui::crossterm::terminal;
+    if !std::io::stdin().is_terminal() {
+        let key = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
+        return Ok(String::from(KeyHash::of(key.trim())));
+    }
+    eprint!("Paste the key to close, then press Enter; it isn't shown: ");
+    terminal::enable_raw_mode().map_err(|e| e.to_string())?;
+    let mut key = String::new();
+    let read = loop {
+        match event::read() {
+            Ok(Event::Paste(text)) => key.push_str(&text),
+            Ok(Event::Key(pressed)) if pressed.kind == KeyEventKind::Press => match pressed.code {
+                KeyCode::Enter => break Ok(()),
+                KeyCode::Char('c') if pressed.modifiers.contains(KeyModifiers::CONTROL) => {
+                    break Err("no key given".to_owned());
+                }
+                KeyCode::Char(c) => key.push(c),
+                KeyCode::Backspace => drop(key.pop()),
+                _ => {}
+            },
+            Ok(_) => {}
+            Err(e) => break Err(e.to_string()),
+        }
+    };
+    let _ = terminal::disable_raw_mode();
+    eprintln!();
+    read.map(|()| String::from(KeyHash::of(key.trim())))
+}
+
 pub async fn close_key(
     client: Client,
     namespace: &str,
     saved: &Path,
-    id: Option<String>,
+    id: String,
     dry_run: bool,
 ) -> Result<(), String> {
     let sessions = Api::<Session>::namespaced(client, namespace);
     let name = match id {
-        Some(id) if is_key_id(&id) => id,
-        Some(prefix) if (8..64).contains(&prefix.len()) && is_key_id(&format!("{prefix:0<64}")) => {
+        id if is_key_id(&id) => id,
+        prefix if (8..64).contains(&prefix.len()) && is_key_id(&format!("{prefix:0<64}")) => {
             let listed = sessions
                 .list_metadata(&ListParams::default())
                 .await
@@ -476,14 +510,10 @@ pub async fn close_key(
                 }
             }
         }
-        Some(_) => {
+        _ => {
             return Err(
                 "give the key's ID from l8s key list, or its first 8 characters or more, or pass the key on standard input".to_owned(),
             );
-        }
-        None => {
-            let key = std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())?;
-            String::from(KeyHash::of(key.trim()))
         }
     };
     let params = DeleteParams {

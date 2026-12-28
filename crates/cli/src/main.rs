@@ -882,6 +882,12 @@ impl UserCommand {
 
 impl KeyCommand {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
+        // Asked before l8s reaches the cluster, so the question comes at once.
+        let close = match &self {
+            KeyCommand::Close { id: Some(id) } => Some(id.clone()),
+            KeyCommand::Close { id: None } => Some(people::key_to_close()?),
+            _ => None,
+        };
         let client = settings.client(true).await?;
         let namespace = &settings.namespace;
         match self {
@@ -964,8 +970,9 @@ impl KeyCommand {
                 out!("{}", people::printed::<Session>(client, namespace).await?);
                 Ok(())
             }
-            KeyCommand::Close { id } => {
+            KeyCommand::Close { .. } => {
                 let saved = settings.dirs.keys(namespace);
+                let id = close.ok_or("no key to close")?;
                 people::close_key(client, namespace, &saved, id, dry_run).await
             }
         }
