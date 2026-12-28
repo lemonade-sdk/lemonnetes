@@ -17,6 +17,7 @@ use kube::runtime::{WatchStreamExt, watcher};
 use kube::{Api, Client, ResourceExt};
 use serde_json::json;
 
+use super::FIELD_MANAGER;
 use crate::facts::{Control, api_failure};
 
 /// Lemonade's pods and `ConfigMaps`, by the labels the chart gives both.
@@ -199,7 +200,14 @@ async fn step(
     if !told.is_empty() && !control.stopped() {
         let told = json!({"metadata": {"annotations": told}});
         if let Err(error) = pods
-            .patch_metadata(&name, &PatchParams::default(), &Patch::Merge(told))
+            .patch_metadata(
+                &name,
+                &PatchParams {
+                    field_manager: Some(FIELD_MANAGER.to_owned()),
+                    ..PatchParams::default()
+                },
+                &Patch::Merge(told),
+            )
             .await
         {
             tracing::event!(
@@ -249,7 +257,10 @@ async fn resize(pods: &Api<Pod>, pod: &Pod, wanted_mib: u64, draining: bool, con
         .patch_subresource(
             "resize",
             &name,
-            &PatchParams::default(),
+            &PatchParams {
+                field_manager: Some(FIELD_MANAGER.to_owned()),
+                ..PatchParams::default()
+            },
             &Patch::Strategic(resized),
         )
         .await

@@ -21,7 +21,7 @@ use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret, Servic
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ManagedFieldsEntry, Time};
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
 use kube::api::{
     ApiResource, DeleteParams, DynamicObject, ListParams, Patch, PatchParams, PostParams,
@@ -2011,9 +2011,27 @@ async fn control_tells_lemonades_pod_of_its_config_map_and_memory_and_resizes_it
     .await
     .expect("control never told the pod of its ConfigMap or its memory, or resized it")
     .unwrap();
+    let told = cluster.api::<Pod>().get("lemonade").await.unwrap();
+    assert_eq!(pod.uid(), told.uid());
+    let managers = |wrote: &dyn Fn(&ManagedFieldsEntry) -> bool| -> Vec<String> {
+        told.managed_fields()
+            .iter()
+            .filter(|entry| wrote(entry))
+            .filter_map(|entry| entry.manager.clone())
+            .collect()
+    };
     assert_eq!(
-        pod.uid(),
-        cluster.api::<Pod>().get("lemonade").await.unwrap().uid()
+        managers(&|entry| entry.subresource.as_deref() == Some("resize")),
+        ["l8s-control"]
+    );
+    assert_eq!(
+        managers(
+            &|entry| entry.fields_v1.as_ref().is_some_and(|fields| fields
+                .0
+                .to_string()
+                .contains("l8s.lemonade-server.ai/defaults"))
+        ),
+        ["l8s-control"]
     );
 
     let changed = cluster
