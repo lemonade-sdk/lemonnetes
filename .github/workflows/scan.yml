@@ -19,8 +19,10 @@ on:
 
 permissions: {}
 
+# A branch's runs queue: main's uploads, stale categories, and issue are shared, so an older run's image list could
+# clear a newer run's category. A pull request's newer commit cancels its older one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -42,9 +44,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      images: ${{ steps.rendered.outputs.images }}
-      release: ${{ steps.rendered.outputs.release }}
-      latest: ${{ steps.rendered.outputs.latest }}
+      scans: ${{ steps.rendered.outputs.scans }}
       changed: ${{ steps.rendered.outputs.changed }}
       main: ${{ steps.rendered.outputs.main }}
     steps:
@@ -122,12 +122,20 @@ jobs:
             images=$(printf '%s\n%s\n%s\n' "$images" "$released" "$pinned" | sort -u)
           fi
           echo "$images"
-          echo "images=$(jq -Rnc '[inputs]' <<< "$images")" >> "$GITHUB_OUTPUT"
           # The latest release's images that main no longer runs, which the Security tab keeps apart from main's.
           release=$(comm -13 <(printf '%s\n' "$main") <(printf '%s\n' "$images"))
-          echo "release=$(jq -Rnc '[inputs | select(length > 0)]' <<< "$release")" >> "$GITHUB_OUTPUT"
-          # Every image the latest release runs, main's among them.
-          echo "latest=$(printf '%s\n%s\n' "$released" "$pinned" | jq -Rnc '[inputs | select(length > 0)] | unique')" >> "$GITHUB_OUTPUT"
+          # One category per repository, and another for an older one of it that only the latest release runs, so main's
+          # and the release's images each replace only their own results, and a bump replaces its image's. An image main
+          # and the release both run replaces the release's category too, which nothing else would upload again once the
+          # release catches up with main, leaving its alerts open.
+          scans=$(jq -nc --rawfile images <(echo "$images") --rawfile release <(echo "$release") \
+            --rawfile latest <(printf '%s\n%s\n' "$released" "$pinned") '
+            def lines: split("\n") | map(select(length > 0));
+            ($release | lines) as $release | ($latest | lines) as $latest |
+            [$images | lines[] | . as $image | (split(":")[0] | split("/") | last) as $name | ($release | index([$image])) as $old |
+              {image: ., category: ((if $old then "release-image-" else "image-" end) + $name),
+              "release-category": (if ($latest | index([$image])) and ($old | not) then "release-image-" + $name else "" end)}]')
+          echo "scans=$scans" | tee -a "$GITHUB_OUTPUT"
 
   scan:
     name: Scan ${{ matrix.image }}
@@ -140,43 +148,88 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ${{ fromJSON(needs.images.outputs.images) }}
+        include: ${{ fromJSON(needs.images.outputs.scans) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: HIGH and CRITICAL vulnerabilities with a fix, by Trivy
-        id: trivy
         env:
           IMAGE: ${{ matrix.image }}
-          RELEASE_ONLY: ${{ contains(fromJSON(needs.images.outputs.release), matrix.image) }}
-          IN_LATEST: ${{ contains(fromJSON(needs.images.outputs.latest), matrix.image) }}
         run: |
           docker run --rm -v "$RUNNER_TEMP:/out" "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
             image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format sarif --output /out/trivy.sarif "$IMAGE"
-          # One category per repository, and another for an older one of it that only the latest release runs, so main's
-          # and the release's images each replace only their own results, and a bump replaces its image's.
-          repository=${IMAGE%%:*}
-          prefix=image
-          [ "$RELEASE_ONLY" != true ] || prefix=release-image
-          echo "category=$prefix-${repository##*/}" >> "$GITHUB_OUTPUT"
-          # An image main and the release both run replaces the release's category too, which nothing else would
-          # upload again once the release catches up with main, leaving its alerts open.
-          if [ "$IN_LATEST" = true ] && [ "$RELEASE_ONLY" != true ]; then
-            echo "release-category=release-image-${repository##*/}" >> "$GITHUB_OUTPUT"
-          fi
 
       - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/trivy.sarif
-          category: ${{ steps.trivy.outputs.category }}
+          category: ${{ matrix.category }}
 
       - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        if: steps.trivy.outputs.release-category != ''
+        if: matrix.release-category != ''
         with:
           sarif_file: ${{ runner.temp }}/trivy.sarif
-          category: ${{ steps.trivy.outputs.release-category }}
+          category: ${{ matrix.release-category }}
+
+  # GitHub closes a category's alerts only when that category's next upload leaves them out, so an image that left the
+  # chart, or the release, would keep its alerts open forever.
+  stale:
+    name: The categories with Trivy results that this run doesn't scan
+    needs: images
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      security-events: read # to list the code scanning analyses
+    outputs:
+      categories: ${{ steps.stale.outputs.categories }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: stale
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SCANS: ${{ needs.images.outputs.scans }}
+        run: |
+          analyses=$(bash .github/scripts/retry.sh gh api --paginate \
+            "repos/$GH_REPO/code-scanning/analyses?tool_name=Trivy&ref=refs/heads/main&per_page=100" --jq '.[]')
+          # Each category whose newest analysis on main has results, and that this run doesn't scan. upload-sarif ends
+          # a category with a slash.
+          categories=$(jq -sc --argjson scans "$SCANS" '[$scans[] | .category, ."release-category"] as $scanned |
+            map(.category |= rtrimstr("/")) | group_by(.category) | map(max_by(.created_at) | select(.results_count > 0)
+            | .category) - $scanned' <<< "$analyses")
+          echo "categories=$categories" | tee -a "$GITHUB_OUTPUT"
+
+  clear:
+    name: Close the open Trivy alerts of ${{ matrix.category }}, which this run doesn't scan
+    needs: stale
+    if: needs.stale.outputs.categories != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      security-events: write # to upload the results to the Security tab
+    strategy:
+      fail-fast: false
+      matrix:
+        category: ${{ fromJSON(needs.stale.outputs.categories) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: A Trivy result with no findings
+        run: |
+          jq -n '{"$schema": "https://json.schemastore.org/sarif-2.1.0.json", version: "2.1.0",
+            runs: [{tool: {driver: {name: "Trivy"}}, results: []}]}' > "$RUNNER_TEMP/empty.sarif"
+
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: ${{ runner.temp }}/empty.sarif
+          category: ${{ matrix.category }}
 
   gate:
     name: No HIGH or CRITICAL vulnerability with a fix added in ${{ matrix.image }}
@@ -207,10 +260,6 @@ jobs:
     needs: images
     # Main's images only: a run dispatched on another branch renders that branch's chart.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    # One run at a time reads and writes the issue, so a push's and the schedule's can't open two or undo each other.
-    concurrency:
-      group: image-scan-issue
-      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -236,39 +285,64 @@ jobs:
           [ "$(find "$RUNNER_TEMP/findings" -name '*.json' | wc -l)" = "$(jq length <<< "$IMAGES")" ]
           today=$(date -u +%F)
           issue=$(bash .github/scripts/retry.sh gh issue list --label image-scan --state open --json number,body --jq '.[0] // {}')
-          previous=$(jq -r '.body // ""' <<< "$issue" | tr -d '\r' | sed -n 's/^<!-- findings: \(.*\) -->$/\1/p')
-          # A finding is its image's repository, its ID, and its package, so a bump that keeps it keeps its listed date.
-          key='def key: [(.image | sub("@sha256:[0-9a-f]{64}$"; "") | sub(":[^:/]+$"; "")), .id, .package];'
-          findings=$(jq -cs --argjson previous "${previous:-[]}" --arg today "$today" "$key"' add | map(. as $f | . + {listed:
-            ([$previous[] | select(key == ($f | key)) | .listed] + [$today] | min)})
-            | map(. + {due: (.listed + "T00:00:00Z" | fromdateiso8601 + 7 * 86400 | strftime("%Y-%m-%d"))})' "$RUNNER_TEMP"/findings/*.json)
+          # Each finding's listed date, by its image's repository and then by date, as its ID and package: a finding is
+          # its image's repository, its ID, and its package, so a bump that keeps it keeps its listed date. A file, since
+          # an image with hundreds of findings is past the 128 KiB a command's argument can be.
+          jq -r '.body // ""' <<< "$issue" | tr -d '\r' > "$RUNNER_TEMP/issue-before.md"
+          sed -n 's/^<!-- listed: \(.*\) -->$/\1/p' "$RUNNER_TEMP/issue-before.md" > "$RUNNER_TEMP/listed.json"
+          # The issue's earlier form, each finding whole with its listed date, until a run rewrites it.
+          sed -n 's/^<!-- findings: \(.*\) -->$/\1/p' "$RUNNER_TEMP/issue-before.md" > "$RUNNER_TEMP/legacy.json"
+          findings=$(jq -cs --slurpfile listed "$RUNNER_TEMP/listed.json" --slurpfile legacy "$RUNNER_TEMP/legacy.json" \
+            --arg today "$today" 'def repository: sub("@sha256:[0-9a-f]{64}$"; "") | sub(":[^:/]+$"; "");
+            ([($listed[0] // {} | to_entries[] | .key as $repository | .value | to_entries[] | .key as $date | .value[]
+              | {key: "\($repository) \(.)", value: $date}),
+              ($legacy[0] // [] | .[] | {key: "\(.image | repository) \(.id) \(.package)", value: .listed})]
+              | group_by(.key) | map(min_by(.value)) | from_entries) as $listed |
+            add | map((.image | repository) as $repository
+              | $listed["\($repository) \(.id) \(.package)"] as $date | . + {repository: $repository, new: ($date == null),
+                listed: ($date // $today)} | . + {due: (.listed + "T00:00:00Z" | fromdateiso8601 + 7 * 86400 | strftime("%Y-%m-%d"))})
+          ' "$RUNNER_TEMP"/findings/*.json)
           number=$(jq -r '.number // empty' <<< "$issue")
           if [ "$findings" = '[]' ]; then
             [ -z "$number" ] || gh issue close "$number" --comment "Trivy finds none left in main's images: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
             exit 0
           fi
           body=$RUNNER_TEMP/issue.md
+          # One line an image, since an issue's body takes at most 65,536 characters.
           {
-            echo "Trivy finds these HIGH or CRITICAL vulnerabilities with a fix in the images main's chart runs, and" \
-              "[trivyignore.yaml]($GITHUB_SERVER_URL/$GH_REPO/blob/main/.github/trivyignore.yaml) doesn't list them. By each one's due date, bump its" \
-              "image, or list it in trivyignore.yaml with a statement and an expiry. The daily scan updates this issue, and" \
-              "closes it when none is left. Last run: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+            echo "Trivy finds HIGH or CRITICAL vulnerabilities with a fix in these images that main's chart runs, outside" \
+              "[trivyignore.yaml]($GITHUB_SERVER_URL/$GH_REPO/blob/main/.github/trivyignore.yaml). By each image's due date, bump it," \
+              "or list its findings in trivyignore.yaml with a statement and an expiry. The last run's log, and the" \
+              "[Security tab]($GITHUB_SERVER_URL/$GH_REPO/security/code-scanning?query=is%3Aopen+branch%3Amain+tool%3ATrivy)," \
+              "list each finding with its fixed version. The daily scan updates this issue, and closes it when none is left." \
+              "Last run: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
             echo
-            echo "| Image | Vulnerability | Package | Installed | Fixed | Listed | Due |"
-            echo "| --- | --- | --- | --- | --- | --- | --- |"
-            jq -r '.[] | "| `\(.image)` | \(.id) | \(.package) | \(.installed) | \(.fixed) | \(.listed) | \(.due) |"' <<< "$findings"
+            echo "| Image | Findings | Due | Action |"
+            echo "| --- | --- | --- | --- |"
+            jq -r 'group_by(.image)[] | "| `\(.[0].image)` | \(length) | \(map(.due) | min) | \(
+              if .[0].image | startswith("ghcr.io/lemonade-sdk/l8s-") then "Fix its Dockerfile, or bump its base image"
+              else "Bump the pin to a release with the fixed versions" end) |"' <<< "$findings"
             echo
-            echo "<!-- findings: $findings -->"
+            echo "Accepted in trivyignore.yaml until each expires:"
+            echo
+            echo "| Vulnerability | Packages | Expires | Why |"
+            echo "| --- | --- | --- | --- |"
+            docker run --rm -i "$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)" -o=json -I=0 < .github/trivyignore.yaml |
+              jq -r '.[][] | "| \(.id) | \(.purls // [] | join(", ")) | \(.expired_at) | \(.statement | gsub("\\s+"; " ") | gsub("\\|"; "\\|")) |"'
+            echo
+            jq -r '"<!-- listed: \(group_by(.repository) | map({(.[0].repository): (group_by(.listed)
+              | map({(.[0].listed): map("\(.id) \(.package)") | unique}) | add)}) | add | tojson) -->"' <<< "$findings"
           } > "$body"
           cat "$body"
-          added=$(jq -r --argjson previous "${previous:-[]}" "$key"' .[] | select(. as $f | all($previous[]; key != ($f | key)))
-            | "- \(.id) in \(.package), `\(.image)`"' <<< "$findings")
           gh label create image-scan --color B60205 --description "Fixable vulnerabilities in main's images" 2>/dev/null || true
           if [ -z "$number" ]; then
             gh issue create --title "Fixable vulnerabilities in main's images" --label image-scan --body-file "$body"
           else
             gh issue edit "$number" --body-file "$body"
-            [ -z "$added" ] || gh issue comment "$number" --body "Newly listed, due in a week:"$'\n'"$added"
+            jq -r '[.[] | select(.new)] | if . == [] then empty else "Newly listed, due in a week:",
+              (group_by(.image)[] | "- `\(.[0].image)`: \(length)") end' <<< "$findings" > "$RUNNER_TEMP/added.md"
+            [ ! -s "$RUNNER_TEMP/added.md" ] || gh issue comment "$number" --body-file "$RUNNER_TEMP/added.md"
           fi
-          overdue=$(jq -r --arg today "$today" '.[] | select(.due < $today) | "\(.id) in \(.package), \(.image), due \(.due)"' <<< "$findings")
-          [ -z "$overdue" ] || { echo "::error::Past its due date: $overdue"; exit 1; }
+          overdue=$(jq -r --arg today "$today" '[.[] | select(.due < $today)] | group_by(.image)
+            | map("\(length) in \(.[0].image), due \(map(.due) | min)") | join("; ")' <<< "$findings")
+          [ -z "$overdue" ] || { echo "::error::Past their due date: $overdue"; exit 1; }
