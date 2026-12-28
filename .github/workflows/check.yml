@@ -567,14 +567,31 @@ jobs:
     steps:
       - *checkout-history
 
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Without Rust in the diff, cargo-mutants has no mutant to test, so the shards skip the cache, the toolchain, and
+      # the run; shard 0 still tests mutants.sh, which needs only the runner's own Rust.
+      - name: Whether the pull request changes Rust
+        id: rust
+        run: |
+          if [ -z "$BASE" ] || ! git diff --quiet "$BASE...HEAD" -- 'crates/*.rs'; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "### Mutants, shard $SHARD of $SHARDS: no Rust changed, so no mutant to test" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - if: steps.rust.outputs.changed
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: *cargo-cache
 
-      - name: Toolchain and cargo-mutants
+      - name: Toolchain
+        if: steps.rust.outputs.changed
         timeout-minutes: 5
         working-directory: crates
+        run: rustup toolchain install
+
+      - name: cargo-mutants
+        if: steps.rust.outputs.changed || matrix.shard == 0
+        timeout-minutes: 5
         run: |
-          rustup toolchain install
           mkdir -p "$RUNNER_TEMP/bin"
           bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz \
             dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e "$RUNNER_TEMP/cargo-mutants.tar.gz"
@@ -591,6 +608,7 @@ jobs:
           ! grep -q '^SKIPPED' "$RUNNER_TEMP/mutants-tests.txt"
 
       - name: Mutants
+        if: steps.rust.outputs.changed
         run: |
           [ -n "$BASE" ] || SHARD=$((SHARD + 8 * (RUN_NUMBER % 6)))
           bash .github/scripts/mutants.sh "$SHARD" "$SHARDS" "$BASE"
