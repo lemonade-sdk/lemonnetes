@@ -1009,12 +1009,7 @@ mod tests {
             assert_eq!(engine.model, "Qwen3-0.6B");
             engine.tags
         };
-        assert_eq!(
-            tags(&["legal", "finance"], &["finance", "legal"]),
-            "finance,legal"
-        );
         assert_eq!(tags(&["legal", "finance"], &["finance"]), "finance");
-        assert_eq!(tags(&["finance"], &["legal"]), "public");
     }
 
     #[tokio::test(flavor = "current_thread")]

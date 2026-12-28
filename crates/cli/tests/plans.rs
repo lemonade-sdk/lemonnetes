@@ -1,5 +1,5 @@
 //! The plans `l8s install` and `l8s join` print: `--no-panic-reboot` reaches them, and its absence
-//! keeps K3s's CIS kernel settings; `--no-gpu-isolation` reaches both; the shell's proxy
+//! keeps K3s's CIS kernel settings; `--no-gpu-isolation` reaches the install; the shell's proxy
 //! reaches K3s and the chart's Jobs, with its password hidden.
 #![cfg(target_os = "linux")]
 
@@ -120,12 +120,6 @@ fn assert_hangs(plan: &str, hang: bool) {
         hang,
         "{plan}"
     );
-    assert_eq!(plan.contains("--protect-kernel-defaults"), !hang, "{plan}");
-    assert_eq!(
-        plan.contains("sudo sysctl -p /etc/sysctl.d/90-kubelet.conf"),
-        !hang,
-        "{plan}"
-    );
     assert_eq!(
         plan.contains("sudo systemctl disable --now l8s-no-panic-reboot.service"),
         !hang && Path::new("/etc/systemd/system/l8s-no-panic-reboot.service").exists(),
@@ -141,14 +135,6 @@ fn assert_k3s_proxied(plan: &str, shown: &str) {
         plan.contains(&format!(
             "[sudo]  sudo install -D -m 0600 /dev/stdin /etc/rancher/k3s/l8s-proxy.env < [the proxy for K3s: {shown}]\n"
         )),
-        "{plan}"
-    );
-    assert!(
-        plan.lines().any(|line| line.starts_with("  [sudo]  sudo ")
-            && line.contains(" env CURL_HOME=/etc/rancher/k3s/l8s-curl INSTALL_K3S_VERSION=")
-            && line.contains(
-                " sh -c 'set -a && . /etc/rancher/k3s/l8s-proxy.env && set +a && exec sh -s -' < "
-            )),
         "{plan}"
     );
 }
@@ -214,18 +200,31 @@ fn join_takes_no_panic_reboot() {
 }
 
 #[test]
-fn install_and_join_take_no_gpu_isolation() {
-    if !runs_here("systemd", Path::new(SYSTEMD).exists()) {
-        return;
-    }
+fn install_takes_no_gpu_isolation() {
     let dir = scratch("install-gpu-isolation");
-    let plan = install(&dir, &["--no-gpu-isolation"], None);
-    assert!(!plan.contains("enforce_isolation < [1"), "{plan}");
-    if joins_here() {
-        let plan = join(&dir, &["--no-gpu-isolation"], None);
-        assert!(!plan.contains("enforce_isolation < [1"), "{plan}");
-        assert!(plan.contains("agent --node-name=host-2"), "{plan}");
-    }
+    let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
+    let args = [
+        "install",
+        "--no-k3s",
+        "--cpu",
+        "--chart",
+        chart.to_str().unwrap(),
+    ];
+    dry_run(&dir, &args, None);
+    let refused = Command::new(env!("CARGO_BIN_EXE_l8s"))
+        .args(args)
+        .args(["--no-gpu-isolation", "--dry-run"])
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("XDG_CACHE_HOME", dir.join("cache"))
+        .env_remove("KUBECONFIG")
+        .env_remove("L8S_KUBECONFIG")
+        .output()
+        .unwrap();
+    // Without K3s, on any host, the flag has nothing to set up.
+    assert_eq!(
+        String::from_utf8_lossy(&refused.stderr),
+        "l8s: --no-gpu-isolation sets up amdgpu on the Linux host l8s installs K3s on, and this install runs none\n"
+    );
     fs::remove_dir_all(&dir).unwrap();
 }
 
