@@ -50,12 +50,6 @@ pub struct File {
     pub chart: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chart_version: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub gateway_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ca: Option<PathBuf>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub helm: Option<PathBuf>,
     #[serde(rename = "as", skip_serializing_if = "Option::is_none")]
     pub as_user: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -189,9 +183,12 @@ impl Settings {
             release: text(flags.release, &file.release).unwrap_or_else(|| RELEASE.to_owned()),
             chart: text(flags.chart, &file.chart),
             chart_version: text(flags.chart_version, &file.chart_version),
-            gateway_url: text(flags.gateway_url, &file.gateway_url),
-            ca: path(flags.ca, &file.ca),
-            helm: path(flags.helm, &file.helm).unwrap_or_else(|| PathBuf::from("helm")),
+            gateway_url: flags.gateway_url.filter(|v| !v.is_empty()),
+            ca: flags.ca.filter(|v| !v.as_os_str().is_empty()),
+            helm: flags
+                .helm
+                .filter(|v| !v.as_os_str().is_empty())
+                .unwrap_or_else(|| PathBuf::from("helm")),
             as_user: text(flags.as_user, &file.as_user),
             as_groups: if as_groups.is_empty() {
                 file.as_groups.clone()

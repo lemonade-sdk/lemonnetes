@@ -108,7 +108,7 @@ struct ChartArgs {
     /// else this l8s's release's].
     #[arg(long, env = "L8S_CHART_VERSION")]
     version: Option<String>,
-    /// Helm [default: config.json's, or helm].
+    /// Helm [default: helm].
     #[arg(long, env = "L8S_HELM")]
     helm: Option<PathBuf>,
 }
@@ -218,7 +218,7 @@ enum Command {
             help = "Whose key, of those l8s key create saved [default: L8S_KEY's, else the one saved]"
         )]
         user: Option<String>,
-        /// The gateway's URL [default: config.json's, or its Service's].
+        /// The gateway's URL [default: its Service's].
         #[arg(long, env = "L8S_GATEWAY_URL")]
         gateway_url: Option<String>,
         #[arg(
