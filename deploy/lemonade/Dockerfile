@@ -97,6 +97,12 @@ RUN sed -i -e "s|^URIs: http://deb.debian.org/debian\$|URIs: http://snapshot.deb
 COPY --from=radv /out/ /
 COPY --from=lemond /out/lemond /out/lemonade /opt/lemonade/
 COPY --from=lemonade /opt/lemonade/resources /opt/lemonade/resources
+# Each engine build the chart selects, pinned by SHA-256, so Lemonade refuses any other bytes under its name.
+SHELL ["/bin/sh", "-eu", "-c"]
+RUN --mount=type=bind,source=engine-pins.json,target=/tmp/engine-pins.json \
+    --mount=type=bind,source=pin-engines.pl,target=/tmp/pin-engines.pl \
+    perl /tmp/pin-engines.pl /tmp/engine-pins.json /opt/lemonade/resources/backend_versions.json; \
+    touch -d @0 /opt/lemonade/resources/backend_versions.json
 # Lemonade's license, which its image doesn't carry, from its repository at the release's tag.
 ADD --checksum=sha256:538c7744904f665cd2d9f28c1068e3298538244984d73ce265af22b4cac6cf31 \
     https://raw.githubusercontent.com/lemonade-sdk/lemonade/v2026.52.0/LICENSE /usr/share/doc/lemonade/LICENSE

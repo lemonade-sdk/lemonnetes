@@ -165,7 +165,7 @@ A recipe passes once each registered name runs in its own process (measured for 
 
 Operators declare models with the SHA-256 of every file, hidden ones included ([how](playbooks/models.md#declare-models)), or name them from the chart's catalog. The download Job checks each file, and Lemonade's pod checks them again at every start, before Lemonade runs. Lemonade alone checks only against Hugging Face's listing, with no fixed revision ([its source](https://github.com/lemonade-sdk/lemonade/blob/v2026.52.0/src/cpp/server/model_registry.cpp#L408-L470)).
 
-A script writes the catalog from the models Lemonade suggests, pinned from Hugging Face's listing; a nightly check, and Dependabot's Lemonade bump, write it again. Lemonade's unsigned image and unpinned engine builds are a risk [security.md](security.md) states.
+A script writes the catalog from the models Lemonade suggests, pinned from Hugging Face's listing; a nightly check, and Dependabot's Lemonade bump, write it again. The slim image pins the engine builds the chart's backends select, by SHA-256; Lemonade's unsigned image is a risk [security.md](security.md) states.
 
 ### Lemonade's keys, and no internet
 
