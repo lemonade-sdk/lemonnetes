@@ -85,8 +85,8 @@ pub const RANCHER_DESKTOP_ENGINE: &str = "containerd";
 pub const RANCHER_DESKTOP_CONTEXT: &str = "rancher-desktop";
 /// How long Rancher Desktop may take to start, as CI allows it; its start can hang on Windows.
 pub const RANCHER_DESKTOP_START: Duration = Duration::from_mins(6);
-/// The oldest Helm that pulls a chart by digest, as the playbooks pin Open WebUI's and the
-/// blueprints' charts, and has every flag l8s passes. CI's Helm 3 job runs this one.
+/// The oldest Helm that pulls a chart by digest, as the playbooks pin charts, and has every flag
+/// l8s passes. CI's Helm 3 job runs this one.
 pub const HELM_MINIMUM: (u64, u64, u64) = (3, 17, 0);
 /// Each engine's slots on the CPU, where every slot holds its full `ctxSize` of KV cache: 2 serve a
 /// chat beside the title and tags requests a chat app sends with it, in 1,154 MiB less than the
