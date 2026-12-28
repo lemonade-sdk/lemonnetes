@@ -266,9 +266,8 @@ egress:
   # The download and ROCm build Jobs, the docs fetcher's proxy, and namespaces l8s connect --internet
   # opens never connect on port 443 to the private, shared, loopback, link-local, IETF protocol,
   # benchmarking, reserved, and NAT64 ranges, which hold the LAN and, on most clusters, the pods and
-  # Services, whatever a name resolves to.
-  excludedCIDRs: [0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 240.0.0.0/4, "::1/128", "64:ff9b::/96", "64:ff9b:1::/48", "fc00::/7", "fe80::/10"]
-  # More such addresses, such as the cluster's or the LAN's own outside those ranges.
+  # Services, whatever a name resolves to. More such addresses, such as the cluster's or the LAN's
+  # own outside those ranges.
   extraExcludedCIDRs: []
   # Addresses those Jobs may still reach on port 443 though excluded, such as a mirror of Hugging Face
   # on the LAN; the docs fetcher's proxy never may.

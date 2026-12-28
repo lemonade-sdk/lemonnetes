@@ -529,9 +529,10 @@ affinity:
       protocol: TCP
 {{- end }}
 
-{{- /* egress.excludedCIDRs and egress.extraExcludedCIDRs, as a JSON array. */}}
+{{- /* The private, shared, loopback, link-local, IETF protocol, benchmarking, reserved, and NAT64 ranges,
+and egress.extraExcludedCIDRs, as a JSON array. No value removes the first. */}}
 {{- define "l8s.excludedCIDRs" -}}
-{{- concat .Values.egress.excludedCIDRs (.Values.egress.extraExcludedCIDRs | default list) | uniq | toJson }}
+{{- concat (list "0.0.0.0/8" "10.0.0.0/8" "100.64.0.0/10" "127.0.0.0/8" "169.254.0.0/16" "172.16.0.0/12" "192.0.0.0/24" "192.168.0.0/16" "198.18.0.0/15" "240.0.0.0/4" "::1/128" "64:ff9b::/96" "64:ff9b:1::/48" "fc00::/7" "fe80::/10") (.Values.egress.extraExcludedCIDRs | default list) | uniq | toJson }}
 {{- end }}
 
 {{- /* An egress rule to port 443 anywhere outside l8s.excludedCIDRs, each family's own. */}}
