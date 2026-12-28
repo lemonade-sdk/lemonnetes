@@ -45,7 +45,10 @@ use hyper_util::rt::TokioExecutor;
 use parking_lot::Mutex;
 use tokio::runtime::Runtime;
 use tokio::sync::Semaphore;
+use tracing::Level;
 use tracing_appender::non_blocking::WorkerGuard;
+use tracing_subscriber::filter::Targets;
+use tracing_subscriber::layer::SubscriberExt;
 
 use crate::admit::{Admission, Sticky, Waits};
 use crate::budget::UserShare;
@@ -125,6 +128,24 @@ impl Gateway {
             config,
         }
     }
+}
+
+/// The gateway's log, as JSON lines to `writer`. kube's own lines below ERROR are left out: they
+/// quote what the API server sent, as a list that didn't parse, its Users and Sessions included.
+pub fn log<W>(writer: W) -> impl tracing::Subscriber + Send + Sync + 'static
+where
+    W: for<'w> tracing_subscriber::fmt::MakeWriter<'w> + Send + Sync + 'static,
+{
+    let kube = Targets::new()
+        .with_default(Level::INFO)
+        .with_target("kube_client", Level::ERROR)
+        .with_target("kube_runtime", Level::ERROR);
+    tracing_subscriber::fmt()
+        .json()
+        .with_current_span(false)
+        .with_writer(writer)
+        .finish()
+        .with(kube)
 }
 
 /// Runs `work`, then stops `runtime` before `flush`: requests still open in its tasks write their

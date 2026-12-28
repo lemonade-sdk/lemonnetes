@@ -132,12 +132,7 @@ where
     W: for<'w> tracing_subscriber::fmt::MakeWriter<'w> + Send + Sync + 'static,
 {
     let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-    let guard = tracing::subscriber::set_default(
-        tracing_subscriber::fmt()
-            .json()
-            .with_writer(writer)
-            .finish(),
-    );
+    let guard = tracing::subscriber::set_default(crate::log(writer));
     tracing::callsite::rebuild_interest_cache();
     (second, guard)
 }

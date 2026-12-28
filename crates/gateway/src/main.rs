@@ -33,6 +33,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 use tracing_appender::non_blocking::NonBlockingBuilder;
+use tracing_subscriber::util::SubscriberInitExt;
 
 use gateway::run_to_end;
 use gateway::transport::{self, HEADER_TIMEOUT, Sources, serve_tls};
@@ -61,11 +62,7 @@ fn main() -> ExitCode {
     let (writer, flush) = NonBlockingBuilder::default()
         .lossy(false)
         .finish(std::io::stdout());
-    tracing_subscriber::fmt()
-        .json()
-        .with_current_span(false)
-        .with_writer(writer)
-        .init();
+    gateway::log(writer).init();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
