@@ -2384,6 +2384,10 @@ jobs:
           pod=$(kubectl -n coder get pods -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' |
             awk '$1 ~ /^coder-/ && $2 ~ /^k3d-l8s-agent-/ { print $1 }')
           [ -n "$pod" ] || { echo "::error::Coder's pod didn't start on a host"; exit 1; }
+          # A key that closed works nowhere, so the refusal names no rotation for it, which would fail.
+          l8s -n lemonade key create --as l8s-demo --as-group l8s:operators --user alice --expires 1h --secret agents/l8s-key-closed
+          closed=$(kubectl -n agents get secret l8s-key-closed -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
+          l8s -n lemonade key close --as l8s-demo --as-group l8s:operators "$closed"
           status=0
           bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade \
             2> "$RUNNER_TEMP/demo-refusal.log" || status=$?
@@ -2396,6 +2400,8 @@ jobs:
             { echo "::error::the demo's refusal doesn't wait for $pod to go"; exit 1; }
           grep -qF -- "--secret agents/${secret#secret/} " "$RUNNER_TEMP/move.sh" ||
             { echo "::error::the demo's refusal doesn't replace alice's key"; exit 1; }
+          ! grep -qF -- "--secret agents/l8s-key-closed " "$RUNNER_TEMP/move.sh" ||
+            { echo "::error::the demo's refusal rotates a closed key"; exit 1; }
           bash -euo pipefail "$RUNNER_TEMP/move.sh"
           bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
           new=$(kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)

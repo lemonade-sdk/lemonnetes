@@ -169,6 +169,18 @@ EOF
   echo "To print these again: deploy/coder/demo.sh --sign-ins --release $release --namespace $namespace"
 }
 
+# Sets issuer, the namespace that issued the key in agents' Secret $1, old, the key's ID, and session, that ID if its
+# Session there is live: one that expired or is being deleted may linger, with its key refused already.
+live_key() {
+  issuer=$(kubectl -n agents get secret "$1" -o jsonpath='{.metadata.annotations.l8s\.lemonade-server\.ai/namespace}' 2>/dev/null || true)
+  session=
+  if [ -n "$issuer" ] && kubectl get namespace "$issuer" >/dev/null 2>&1; then
+    old=$(kubectl -n agents get secret "$1" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
+    session=$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" --ignore-not-found -o json |
+      jq -b -r 'select(.metadata.deletionTimestamp == null and (.spec.expiresAt | fromdateiso8601) > now) | .metadata.name')
+  fi
+}
+
 if [ -n "$sign_ins" ]; then
   [ -f .demo/coder-password ] && [ -f "$coder" ] ||
     { echo "No demo in .demo here: run this from the folder where demo.sh ran" >&2; exit 2; }
@@ -275,8 +287,10 @@ if [ -n "$server" ]; then
         pods=$(awk -v ns="$ns" '$1 == ns {printf " pod/%s", $2}' <<< "$off")
         [ -z "$pods" ] || echo "  kubectl -n $ns rollout restart deployment && kubectl -n $ns wait --for=delete$pods --timeout=5m"
       done
+      # A key that closed or expired works nowhere, and the demo's next run issues alice another.
       for key in $(kubectl -n agents get secret -o name | sed -n 's|^secret/\(l8s-key-.*\)|\1|p'); do
-        echo "  $l8s -n $namespace key rotate --as l8s-demo --as-group l8s:operators --secret agents/$key --expires 7d"
+        live_key "$key"
+        [ -z "$session" ] || echo "  $l8s -n $issuer key rotate --as l8s-demo --as-group l8s:operators --secret agents/$key --expires 7d"
       done
       echo "  kubectl -n agents rollout restart deployment"
       echo "A pod whose local-path volume is bound to its host stays there until the volume's data moves."
@@ -339,14 +353,7 @@ fi
 alice_id=$("$coder" users show alice -o json | jq -b -e -r .id)
 # A key works only at the gateway in the namespace that issued it, so a run for another namespace issues another,
 # as does a run after the key closed or expired.
-issuer=$(kubectl -n agents get secret "l8s-key-$alice_id" -o jsonpath='{.metadata.annotations.l8s\.lemonade-server\.ai/namespace}' 2>/dev/null || true)
-session=
-if [ -n "$issuer" ] && kubectl get namespace "$issuer" >/dev/null 2>&1; then
-  old=$(kubectl -n agents get secret "l8s-key-$alice_id" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
-  # A Session that expired or is being deleted may linger, with its key refused already.
-  session=$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" --ignore-not-found -o json |
-    jq -b -r 'select(.metadata.deletionTimestamp == null and (.spec.expiresAt | fromdateiso8601) > now) | .metadata.name')
-fi
+live_key "l8s-key-$alice_id"
 if [ "$issuer" != "$namespace" ] && [ -n "$session" ]; then
   "$l8s" -n "$issuer" key close --as l8s-demo --as-group l8s:operators "$old"
 fi
