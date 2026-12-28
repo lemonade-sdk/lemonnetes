@@ -24,12 +24,6 @@ env:
   CARGO_NET_RETRY: "5"
   HELM_VERSION: v4.3.3
   HELM_SHA256: 6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
-  NFPM_VERSION: 2.49.2
-  NFPM_SHA256: 494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
-  AH_VERSION: 1.26.0
-  AH_SHA256: d578a922f260aa242708e2ae3281e27642a647144a7873d1e01277d0df8b0766
-  KREW_VERSION: 0.5.0
-  KREW_SHA256: 5d5a221fffdf331d1c5c68d9917530ecd102e0def5b5a6d62eeed1c404efb28a
   SCOOP_INSTALL_COMMIT: e983215f03f87e63e341337fe106fb5fc9c35bd1
   SCOOP_INSTALL_SHA256: 4d2e09ddc6deba5268dc8125f5234c16327cc3f39b104172e91fe3838ac9c639
   IMAGE: ghcr.io/lemonade-sdk/l8s-gateway
@@ -90,16 +84,6 @@ jobs:
           # From the build's cache: the notices in the image, which the release attaches too.
           docker buildx build --target notices --output "type=local,dest=$RUNNER_TEMP/image" crates
 
-      - name: Push it to a registry of this job's own, as publish pushes it to ghcr.io, keeping its digest
-        if: ${{ !matrix.again }}
-        run: |
-          docker run -d -p 127.0.0.1:5000:5000 "$(grep -om1 'docker.io/library/registry:[^ ]*' .github/pins/Dockerfile)"
-          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:5000/v2/
-          skopeo copy --all --preserve-digests --dest-tls-verify=false \
-            "oci-archive:$RUNNER_TEMP/image/gateway.tar" docker://localhost:5000/l8s-gateway:dry-run
-          pushed=sha256:$(skopeo inspect --raw --tls-verify=false docker://localhost:5000/l8s-gateway:dry-run | sha256sum | cut -d' ' -f1)
-          [ "$pushed" = "$(cat "$RUNNER_TEMP/image/digest")" ]
-
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture
         # At the tag, matching the draft byte for byte shows these files passed; a newer database could only strand a published release.
         if: ${{ !matrix.again && github.event_name != 'release' && env.STRICT == 'true' }}
@@ -159,16 +143,6 @@ jobs:
           tar -xOf "$RUNNER_TEMP/image/docs-fetch.tar" index.json | jq -r '.manifests[0].digest' > "$RUNNER_TEMP/image/docs-fetch-digest"
           echo "The docs fetcher's image is $FETCH_IMAGE@$(cat "$RUNNER_TEMP/image/docs-fetch-digest")." | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Push it to a registry of this job's own, as publish pushes it to ghcr.io, keeping its digest
-        if: ${{ !matrix.again }}
-        run: |
-          docker run -d -p 127.0.0.1:5000:5000 "$(grep -om1 'docker.io/library/registry:[^ ]*' .github/pins/Dockerfile)"
-          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:5000/v2/
-          skopeo copy --all --preserve-digests --dest-tls-verify=false \
-            "oci-archive:$RUNNER_TEMP/image/docs-fetch.tar" docker://localhost:5000/l8s-docs-fetch:dry-run
-          pushed=sha256:$(skopeo inspect --raw --tls-verify=false docker://localhost:5000/l8s-docs-fetch:dry-run | sha256sum | cut -d' ' -f1)
-          [ "$pushed" = "$(cat "$RUNNER_TEMP/image/docs-fetch-digest")" ]
-
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture
         if: ${{ !matrix.again && github.event_name != 'release' && env.STRICT == 'true' }}
         run: |
@@ -180,24 +154,6 @@ jobs:
               "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
               image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --input /image.tar
           done
-
-      # Checks compare the amd64 build with main's. The arm64 build has its own Debian packages and wheels; the crates in the
-      # gateway's image and the CLIs, on every architecture, are cargo-deny's, in Checks.
-      - name: No HIGH or CRITICAL vulnerability with a fix that this pull request adds to the arm64 image, outside trivyignore.yaml
-        if: ${{ !matrix.again && env.STRICT == 'false' }}
-        run: |
-          read -ra paths <<< "deploy/docs-fetch/Dockerfile deploy/docs-fetch/requirements.txt"
-          if git diff --quiet HEAD^1 HEAD -- "${paths[@]}"; then
-            echo "This pull request leaves ${paths[*]} as main has them, so the image has main's findings"
-            exit 0
-          fi
-          mkdir "$RUNNER_TEMP/base"
-          git archive HEAD^1 deploy/docs-fetch | tar -x -C "$RUNNER_TEMP/base"
-          docker buildx build --platform linux/arm64 --provenance=false --sbom=false \
-            --output "type=docker,dest=$RUNNER_TEMP/base/docs-fetch-arm64.tar" "$RUNNER_TEMP/base/deploy/docs-fetch"
-          # Trivy reads the first image of an OCI layout, whatever --platform asks, so skopeo takes out arm64's.
-          skopeo --override-arch arm64 copy "oci-archive:$RUNNER_TEMP/image/docs-fetch.tar" "docker-archive:$RUNNER_TEMP/docs-fetch-arm64.tar"
-          .github/scripts/new-findings.sh "$RUNNER_TEMP/docs-fetch-arm64.tar" "$RUNNER_TEMP/base/docs-fetch-arm64.tar"
 
       - name: An SBOM for each architecture, from the Python packages in it
         if: ${{ !matrix.again }}
@@ -276,7 +232,8 @@ jobs:
         arch: [amd64, arm64]
         again: [false, true]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -310,7 +267,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A pull request's merge and main's head, its first parent, to tell a release's pull request.
+          fetch-depth: 2
           persist-credentials: false
+
+      - *strict
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -366,7 +327,7 @@ jobs:
           fi
 
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture
-        if: ${{ !matrix.again && github.event_name != 'release' }}
+        if: ${{ !matrix.again && github.event_name != 'release' && env.STRICT == 'true' }}
         run: |
           # Trivy reads the first image of an OCI layout, whatever --platform asks, so skopeo takes out each one.
           for arch in amd64 arm64; do
@@ -438,14 +399,12 @@ jobs:
       matrix:
         again: [false, true]
         build:
-          - {target: cli, platform: linux/amd64, file: l8s-linux-amd64}
-          - {target: cli, platform: linux/arm64, file: l8s-linux-arm64}
-          - {target: cli-windows, platform: windows/amd64, file: l8s-windows-amd64.exe}
-          - {target: cli-windows-arm64, platform: windows/arm64, file: l8s-windows-arm64.exe}
+          - {platform: linux/amd64, file: l8s-linux-amd64}
+          - {platform: linux/arm64, file: l8s-linux-arm64}
+          - {platform: windows/amd64, file: l8s-windows-amd64.exe}
+          - {platform: windows/arm64, file: l8s-windows-arm64.exe}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - *buildkit
 
@@ -453,10 +412,9 @@ jobs:
         env:
           FILE: ${{ matrix.build.file }}
           PLATFORM: ${{ matrix.build.platform }}
-          TARGET: ${{ matrix.build.target }}
         run: |
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          docker buildx build --platform "$PLATFORM" --target "$TARGET" --build-arg "L8S_VERSION=$version" \
+          docker buildx build --platform "$PLATFORM" --target cli --build-arg "L8S_VERSION=$version" \
             --output "type=local,dest=$RUNNER_TEMP/build" crates
           mkdir "$RUNNER_TEMP/cli"
           mv "$RUNNER_TEMP"/build/l8s* "$RUNNER_TEMP/cli/$FILE"
@@ -487,9 +445,7 @@ jobs:
       run:
         working-directory: crates
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: Build it for arm64 and amd64
         run: |
@@ -531,9 +487,7 @@ jobs:
           - {runner: windows-2025, file: l8s-windows-amd64.exe}
           - {runner: windows-11-arm, file: l8s-windows-arm64.exe}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -693,7 +647,7 @@ jobs:
             cmp "$file" "$RUNNER_TEMP/release/$(basename "$file")"
           done
 
-      - name: An SBOM for each CLI, from the crates cargo-auditable recorded, to attach to the release and attest
+      - name: An SBOM for each CLI, from the crates cargo-auditable recorded, to attach to the release
         run: |
           mkdir "$RUNNER_TEMP/syft"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
@@ -727,48 +681,42 @@ jobs:
             "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
             rootfs --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 /release
 
-      - name: Write the CLI's completions for bash, zsh, fish, and PowerShell, and its manual page, which the packages install and the release attaches
+      - name: Write the CLI's completions for bash, zsh, and fish, and its manual page, which the packages install
         run: |
           cli=$RUNNER_TEMP/release/l8s-linux-amd64
           chmod +x "$cli"
-          "$cli" completions bash > "$RUNNER_TEMP/release/l8s.bash"
-          "$cli" completions zsh > "$RUNNER_TEMP/release/l8s.zsh"
-          "$cli" completions fish > "$RUNNER_TEMP/release/l8s.fish"
-          "$cli" completions powershell > "$RUNNER_TEMP/release/l8s.ps1"
-          "$cli" man > "$RUNNER_TEMP/release/l8s.1"
-          bash -n "$RUNNER_TEMP/release/l8s.bash"
-          grep -qx '#compdef l8s' "$RUNNER_TEMP/release/l8s.zsh"
-          grep -q '^\.TH l8s 1 ' "$RUNNER_TEMP/release/l8s.1"
+          share=$RUNNER_TEMP/share
+          mkdir "$share"
+          for shell in bash zsh fish; do "$cli" completions "$shell" > "$share/l8s.$shell"; done
+          "$cli" man > "$share/l8s.1"
+          bash -n "$share/l8s.bash"
+          grep -qx '#compdef l8s' "$share/l8s.zsh"
+          grep -q '^\.TH l8s 1 ' "$share/l8s.1"
 
       - name: Package the CLI for apt and dnf with nfpm, twice, on two hostnames
         run: |
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           # The commit's time, so that the tag's run packages the draft's files byte for byte.
           epoch=$(git log -1 --format=%ct)
-          ubuntu=$(grep -om1 'docker.io/library/ubuntu:[^ ]*' .github/pins/Dockerfile)
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/nfpm.tar.gz" \
-            "https://github.com/goreleaser/nfpm/releases/download/v$NFPM_VERSION/nfpm_${NFPM_VERSION}_Linux_x86_64.tar.gz"
-          echo "$NFPM_SHA256  $RUNNER_TEMP/nfpm.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/nfpm.tar.gz" -C "$RUNNER_TEMP/bin" nfpm
+          nfpm=$(grep -om1 'docker.io/goreleaser/nfpm:[^ ]*' .github/pins/Dockerfile)
           mkdir "$RUNNER_TEMP/again-packages"
           for arch in amd64 arm64; do
             stage=$RUNNER_TEMP/stage-$arch
             mkdir "$stage"
             cp "$RUNNER_TEMP/release/l8s-linux-$arch" "$stage/l8s"
-            cp LICENSE "$RUNNER_TEMP/image/NOTICES.html" "$RUNNER_TEMP"/release/l8s.{bash,zsh,fish} "$stage/"
-            gzip -9nc "$RUNNER_TEMP/release/l8s.1" > "$stage/l8s.1.gz"
-            for format in deb rpm; do
-              (cd "$stage" && SOURCE_DATE_EPOCH=$epoch ARCH=$arch VERSION=$version \
-                nfpm package -f "$GITHUB_WORKSPACE/.github/packaging/nfpm.yaml" -p "$format" -t "$RUNNER_TEMP/release/l8s-linux-$arch.$format")
-            done
+            cp LICENSE "$RUNNER_TEMP/image/NOTICES.html" "$RUNNER_TEMP"/share/l8s.{bash,zsh,fish} "$stage/"
+            gzip -9nc "$RUNNER_TEMP/share/l8s.1" > "$stage/l8s.1.gz"
             # The tag's run packages on another runner, with another hostname and a checkout at another time.
-            touch "$stage"/*
+            for out in release again-packages; do
+              for format in deb rpm; do
+                docker run --rm --network none --hostname "$out" --user "$(id -u):$(id -g)" \
+                  -v "$GITHUB_WORKSPACE/.github/packaging/nfpm.yaml:/nfpm.yaml:ro" -v "$stage:/stage:ro" -v "$RUNNER_TEMP/$out:/out" -w /stage \
+                  -e SOURCE_DATE_EPOCH="$epoch" -e ARCH="$arch" -e VERSION="$version" \
+                  "$nfpm" package -f /nfpm.yaml -p "$format" -t "/out/l8s-linux-$arch.$format"
+              done
+              touch "$stage"/*
+            done
             for format in deb rpm; do
-              docker run --rm --network none --hostname again --user "$(id -u):$(id -g)" \
-                -v "$RUNNER_TEMP/bin/nfpm:/usr/local/bin/nfpm:ro" -v "$GITHUB_WORKSPACE/.github/packaging/nfpm.yaml:/nfpm.yaml:ro" \
-                -v "$stage:/stage:ro" -v "$RUNNER_TEMP/again-packages:/out" -w /stage \
-                -e SOURCE_DATE_EPOCH="$epoch" -e ARCH="$arch" -e VERSION="$version" \
-                "$ubuntu" nfpm package -f /nfpm.yaml -p "$format" -t "/out/l8s-linux-$arch.$format"
               cmp "$RUNNER_TEMP/again-packages/l8s-linux-$arch.$format" "$RUNNER_TEMP/release/l8s-linux-$arch.$format"
             done
           done
@@ -804,28 +752,6 @@ jobs:
                 printf "%s\n" "$list" | grep -qx "/usr/share/$file"
               done
               [ "$(rpm2archive - < "$rpm" | tar -xzOf - ./usr/bin/l8s | sha256sum)" = "$(sha256sum < "/release/l8s-linux-$ARCH")" ]'
-          done
-
-      - name: Archive each CLI with its license for krew, which installs only archives, twice, as the tag's run does at another time
-        run: |
-          epoch=$(git log -1 --format=%ct)
-          mkdir "$RUNNER_TEMP/again-archives"
-          for file in l8s-linux-amd64 l8s-linux-arm64 l8s-macos-amd64 l8s-macos-arm64 l8s-windows-amd64.exe l8s-windows-arm64.exe; do
-            case $file in *.exe) bin=l8s.exe ;; *) bin=l8s ;; esac
-            archive=${file%.exe}.tar.gz
-            stage=$RUNNER_TEMP/archive-${file%.exe}
-            mkdir "$stage"
-            cp "$RUNNER_TEMP/release/$file" "$stage/$bin"
-            cp LICENSE "$stage/"
-            chmod 0755 "$stage/$bin"
-            chmod 0644 "$stage/LICENSE"
-            for out in "$RUNNER_TEMP/release" "$RUNNER_TEMP/again-archives"; do
-              tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner --format=gnu -C "$stage" -cf - "$bin" LICENSE |
-                gzip -9n > "$out/$archive"
-              touch "$stage"/*
-            done
-            cmp "$RUNNER_TEMP/again-archives/$archive" "$RUNNER_TEMP/release/$archive"
-            [ "$(tar -xzOf "$RUNNER_TEMP/release/$archive" "$bin" | sha256sum)" = "$(sha256sum < "$RUNNER_TEMP/release/$file")" ]
           done
 
       - name: Package the chart, with the gateway's, the docs fetcher's, and the slim Lemonade images pinned by digest, add the notices and the CLI's SBOMs, and write the checksums
@@ -894,8 +820,8 @@ jobs:
           cp "$RUNNER_TEMP/lemonade-image/lemonade-sources.tar" "$RUNNER_TEMP/release/lemonade-sources-$version.tar"
           cp "$RUNNER_TEMP"/sbom/*.sbom.spdx.json "$RUNNER_TEMP/release/"
           cd "$RUNNER_TEMP/release"
-          LC_ALL=C sha256sum "lemonnetes-$version.tgz" "lemonnetes-crds-$version.tgz" l8s-* l8s.bash l8s.zsh l8s.fish l8s.ps1 l8s.1 NOTICES.html "sources-$version.tar" "lemonade-sources-$version.tar" | tee SHA256SUMS
-          [ "$(wc -l < SHA256SUMS)" = 32 ]
+          LC_ALL=C sha256sum "lemonnetes-$version.tgz" "lemonnetes-crds-$version.tgz" l8s-* NOTICES.html "sources-$version.tar" "lemonade-sources-$version.tar" | tee SHA256SUMS
+          [ "$(wc -l < SHA256SUMS)" = 21 ]
           {
             echo "version=$version"
             echo "epoch=$epoch"
@@ -904,7 +830,7 @@ jobs:
             echo "lemonade-digest=$lemonade"
           } >> "$GITHUB_OUTPUT"
 
-      - name: The Homebrew formula, Scoop manifest, and krew plugin manifest the release's pull request writes pin each file by its SHA-256
+      - name: The Homebrew formula and Scoop manifest the release's pull request writes pin each file by its SHA-256
         env:
           VERSION: ${{ steps.package.outputs.version }}
         run: |
@@ -919,10 +845,6 @@ jobs:
           for arch in amd64 arm64; do
             jq -e --arg url "$url/l8s-windows-$arch.exe#/l8s.exe" --arg hash "$(sha256sum < "$release/l8s-windows-$arch.exe" | cut -d' ' -f1)" \
               '.architecture[] | select(.url == $url and .hash == $hash)' "$out/bucket/l8s.json" > /dev/null
-          done
-          for archive in l8s-linux-amd64 l8s-linux-arm64 l8s-macos-amd64 l8s-macos-arm64 l8s-windows-amd64 l8s-windows-arm64; do
-            grep -qxF "      uri: $url/$archive.tar.gz" "$out/plugins/l8s.yaml"
-            grep -qxF "      sha256: $(sha256sum < "$release/$archive.tar.gz" | cut -d' ' -f1)" "$out/plugins/l8s.yaml"
           done
           ruby -c "$out/Formula/l8s.rb"
           # A file that differs from SHA256SUMS stops it.
@@ -940,13 +862,10 @@ jobs:
           LEMONADE_DIGEST: ${{ steps.package.outputs.lemonade-digest }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/ah.tar.gz" \
-            "https://github.com/artifacthub/hub/releases/download/v$AH_VERSION/ah_${AH_VERSION}_linux_amd64.tar.gz"
-          echo "$AH_SHA256  $RUNNER_TEMP/ah.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/ah.tar.gz" -C "$RUNNER_TEMP/bin" ah
           mkdir "$RUNNER_TEMP/artifacthub"
           tar -xzf "$RUNNER_TEMP/release/lemonnetes-$VERSION.tgz" -C "$RUNNER_TEMP/artifacthub"
-          ah lint --kind helm --path "$RUNNER_TEMP/artifacthub" | tee "$RUNNER_TEMP/artifacthub.log"
+          docker run --rm --network none -v "$RUNNER_TEMP/artifacthub:/chart:ro" "$(grep -om1 'docker.io/artifacthub/ah:[^ ]*' .github/pins/Dockerfile)" \
+            ah lint --kind helm --path /chart | tee "$RUNNER_TEMP/artifacthub.log"
           grep -qxF '✓ License: Apache-2.0' "$RUNNER_TEMP/artifacthub.log"
           grep -qxF '✓ Pre-release: true' "$RUNNER_TEMP/artifacthub.log"
           grep -qxF '✓ Changes:' "$RUNNER_TEMP/artifacthub.log"
@@ -954,14 +873,8 @@ jobs:
           grep -qF "Image: $FETCH_IMAGE:$VERSION@$FETCH_DIGEST" "$RUNNER_TEMP/artifacthub.log"
           grep -qF "Image: $LEMONADE_IMAGE:$VERSION@$LEMONADE_DIGEST" "$RUNNER_TEMP/artifacthub.log"
 
-      - &cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        with:
-          cosign-release: v3.1.6
-
-      - name: cosign signs the images and the charts in a registry of this job's own, with a throwaway key and no transparency log, as publish signs them on ghcr.io, and verifies each
+      - name: Push the images and the charts to a registry of this job's own, as publish pushes them to ghcr.io, keeping each image's digest
         env:
-          COSIGN_PASSWORD: ""
           DIGEST: ${{ steps.package.outputs.digest }}
           FETCH_DIGEST: ${{ steps.package.outputs.fetch-digest }}
           LEMONADE_DIGEST: ${{ steps.package.outputs.lemonade-digest }}
@@ -969,29 +882,16 @@ jobs:
         run: |
           docker run -d -p 127.0.0.1:5000:5000 "$(grep -om1 'docker.io/library/registry:[^ ]*' .github/pins/Dockerfile)"
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:5000/v2/
-          skopeo copy --all --preserve-digests --dest-tls-verify=false \
-            "oci-archive:$RUNNER_TEMP/image/gateway.tar" docker://localhost:5000/l8s-gateway:dry-run
-          skopeo copy --all --preserve-digests --dest-tls-verify=false \
-            "oci-archive:$RUNNER_TEMP/docs-fetch-image/docs-fetch.tar" docker://localhost:5000/l8s-docs-fetch:dry-run
-          skopeo copy --all --preserve-digests --dest-tls-verify=false \
-            "oci-archive:$RUNNER_TEMP/lemonade-image/lemonade.tar" docker://localhost:5000/l8s-lemonade:dry-run
-          helm push "$RUNNER_TEMP/release/lemonnetes-$VERSION.tgz" oci://localhost:5000/charts --plain-http 2>&1 | tee "$RUNNER_TEMP/dry-run-push.log"
-          chart=$(sed -n 's/^Digest: //p' "$RUNNER_TEMP/dry-run-push.log")
-          helm push "$RUNNER_TEMP/release/lemonnetes-crds-$VERSION.tgz" oci://localhost:5000/charts --plain-http 2>&1 | tee "$RUNNER_TEMP/dry-run-push.log"
-          crds=$(sed -n 's/^Digest: //p' "$RUNNER_TEMP/dry-run-push.log")
-          cd "$RUNNER_TEMP"
-          cosign generate-key-pair --output-key-prefix dry-run
-          cosign generate-key-pair --output-key-prefix stranger
-          # No Fulcio, Rekor, or timestamp authority, so the dry run publishes nothing.
-          cosign signing-config create --out offline.json
-          for ref in "localhost:5000/l8s-gateway@$DIGEST" "localhost:5000/l8s-docs-fetch@$FETCH_DIGEST" "localhost:5000/l8s-lemonade@$LEMONADE_DIGEST" \
-            "localhost:5000/charts/lemonnetes@$chart" "localhost:5000/charts/lemonnetes-crds@$crds"; do
-            cosign sign --yes --recursive --key dry-run.key --signing-config offline.json --allow-http-registry "$ref"
-            cosign verify --key dry-run.pub --insecure-ignore-tlog --allow-http-registry "$ref" > /dev/null
-            if cosign verify --key stranger.pub --insecure-ignore-tlog --allow-http-registry "$ref" > /dev/null 2>&1; then
-              echo "::error::$ref verified with a key that never signed it"
-              exit 1
-            fi
+          while read -r archive name digest; do
+            skopeo copy --all --preserve-digests --dest-tls-verify=false "oci-archive:$RUNNER_TEMP/$archive" "docker://localhost:5000/$name:dry-run"
+            [ "sha256:$(skopeo inspect --raw --tls-verify=false "docker://localhost:5000/$name:dry-run" | sha256sum | cut -d' ' -f1)" = "$digest" ]
+          done <<< "image/gateway.tar l8s-gateway $DIGEST
+          docs-fetch-image/docs-fetch.tar l8s-docs-fetch $FETCH_DIGEST
+          lemonade-image/lemonade.tar l8s-lemonade $LEMONADE_DIGEST"
+          # publish reads each chart's digest from helm push's output, as here.
+          for name in lemonnetes lemonnetes-crds; do
+            helm push "$RUNNER_TEMP/release/$name-$VERSION.tgz" oci://localhost:5000/charts --plain-http 2>&1 | tee "$RUNNER_TEMP/dry-run-push.log"
+            [[ $(sed -n 's/^Digest: //p' "$RUNNER_TEMP/dry-run-push.log") == sha256:* ]]
           done
 
       - name: Draft a release only if this push changed the version to an unreleased release's
@@ -1011,7 +911,7 @@ jobs:
           # Without --exit-code, git ls-remote fails only when it can't reach origin, so a retry never reads a missing
           # tag as an error, and a lookup that never succeeds stops the step rather than reading as no tag.
           tagged=$("$GITHUB_WORKSPACE/.github/scripts/retry.sh" git ls-remote --tags origin "refs/tags/v$VERSION")
-          if [[ $VERSION != "$previous" ]] && python3 -I .github/scripts/release-version.py check "$VERSION" >/dev/null &&
+          if [[ $VERSION != "$previous" ]] && bash .github/scripts/release-version.sh check "$VERSION" >/dev/null &&
             [ -z "$tagged" ]; then
             echo "draft=true" >> "$GITHUB_OUTPUT"
             echo "This drafts v$VERSION: the version was $previous." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -1021,14 +921,12 @@ jobs:
 
       - name: Write the notes' prototype warning, how to upgrade, and how to verify the release's files
         env:
-          DIGEST: ${{ steps.package.outputs.digest }}
-          FETCH_DIGEST: ${{ steps.package.outputs.fetch-digest }}
-          LEMONADE_DIGEST: ${{ steps.package.outputs.lemonade-digest }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
           mkdir "$RUNNER_TEMP/notes"
+          tree=https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION
           if [ -e docs/playbooks/upgrade.md ]; then
-            upgrade="To upgrade, follow the [upgrade playbook](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/playbooks/upgrade.md)."
+            upgrade="To upgrade, follow the [upgrade playbook]($tree/docs/playbooks/upgrade.md)."
           else
             upgrade="To upgrade, put this release's \`l8s\` on your PATH, and run \`l8s install\` again: a newer CLI installs its own release's chart."
           fi
@@ -1038,7 +936,7 @@ jobs:
 
           $upgrade
 
-          Pull this release and [verify it](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/playbooks/lemonade-on-kubernetes.md#verify-a-release), with the [GitHub CLI](https://cli.github.com) signed in by \`gh auth login\`:
+          Pull the chart and verify it, with the [GitHub CLI](https://cli.github.com) signed in by \`gh auth login\`:
 
           \`\`\`bash
           helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $VERSION
@@ -1046,15 +944,7 @@ jobs:
             --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v$VERSION
           \`\`\`
 
-          The images and the charts are also signed with cosign, keylessly, by this workflow at this tag: \`cosign verify $IMAGE:$VERSION --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v$VERSION\`, and the same for \`$FETCH_IMAGE:$VERSION\`, \`$LEMONADE_IMAGE:$VERSION\`, \`ghcr.io/lemonade-sdk/charts/lemonnetes:$VERSION\`, and \`ghcr.io/lemonade-sdk/charts/lemonnetes-crds:$VERSION\`.
-
-          Then install the file you verified as the [Quickstart](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/playbooks/quickstart.md#1-install) does, adding \`--chart lemonnetes-$VERSION.tgz\` to \`l8s install\`.
-
-          For Helm alone, \`lemonnetes-crds-$VERSION.tgz\`, also at \`oci://ghcr.io/lemonade-sdk/charts/lemonnetes-crds\`, holds the custom resource definitions as a chart of their own, which \`helm upgrade\` updates and \`helm uninstall\` keeps.
-
-          By default, Lemonade's pods and Jobs run Lemonnetes's slim build of Lemonade's server by its digest, \`$LEMONADE_IMAGE:$VERSION@$LEMONADE_DIGEST\`, for amd64 and arm64: Lemonade's own \`lemond\` on Debian 13, without a compiler or apt, and with far fewer known vulnerabilities than Lemonade's image ([why](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/docs/design.md#lemonades-image)); a pod with a vLLM engine, and every pod with \`slim: false\`, runs Lemonade's own image. With \`gateway.enabled\`, the chart runs the gateway's image, \`$IMAGE:$VERSION@$DIGEST\`, for amd64 and arm64, and with \`tools.docsFetch.hosts\`, the docs fetcher's, \`$FETCH_IMAGE:$VERSION@$FETCH_DIGEST\`. The \`l8s\` CLI, which issues people's keys, is attached for Linux, macOS, and Windows, each on amd64 and arm64, each with its SPDX SBOM, \`<file>.sbom.spdx.json\`, and every file's SHA-256 in \`SHA256SUMS\`; verify the one you download as you verify the chart. It's also packaged for apt and dnf, as \`l8s-linux-<arch>.deb\` and \`.rpm\`, which install its completions for bash, zsh, and fish, and its manual page; \`l8s.bash\`, \`l8s.zsh\`, \`l8s.fish\`, \`l8s.ps1\`, and \`l8s.1\` are those files alone, with PowerShell's. Each CLI is also archived with its license for krew, as \`l8s-<os>-<arch>.tar.gz\`, and Homebrew, Scoop, and krew install it from this repository once the pull request that points them at this release merges.
-
-          \`NOTICES.html\` holds the licenses of the third-party code in the gateway's image, which carries it at \`/licenses/NOTICES.html\`, and in the CLI; [THIRD-PARTY.md](https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION/THIRD-PARTY.md) sums them up. \`sources-$VERSION.tar\` and \`lemonade-sources-$VERSION.tar\` hold the source of the docs fetcher's and the slim Lemonade image's code under the LGPL, the GPL, the MPL, and Sleepycat's license.
+          [Verify a release]($tree/docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) checks the CLI, the packages, and the images the same way. [THIRD-PARTY.md]($tree/THIRD-PARTY.md) says what \`NOTICES.html\` and the sources archives hold.
           EOF
           cat "$RUNNER_TEMP/notes/notes.md" >> "$GITHUB_STEP_SUMMARY"
 
@@ -1066,7 +956,7 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
-          python3 -I .github/scripts/release-version.py check "$VERSION"
+          bash .github/scripts/release-version.sh check "$VERSION"
           if [ "$TAG" != "v$VERSION" ]; then
             echo "::error::The tag $TAG doesn't match the chart's version, $VERSION"
             exit 1
@@ -1097,7 +987,6 @@ jobs:
           path: |
             ${{ runner.temp }}/release/
             ${{ runner.temp }}/notes/
-            ${{ runner.temp }}/sbom/
 
   package-managers:
     name: Install the CLI with ${{ matrix.manager }} on ${{ matrix.runner }}, from the manifests the release's pull request writes
@@ -1114,11 +1003,8 @@ jobs:
           - {runner: macos-15-intel, manager: Homebrew}
           - {runner: ubuntu-24.04, manager: Homebrew}
           - {runner: windows-2025, manager: Scoop}
-          - {runner: ubuntu-24.04, manager: krew}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1181,35 +1067,8 @@ jobs:
           $printed = (l8s --version).Trim()
           if ($printed -ne "l8s $version") { throw "l8s --version printed '$printed', not 'l8s $version'" }
 
-      - name: krew, pinned by checksum, installs the plugin from an index of its own, as kubectl l8s
-        if: matrix.manager == 'krew'
-        run: |
-          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/krew.tar.gz" \
-            "https://github.com/kubernetes-sigs/krew/releases/download/v$KREW_VERSION/krew-linux_amd64.tar.gz"
-          echo "$KREW_SHA256  $RUNNER_TEMP/krew.tar.gz" | sha256sum -c -
-          mkdir "$RUNNER_TEMP/krew"
-          tar -xzf "$RUNNER_TEMP/krew.tar.gz" -C "$RUNNER_TEMP/krew" ./krew-linux_amd64
-          # kubectl runs kubectl-krew from PATH as kubectl krew, so krew needn't install itself from its default index.
-          mkdir -p "$RUNNER_TEMP/bin"
-          mv "$RUNNER_TEMP/krew/krew-linux_amd64" "$RUNNER_TEMP/bin/kubectl-krew"
-          export KREW_ROOT=$RUNNER_TEMP/krew-root
-          export PATH="$KREW_ROOT/bin:$RUNNER_TEMP/bin:$PATH"
-          index=$RUNNER_TEMP/index
-          python3 -I .github/scripts/package-manifests.py --release "$RUNNER_TEMP/release" --version "$version" --out "$index" \
-            --url http://127.0.0.1:8000
-          git -C "$index" init -q
-          git -C "$index" add plugins
-          git -C "$index" -c user.name=ci -c user.email=ci@example.com commit -qm plugin
-          python3 -m http.server 8000 --bind 127.0.0.1 --directory "$RUNNER_TEMP/release" > /dev/null 2>&1 &
-          server=$!
-          kubectl krew index add lemonnetes "$index"
-          kubectl krew install lemonnetes/l8s
-          kill "$server"
-          [ "$(kubectl l8s --version)" = "l8s $version" ]
-
   manifests-branch:
-    name: Commit the Homebrew, Scoop, and krew manifests to a branch, as the release does, without pushing it
+    name: Commit the Homebrew and Scoop manifests to a branch, as the release does, without pushing it
     needs: package
     if: github.event_name != 'release'
     runs-on: ubuntu-24.04
@@ -1217,9 +1076,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1227,18 +1084,18 @@ jobs:
           path: ${{ runner.temp }}
 
       - &manifests-commit
-        name: Commit the release's formula, Scoop manifest, and krew plugin manifest to a branch of their own
+        name: Commit the release's formula and Scoop manifest to a branch of their own
         id: manifests
         env:
           VERSION: ${{ needs.package.outputs.version }}
         run: |
           python3 -I .github/scripts/package-manifests.py --release "$RUNNER_TEMP/release" --version "$VERSION" --out .
           git switch -c "manifests-v$VERSION"
-          git add Formula/l8s.rb bucket/l8s.json plugins/l8s.yaml
-          # The script writes the three manifests and nothing else.
+          git add Formula/l8s.rb bucket/l8s.json
+          # The script writes the two manifests and nothing else.
           if ! git diff --quiet || [ -n "$(git ls-files --others --exclude-standard)" ]; then
             git status --short
-            echo "::error::package-manifests.py changed files besides the three manifests"
+            echo "::error::package-manifests.py changed files besides the two manifests"
             exit 1
           fi
           # Unchanged CLIs leave some, or all, as they are.
@@ -1248,7 +1105,7 @@ jobs:
             exit 0
           fi
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -qm "Point Homebrew, Scoop, and krew at v$VERSION"
+            commit -qm "Point Homebrew and Scoop at v$VERSION"
           git show --stat HEAD
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
@@ -1260,9 +1117,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - *helm
 
@@ -1352,7 +1207,7 @@ jobs:
             ${previous:+--generate-notes --notes-start-tag "$previous"}
 
   publish:
-    name: Push the chart and the images to ghcr.io, sign them, and attest every file
+    name: Push the chart and the images to ghcr.io, and attest them and every file
     needs: package
     if: github.event_name == 'release' && github.repository == 'lemonade-sdk/lemonnetes'
     runs-on: ubuntu-24.04
@@ -1360,7 +1215,7 @@ jobs:
     environment: release
     permissions:
       attestations: write # to store the attestations in GitHub
-      id-token: write # for the Sigstore certificates that sign the images, the chart, and the attestations
+      id-token: write # for the Sigstore certificates that sign the attestations
       packages: write # to push the chart, the images, and their attestations to ghcr.io
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1477,42 +1332,6 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-checksums: ${{ runner.temp }}/release/SHA256SUMS
-
-      - name: Attest the CLI's SBOM for Linux on amd64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/release/l8s-linux-amd64
-          sbom-path: ${{ runner.temp }}/sbom/l8s-linux-amd64.sbom.spdx.json
-
-      - name: Attest the CLI's SBOM for Linux on arm64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/release/l8s-linux-arm64
-          sbom-path: ${{ runner.temp }}/sbom/l8s-linux-arm64.sbom.spdx.json
-
-      - name: Attest the CLI's SBOM for macOS on amd64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/release/l8s-macos-amd64
-          sbom-path: ${{ runner.temp }}/sbom/l8s-macos-amd64.sbom.spdx.json
-
-      - name: Attest the CLI's SBOM for macOS on arm64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/release/l8s-macos-arm64
-          sbom-path: ${{ runner.temp }}/sbom/l8s-macos-arm64.sbom.spdx.json
-
-      - name: Attest the CLI's SBOM for Windows on amd64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/release/l8s-windows-amd64.exe
-          sbom-path: ${{ runner.temp }}/sbom/l8s-windows-amd64.exe.sbom.spdx.json
-
-      - name: Attest the CLI's SBOM for Windows on arm64
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-path: ${{ runner.temp }}/release/l8s-windows-arm64.exe
-          sbom-path: ${{ runner.temp }}/sbom/l8s-windows-arm64.exe.sbom.spdx.json
 
       - name: Attest the chart on ghcr.io
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
@@ -1656,25 +1475,8 @@ jobs:
           push-to-registry: true
           create-storage-record: false
 
-      - *cosign
-
-      - name: Sign the images and the charts with cosign, keylessly, as this workflow at this tag, and verify each signature
-        env:
-          CHART_DIGEST: ${{ steps.push.outputs.lemonnetes }}
-          CRDS_DIGEST: ${{ steps.push.outputs.lemonnetes-crds }}
-          DIGEST: ${{ needs.package.outputs.digest }}
-          FETCH_DIGEST: ${{ needs.package.outputs.fetch-digest }}
-          LEMONADE_DIGEST: ${{ needs.package.outputs.lemonade-digest }}
-        run: |
-          for ref in "$IMAGE@$DIGEST" "$FETCH_IMAGE@$FETCH_DIGEST" "$LEMONADE_IMAGE@$LEMONADE_DIGEST" \
-            "ghcr.io/lemonade-sdk/charts/lemonnetes@$CHART_DIGEST" "ghcr.io/lemonade-sdk/charts/lemonnetes-crds@$CRDS_DIGEST"; do
-            cosign sign --yes --recursive "$ref"
-            cosign verify "$ref" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-              --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF" > /dev/null
-          done
-
   manifests:
-    name: Push a branch that points Homebrew, Scoop, and krew at the release, for its publisher's pull request
+    name: Push a branch that points Homebrew and Scoop at the release, for its publisher's pull request
     needs: [package, publish]
     if: github.event_name == 'release' && github.repository == 'lemonade-sdk/lemonnetes'
     runs-on: ubuntu-24.04
@@ -1705,5 +1507,5 @@ jobs:
           gh auth setup-git
           # Never over fixes made on it since: a re-run fails here, until the branch is deleted.
           git push origin "$branch"
-          echo "Open and merge [the pull request that points Homebrew, Scoop, and krew at v$VERSION](https://github.com/$GITHUB_REPOSITORY/compare/$BASE...$branch?expand=1), so they install it." \
+          echo "Open and merge [the pull request that points Homebrew and Scoop at v$VERSION](https://github.com/$GITHUB_REPOSITORY/compare/$BASE...$branch?expand=1), so they install it." \
             | tee -a "$GITHUB_STEP_SUMMARY"

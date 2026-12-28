@@ -119,7 +119,7 @@ build() {
     k0s) docker save "$tagged" | "${k0s[@]}" ctr images import - ;;
     kind) kind load docker-image "$tagged" ;;
     minikube) minikube image load "$tagged" ;;
-    k3d) bash .github/scripts/load-image.sh k3d "$tagged" ;;
+    k3d) bash .github/scripts/load-image.sh k3d --image "$tagged" ;;
   esac
   docker image rm "$tagged" > /dev/null
 }
@@ -209,7 +209,7 @@ if [ -n "$build_from_source" ]; then
   build l8s-lemonade deploy/lemonade
   lemonade_image=$tagged
   if [ "$distribution" = rancher-desktop ]; then
-    nerdctl build --target cli-windows --output type=local,dest=.demo/bin crates
+    nerdctl build --target cli --platform windows/amd64 --output type=local,dest=.demo/bin crates
   else
     docker build --target cli --output type=local,dest=.demo/bin crates
   fi

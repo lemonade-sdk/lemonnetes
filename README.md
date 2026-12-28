@@ -72,7 +72,7 @@ Lemonade turns one computer into an AI server for you. Lemonnetes turns your com
   <a href="https://www.envoyproxy.io"><img alt="Envoy" src="https://img.shields.io/badge/Envoy-proxy-AC6199?logo=envoyproxy&logoColor=white"></a>
   <a href="https://prometheus.io"><img alt="Prometheus" src="https://img.shields.io/badge/Prometheus-metrics-E6522C?logo=prometheus&logoColor=white"></a>
   <a href="https://perses.dev"><img alt="Perses" src="https://img.shields.io/badge/Perses-dashboard-555555"></a>
-  <a href="https://docs.sigstore.dev/cosign/"><img alt="cosign" src="https://img.shields.io/badge/cosign-signing-555555"></a>
+  <a href="https://www.sigstore.dev"><img alt="Sigstore" src="https://img.shields.io/badge/Sigstore-provenance-555555"></a>
 </p>
 
 ## Works with

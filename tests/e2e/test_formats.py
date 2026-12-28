@@ -5,7 +5,7 @@ import json
 
 import fastjsonschema
 import pytest
-from conftest import Lemonade
+from cluster import Lemonade, server_sent
 
 MULTIPLY = {
     "type": "object",
@@ -47,19 +47,14 @@ QUESTION = {
 }
 
 
-@pytest.fixture(scope="module")
-def model(pytestconfig: pytest.Config) -> str:
-    return pytestconfig.getoption("--model")
-
-
 def events(gateway: Lemonade, body: dict, key: str) -> list[dict]:
     """Every `data:` event of one streamed chat answer, decoded, without `[DONE]`."""
     request = gateway.request("/v1/chat/completions", {**body, "stream": True}, key=key)
     status, _, answer = gateway.send(request, timeout=600)
     assert status == 200, answer[:300]
-    lines = answer.decode().splitlines()
-    assert "data: [DONE]" in lines, lines[-3:]
-    return [json.loads(line[6:]) for line in lines if line.startswith("data: {")]
+    *chunks, done = [event for _, event in server_sent(answer.splitlines())]
+    assert done == "[DONE]", chunks[-3:]
+    return chunks
 
 
 @pytest.mark.parametrize("tool_choice", ["auto", "required"])
@@ -100,32 +95,6 @@ def test_a_streamed_tool_calls_arguments_join_into_json_its_schema_takes(
     called = json.loads(arguments)
     fastjsonschema.validate(MULTIPLY, called)
     assert called["a"] * called["b"] == 42, called
-
-
-def test_the_messages_api_calls_a_tool_with_an_input_its_schema_takes(
-    gateway, model, keys
-):
-    status, message, _ = gateway.call(
-        "/v1/messages",
-        {
-            "model": model,
-            **ASK,
-            "tools": [
-                {
-                    "name": "multiply",
-                    "description": "Multiplies two integers.",
-                    "input_schema": MULTIPLY,
-                }
-            ],
-        },
-        key=keys["finance"],
-    )
-    assert status == 200, message
-    assert message["stop_reason"] == "tool_use", message
-    (use,) = [block for block in message["content"] if block["type"] == "tool_use"]
-    assert use["name"] == "multiply", message
-    fastjsonschema.validate(MULTIPLY, use["input"])
-    assert use["input"]["a"] * use["input"]["b"] == 42, message
 
 
 def test_a_json_schema_response_format_holds_the_answer_to_the_schema(

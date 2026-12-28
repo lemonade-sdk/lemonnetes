@@ -1,18 +1,23 @@
 """deploy/coder/demo.sh's checks before it changes a cluster."""
 
 import json
-import pathlib
 import subprocess
 
-import pytest
-from test_kubectl import NOWHERE
-from test_redact import BASH
+from conftest import BASH, NEEDS_BASH, ROOT
 
-DEMO = pathlib.Path(__file__).parent.parent / "deploy" / "coder" / "demo.sh"
-pytestmark = pytest.mark.skipif(
-    BASH is None,
-    reason="no bash but WSL's on PATH; CI's steps run the script with Git's",
-)
+DEMO = ROOT / "deploy" / "coder" / "demo.sh"
+pytestmark = NEEDS_BASH
+# A cluster that nothing serves, so kubectl fails at once, saying why.
+NOWHERE = {
+    "apiVersion": "v1",
+    "kind": "Config",
+    "clusters": [{"name": "nowhere", "cluster": {"server": "https://127.0.0.1:1"}}],
+    "users": [{"name": "nobody", "user": {"token": "nobody"}}],
+    "contexts": [
+        {"name": "nowhere", "context": {"cluster": "nowhere", "user": "nobody"}}
+    ],
+    "current-context": "nowhere",
+}
 
 
 def test_an_unreachable_cluster_stops_the_demo_before_it_changes_anything(

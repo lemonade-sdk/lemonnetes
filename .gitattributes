@@ -4,3 +4,9 @@ crates/cli/src/k3s/* text eol=lf
 deploy/coder/claude-code/* text eol=lf
 # Captured download Job logs, whose line endings the CLI's tests read byte for byte.
 crates/cli/tests/fixtures/download-log*.txt text eol=lf
+# Written by tools, not people: GitHub collapses their diffs and leaves them out of its language statistics.
+**/Cargo.lock linguist-generated
+deploy/**/requirements.txt linguist-generated
+**/package-lock.json linguist-generated
+deploy/chart/lemonnetes/catalog.yaml linguist-generated
+deploy/chart/lemonnetes/crds/l8s.yaml linguist-generated

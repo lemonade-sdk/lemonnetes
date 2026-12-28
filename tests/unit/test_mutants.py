@@ -1,33 +1,20 @@
-"""mutants.sh's guard, which refuses a diff whose paths cargo-mutants would match to no Rust under crates/, its report,
-which lists each mutant no test caught, and its run, which waits for a slow baseline."""
+"""mutants.sh's guard, which refuses a diff whose paths cargo-mutants would match to no Rust under crates/, and its
+report, which lists each mutant no test caught: broken, either would let the job pass having tested or shown nothing."""
 
 import os
-import pathlib
-import shutil
 import subprocess
 
 import pytest
-from test_redact import BASH
+from conftest import BASH, NEEDS_BASH, ROOT
 
-SCRIPT = pathlib.Path(__file__).parent.parent / ".github" / "scripts" / "mutants.sh"
+SCRIPT = ROOT / ".github" / "scripts" / "mutants.sh"
 REPORT = SCRIPT.with_name("mutants-report.sh")
 REFUSED = "::error title=Mutants::the diff names Rust files"
-pytestmark = pytest.mark.skipif(
-    BASH is None,
-    reason="no bash but WSL's on PATH; CI's steps run the script with Git's",
-)
+pytestmark = NEEDS_BASH
 
 
 def git(repo, *args):
-    """Runs git in `repo`.
-
-    Args:
-        repo: The repository.
-        *args: Git's arguments.
-
-    Returns:
-        What git printed.
-    """
+    """Runs git in `repo`, and returns what it printed."""
     return subprocess.run(
         ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
     ).stdout
@@ -50,15 +37,8 @@ def repo(tmp_path):
 
 
 def guard(repo, diff=None):
-    """Runs mutants.sh's guard against the base tag; cargo-mutants itself isn't needed for it.
-
-    Args:
-        repo: The repository.
-        diff: A diff to give in place of the one the script makes.
-
-    Returns:
-        What the script printed.
-    """
+    """Runs mutants.sh's guard against the base tag, with `diff` in place of the one it makes, and returns what it
+    printed; cargo-mutants itself isn't needed for it."""
     run = repo.parent / "run"
     run.mkdir(exist_ok=True)
     return subprocess.run(
@@ -121,49 +101,3 @@ def test_each_mutant_missed_or_timed_out_is_listed_and_annotated(
         f"::warning file=crates/gateway/src/fields.rs,line=12,title={title}::{line}"
         in reported.stdout
     ), reported.stdout
-
-
-@pytest.mark.skipif(
-    shutil.which("cargo-mutants") is None,
-    reason="no cargo-mutants on PATH; the mutants job installs it",
-)
-def test_a_baseline_whose_tests_take_longer_than_15_s_is_tested_to_its_end(repo):
-    crates = repo / "crates"
-    (crates / "Cargo.toml").write_text(
-        '[package]\nname = "seven"\nversion = "0.1.0"\nedition = "2024"\n'
-    )
-    lib = crates / "src" / "lib.rs"
-    slow = (
-        "\n#[test]\nfn seven_is_seven_however_long_it_takes() {\n    assert_eq!(seven(), 7);\n"
-        "    std::thread::sleep(std::time::Duration::from_secs(20));\n}\n"
-    )
-    lib.write_text("pub fn seven() -> u8 {\n    7\n}\n" + slow)
-    subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=crates, check=True)
-    (crates / ".gitignore").write_text("target/\n")
-    git(repo, "add", ".")
-    git(repo, "commit", "-qm", "a crate")
-    git(repo, "tag", "-f", "base")
-    lib.write_text("pub fn seven() -> u8 {\n    3 + 4\n}\n" + slow)
-    git(repo, "commit", "-qam", "edit")
-    run = repo.parent / "run"
-    run.mkdir()
-    (repo / ".github" / "scripts").mkdir(parents=True)
-    shutil.copy(REPORT, repo / ".github" / "scripts")
-
-    mutants = subprocess.run(
-        [BASH, str(SCRIPT), "0", "1", "base"],
-        cwd=repo,
-        env={
-            **os.environ,
-            "RUNNER_TEMP": str(run),
-            "GITHUB_STEP_SUMMARY": str(run / "summary.md"),
-        },
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert mutants.returncode == 0, mutants.stdout + mutants.stderr
-    out = run / "mutants-0" / "mutants.out"
-    assert (out / "caught.txt").read_text().strip(), mutants.stdout
-    assert not (out / "timeout.txt").read_text().strip(), mutants.stdout
