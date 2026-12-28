@@ -181,6 +181,8 @@ A script writes the catalog from the models Lemonade suggests, pinned from Huggi
 
 The gateway runs as one replica. A rollout starts the new pod first, and the old one gives its open answers up to `gateway.drainSeconds`, 600 s by default. `gateway.enabled=false` keeps Lemonade's own Service instead.
 
+**One replica, and why.** What the gateway counts lives in its pod: each engine's running and waiting requests, the body budget and each person's share of it, each address's connections, the engine each key last used, and the key that began each MCP session. A second replica would admit up to `engineParallel` more requests to each engine, send a key to another engine than the one holding its cached prompt, when its label has several, and answer a `/mcp` request that reaches the other pod with 404, so MCP clients begin their session again. Control's writes agree across pods, which is why a rollout may run two for a while. More replicas would need those counts shared first; the roadmap's **No single point of failure** tracks it.
+
 Control defines five custom resources:
 
 | Resource | What it holds |
@@ -195,7 +197,7 @@ The chart writes Models and ModelDeployments from values. The API server refuses
 
 ### A gateway of Lemonnetes's own
 
-Any existing proxy would need a plugin of Lemonnetes's own to read Users and Sessions, leaving it only the HTTP and TLS layer that hyper and rustls provide. On a Strix Halo's GPU, the gateway added 0.7 ms at the median to a streamed request's first event ([findings](findings.md#on-a-strix-halos-gpu-the-gateway-added-07-ms-at-the-median-to-a-streamed-requests-first-event-tls-handshake-included)). Envoy with such a plugin failed open, and the llm-d router doesn't wait for a slot among trusted engines ([findings](findings.md#on-the-cpu-a-standard-proxy-carrying-lemonnetess-checks-added-31-to-35-ms-to-the-first-token)). agentgateway lets a revoked key's requests in progress complete ([its docs](https://agentgateway.dev/docs/standalone/latest/llm/cost-controls/virtual-keys/)), while the gateway refuses one still waiting for a slot. agentgateway and the llm-d router could replace it once llama.cpp takes a per-request cache key and agentgateway refuses a revoked key's waiting requests.
+Any existing proxy would need a plugin of Lemonnetes's own to read Users and Sessions, leaving it only the HTTP and TLS layer that hyper and rustls provide. On a Strix Halo's GPU, the gateway added 0.7 ms at the median to a streamed request's first event ([findings](findings.md#on-a-strix-halos-gpu-the-gateway-added-07-ms-at-the-median-to-a-streamed-requests-first-event-tls-handshake-included)). Envoy with such a plugin failed open, and the llm-d router doesn't wait for a slot among trusted engines ([findings](findings.md#on-the-cpu-a-standard-proxy-carrying-lemonnetess-checks-added-31-to-35-ms-to-the-first-token)). agentgateway lets a revoked key's requests in progress complete ([its docs](https://agentgateway.dev/docs/standalone/latest/llm/cost-controls/virtual-keys/)), while the gateway refuses one still waiting for a slot. During a rollout, though, both pods count each engine's slots for up to `gateway.drainSeconds`, since the new one doesn't know what the old one still runs. llama-server may then queue requests past its slots, already granted and outside the slot wait, where revocation can't refuse them. agentgateway and the llm-d router could replace it once llama.cpp takes a per-request cache key and agentgateway refuses a revoked key's waiting requests.
 
 ### HTTPS, and what trusting its certificate means
 
@@ -343,7 +345,7 @@ The network enforces the list too. The fetcher reaches only DNS and an egress pr
 
 The gateway serves Prometheus metrics in plain HTTP on port 13310, without a key, only to the pods in `metrics.namespace` with the labels in `metrics.prometheusLabels`. They count requests, latency, and each engine's slots and queue, by route, tags, and engine. No label names a person, key, Session, or request, or holds a prompt or an answer. The gateway relays Lemonade's metrics at `/metrics/lemonade`, keeping only labels that name a model or an engine's kind.
 
-With the gateway's PodMonitor, the chart adds alerts on mass User deletion, the certificate's expiry, stale control, unknown keys, and an unreachable Lemonade ([what each means](playbooks/dashboards.md#what-each-graph-shows)). The dashboard is Perses, not Grafana, because its dashboard is a file the chart ships and it needs no database. It runs read-only, without accounts, behind a port-forward.
+With the gateway's PodMonitor, the chart adds six alerts, on mass User deletion, the certificate's expiry, stale control, unknown keys, an unreachable Lemonade, and a full body budget ([what each means](playbooks/dashboards.md#what-each-graph-shows)). The dashboard is Perses, not Grafana, because its dashboard is a file the chart ships and it needs no database. It runs read-only, without accounts, behind a port-forward.
 
 ## Hosted agents
 
