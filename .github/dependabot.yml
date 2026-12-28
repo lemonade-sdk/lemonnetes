@@ -102,6 +102,29 @@ updates:
       - dependency-name: library/postgres
         update-types: ["version-update:semver-major"]
 
+  # Each blueprint image's base stays on the version its requirements, lockfiles, Playwright, AXIS, or AMD's chart
+  # expect, so only the tag's digest moves.
+  - package-ecosystem: docker
+    directories:
+      - /deploy/blueprints/agentic-testing/image
+      - /deploy/blueprints/agentic-translation/image
+      - /deploy/blueprints/autogen-studio/image
+      - /deploy/blueprints/clinical-diagnostic-assistant/image/embedding
+      - /deploy/blueprints/clinical-diagnostic-assistant/image/ner
+      - /deploy/blueprints/deskside-secure-agent-gateway/image
+      - /deploy/blueprints/financial-stock-intelligence/image
+      - /deploy/blueprints/pdf-to-podcast/image
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      blueprint-images:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+
   - package-ecosystem: docker
     directory: /.github/pins
     schedule:
