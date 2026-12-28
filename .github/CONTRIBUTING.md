@@ -346,7 +346,7 @@ These jobs run steps as written, with the pull request's chart and CLI, checking
 
 ### The build, and its cache
 
-One job builds the images and the CLI for Linux and Windows. The gateway's [Dockerfile](../crates/Dockerfile) compiles the crates' dependencies in a layer of their own, cached from main's last build. Pull requests only read that cache, a run started by hand on a branch keeps its own, and releases use none. Install jobs, but the Quickstart's Linux one, wait for the build alone.
+One job builds the images, the CLI for Linux and Windows, and a release's Linux CLI for the Quickstart's job. The gateway's [Dockerfile](../crates/Dockerfile) compiles the crates' dependencies in a layer of their own, cached from main's last build. Pull requests only read that cache, a run started by hand on a branch keeps its own, and releases use none. Install jobs wait for the build alone.
 
 ### The release's dry run
 
