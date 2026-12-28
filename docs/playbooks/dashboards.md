@@ -153,6 +153,7 @@ Each alert fires when:
 - **`L8sInvalidKeys`:** more than 1 request a second with an unknown key, for 5 minutes: a scan, or a script retrying a revoked key, since the OpenAI and Anthropic SDKs don't retry a refused key.
 - **`L8sLemonadeUnreachable`:** the gateway hasn't reached an engine Service's Lemonade for 5 minutes, longer than a download's restart.
 - **`L8sGatewayBusy`:** the gateway has refused requests as `gateway_busy` in every 5 minutes for 10 minutes: its 128 MiB body budget stays full, from slow bodies or queues behind full engines. See **Request bodies held**.
+- **`L8sGatewayDown`:** no gateway has answered Prometheus for 5 minutes, so no request reaches an engine, and the other alerts, which read the gateway's metrics, can't fire.
 
 ### What the metrics name
 
