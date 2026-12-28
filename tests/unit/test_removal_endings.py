@@ -1,23 +1,13 @@
 """How the engine-removal test judges each answer of the removed engine's key: whole, or refused only as the gateway
 refuses a request whose engine is going or gone."""
 
-from conftest import ended_as_a_removal_allows
+from cluster import ended_as_a_removal_allows
 
 REMOVING = 100.0
 
 
 def answer(started: float, status: int, code: str | None, whole: bool = False) -> dict:
-    """An answer as `long_answer` gives it, with when it was asked.
-
-    Args:
-        started: When it was asked.
-        status: Its HTTP status.
-        code: The gateway's error code, if it refused it.
-        whole: Whether it ended whole.
-
-    Returns:
-        The answer.
-    """
+    """An answer as `long_answer` gives it, asked at `started`."""
     return {
         "status": status,
         "code": code,

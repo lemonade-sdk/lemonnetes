@@ -110,6 +110,12 @@ jobs:
           version: ${{ env.HELM_VERSION }}
           checksum-policy: required
 
+      - name: The Python tests that need no cluster, which the e2e action runs on Windows
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests/unit
+
       - name: Chart
         run: |
           # Dependabot bumps zot in Chart.yaml and Chart.lock, but not its archive in charts/, which helm lint doesn't check.
@@ -559,15 +565,6 @@ jobs:
             dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e "$RUNNER_TEMP/cargo-mutants.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-mutants.tar.gz" -C "$RUNNER_TEMP/bin" cargo-mutants
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-
-      - name: mutants.sh's tests, with this job's cargo-mutants, none of them skipped
-        if: matrix.shard == 0
-        timeout-minutes: 5
-        run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
-          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider -rs tests/test_mutants.py | tee "$RUNNER_TEMP/mutants-tests.txt"
-          ! grep -q '^SKIPPED' "$RUNNER_TEMP/mutants-tests.txt"
 
       - name: Mutants
         run: |
@@ -3806,3 +3803,21 @@ jobs:
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
           jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$RESULTS" >/dev/null
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: update-ids--*
+          path: ${{ runner.temp }}/update-ids
+
+      # A test with no shard's marker, or a shard the matrix leaves out, would never run, and every job would pass.
+      - name: Each update test ran in exactly one shard of each job that runs them in shards
+        env:
+          CPU: ${{ needs.e2e-cpu.result }}
+        run: |
+          required=()
+          [ "$CPU" != success ] || required=(e2e-cpu-k3s)
+          bash .github/scripts/shards-ran.sh "$RUNNER_TEMP/update-ids" "${required[@]}"

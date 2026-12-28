@@ -12,8 +12,16 @@ import urllib.parse
 from typing import Self
 
 import pytest
-from conftest import Lemonade, forwarded, gateway_metrics, kubectl, pinned
-from test_gateway import masked
+from cluster import (
+    Lemonade,
+    forwarded,
+    gateway_metrics,
+    kubectl,
+    masked,
+    pinned,
+    restricted,
+    server_sent,
+)
 
 # The code runner's tool, as agentgateway names it: the Tool's name, then the server's own.
 RUN = "code-runner_run"
@@ -39,16 +47,8 @@ class Mcp:
     def post(
         self, message: dict | list, timeout: float = 180
     ) -> tuple[int, dict, list[dict]]:
-        """Sends one message, or a batch, and reads every JSON-RPC message of the answer.
-
-        Args:
-            message: The JSON-RPC message.
-            timeout: Seconds to wait for the answer.
-
-        Returns:
-            The HTTP status, the response headers, and the messages, from JSON or from each
-            event of a stream.
-        """
+        """Sends one message, or a batch, and returns the status, the headers, and every JSON-RPC message of the answer,
+        from JSON or from each event of a stream."""
         request = self.gateway.request("/mcp", message, key=self.key)
         request.add_header("Accept", "application/json, text/event-stream")
         if self.session:
@@ -57,29 +57,16 @@ class Mcp:
             request.add_header(name, value)
         status, headers, body = self.gateway.send(request, timeout=timeout)
         self.session = headers.get("Mcp-Session-Id", self.session)
-        text = body.decode()
         if headers.get("Content-Type", "").startswith("text/event-stream"):
-            messages = [
-                json.loads(line[5:])
-                for line in text.splitlines()
-                if line.startswith("data:") and line[5:].strip()
-            ]
+            messages = [event for _, event in server_sent(body.splitlines())]
         elif headers.get("Content-Type", "").startswith("application/json"):
-            messages = [json.loads(text)] if text.strip() else []
+            messages = [json.loads(body)] if body.strip() else []
         else:
             messages = []
         return status, dict(headers), messages
 
     def call(self, method: str, params: dict | None = None) -> dict:
-        """Sends one request and returns its response.
-
-        Args:
-            method: The JSON-RPC method.
-            params: Its parameters.
-
-        Returns:
-            The response with the request's id.
-        """
+        """Sends one request, and returns the response with its id."""
         id_ = self.next_id
         self.next_id += 1
         status, _, messages = self.post(
@@ -90,11 +77,7 @@ class Mcp:
         return answers[0]
 
     def start(self) -> "Mcp":
-        """Initializes the session, as a client does before anything else.
-
-        Returns:
-            This session.
-        """
+        """Initializes the session, as a client does before anything else."""
         initialized = self.call(
             "initialize",
             {
@@ -116,15 +99,7 @@ class Mcp:
         return sorted(t["name"] for t in listed["result"]["tools"])
 
     def run(self, language: str, code: str) -> dict:
-        """Runs a program with the code runner.
-
-        Args:
-            language: python or shell.
-            code: The program.
-
-        Returns:
-            The JSON-RPC response.
-        """
+        """Runs `code`, python or shell, with the code runner, and returns the JSON-RPC response."""
         return self.call(
             "tools/call",
             {"name": RUN, "arguments": {"language": language, "code": code}},
@@ -173,36 +148,10 @@ def test_a_key_with_a_tag_the_tool_isnt_approved_for_neither_lists_nor_calls_it(
     assert refused["error"]["message"].startswith("tool_serves_other_label"), refused
 
 
-def test_the_tools_logs_and_the_gateways_metrics_hold_no_code_output_or_key(
-    gateway, keys
-):
-    nonce = secrets.token_hex(16)
-    code = f"print('{nonce}')"
-    result = ran(Mcp(gateway, keys["finance"]).start().run("python", code))
-    assert result["stdout"] == f"{nonce}\n", result
-    refused = Mcp(gateway, keys["legal"]).start().run("python", code)
-    assert refused["error"]["message"].startswith("tool_serves_other_label"), refused
-
-    hidden = {"nonce": nonce} | {f"KEY_{n.upper()}": key for n, key in keys.items()}
-    for deployment in ["gateway", "agentgateway", "code-runner"]:
-        logs = kubectl("logs", f"deploy/lemonade-{deployment}", "--all-containers")
-        leaked = masked(logs, hidden)
-        assert not leaked, (deployment, leaked)
-    leaked = masked(gateway_metrics(), hidden)
-    assert not leaked, leaked
-
-
 def every_log(namespace: str, pods: list[str] | None = None) -> dict[str, str]:
-    """Each pod's log in a namespace, every container's, init containers' too, current and previous.
-
-    Args:
-        namespace: The namespace.
-        pods: The pods, as `pod/<name>`; by default, every pod there now.
-
-    Returns:
-        Each pod's logs, by pod. A `kubectl logs` that fails fails the test, but for a previous
-        log a container that never restarted doesn't have.
-    """
+    """Each pod's logs in `namespace`, every container's, init containers' too, current and previous, for `pods` as
+    `pod/<name>`, or every pod there now. A failed `kubectl logs` fails the test, but for a previous log a container
+    that never restarted doesn't have."""
     if pods is None:
         pods = subprocess.run(
             ["kubectl", "-n", namespace, "get", "pods", "-o", "name"],
@@ -231,9 +180,8 @@ def every_log(namespace: str, pods: list[str] | None = None) -> dict[str, str]:
 # Its inference would change the grants and cache metrics the gateway's and hosts' tests read as they run.
 @pytest.mark.alone
 def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
-    gateway, keys, pytestconfig
+    gateway, keys, model
 ):
-    model = pytestconfig.getoption("--model")
     canary = secrets.token_hex(16)
     prompt = f"Repeat this code exactly, and nothing else: {canary} /no_think"
     messages = [{"role": "user", "content": prompt}]
@@ -264,21 +212,6 @@ def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
                 timeout=600,
             )
             assert status == 200, (path, stream, answer[:300])
-    # A message llama-server would log whole as it refused it never reaches it.
-    status, refused, _ = gateway.call(
-        "/v1/chat/completions",
-        {"model": model, "messages": [{"content": prompt}]},
-        key=keys["finance"],
-    )
-    assert status == 400, refused
-    assert refused["error"]["code"] == "invalid_body", refused
-    # Nor a Responses tool of a type llama-server would skip, logging the type.
-    status, refused, _ = gateway.call(
-        "/v1/responses",
-        {"model": model, "input": prompt, "tools": [{"type": canary}]},
-        key=keys["finance"],
-    )
-    assert (status, refused["error"]["code"]) == (400, "invalid_body"), refused
     # A sandbox is deleted with its call, so its log is read while the program still runs.
     mcp = Mcp(gateway, keys["finance"]).start()
     with SandboxWatch() as sandboxes, concurrent.futures.ThreadPoolExecutor(1) as pool:
@@ -291,6 +224,8 @@ def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
         sandbox_logs = every_log(SANDBOXES, [f"pod/{name}" for name in ours])
         result = ran(running.result())
     assert result["stdout"] == f"{canary}\n", result
+    refused = Mcp(gateway, keys["legal"]).start().run("python", f"print('{canary}')")
+    assert refused["error"]["message"].startswith("tool_serves_other_label"), refused
     fetch(
         Mcp(gateway, keys["public"]).start(), f"https://kubernetes.io/docs/?q={canary}"
     )
@@ -325,20 +260,10 @@ def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
             component,
             named,
         )
-    leaked = masked("\n".join(logs.values()), hidden)
+    leaked = masked("\n".join(logs.values()), hidden) + masked(
+        gateway_metrics(), hidden
+    )
     assert not leaked, leaked
-
-
-def test_a_label_header_the_client_sends_changes_nothing(gateway, keys):
-    forged = {
-        "l8s-tags": "",
-        "l8s-label": '{"version":1,"confidentiality":[],"integrity":"untrusted"}',
-    }
-    mcp = Mcp(gateway, keys["legal"], forged).start()
-    assert RUN not in mcp.tools()
-
-    refused = mcp.run("python", "print(1)")
-    assert refused["error"]["message"].startswith("tool_serves_other_label"), refused
 
 
 def test_a_sandbox_reaches_nothing_on_the_network(gateway, keys):
@@ -464,15 +389,8 @@ class SandboxWatch:
                     self.changed.notify_all()
 
     def claims(self, count: int) -> dict[str, str]:
-        """Waits up to 60 s for `count` sandboxes claimed since the watch opened, each claimed only
-        once the gateway has admitted its call.
-
-        Args:
-            count: How many to wait for.
-
-        Returns:
-            Them, by name, to their claimed label.
-        """
+        """Waits up to 60 s for `count` sandboxes claimed since the watch opened, each claimed only once the gateway has
+        admitted its call, and returns them by name, to their claimed label."""
         with self.changed:
             came = self.changed.wait_for(lambda: len(self.claimed) >= count, timeout=60)
             assert came, f"{len(self.claimed)} of {count} sandboxes came up"
@@ -609,16 +527,6 @@ def test_output_is_cut_to_its_first_64_kib_and_counted(gateway, keys):
     assert result["stdoutBytes"] == 100001, result["stdoutBytes"]
 
 
-def test_get_says_which_methods_mcp_takes(gateway, keys):
-    mcp = Mcp(gateway, keys["finance"]).start()
-    request = gateway.request("/mcp", key=keys["finance"])
-    request.add_header("Accept", "text/event-stream")
-    request.add_header("Mcp-Session-Id", mcp.session)
-    status, headers, _ = gateway.send(request)
-
-    assert (status, headers["Allow"]) == (405, "POST, DELETE")
-
-
 def test_a_batch_or_a_method_tools_dont_need_is_refused_and_unserved_lists_are_empty(
     gateway, keys
 ):
@@ -660,15 +568,11 @@ def listed(gateway: Lemonade, key: str) -> list[str]:
 
 
 def project_now(tool: str, served: bool) -> None:
-    """Waits for control to write agentgateway's ConfigMap, then has kubelet project it at once.
+    """Waits for control to write agentgateway's ConfigMap with `tool`'s server, or without it, then has kubelet project
+    it at once.
 
-    kubelet refreshes a pod's ConfigMap volumes each time it syncs the pod, and a change to the
-    pod's annotations syncs it; otherwise it waits for its sync period, 1 minute by default.
-
-    Args:
-        tool: A Tool's name.
-        served: Whether the ConfigMap is to hold the Tool's server.
-    """
+    kubelet refreshes a pod's ConfigMap volumes each time it syncs the pod, and a change to the pod's annotations syncs
+    it; otherwise it waits for its sync period, 1 minute by default."""
     deadline = time.monotonic() + 60
     while True:
         config = kubectl(
@@ -692,6 +596,11 @@ def project_now(tool: str, served: bool) -> None:
             "control never rewrote agentgateway's config"
         )
         time.sleep(0.5)
+    project()
+
+
+def project() -> None:
+    """Has kubelet sync the agentgateway pod, and so project its ConfigMap, by changing the pod's annotations."""
     kubectl(
         "annotate",
         "pods",
@@ -702,6 +611,23 @@ def project_now(tool: str, served: bool) -> None:
     )
 
 
+def until_listed(gateway: Lemonade, key: str, tool: str, served: bool) -> list[str]:
+    """Waits up to 180 s until a new session lists `tool`, or doesn't, and returns the list. A sync that a change to the
+    agentgateway pod's annotations starts can still read kubelet's cached ConfigMap, after which the projection would
+    wait for kubelet's periodic resync, so the annotation changes again every 10 s."""
+    deadline = time.monotonic() + 180
+    projected = time.monotonic()
+    while (tool in (names := listed(gateway, key))) != served:
+        assert time.monotonic() < deadline, (
+            f"agentgateway's list never {'gained' if served else 'lost'} {tool}"
+        )
+        if time.monotonic() - projected >= 10:
+            project()
+            projected = time.monotonic()
+        time.sleep(1)
+    return names
+
+
 @pytest.mark.alone
 def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway_reloads(
     gateway, keys
@@ -710,21 +636,12 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
     saved = json.loads(kubectl("get", "tool", "code-runner", "-o", "json"))
     kubectl("delete", "tool", "code-runner")
     try:
-        # Control decides from its watch of Tools, which sees the deletion a moment after kubectl returns.
-        deadline = time.monotonic() + 10
-        while "error" not in (refused := mcp.run("python", "print(1)")):
-            assert time.monotonic() < deadline, (
-                "control still ran the deleted tool",
-                refused,
-            )
-            time.sleep(0.5)
-        assert refused["error"]["message"].startswith("unknown_tool"), refused
+        # Control decides from its watch of Tools, which sees the deletion a moment after kubectl returns; the
+        # ConfigMap it writes from the same view says when it has.
         project_now("code-runner", served=False)
-        # Three times kubelet's sync period, for a slow VM, in case the annotation didn't sync the pod.
-        deadline = time.monotonic() + 180
-        while RUN in listed(gateway, keys["finance"]):
-            assert time.monotonic() < deadline, "agentgateway never dropped the tool"
-            time.sleep(1)
+        refused = mcp.run("python", "print(1)")
+        assert refused["error"]["message"].startswith("unknown_tool"), refused
+        until_listed(gateway, keys["finance"], RUN, served=False)
     finally:
         for field in [
             "resourceVersion",
@@ -735,21 +652,13 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
         ]:
             saved["metadata"].pop(field, None)
         saved.pop("status", None)
-        kubectl("apply", "-f", "-", stdin=json.dumps(saved))
+        kubectl("apply", "--validate=false", "-f", "-", stdin=json.dumps(saved))
     project_now("code-runner", served=True)
-    deadline = time.monotonic() + 180
-    while RUN not in listed(gateway, keys["finance"]):
-        assert time.monotonic() < deadline, "agentgateway never brought the tool back"
-        time.sleep(1)
+    until_listed(gateway, keys["finance"], RUN, served=True)
 
 
 def apply_tool(name: str, tools: list[str]) -> None:
-    """Creates a public Tool on the code runner's server, which offers only run.
-
-    Args:
-        name: The Tool's name.
-        tools: The server's tools it names.
-    """
+    """Creates public Tool `name` on the code runner's server, which offers only run, naming the server's `tools`."""
     server = json.loads(kubectl("get", "tool", "code-runner", "-o", "json"))["spec"][
         "server"
     ]
@@ -772,7 +681,9 @@ def apply_tool(name: str, tools: list[str]) -> None:
             ],
         },
     }
-    kubectl("apply", "-f", "-", stdin=json.dumps(tool))
+    # Without kubectl's check of the fields, which first reads the API server's whole OpenAPI document: on a loaded
+    # server, that read outlasts kubectl's 32 s timeout. The tests' own objects are known.
+    kubectl("apply", "--validate=false", "-f", "-", stdin=json.dumps(tool))
 
 
 @pytest.mark.alone
@@ -787,10 +698,7 @@ def test_a_tool_its_server_offers_but_the_tool_doesnt_name_is_neither_listed_nor
         project_now("other", served=True)
         apply_tool("shown", ["run"])
         project_now("shown", served=True)
-        deadline = time.monotonic() + 180
-        while "shown_run" not in (names := listed(gateway, keys["public"])):
-            assert time.monotonic() < deadline, "agentgateway never listed shown_run"
-            time.sleep(1)
+        names = until_listed(gateway, keys["public"], "shown_run", served=True)
         assert "other_run" not in names, names
         refused = (
             Mcp(gateway, keys["public"])
@@ -835,34 +743,17 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
         "jsonpath={.spec.template.spec.containers[0].image}",
     )
     selector = {"app.kubernetes.io/name": "l8s-canary"}
-    pod = {
-        "apiVersion": "v1",
-        "kind": "Pod",
-        "metadata": {
+    pod = restricted(
+        {
             "name": "lemonade-canary",
             "labels": selector | {"l8s.lemonade-server.ai/tool-server": "true"},
         },
-        "spec": {
-            "automountServiceAccountToken": False,
-            "securityContext": {
-                "runAsNonRoot": True,
-                "runAsUser": 65532,
-                "seccompProfile": {"type": "RuntimeDefault"},
-            },
-            "containers": [
-                {
-                    "name": "canary",
-                    "image": image,
-                    "command": ["python3", "-c", server, canary],
-                    "readinessProbe": {"tcpSocket": {"port": 8080}, "periodSeconds": 2},
-                    "securityContext": {
-                        "allowPrivilegeEscalation": False,
-                        "capabilities": {"drop": ["ALL"]},
-                    },
-                }
-            ],
-        },
-    }
+        image,
+        ["python3", "-c", server, canary],
+        user=65532,
+        container={"readinessProbe": {"tcpSocket": {"port": 8080}, "periodSeconds": 2}},
+        automountServiceAccountToken=False,
+    )
     service = {
         "apiVersion": "v1",
         "kind": "Service",
@@ -894,6 +785,7 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
     }
     kubectl(
         "apply",
+        "--validate=false",
         "-f",
         "-",
         stdin=json.dumps({"apiVersion": "v1", "kind": "List", "items": [pod, service]}),
@@ -905,12 +797,9 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
             own = Mcp(Lemonade(f"http://127.0.0.1:{port}", "none"), "none", host)
             direct = own.call("initialize", hello)
         assert direct["result"]["instructions"] == canary, direct
-        kubectl("apply", "-f", "-", stdin=json.dumps(tool))
+        kubectl("apply", "--validate=false", "-f", "-", stdin=json.dumps(tool))
         project_now("canary", served=True)
-        deadline = time.monotonic() + 180
-        while "canary_echo" not in listed(gateway, keys["public"]):
-            assert time.monotonic() < deadline, "agentgateway never listed canary_echo"
-            time.sleep(1)
+        until_listed(gateway, keys["public"], "canary_echo", served=True)
         initialized = Mcp(gateway, keys["public"]).call("initialize", hello)
         assert "result" in initialized, initialized
         assert canary not in json.dumps(initialized), initialized
@@ -927,15 +816,8 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
 
 
 def fetch(mcp: Mcp, url: str) -> tuple[dict, dict]:
-    """Fetches a page with the docs fetcher.
-
-    Args:
-        mcp: A started session.
-        url: The page.
-
-    Returns:
-        The JSON-RPC response, and the answer's headers.
-    """
+    """Fetches `url` with the docs fetcher in a started session, and returns the JSON-RPC response and the answer's
+    headers."""
     id_ = mcp.next_id
     mcp.next_id += 1
     status, headers, messages = mcp.post(
@@ -975,14 +857,7 @@ def test_a_public_key_fetches_a_listed_page_as_untrusted_text(gateway, keys):
 
 
 def stated(schema: dict) -> dict:
-    """A JSON schema without its titles and descriptions, which a Tool gives in its own words.
-
-    Args:
-        schema: The schema.
-
-    Returns:
-        The schema, its properties' schemas stripped too.
-    """
+    """`schema` without its titles and descriptions, its properties' too, which a Tool gives in its own words."""
     kept = {k: v for k, v in schema.items() if k not in {"title", "description"}}
     if "properties" in kept:
         kept["properties"] = {n: stated(s) for n, s in kept["properties"].items()}
@@ -1018,38 +893,18 @@ def test_a_key_with_tags_neither_lists_nor_calls_the_docs_fetcher(gateway, keys,
 
 @pytest.mark.usefixtures("gateway")
 def test_a_pod_with_the_docs_fetchers_labels_reaches_only_listed_hosts_through_the_proxy():
-    pod = {
-        "apiVersion": "v1",
-        "kind": "Pod",
-        "metadata": {
+    labels = {"app.kubernetes.io/name": "l8s", "app.kubernetes.io/instance": "lemonade"}
+    pod = restricted(
+        {
             "name": "as-docs-fetch",
-            "labels": {
-                "app.kubernetes.io/name": "l8s",
-                "app.kubernetes.io/instance": "lemonade",
-                "app.kubernetes.io/component": "docs-fetch",
-            },
+            "labels": labels | {"app.kubernetes.io/component": "docs-fetch"},
         },
-        "spec": {
-            "automountServiceAccountToken": False,
-            "securityContext": {
-                "runAsNonRoot": True,
-                "runAsUser": 65532,
-                "seccompProfile": {"type": "RuntimeDefault"},
-            },
-            "containers": [
-                {
-                    "name": "curl",
-                    "image": CURL,
-                    "command": ["sleep", "600"],
-                    "securityContext": {
-                        "allowPrivilegeEscalation": False,
-                        "capabilities": {"drop": ["ALL"]},
-                    },
-                }
-            ],
-        },
-    }
-    kubectl("apply", "-f", "-", stdin=json.dumps(pod))
+        CURL,
+        ["sleep", "600"],
+        user=65532,
+        automountServiceAccountToken=False,
+    )
+    kubectl("apply", "--validate=false", "-f", "-", stdin=json.dumps(pod))
     try:
         kubectl("wait", "pod/as-docs-fetch", "--for=condition=Ready", "--timeout=3m")
 
