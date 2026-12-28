@@ -6,7 +6,7 @@ gateway:
   image: ghcr.io/example/l8s-gateway:dev
   apiServer: {cidrs: [192.0.2.1/32], ports: [6443]}
 registry:
-  address: registry.example:30500
+  address: registry.example:30050
   clients: [192.0.2.0/24]
 zot:
   enabled: true

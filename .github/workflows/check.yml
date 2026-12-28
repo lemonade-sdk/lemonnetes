@@ -15,8 +15,10 @@ on:
 permissions:
   contents: read
 
+# A pull request's newer commit cancels its older commit's first attempt. A rerun, attempt 2 or later, takes its run's
+# own group, so it cancels nothing.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && (github.run_attempt == '1' && format('{0}-first', github.ref) || format('{0}-rerun-{1}', github.ref, github.run_id)) || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -547,21 +549,23 @@ jobs:
         run: cargo about generate --fail --locked -o "$RUNNER_TEMP/NOTICES.html" about.hbs
 
   mutants:
-    name: Mutants (${{ matrix.shard }}/${{ inputs.full && 8 || 4 }})
+    name: Mutants (${{ matrix.shard }}/8)
     # Report only, while some mutants are reachable only from a cluster: a missed mutant or a timeout passes, listed in the
-    # summary. A pull request's own Rust; nightly, the whole tree, about 4.8 h of one runner, which main's pushes skip.
+    # summary. A pull request's own Rust, in 8 shards; nightly, 8 of the whole tree's 48, by the run's number, as its 4,017
+    # mutants take about 48 h of one runner, at 43.5 s each. Main's pushes skip it.
     if: github.event_name == 'pull_request' || inputs.full
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.full && 120 || 45 }}
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.full && '[0, 1, 2, 3, 4, 5, 6, 7]' || '[0, 1, 2, 3]') }}
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     env:
       CARGO_INCREMENTAL: 0
-      SHARDS: ${{ inputs.full && 8 || 4 }}
+      SHARDS: ${{ inputs.full && 48 || 8 }}
       BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
       SHARD: ${{ matrix.shard }}
+      RUN_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -614,7 +618,9 @@ jobs:
           echo "mutants.sh refused the diff with paths from the repository's root, as it should."
 
       - name: Mutants
-        run: bash .github/scripts/mutants.sh "$SHARD" "$SHARDS" "$BASE"
+        run: |
+          [ -n "$BASE" ] || SHARD=$((SHARD + 8 * (RUN_NUMBER % 6)))
+          bash .github/scripts/mutants.sh "$SHARD" "$SHARDS" "$BASE"
 
   comment-slop:
     name: Comment check
@@ -2465,7 +2471,7 @@ jobs:
           service: {type: LoadBalancer}
           # For the registry hosts pull from, once there are several; on a K3s server l8s install made, l8s reads them there.
           registry:
-            address: k3d-l8s-server-0:30500
+            address: k3d-l8s-server-0:30050
             clients: [198.19.128.0/17]  # where docker-network.sh puts the nodes
           zot:
             pvc: {storage: 5Gi}
@@ -2871,7 +2877,7 @@ jobs:
             grep -qF "ufw allow from $lan to any port $port" "$RUNNER_TEMP/dry-run-host-3.txt"
           done
           # zot's port stays closed on a host, which serves no registry, as the playbook's requirements say.
-          if grep -q 30500 < <(grep 'ufw allow' "$RUNNER_TEMP/dry-run-host-3.txt"); then echo "::error::l8s join let in zot's port, 30500, on a host"; exit 1; fi
+          if grep -q 30050 < <(grep 'ufw allow' "$RUNNER_TEMP/dry-run-host-3.txt"); then echo "::error::l8s join let in zot's port, 30050, on a host"; exit 1; fi
           if grep -q 'ufw allow' "$RUNNER_TEMP/dry-run-host-2.txt"; then echo "::error::l8s join changed ufw on a host where it's off"; exit 1; fi
 
       - name: Each joined at the server's version, by its name, and host-3 behind ufw, starting no WireGuard flow, serves other hosts its pods and metrics, and logs and exec

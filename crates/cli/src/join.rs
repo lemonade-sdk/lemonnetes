@@ -67,7 +67,7 @@ const JOIN_STUCK: &str = "K3s's agent hasn't joined, and keeps trying: sudo jour
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct JoinToken {
     /// The registry, as the K3s server's registries.yaml names it, such as
-    /// `server.example.lan:30500`; its host serves K3s on port 6443.
+    /// `server.example.lan:30050`; its host serves K3s on port 6443.
     pub registry: String,
     /// The K3s version the server runs, which the new host installs.
     pub k3s: String,
@@ -133,7 +133,7 @@ impl JoinToken {
 /// The host of `registry`, a `host:port`, refusing anything else.
 fn registry_host(registry: &str) -> Result<&str, String> {
     let refused =
-        || format!("{registry} isn't a registry's host:port, such as server.example.lan:30500");
+        || format!("{registry} isn't a registry's host:port, such as server.example.lan:30050");
     let (host, port) = registry.rsplit_once(':').ok_or_else(refused)?;
     let host_ok = match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
         Some(ip) => ip.parse::<Ipv6Addr>().is_ok(),
@@ -927,7 +927,7 @@ mod tests {
     fn token() -> JoinToken {
         JoinToken::parse(
             &serde_json::json!({
-                "registry": "server.example.lan:30500",
+                "registry": "server.example.lan:30050",
                 "k3s": "v1.37.1+k3s1",
                 "token": format!("K10{}::abcdef.0123456789abcdef", "0a".repeat(32)),
                 "registryCa": CA,
@@ -1203,22 +1203,22 @@ mod tests {
             .unwrap();
         let playbook = include_str!("../../../docs/playbooks/several-hosts.md")
             .replace('\r', "")
-            .replace("$server:30500", "server.example.lan:30500")
+            .replace("$server:30050", "server.example.lan:30050")
             .replace("\n   ", "\n");
         assert!(playbook.contains(&written), "{written}");
-        assert_eq!(registry_of(&written).unwrap(), "server.example.lan:30500");
+        assert_eq!(registry_of(&written).unwrap(), "server.example.lan:30050");
     }
 
     #[test]
     fn the_server_s_registry_is_the_one_its_registries_yaml_trusts_with_the_ca() {
         let refused = registry_of("mirrors:\n  \"*\":\n").unwrap_err();
         assert!(refused.contains("step 2"), "{refused}");
-        let other = "configs:\n  \"a:5000\":\n    tls:\n      ca_file: /etc/ssl/a.crt\n  \"b:30500\":\n    tls:\n      ca_file: /etc/rancher/k3s/l8s-registry-ca.crt\n  \"c:443\":\n";
-        assert_eq!(registry_of(other).unwrap(), "b:30500");
+        let other = "configs:\n  \"a:5000\":\n    tls:\n      ca_file: /etc/ssl/a.crt\n  \"b:30050\":\n    tls:\n      ca_file: /etc/rancher/k3s/l8s-registry-ca.crt\n  \"c:443\":\n";
+        assert_eq!(registry_of(other).unwrap(), "b:30050");
         // l8s reads only strings from registries.yaml, so the quoted and plain booleans and numbers
         // K3s's own fields take, in configs and mirrors, pass through serde-saphyr 3 as they are.
-        let typed = "mirrors:\n  \"b:30500\":\n    endpoint: [\"https://b:30500\"]\nconfigs:\n  \"b:30500\":\n    tls:\n      ca_file: \"/etc/rancher/k3s/l8s-registry-ca.crt\"\n      insecure_skip_verify: \"false\"\n    auth:\n      timeout: \"30\"\n  \"c:443\":\n    tls:\n      insecure_skip_verify: false\n";
-        assert_eq!(registry_of(typed).unwrap(), "b:30500");
+        let typed = "mirrors:\n  \"b:30050\":\n    endpoint: [\"https://b:30050\"]\nconfigs:\n  \"b:30050\":\n    tls:\n      ca_file: \"/etc/rancher/k3s/l8s-registry-ca.crt\"\n      insecure_skip_verify: \"false\"\n    auth:\n      timeout: \"30\"\n  \"c:443\":\n    tls:\n      insecure_skip_verify: false\n";
+        assert_eq!(registry_of(typed).unwrap(), "b:30050");
     }
 
     #[test]
@@ -1259,21 +1259,21 @@ mod tests {
         };
         for refused in [
             "server.example.lan",
-            "server example:30500",
+            "server example:30050",
             "server.example.lan:99999",
             "server.example.lan:0",
             "server.example.lan:+80",
             "server.example.lan:",
-            "[::::]:30500",
-            "[fd00::1:30500",
-            "fd00::1:30500",
+            "[::::]:30050",
+            "[fd00::1:30050",
+            "fd00::1:30050",
         ] {
             assert!(with("registry", refused).is_err(), "{refused}");
         }
         for taken in [
             "server.example.lan:65535",
-            "192.168.1.10:30500",
-            "[fd00::1]:30500",
+            "192.168.1.10:30050",
+            "[fd00::1]:30050",
         ] {
             assert!(with("registry", taken).is_ok(), "{taken}");
         }

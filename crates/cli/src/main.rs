@@ -158,7 +158,7 @@ enum Command {
         server_kind: Option<String>,
         /// Run as several hosts from the start, this host the first, so hosts join later with no
         /// pause in serving. It costs: a second copy of the models, in the registry, the
-        /// registry's memory, its port, 30500, open to the LAN, and its certificate, which lasts
+        /// registry's memory, its port, 30050, open to the LAN, and its certificate, which lasts
         /// 825 days, for the CA l8s keeps here to sign again. On an install that runs on one host,
         /// it switches now, with two pauses in serving, after asking.
         #[arg(long)]

@@ -531,6 +531,7 @@
                       },
                       "top_k": {
                         "format": "uint32",
+                        "maximum": 4294967295.0,
                         "minimum": 0.0,
                         "nullable": true,
                         "type": "integer"
@@ -581,6 +582,7 @@
                       },
                       "top_k": {
                         "format": "uint32",
+                        "maximum": 4294967295.0,
                         "minimum": 0.0,
                         "nullable": true,
                         "type": "integer"
