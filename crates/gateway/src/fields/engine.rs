@@ -152,6 +152,7 @@ pub fn for_engine(
                 raw("reasoning_effort").and_then(|value| serde_json::from_str::<String>(value).ok())
             }
             Route::Responses => raw("reasoning")
+                .filter(|value| value.starts_with('{'))
                 .and_then(|value| serde_json::from_str::<Reasoning>(value).ok())
                 .map(|reasoning| reasoning.effort),
             _ => None,

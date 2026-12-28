@@ -40,6 +40,9 @@ fn an_effort_of_none_or_minimal_turns_thinking_off_with_the_cards_other_sampling
         let responses = json!({"model": "m", "input": "hi", "reasoning": {"effort": effort}});
         let sent = sent_switching(Responses, &responses);
         assert_eq!(sent["chat_template_kwargs"], off, "{effort}");
+        let listed = json!({"model": "m", "input": "hi", "reasoning": [effort]});
+        let sent = sent_switching(Responses, &listed);
+        assert!(sent.get("temperature").is_none(), "{sent}");
     }
 }
 
