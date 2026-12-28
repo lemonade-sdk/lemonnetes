@@ -3895,7 +3895,16 @@ jobs:
       - name: Each update test ran in exactly one shard of each job that runs them in shards
         env:
           CPU: ${{ needs.e2e-cpu.result }}
+          WINDOWS: ${{ needs.e2e-windows.result }}
+          FLAVORS: ${{ needs.e2e-flavors.result }}
+          FULL: ${{ inputs.full }}
         run: |
           required=()
-          [ "$CPU" != success ] || required=(e2e-cpu-k3s)
+          [ "$CPU" != success ] || required+=(e2e-cpu-k3s)
+          [ "$WINDOWS" != success ] || required+=(e2e-windows)
+          if [ "$FLAVORS" = success ] && [ "$FULL" = true ]; then
+            for flavor in $(yq '.jobs.e2e-flavors.strategy.matrix.flavor[]' .github/workflows/check.yml); do
+              required+=("e2e-flavors-$flavor")
+            done
+          fi
           bash .github/scripts/shards-ran.sh "$RUNNER_TEMP/update-ids" "${required[@]}"
