@@ -12,7 +12,7 @@ while IFS='	' read -r want row flags; do
     echo "rendered, not refused: $row"
     failed=1
   elif ! printf '%s' "$said" | grep -qF -- "$want"; then
-    printf 'said %s\nnot: %s\n' "$said" "$want"
+    printf 'said %s\nnot: %s\n' "$(printf '%s' "$said" | head -n 3)" "$want"
     failed=1
   fi
 done < tests/refusals.txt

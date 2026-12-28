@@ -48,7 +48,12 @@ options listed here, and in its recipe's arguments, only the flags listed here. 
 {{- end }}
 {{- /* Lemonade registers a model and an engine alike as user.NAME, and control tells an engine draining in Lemonade
 from a model's own registration by name, so no model takes an engine's name. */}}
+{{- $names := dict }}
 {{- range $models }}
+{{- if hasKey $names .name }}
+{{- fail (printf "models lists %s twice" .name) }}
+{{- end }}
+{{- $_ := set $names .name true }}
 {{- if regexMatch (printf "^%s-.+-[0-9a-f]{8}$" (regexQuoteMeta $.Release.Name)) .name }}
 {{- fail (printf "models names %s, which has the shape of an engine's name in Lemonade, %s-<engine>-<8 hex digits>; give the model another name" .name $.Release.Name) }}
 {{- end }}
@@ -76,8 +81,13 @@ memory, 4,096. With hostKinds, l8s.lemonades sets it on each host, from the host
 {{- $_ := set $models .name . }}
 {{- end }}
 {{- $engines := list }}
+{{- $names := dict }}
 {{- range .Values.engines }}
-{{- $model := get $models .model | default dict }}
+{{- if hasKey $names .name }}
+{{- fail (printf "engines lists %s twice" .name) }}
+{{- end }}
+{{- $_ := set $names .name true }}
+{{- $model := get $models .model | required (printf "engine %s serves %s, which models doesn't list" .name .model) }}
 {{- if and (not $.Values.hostKinds) (not (hasKey . "ctxSize")) (has $model.recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) }}
 {{- $engines = append $engines (merge (dict "ctxSize" (ternary 4096 ($model.ctxSize | default 16384) $onCPU)) .) }}
 {{- else }}
@@ -287,12 +297,7 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- end }}
 {{- end }}
 {{- end }}
-{{- $names := dict }}
 {{- range $engines }}
-{{- if hasKey $names .name }}
-{{- fail (printf "engines lists %s twice" .name) }}
-{{- end }}
-{{- $_ := set $names .name true }}
 {{- if and .hostKind (not (hasKey $.Values.hostKinds .hostKind)) }}
 {{- fail (printf "engine %s's hostKind %s isn't in hostKinds" .name .hostKind) }}
 {{- end }}
@@ -780,9 +785,6 @@ changed engine is a new one, and Lemonade never reloads a name with other option
 {{- $model = . }}
 {{- end }}
 {{- end }}
-{{- if not $model }}
-{{- fail (printf "engine %s serves %s, which models doesn't list" $engine.name $engine.model) }}
-{{- end }}
 {{- $checkpoints := dict }}
 {{- range $role, $checkpoint := $model.checkpoints }}
 {{- $_ := set $checkpoints $role $checkpoint.checkpoint }}
@@ -802,10 +804,6 @@ changed engine is a new one, and Lemonade never reloads a name with other option
 {{- if or (hasKey $flags "--parallel") (hasKey $flags "-np") }}
 {{- fail (printf "model %s sets llama-server's slots; set engineParallel instead" $model.name) }}
 {{- end }}
-{{- if or (hasKey $flags "--cache-ram") (hasKey $flags "-cram") (hasKey $flags "--cache-idle-slots") }}
-{{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
-{{- end }}
-{{- include "l8s.refuseSharedCache" (list $flags (printf "model %s" $model.name)) }}
 {{- /* As many slots as the gateway sends at once, each with the engine's whole context. */}}
 {{- $slots := printf "--parallel %d" (int $root.Values.engineParallel) }}
 {{- /* No host-memory prompt cache, which can restore one conversation into another (llama.cpp issue 27148). */}}
@@ -942,29 +940,14 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- end }}
 {{- end }}
 {{- $only := .only }}
-{{- $indexes := dict }}
-{{- range $i, $model := $declared }}
-{{- if hasKey $indexes .name }}
-{{- fail (printf "models lists %s twice" .name) }}
-{{- end }}
-{{- $_ := set $indexes .name $i }}
-{{- end }}
-{{- $engines := dict }}
-{{- range $declaredEngines }}
-{{- if hasKey $engines .name }}
-{{- fail (printf "engines lists %s twice" .name) }}
-{{- end }}
-{{- $_ := set $engines .name true }}
-{{- if not (hasKey $indexes .model) }}
-{{- fail (printf "engine %s serves %s, which models doesn't list" .name .model) }}
-{{- end }}
-{{- end }}
 {{- $files := dict "defaults.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" true) | toPrettyJson)) }}
 {{- if $root.Values.models }}
 {{- $_ := set $files "download.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" false) | toPrettyJson)) }}
 {{- end }}
 {{- $pinned := list }}
+{{- $indexes := dict }}
 {{- range $i, $model := $declared }}
+{{- $_ := set $indexes $model.name $i }}
 {{- if or (kindIs "invalid" $only) (has $model.name $only) }}
 {{- $checkpoints := dict }}
 {{- range $role, $checkpoint := $model.checkpoints }}
@@ -975,7 +958,7 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- if $argsOption }}
 {{- $args := get ($model.recipeOptions | default dict) $argsOption | default "" }}
 {{- $flags := include "l8s.llamaArgs" $model | fromJson }}
-{{- if or (hasKey $flags "--cache-ram") (hasKey $flags "-cram") }}
+{{- if or (hasKey $flags "--cache-ram") (hasKey $flags "-cram") (hasKey $flags "--cache-idle-slots") }}
 {{- fail (printf "model %s sets llama-server's host-memory prompt cache, which the chart turns off (llama.cpp issue 27148)" $model.name) }}
 {{- end }}
 {{- include "l8s.refuseSharedCache" (list $flags (printf "model %s" $model.name)) }}
