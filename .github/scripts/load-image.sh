@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 # Loads the build job's images, l8s-NAME:ci from $RUNNER_TEMP/build/NAME.tar, into Docker and into the container runtime
-# of a cluster that cluster.sh started, or with k3d, of the cluster K3D_CLUSTER names, l8s by default.
+# of a cluster that cluster.sh started, or with k3d, of the cluster K3D_CLUSTER names, l8s by default. With --image, it
+# loads an image Docker already has, such as one demo.sh built.
 set -euo pipefail
 
-flavor=${1:?usage: load-image.sh k3s|kind|k0s|minikube|rke2|kubeadm|k3d NAME...}
+flavor=${1:?usage: load-image.sh k3s|kind|k0s|minikube|rke2|kubeadm|k3d NAME... or --image IMAGE}
 shift
-for name in "${@:?usage: load-image.sh FLAVOR NAME...}"; do
-  docker load -i "$RUNNER_TEMP/build/$name.tar"
-  image=l8s-$name:ci
+if [ "${1:-}" = --image ]; then
+  images=("${2:?usage: load-image.sh FLAVOR --image IMAGE}")
+else
+  images=()
+  for name in "${@:?usage: load-image.sh FLAVOR NAME...}"; do
+    docker load -i "$RUNNER_TEMP/build/$name.tar"
+    images+=("l8s-$name:ci")
+  done
+fi
+for image in "${images[@]}"; do
   case "$flavor" in
     k3s) docker save "$image" | sudo k3s ctr images import - ;;
     kind) kind load docker-image "$image" --name l8s ;;

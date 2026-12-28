@@ -117,7 +117,7 @@ build() {
     k0s) docker save "$tagged" | "${k0s[@]}" ctr images import - ;;
     kind) kind load docker-image "$tagged" ;;
     minikube) minikube image load "$tagged" ;;
-    k3d) bash .github/scripts/load-image.sh k3d "$tagged" ;;
+    k3d) bash .github/scripts/load-image.sh k3d --image "$tagged" ;;
   esac
   docker image rm "$tagged" > /dev/null
 }
