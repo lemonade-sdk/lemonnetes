@@ -48,7 +48,7 @@
     <text x="668" y="92" fill="#57606A">publishes nothing</text>
     <rect x="656" y="140" width="168" height="116" rx="12" fill="#F1F3F5" stroke="#1F2328" stroke-width="2"/>
     <text x="668" y="161" font-size="14" font-weight="700">And more</text>
-    <text x="668" y="178" fill="#57606A">mutants, 4 shards;</text>
+    <text x="668" y="178" fill="#57606A">mutants, 8 shards;</text>
     <text x="668" y="195" fill="#57606A">fuzzing, a minute a</text>
     <text x="668" y="212" fill="#57606A">target; the CLI on</text>
     <text x="668" y="229" fill="#57606A">Windows and macOS;</text>

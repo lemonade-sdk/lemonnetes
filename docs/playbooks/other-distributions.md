@@ -62,6 +62,8 @@ helm upgrade --install lemonnetes-crds oci://ghcr.io/lemonade-sdk/charts/lemonne
 
 Install the main chart with `--skip-crds`, and upgrade the CRD chart to the same version before each upgrade of it. `l8s install` leaves the definitions to the CRD chart, and while the two versions differ, stops before Helm runs, printing the command above.
 
+To upgrade with Helm, `--reset-then-reuse-values` keeps your settings and takes the new defaults, but removes a left-out model or engine without asking. Plain `--reuse-values` keeps every old value, so a newer chart refuses one it renamed, and changes nothing.
+
 On a cluster that already has the definitions, a cluster admin first marks them as the CRD release's, so Helm takes them over, then runs the command above:
 
 ```bash
