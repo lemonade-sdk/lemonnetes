@@ -2053,7 +2053,7 @@ mod tests {
 
     /// What a log writer has written so far.
     #[derive(Clone, Default)]
-    pub(super) struct Captured(pub(super) Arc<StdMutex<Vec<u8>>>);
+    pub(super) struct Captured(Arc<StdMutex<Vec<u8>>>);
 
     impl io::Write for Captured {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {

@@ -288,7 +288,6 @@ Once a watch of the API server has failed for 60 seconds, control refuses everyt
 The gateway writes one content-free JSON line per decision to stdout, in OpenTelemetry's field names where they exist, naming a tool call's tool but never its arguments.
 
 - **Refusals:** every refusal of a request under a valid key writes exactly one line, with its code.
-- **Tool calls:** each `tools/call` writes one line: control's decision, naming its tool, or, past its key's 2 running calls, `too_many_tool_calls`, refused before control decides it.
 - **Delivered or withheld:** a completed request's line says whether its answer was `delivered` or `withheld` (`l8s.answer`). A streamed answer goes out as it comes, so one whose key closed before its end is refused but delivered.
 - **Failures** end `request_failed`, with the error's kind (`error.type`) when the engine names one, never its message.
 
@@ -322,7 +321,7 @@ A Tool lists the tags it's approved for and the server's tools it approves, by n
 
 ### `/mcp` on the gateway
 
-`/mcp` takes POST, one JSON-RPC 2.0 message of at most 1 MiB, and DELETE. GET gets 405, since an idle server stream would outlive a revoked key. An MCP session belongs to the key that began it, and expires after 30 minutes unused. The gateway refuses batches, and passes `initialize`, `ping`, `tools/list`, `tools/call`, and their notifications and responses, so clients speak MCP 2025-11-25 or earlier. The gateway admits each `tools/call` among its key's 2 running calls, then control decides it before it leaves, and audits it; a refusal is a JSON-RPC error the model reads.
+`/mcp` takes POST, one JSON-RPC 2.0 message of at most 1 MiB, and DELETE. GET gets 405, since an idle server stream would outlive a revoked key. An MCP session belongs to the key that began it, and expires after 30 minutes unused. The gateway refuses batches, and passes `initialize`, `ping`, `tools/list`, `tools/call`, and their notifications and responses, so clients speak MCP 2025-11-25 or earlier. Control decides each `tools/call` before it leaves, and audits it; a refusal is a JSON-RPC error the model reads.
 
 The gateway sets `l8s-tags` to the key's tags, dropping any such header a client sends. agentgateway v1.8.1 allows each Tool by a CEL rule on that header, from a ConfigMap control writes, up to about a minute after a Tool changes; control refuses a deleted Tool's calls as soon as its watch sees the deletion. Only the gateway reaches agentgateway, which reaches only DNS and pods labeled `l8s.lemonade-server.ai/tool-server: "true"`.
 

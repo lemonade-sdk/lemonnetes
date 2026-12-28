@@ -421,8 +421,8 @@ impl Gateway {
         out
     }
 
-    /// Reads and checks one message for `key`, held by `user`, admits its tool call, if it's one,
-    /// among `key`'s calls, and decides it. Returns the body to send on, its id, and the call's
+    /// Reads and checks one message for `key`, held by `user`, decides its tool call, if it's
+    /// one, and admits it among `key`'s calls. Returns the body to send on, its id, and the call's
     /// admission.
     async fn message<B>(
         &self,
@@ -452,8 +452,23 @@ impl Gateway {
         let Some(tool) = &message.tool else {
             return Ok((received.body, message.id, None));
         };
-        // Admitted before it's decided, so each call writes one audit line: its refusal for the
-        // key's load, or its decision.
+        let (prefix, name) = tool.split_once('_').unwrap_or((tool, ""));
+        let decided = Name::new(prefix)
+            .map_err(|_| invalid("a tool's name is letters, digits, and punctuation"))
+            .and_then(|prefix| {
+                self.control
+                    .check_tool(key, &prefix, name)
+                    .map_err(Refusal::from)
+            });
+        if let Err(refusal) = decided {
+            // The message was taken, and its call refused, as a JSON-RPC error.
+            let status = if refusal.status == StatusCode::FORBIDDEN {
+                StatusCode::OK
+            } else {
+                refusal.status
+            };
+            return Err(Box::new(refused(status, &refusal, &message.id)));
+        }
         let Some(held) = tools.admit(key) else {
             // A tool's own failure, as the code runner answers when it's busy: MCP clients throw
             // an HTTP error away as a transport failure, but show a model this.
@@ -473,23 +488,6 @@ impl Gateway {
             ));
             return Err(Box::new(busy));
         };
-        let (prefix, name) = tool.split_once('_').unwrap_or((tool, ""));
-        let decided = Name::new(prefix)
-            .map_err(|_| invalid("a tool's name is letters, digits, and punctuation"))
-            .and_then(|prefix| {
-                self.control
-                    .check_tool(key, &prefix, name)
-                    .map_err(Refusal::from)
-            });
-        if let Err(refusal) = decided {
-            // The message was taken, and its call refused, as a JSON-RPC error.
-            let status = if refusal.status == StatusCode::FORBIDDEN {
-                StatusCode::OK
-            } else {
-                refusal.status
-            };
-            return Err(Box::new(refused(status, &refusal, &message.id)));
-        }
         Ok((received.body, message.id, Some(held)))
     }
 }
@@ -1188,49 +1186,6 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         assert!(body.starts_with(b"data: "), "{body:?}");
-    }
-
-    #[test]
-    fn a_call_past_the_keys_limit_is_audited_once_as_refused_and_never_decided() {
-        let logged = super::super::tests::Captured::default();
-        let seen = logged.clone();
-        let _logging = super::super::tests::log_json(move || seen.clone());
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let (gateway, _received) = gateway(StatusCode::OK).await;
-            gateway
-                .clone()
-                .handle(post(KEY, None, INITIALIZE))
-                .await
-                .unwrap();
-            let tools = gateway.tools.as_ref().unwrap();
-            let key = KeyHash::of(KEY);
-            let _running = [tools.admit(&key).unwrap(), tools.admit(&key).unwrap()];
-            let at = logged.0.lock().unwrap().len();
-            let call = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"runner_run","arguments":{}}}"#;
-            gateway
-                .clone()
-                .handle(post(KEY, Some("session-1"), call))
-                .await
-                .unwrap();
-            let text = logged.0.lock().unwrap()[at..].to_vec();
-            let audited: Vec<(Value, Value)> = String::from_utf8_lossy(&text)
-                .lines()
-                .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-                .filter(|line| line["target"] == "audit")
-                .map(|line| {
-                    let fields = &line["fields"];
-                    (fields["l8s.action"].clone(), fields["l8s.reason"].clone())
-                })
-                .collect();
-            assert_eq!(
-                audited,
-                [(json!("request_refused"), json!("too_many_tool_calls"))]
-            );
-        });
     }
 
     #[tokio::test]
