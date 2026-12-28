@@ -421,7 +421,7 @@ async fn reconcile<K: Judged>(
 fn error_policy<K: Judged>(object: Arc<K>, error: &kube::Error, _: Arc<Context<K>>) -> Action {
     tracing::event!(
         tracing::Level::WARN,
-        { l8s.kind = %K::kind(&()), error.r#type = api_failure(error), k8s.object.uid = object.uid() },
+        { l8s.kind = %K::kind(&()), error.r#type = api_failure(error), l8s.object.uid = object.uid() },
         "writing a status failed"
     );
     Action::requeue(RETRY)
@@ -486,8 +486,8 @@ async fn configure_tools(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use k8s_openapi::api::core::v1::{Node, Pod};
@@ -503,7 +503,7 @@ mod tests {
     use tokio::net::TcpListener;
     use tokio::time::Instant;
 
-    use super::{READ_TIMEOUT, older, sweeps};
+    use super::{Context, READ_TIMEOUT, error_policy, older, sweeps};
     use crate::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User};
     use crate::facts::{
         Control, PROBE_INTERVAL, PROBE_TIMEOUT, STALE_AFTER, Stores, api_failure, probe,
@@ -800,6 +800,56 @@ mod tests {
         }
         let lone = pod("gw-z", "2026-12-28T10:00:00Z", "l8s", "Running", None);
         assert_eq!(older(&[lone], "gw-b", now), vec![], "without its own pod");
+    }
+
+    /// What a log writer has written.
+    #[derive(Clone, Default)]
+    struct Written(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Written {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_status_write_names_its_object_by_uid_in_l8s_s_namespace() {
+        let client = Client::try_from(Config::new("http://127.0.0.1:1".parse().unwrap())).unwrap();
+        let (control, _) = control_through(client.clone());
+        let deployment: ModelDeployment = serde_json::from_value(json!({
+            "metadata": {"name": "engine", "namespace": "lemonade", "uid": "uid-engine"},
+            "spec": {"node": "node-a", "model": "qwen3", "trustedFor": [], "engineService": {"name": "engine"}},
+        }))
+        .unwrap();
+        let context = Arc::new(Context {
+            control,
+            api: Api::namespaced(client, "lemonade"),
+        });
+        let written = Written::default();
+        let writer = written.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .flatten_event(true)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            error_policy(
+                Arc::new(deployment),
+                &kube::Error::Api(Box::new(Status {
+                    code: 409,
+                    reason: "Conflict".to_owned(),
+                    ..Status::default()
+                })),
+                context,
+            );
+        });
+        let line: serde_json::Value = serde_json::from_slice(&written.0.lock().unwrap()).unwrap();
+        assert_eq!(line["l8s.object.uid"], "uid-engine", "{line}");
     }
 
     #[test]
