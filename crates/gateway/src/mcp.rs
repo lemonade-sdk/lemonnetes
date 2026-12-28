@@ -11,6 +11,7 @@ use control::policy::{Label, TOOL_ANSWER_TIMEOUT};
 use control::{KeyHash, Name, TAGS_HEADER, ToolCall, TraceId};
 use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, ORIGIN, RETRY_AFTER};
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
+use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
 use parking_lot::Mutex;
 use serde::Deserialize;
@@ -19,10 +20,11 @@ use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
+use crate::budget::holding;
 use crate::refusal::Refusal;
 use crate::routes::full;
 use crate::stream::Passed;
-use crate::{BoxError, Gateway, fields};
+use crate::{BoxError, Gateway, Infallible, fields};
 
 /// The largest message: a tool call's arguments, such as code to run, are well below it.
 const MAX_MESSAGE: usize = 1 << 20;
@@ -309,6 +311,14 @@ impl Tools {
     }
 }
 
+/// A message as it goes on: its body, its id, its tool call's admission, and its share of the
+/// body budget, held until the body is sent.
+type Taken = (
+    BoxBody<Bytes, Infallible>,
+    Value,
+    Option<OwnedSemaphorePermit>,
+);
+
 impl Gateway {
     pub(super) async fn call_tools<B>(
         &self,
@@ -371,12 +381,12 @@ impl Gateway {
                 Err(refusal) => return *refusal,
             }
         } else {
-            (Bytes::new(), Value::Null, None)
+            (Full::new(Bytes::new()).boxed(), Value::Null, None)
         };
-        if !body.is_empty() {
+        if method == Method::POST {
             upstream = upstream.header(CONTENT_TYPE, "application/json");
         }
-        let Ok(upstream) = upstream.body(Full::new(body).boxed()) else {
+        let Ok(upstream) = upstream.body(body) else {
             let refusal = invalid("a header of the request isn't valid");
             return refused(refusal.status, &refusal, &id);
         };
@@ -432,7 +442,7 @@ impl Gateway {
         tools: &Tools,
         session: Option<&str>,
         request: Request<B>,
-    ) -> Result<(Bytes, Value, Option<OwnedSemaphorePermit>), Box<Response<crate::Body>>>
+    ) -> Result<Taken, Box<Response<crate::Body>>>
     where
         B: http_body::Body<Data = Bytes>,
         B::Error: Into<BoxError>,
@@ -451,8 +461,10 @@ impl Gateway {
                 body.to_string(),
             )));
         }
+        let size = received.body.len();
+        let body = holding(received.body, received.budget, size);
         let Some(tool) = &message.tool else {
-            return Ok((received.body, message.id, None));
+            return Ok((body, message.id, None));
         };
         let session = session.map(|id| String::from(KeyHash::of(id)));
         // A string that reads as JSON is quoted, so `7` and `"7"` name two calls.
@@ -505,7 +517,7 @@ impl Gateway {
             busy.extensions_mut().insert(refusal);
             return Err(Box::new(busy));
         };
-        Ok((received.body, message.id, Some(held)))
+        Ok((body, message.id, Some(held)))
     }
 }
 

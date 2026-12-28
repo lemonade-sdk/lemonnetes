@@ -10,7 +10,7 @@ use http_body_util::{BodyExt, Full, Limited};
 use tokio::time::Instant;
 
 use crate::admit::Dispatched;
-use crate::budget::{MAX_BODY, Received};
+use crate::budget::{MAX_BODY, Received, holding};
 use crate::fields::{self, Route};
 use crate::refusal::Refusal;
 use crate::stream::{End, Ended, Passed, pumped};
@@ -162,10 +162,8 @@ impl Gateway {
             })?,
         };
         drop(compact);
-        for permit in [&mut budget.0, &mut budget.1] {
-            drop(permit.split(permit.num_permits().saturating_sub(sent.capacity())));
-        }
-        let sent = Bytes::from(sent);
+        let size = sent.capacity();
+        let sent = holding(Bytes::from(sent), budget, size);
         let upstream = Request::post(format!("http://{}{}", engine.endpoint, route.path()))
             .header(
                 AUTHORIZATION,
@@ -173,15 +171,7 @@ impl Gateway {
             )
             .header(CONTENT_TYPE, sent_type)
             .header(ACCEPT, accept.unwrap_or(HeaderValue::from_static("*/*")))
-            .body(
-                Full::new(sent)
-                    .map_frame(move |frame| {
-                        // The budget comes back once the body is sent and dropped.
-                        let _ = &budget;
-                        frame
-                    })
-                    .boxed(),
-            )
+            .body(sent)
             .map_err(|_| Refusal::not_ready().audited())?;
         let unreachable = |code, message: &str| {
             tracing::warn!(

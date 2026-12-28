@@ -343,6 +343,24 @@ fn a_tool_calls_audit_line_carries_its_request_id_allowed_or_refused() {
     assert_eq!(traced, expected, "{log}");
 }
 
+#[tokio::test]
+async fn a_message_holds_its_share_of_the_body_budget_until_it_goes_on() {
+    let (gateway, _received) = gateway(StatusCode::OK).await;
+    let full = gateway.body_budget.available_permits();
+    let tools = gateway.tools.as_ref().unwrap();
+    let key = KeyHash::of(KEY);
+    for body in [INITIALIZE, RUN] {
+        let request = mcp(KEY, None, body);
+        let taken = gateway.message(&key, TraceId::random(), "uid-alice", tools, None, request);
+        let Ok(taken) = taken.await else {
+            panic!("{body} was refused");
+        };
+        assert!(gateway.body_budget.available_permits() < full, "{body}");
+        drop(taken);
+        assert_eq!(gateway.body_budget.available_permits(), full, "{body}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_persons_messages_share_their_16_reads_across_their_keys() {
     let (gateway, _received) = gateway(StatusCode::OK).await;

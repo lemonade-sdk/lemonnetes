@@ -7,12 +7,13 @@ use std::time::Duration;
 use bytes::Bytes;
 use http::header::{ACCEPT, CONTENT_TYPE};
 use http::{HeaderValue, Request, StatusCode};
-use http_body_util::{BodyExt, Limited};
+use http_body_util::combinators::BoxBody;
+use http_body_util::{BodyExt, Full, Limited};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
 use crate::refusal::Refusal;
-use crate::{BoxError, Gateway};
+use crate::{BoxError, Gateway, Infallible};
 
 /// The largest request body accepted: prompts are text, and long ones are still well below this.
 pub(crate) const MAX_BODY: usize = 16 << 20;
@@ -36,6 +37,22 @@ pub(crate) struct Received {
     pub(crate) content_type: Option<HeaderValue>,
     pub(crate) budget: (OwnedSemaphorePermit, OwnedSemaphorePermit),
     pub(crate) body: Bytes,
+}
+
+/// A request's share of the body budget: its person's, then the gateway's.
+pub(crate) type Budget = (OwnedSemaphorePermit, OwnedSemaphorePermit);
+
+/// `body` as it goes on, holding `budget`, shrunk to the body's `size`, until it's sent and dropped.
+pub(crate) fn holding(body: Bytes, mut budget: Budget, size: usize) -> BoxBody<Bytes, Infallible> {
+    for permit in [&mut budget.0, &mut budget.1] {
+        drop(permit.split(permit.num_permits().saturating_sub(size)));
+    }
+    Full::new(body)
+        .map_frame(move |frame| {
+            let _ = &budget;
+            frame
+        })
+        .boxed()
 }
 
 impl Gateway {
