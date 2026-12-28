@@ -46,9 +46,20 @@ jobs:
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           RUN_URL: ${{ github.event.workflow_run.html_url }}
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+          CREATED: ${{ github.event.workflow_run.created_at }}
           TITLE: The ${{ github.event.workflow_run.name }} workflow fails on main
         run: |
           source .github/scripts/annotate-failures.sh "The workflow's issue"
+          # Runs finish out of order, as a scheduled one and one started by hand can: a newer run that finished
+          # reports instead.
+          newer=$(bash .github/scripts/retry.sh gh api -X GET "repos/$GH_REPO/actions/workflows/$WORKFLOW/runs" -f branch=main \
+            -f status=completed -f created=">$CREATED" -F per_page=100 --jq '[.workflow_runs[] | select(.event != "pull_request"
+              and .head_repository.full_name == env.GH_REPO and (.conclusion == "success" or .conclusion == "failure"))] | length')
+          if [ "$newer" != 0 ]; then
+            echo "A newer run of this workflow on main has finished, and its report stands."
+            exit 0
+          fi
           issue=$(bash .github/scripts/retry.sh gh issue list --label failing-on-main --state open --json number,title,body \
             --jq '[.[] | select(.title == env.TITLE)][0] // {}')
           number=$(jq -r '.number // empty' <<< "$issue")
