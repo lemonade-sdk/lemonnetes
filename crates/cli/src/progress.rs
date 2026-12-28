@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 use std::io::{IsTerminal, Write as _};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -15,8 +14,6 @@ use kube::{Api, Client};
 use crate::live;
 use crate::status::why_not_ready;
 
-/// Set by `--quiet`: nothing shows while l8s waits, though steps, results, and errors still do.
-pub static QUIET: AtomicBool = AtomicBool::new(false);
 /// How often a wait reads the cluster to say why it still waits.
 pub const POLL: Duration = Duration::from_secs(3);
 /// Off a terminal, the least time between two lines of one wait.
@@ -71,9 +68,7 @@ impl Waiting {
 
     fn on_stderr(what: String, showing: bool) -> Self {
         let dumb = std::env::var_os("TERM").is_some_and(|term| term == "dumb");
-        if QUIET.load(Ordering::Relaxed) {
-            Self::new(what, Shown::Quiet)
-        } else if !std::io::stderr().is_terminal() || dumb {
+        if !std::io::stderr().is_terminal() || dumb {
             Self::lines(what, Box::new(std::io::stderr()))
         } else {
             let waiting = Self::new(
@@ -563,35 +558,6 @@ pub async fn release_state(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    #[ignore = "run by a_quiet_wait_notes_nothing"]
-    fn a_quiet_wait_that_notes() {
-        Waiting::new("waiting".to_owned(), Shown::Quiet).note("l8s-noted");
-    }
-
-    #[test]
-    fn a_quiet_wait_notes_nothing() {
-        let ran = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                "progress::tests::a_quiet_wait_that_notes",
-                "--test-threads=1",
-                "--nocapture",
-            ])
-            .output()
-            .unwrap();
-        let (stdout, stderr) = (
-            String::from_utf8_lossy(&ran.stdout),
-            String::from_utf8_lossy(&ran.stderr),
-        );
-        assert!(
-            ran.status.success() && stdout.contains("1 passed"),
-            "{stdout}"
-        );
-        assert!(!stderr.contains("l8s-noted"), "{stderr}");
-    }
 
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
