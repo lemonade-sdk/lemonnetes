@@ -93,7 +93,7 @@ K3s can't move a cluster's networks, so `l8s install` refuses, changing nothing,
 
 ### The hardware
 
-Lemonade serves from a GPU (Vulkan, ROCm, or CUDA), an NPU, or the CPU, and the chart requests whatever a device plugin offers. Tested with AMD's device plugin: a Strix Halo's GPU, a Radeon Pro W7900 on ROCm, and Radeon 860M and 890M GPUs on Vulkan ([findings](findings.md#9-what-does-serving-from-several-hosts-take)); and the CPU, in CI. A Strix Halo's GPU maps system memory, GTT, up to 62.5 GiB by default, which Kubernetes doesn't count ([below](#engines-sized-under-the-gpus-memory)).
+Lemonade serves from a GPU (Vulkan, ROCm, or CUDA), an NPU, or the CPU, and the chart requests whatever a device plugin offers. Tested with AMD's device plugin: a Strix Halo's GPU, a Radeon Pro W7900 on ROCm, and Radeon 860M and 890M GPUs on Vulkan ([findings](findings.md#7-what-does-serving-from-several-hosts-take)); and the CPU, in CI. A Strix Halo's GPU maps system memory, GTT, up to 62.5 GiB by default, which Kubernetes doesn't count ([below](#engines-sized-under-the-gpus-memory)).
 
 ## Serving
 
