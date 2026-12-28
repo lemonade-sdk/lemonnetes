@@ -1692,33 +1692,13 @@ def test_a_gateway_rollout_drops_nothing(gateway, model, keys):
         gateway, keys["finance"], model, threads=8, name="gateway-rollout"
     ) as load:
         time.sleep(10)
+        old = kubectl(
+            "get", "pods", "-l", "app.kubernetes.io/component=gateway", "-o", "name"
+        ).split()
         started = time.monotonic()
         kubectl("rollout", "restart", "deploy/lemonade-gateway")
         kubectl("rollout", "status", "deploy/lemonade-gateway", "--timeout=10m")
-        old = json.loads(
-            kubectl(
-                "get",
-                "pods",
-                "-l",
-                "app.kubernetes.io/component=gateway",
-                "-o",
-                "json",
-            )
-        )["items"]
-        deadline = time.monotonic() + 700
-        while len(old) > 1 and time.monotonic() < deadline:
-            time.sleep(2)
-            old = json.loads(
-                kubectl(
-                    "get",
-                    "pods",
-                    "-l",
-                    "app.kubernetes.io/component=gateway",
-                    "-o",
-                    "json",
-                )
-            )["items"]
-        assert len(old) == 1, "the old gateway's pod was still there after 700 s"
+        kubectl("wait", "--for=delete", *old, "--timeout=700s")
         ended = time.monotonic()
         time.sleep(10)
     load.whole(started, ended)

@@ -691,25 +691,18 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
                 check=True,
                 capture_output=True,
             )
-        deadline = time.monotonic() + 120
-        while True:
-            placed_on = subprocess.run(
-                [
-                    "kubectl",
-                    "-n",
-                    namespace,
-                    "get",
-                    "pods",
-                    "-o",
-                    "jsonpath={.items[*].spec.nodeName}",
-                ],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.split()
-            if len(placed_on) == 6 or time.monotonic() > deadline:
-                break
-            time.sleep(2)
+        kubectl(
+            "-n",
+            namespace,
+            "wait",
+            "--for=condition=PodScheduled",
+            "pod",
+            "--all",
+            "--timeout=2m",
+        )
+        placed_on = kubectl(
+            "-n", namespace, "get", "pods", "-o", "jsonpath={.items[*].spec.nodeName}"
+        ).split()
         assert placed_on == [SERVER] * 6, placed_on
         # A pod that names its Node skips the scheduler, and the kubelet there reads its Secrets.
         named = subprocess.run(

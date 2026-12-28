@@ -276,22 +276,17 @@ def on_the_volume(program: str, *args: str) -> None:
             ],
         },
     }
-    pod = subprocess.run(
-        ["kubectl", "-n", "lemonade", "create", "-f", "-", "-o", "name"],
-        input=json.dumps(flip),
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+    pod = kubectl("create", "-f", "-", "-o", "name", stdin=json.dumps(flip)).strip()
     try:
-        deadline = time.monotonic() + 180
-        while (phase := kubectl("get", pod, "-o", "jsonpath={.status.phase}")) not in (
-            "Succeeded",
-            "Failed",
-        ):
-            assert time.monotonic() < deadline, f"{pod} is still {phase} after 3 min"
-            time.sleep(1)
-        assert phase == "Succeeded", kubectl("logs", pod)
+        terminated = "{.status.containerStatuses[0].state.terminated}"
+        kubectl("wait", pod, f"--for=jsonpath={terminated}", "--timeout=3m")
+        code = kubectl(
+            "get",
+            pod,
+            "-o",
+            "jsonpath={.status.containerStatuses[0].state.terminated.exitCode}",
+        )
+        assert code == "0", kubectl("logs", pod)
     finally:
         kubectl("delete", pod, "--ignore-not-found")
 
@@ -939,15 +934,6 @@ def test_a_revision_pin_downloads_its_snapshot_over_another_commit_s_with_the_sa
     until_ready({e["name"]: ("True", "EngineReady") for e in engines})
 
 
-def lemonade_ready() -> bool:
-    """Whether Lemonade's pod is ready, as its Service's endpoints follow it."""
-    (pod,) = json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))["items"]
-    return any(
-        c["type"] == "Ready" and c["status"] == "True"
-        for c in pod["status"].get("conditions", [])
-    )
-
-
 def pinned_path(model: dict) -> str:
     """The path Lemonade resolves a declared model's first pinned main file to.
 
@@ -976,15 +962,13 @@ def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_
     path = pinned_path(declared[0])
     before = lemonade_pod()["metadata"]["uid"]
     # Checked once already: Lemonade serves the model's engines.
-    assert lemonade_ready()
+    kubectl("wait", "pod", "-l", LEMONADE, "--for=condition=Ready", "--timeout=0s")
     on_the_volume(FLIP, path)
     try:
-        deadline = time.monotonic() + 120
-        while lemonade_ready():
-            assert time.monotonic() < deadline, (
-                "Lemonade stayed in rotation with a file that differs from its pin"
-            )
-            time.sleep(1)
+        # Out of rotation, as its Service's endpoints follow its readiness.
+        kubectl(
+            "wait", "pod", "-l", LEMONADE, "--for=condition=Ready=false", "--timeout=2m"
+        )
         # The pod goes unready as the registrar starts to unload the engines, and it logs this once they have.
         said = f"l8s: user.{name}'s files changed since their check"
         deadline = time.monotonic() + 60
@@ -994,10 +978,7 @@ def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_
     finally:
         # A second flip restores the file, and its check passes again.
         on_the_volume(FLIP, path)
-    deadline = time.monotonic() + 120
-    while not lemonade_ready():
-        assert time.monotonic() < deadline, "Lemonade never came back into rotation"
-        time.sleep(1)
+    kubectl("wait", "pod", "-l", LEMONADE, "--for=condition=Ready", "--timeout=2m")
     pod = json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))["items"][0]
     assert pod["metadata"]["uid"] == before, "Lemonade restarted"
 
@@ -1096,10 +1077,7 @@ def test_the_registrar_asks_lemonade_again_when_a_call_goes_unanswered(declared)
     on_the_volume(HOLD_WITH_A_PIPE, path, ASIDE)
     after = kubectl("logs", "deploy/lemonade", "-c", "register")
     assert after.count(said) > log.count(said), after
-    deadline = time.monotonic() + 120
-    while not lemonade_ready():
-        assert time.monotonic() < deadline, "Lemonade didn't come back into rotation"
-        time.sleep(1)
+    kubectl("wait", "pod", "-l", LEMONADE, "--for=condition=Ready", "--timeout=2m")
 
 
 def registered(name: str) -> bool:
