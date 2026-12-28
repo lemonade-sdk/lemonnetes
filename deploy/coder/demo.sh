@@ -280,16 +280,18 @@ if [ -n "$server" ]; then
     kubectl -n "$ns" get pods -o jsonpath='{range .items[*]}{.metadata.namespace} {.metadata.name} {.spec.nodeName}{"\n"}{end}'
   done | awk -v server="$server" 'NF == 3 && $3 != server')
 fi
-# An earlier version of the demo left this file from moving such pods until it had replaced alice's key.
+# The file stays from finding such pods until the commands below have replaced alice's key, so a run after the pods
+# moved, but before the key's rotation, stops too.
 if [ -n "$off" ] || [ -f .demo/key-exposed ]; then
+  [ -z "$off" ] || : > .demo/key-exposed
   {
     if [ -n "$off" ]; then
       echo "Pods run off the K3s server, $server, where their hosts could read alice's key or Coder's token:"
       awk '{print "  " $1 "/" $2 " on " $3}' <<< "$off"
       echo "Move them, replace alice's key once they're gone, restart the workspaces with it, and run the demo again:"
     else
-      echo "An earlier run moved pods off the K3s server, whose hosts could read alice's key, but stopped before it replaced"
-      echo "the key, as .demo/key-exposed records. Replace it, restart the workspaces with it, and run the demo again:"
+      echo "An earlier run found pods off the K3s server, whose hosts could read alice's key, and the key hasn't been replaced"
+      echo "since, as .demo/key-exposed records. Replace it, restart the workspaces with it, and run the demo again:"
     fi
     for ns in coder agents; do
       pods=$(awk -v ns="$ns" '$1 == ns {printf " pod/%s", $2}' <<< "$off")
@@ -301,7 +303,7 @@ if [ -n "$off" ] || [ -f .demo/key-exposed ]; then
       [ -z "$session" ] || echo "  $l8s -n $issuer key rotate --as l8s-demo --as-group l8s:operators --secret agents/$key --expires 7d"
     done
     echo "  kubectl -n agents rollout restart deployment"
-    [ ! -f .demo/key-exposed ] || echo "  rm .demo/key-exposed"
+    echo "  rm .demo/key-exposed"
     [ -z "$off" ] || echo "A pod whose local-path volume is bound to its host stays there until the volume's data moves."
   } >&2
   exit 2
