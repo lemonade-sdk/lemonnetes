@@ -1814,7 +1814,8 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
     try:
         streams = 2
         rate, tokens = held_tokens(gateway, finance_key, model, streams)
-        with concurrent.futures.ThreadPoolExecutor(streams) as pool:
+        pool = concurrent.futures.ThreadPoolExecutor(streams)
+        try:
             answers = [
                 pool.submit(long_answer, gateway, finance_key, model, True, tokens)
                 for _ in range(streams)
@@ -1843,6 +1844,9 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
             for answer in answers:
                 streamed = answer.result()
                 assert streamed["status"] == 200 and streamed["whole"], streamed
+        finally:
+            # Not waiting for the streams, which no timeout bounds while tokens come, so a failure reports at once.
+            pool.shutdown(wait=False)
         until_ready({e["name"]: ("True", "EngineReady") for e in installed["engines"]})
         asked(gateway, finance_key, model)
         assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
