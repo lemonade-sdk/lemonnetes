@@ -1301,9 +1301,7 @@ def long_answer(
             "ended": time.monotonic(),
         }
     with opened as answer:
-        for at, event in server_sent(answer):
-            if at > until:
-                break
+        for at, event in server_sent(answer, until):
             if event == "[DONE]":
                 done = True
                 continue

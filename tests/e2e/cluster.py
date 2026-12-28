@@ -42,9 +42,14 @@ def label(headers: dict | email.message.Message) -> dict:
     return value
 
 
-def server_sent(lines: Iterable[bytes]) -> Iterator[tuple[float, dict | str]]:
-    """Each `data:` event of a streamed answer as it arrives, with its monotonic time: decoded, or `[DONE]` as is."""
+def server_sent(
+    lines: Iterable[bytes], until: float = float("inf")
+) -> Iterator[tuple[float, dict | str]]:
+    """Each `data:` event of a streamed answer as it arrives, with its monotonic time: decoded, or `[DONE]` as is. Past
+    monotonic `until`, it stops at the next line, a heartbeat's too."""
     for line in lines:
+        if time.monotonic() > until:
+            return
         data = line.removeprefix(b"data:").strip()
         if line.startswith(b"data:") and data:
             yield time.monotonic(), "[DONE]" if data == b"[DONE]" else json.loads(data)
