@@ -18,6 +18,7 @@ use kube::{Api, Client, Resource, ResourceExt};
 
 use crate::config::OPERATORS;
 use crate::plan::{FIELD_MANAGER, write_private};
+use serde_json::Value;
 
 /// Taken off each requested lifetime, so a key the API server's clock sees as slightly longer
 /// still fits the install's maximum.
@@ -500,21 +501,86 @@ pub async fn close_key(
     delete_saved(saved, |_, key| String::from(KeyHash::of(key)) == name)
 }
 
-pub async fn list_keys(client: Client, namespace: &str) -> Result<String, String> {
-    let sessions = Api::<Session>::namespaced(client, namespace)
-        .list(&ListParams::default())
+/// The kind `K`'s objects in `namespace` as the API server prints them, in the columns its custom
+/// resource definition gives, as `kubectl get` lists them, with each date as an age.
+pub async fn printed<K>(client: Client, namespace: &str) -> Result<String, String>
+where
+    K: Resource<DynamicType = ()>,
+{
+    let request = hyper::Request::get(K::url_path(&(), Some(namespace)))
+        .header(
+            hyper::header::ACCEPT,
+            "application/json;as=Table;v=v1;g=meta.k8s.io",
+        )
+        .body(Vec::new())
+        .map_err(|e| e.to_string())?;
+    let listed: Value = client
+        .request(request)
         .await
-        .map_err(|e| refusal(&e, "listing keys"))?;
-    let mut rows = vec![["ID", "USER", "LABEL", "EXPIRES"].map(str::to_owned)];
-    for session in sessions {
-        rows.push([
-            session.metadata.name.clone().unwrap_or_default(),
-            holder(&session).to_owned(),
-            tags(&session.spec.label),
-            session.spec.expires_at.0.to_string(),
-        ]);
+        .map_err(|e| refusal(&e, &format!("listing {}", K::plural(&()))))?;
+    let columns: Vec<(usize, &Value)> = listed
+        .get("columnDefinitions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter(|(_, column)| column.get("priority").and_then(Value::as_i64).unwrap_or(0) == 0)
+        .collect();
+    let now = Timestamp::now();
+    let mut rows = vec![
+        columns
+            .iter()
+            .map(|(_, column)| {
+                column
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_uppercase()
+            })
+            .collect::<Vec<_>>(),
+    ];
+    for row in listed
+        .get("rows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let cells = row.get("cells").and_then(Value::as_array);
+        rows.push(
+            columns
+                .iter()
+                .map(
+                    |(at, column)| match cells.and_then(|cells| cells.get(*at)) {
+                        Some(Value::String(date))
+                            if column.get("type").and_then(Value::as_str) == Some("date") =>
+                        {
+                            date.parse::<Timestamp>().map_or_else(
+                                |_| date.clone(),
+                                |then| age(now.duration_since(then).as_secs()),
+                            )
+                        }
+                        Some(Value::String(text)) => text.clone(),
+                        Some(Value::Null) | None => "<none>".to_owned(),
+                        Some(other) => other.to_string(),
+                    },
+                )
+                .collect(),
+        );
     }
     Ok(table(&rows))
+}
+
+/// `seconds` as `kubectl get` gives an age, in its largest whole unit.
+fn age(seconds: i64) -> String {
+    if seconds < 120 {
+        format!("{}s", seconds.max(0))
+    } else if seconds < 7200 {
+        format!("{}m", seconds / 60)
+    } else if seconds < 172_800 {
+        format!("{}h", seconds / 3600)
+    } else {
+        format!("{}d", seconds / 86_400)
+    }
 }
 
 pub fn tags(tags: &[String]) -> String {
@@ -526,11 +592,12 @@ pub fn tags(tags: &[String]) -> String {
 }
 
 /// Rows in columns two spaces apart.
-pub fn table<const N: usize>(rows: &[[String; N]]) -> String {
-    let widths: Vec<usize> = (0..N)
+pub fn table<R: AsRef<[String]>>(rows: &[R]) -> String {
+    let columns = rows.iter().map(|r| r.as_ref().len()).max().unwrap_or(0);
+    let widths: Vec<usize> = (0..columns)
         .map(|i| {
             rows.iter()
-                .filter_map(|r| r.get(i))
+                .filter_map(|r| r.as_ref().get(i))
                 .map(|c| c.chars().count())
                 .max()
                 .unwrap_or(0)
@@ -539,6 +606,7 @@ pub fn table<const N: usize>(rows: &[[String; N]]) -> String {
     rows.iter()
         .map(|row| {
             let line: Vec<String> = row
+                .as_ref()
                 .iter()
                 .zip(&widths)
                 .map(|(cell, width)| format!("{cell:<width$}"))
@@ -571,21 +639,6 @@ pub async fn add_user(
         .map_err(|e| refusal(&e, &format!("applying User {name}")))?;
     eprintln!("User {name} is cleared for {}.", tags(&user.spec.clearance));
     Ok(())
-}
-
-pub async fn list_users(client: Client, namespace: &str) -> Result<String, String> {
-    let users = Api::<User>::namespaced(client, namespace)
-        .list(&ListParams::default())
-        .await
-        .map_err(|e| refusal(&e, "listing Users"))?;
-    let mut rows = vec![["NAME", "CLEARANCE"].map(str::to_owned)];
-    for user in users {
-        rows.push([
-            user.metadata.name.clone().unwrap_or_default(),
-            tags(&user.spec.clearance),
-        ]);
-    }
-    Ok(table(&rows))
 }
 
 /// Deletes `name`'s User, which closes all of the User's keys.

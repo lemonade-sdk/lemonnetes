@@ -44,6 +44,7 @@ use std::process::ExitCode;
 
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use control::KeyHash;
+use control::crd::{Model, ModelDeployment, Session, User};
 use k8s_openapi::jiff::SignedDuration;
 use kube::ResourceExt;
 
@@ -828,7 +829,17 @@ impl ModelsCommand {
             ModelsCommand::Show { name, .. } => {
                 print!("{}", models::show(&models::catalog(settings)?, &name)?);
             }
-            ModelsCommand::List { .. } => print!("{}", models::list(settings).await?),
+            ModelsCommand::List { .. } => {
+                let client = settings.client(false).await?;
+                print!(
+                    "{}",
+                    people::printed::<Model>(client.clone(), &settings.namespace).await?
+                );
+                print!(
+                    "\n{}",
+                    people::printed::<ModelDeployment>(client, &settings.namespace).await?
+                );
+            }
             ModelsCommand::Add { names, label, .. } => {
                 let (plan, note) = models::add_plan(settings, &names, &label)?;
                 if let Some(note) = note {
@@ -871,7 +882,7 @@ impl UserCommand {
                 people::add_user(client, namespace, &name, clearance, dry_run).await
             }
             UserCommand::List => {
-                print!("{}", people::list_users(client, namespace).await?);
+                print!("{}", people::printed::<User>(client, namespace).await?);
                 Ok(())
             }
             UserCommand::Remove { name } => {
@@ -963,7 +974,7 @@ impl KeyCommand {
                 issuer.rotate(&target, expires).await
             }
             KeyCommand::List => {
-                print!("{}", people::list_keys(client, namespace).await?);
+                print!("{}", people::printed::<Session>(client, namespace).await?);
                 Ok(())
             }
             KeyCommand::Close { id } => {

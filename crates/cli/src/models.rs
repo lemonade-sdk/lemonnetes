@@ -467,56 +467,6 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
     Ok(text)
 }
 
-/// The release's declared models, and the Models it serves, with their engines.
-pub async fn list(settings: &Settings) -> Result<String, String> {
-    let declared = array(&release_values(settings, false)?, "models");
-    let declared: Vec<&str> = declared.iter().filter_map(name_of).collect();
-    let client = settings.client(false).await?;
-    let served: BTreeMap<String, String> = list_kind(
-        &Api::<Model>::namespaced(client.clone(), &settings.namespace),
-        "Models",
-    )
-    .await?
-    .into_iter()
-    .filter_map(|m| Some((m.metadata.name?, m.spec.name)))
-    .collect();
-    let mut names: Vec<String> = declared.iter().map(|n| (*n).to_owned()).collect();
-    for name in served.values() {
-        if !names.contains(name) {
-            names.push(name.clone());
-        }
-    }
-    let mut engines: BTreeMap<String, (usize, usize)> = BTreeMap::new();
-    for engine in list_kind(
-        &Api::<ModelDeployment>::namespaced(client, &settings.namespace),
-        "ModelDeployments",
-    )
-    .await?
-    {
-        let Some(name) = served.get(&engine.spec.model) else {
-            continue;
-        };
-        let count = engines.entry(name.clone()).or_default();
-        count.1 += 1;
-        if crate::status::condition(engine.status.as_ref(), "Ready").is_ok() {
-            count.0 += 1;
-        }
-    }
-    let mut rows = vec![["NAME", "DECLARED", "ENGINES"].map(str::to_owned)];
-    for name in names {
-        let engines = engines.get(&name).map_or(String::new(), |(ready, all)| {
-            format!("{ready} of {all} ready")
-        });
-        let declared = if declared.contains(&name.as_str()) {
-            "yes"
-        } else {
-            ""
-        };
-        rows.push([name, declared.to_owned(), engines]);
-    }
-    Ok(table(&rows))
-}
-
 /// An engine's name for `model` and `tags`, within the chart's 40 characters.
 fn engine_name(model: &str, tags: &[String]) -> String {
     let joined = std::iter::once(model)

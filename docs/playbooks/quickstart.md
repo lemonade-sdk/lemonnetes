@@ -138,12 +138,12 @@ Add Qwen3-0.6B-GGUF, a small, fast model. Lemonade keeps serving while it downlo
 l8s models add Qwen3-0.6B-GGUF
 ```
 
-`l8s models list` lists the models your install serves:
+`l8s models list` lists the models your install serves, then each one's engines, with their hosts and whether they're ready:
 
 ```text
-NAME                         DECLARED  ENGINES
-Qwen3-4B-Instruct-2507-GGUF  yes       1 of 1 ready
-Qwen3-0.6B-GGUF              yes       1 of 1 ready
+NAME                                           SERVED AS                    RECIPE    APPROVED  AVAILABLE  AGE
+lemonade-qwen3-0.6b-gguf-748be709              Qwen3-0.6B-GGUF              llamacpp  []        True       2m
+lemonade-qwen3-4b-instruct-2507-gguf-1f753630  Qwen3-4B-Instruct-2507-GGUF  llamacpp  []        True       14m
 ```
 
 Ask the new one:
@@ -223,13 +223,13 @@ l8s key list
 It lists alice's two, the terminal's and Open WebUI's, and bob's:
 
 ```text
-ID                                                                USER   LABEL   EXPIRES
-ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f  bob    legal   2027-01-09T21:27:29Z
-bb0c372d38917db2a981bc5d3a15d31e1cbf82f18a5909bf94b9a5ae56756ffd  alice  public  2027-01-09T21:19:42Z
-edc77a4daa78f9b1b96f69864778d09cf66612bb8cd625d2b445f0f2c46e7f73  alice  public  2027-01-09T21:17:26Z
+NAME                                                              USER   LABEL       EXPIRES                AGE
+ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f  bob    ["legal"]   2027-01-09T21:27:29Z   3m
+bb0c372d38917db2a981bc5d3a15d31e1cbf82f18a5909bf94b9a5ae56756ffd  alice  []          2027-01-09T21:19:42Z   11m
+edc77a4daa78f9b1b96f69864778d09cf66612bb8cd625d2b445f0f2c46e7f73  alice  []          2027-01-09T21:17:26Z   13m
 ```
 
-Close bob's by the start of its ID in your own list, 8 characters or more:
+Each key's ID is its NAME. Close bob's by the start of its ID in your own list, 8 characters or more:
 
 ```bash
 l8s key close ab9199f5

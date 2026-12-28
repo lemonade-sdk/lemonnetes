@@ -906,3 +906,76 @@ async fn key_close_takes_a_unique_start_of_an_id() {
     assert_eq!(said(&one), format!("Closed key {}.\n", ids[0]));
     assert_eq!(left, [ids[1].clone()]);
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+async fn lists_come_in_the_definitions_printer_columns() {
+    let path = std::env::var("L8S_KUBECONFIG")
+        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+    let config = Config::from_custom_kubeconfig(
+        Kubeconfig::read_from(&path).unwrap(),
+        &KubeConfigOptions::default(),
+    )
+    .await
+    .unwrap();
+    let client = Client::try_from(config).unwrap();
+    let apply = PatchParams::apply("l8s-cli-test").force();
+    define_kinds(client.clone(), &apply).await;
+    let namespace = format!("l8s-cli-test-lists-{}", std::process::id());
+    let namespaces = Api::<Namespace>::all(client.clone());
+    namespaces
+        .patch(
+            &namespace,
+            &apply,
+            &Patch::Apply(
+                json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}}),
+            ),
+        )
+        .await
+        .unwrap();
+    Api::<crd::User>::namespaced(client.clone(), &namespace)
+        .patch(
+            "bob",
+            &apply,
+            &Patch::Apply(json!({
+                "apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": "User",
+                "metadata": {"name": "bob"}, "spec": {"clearance": ["legal"]}
+            })),
+        )
+        .await
+        .unwrap();
+    let l8s = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_l8s"))
+            .args(args)
+            .args(["-n", &namespace])
+            .env("L8S_KUBECONFIG", &path)
+            .env("XDG_CONFIG_HOME", std::env::temp_dir().join(&namespace))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let users = l8s(&["user", "list"]);
+    let keys = l8s(&["key", "list"]);
+    namespaces
+        .delete(&namespace, &DeleteParams::default())
+        .await
+        .unwrap();
+
+    let lines: Vec<Vec<&str>> = users
+        .lines()
+        .map(|line| line.split_whitespace().collect())
+        .collect();
+    assert_eq!(lines[0], ["NAME", "CLEARANCE", "AGE"], "{users}");
+    assert_eq!(lines[1][..2], ["bob", r#"["legal"]"#], "{users}");
+    assert!(lines[1][2].ends_with('s'), "{users}");
+    assert_eq!(
+        keys.split_whitespace().collect::<Vec<_>>(),
+        ["NAME", "USER", "LABEL", "EXPIRES", "AGE"],
+        "{keys}"
+    );
+}

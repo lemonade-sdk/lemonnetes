@@ -3380,7 +3380,7 @@ jobs:
           # 6. The list holds alice's two keys and bob's one, and bob's closed key is refused.
           source "$dir/close/1.sh" | tee keys.txt
           [ "$(awk '$2 == "alice"' keys.txt | wc -l)" = 2 ]
-          bob=$(awk '$2 == "bob" && $3 == "legal" {print $1}' keys.txt)
+          bob=$(awk '$2 == "bob" && $3 == "[\"legal\"]" {print $1}' keys.txt)
           [ -n "$bob" ]
           bob_key=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/keys/lemonade/bob")
           source "$dir/close/2.sh"

@@ -12,7 +12,7 @@ l8s models show Llama-3.2-3B-Instruct-GGUF
 l8s models add Llama-3.2-3B-Instruct-GGUF
 ```
 
-`add` upgrades the install as `l8s install --values` does, keeping its other models and settings. `l8s models list` then shows its models and engines. The new model's engine:
+`add` upgrades the install as `l8s install --values` does, keeping its other models and settings. `l8s models list` then shows its Models and engines, as `kubectl get models,modeldeployments` does. The new model's engine:
 
 - **With the chart's default engines:** one per chat model, for keys with no tags.
 - **With `engines` declared, or with `--label`:** one per new model, for keys with `--label`'s tags, or with none. `--label` first writes the default engines into your values, so later models get an engine only from `add` or `engines`.
