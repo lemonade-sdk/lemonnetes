@@ -28,6 +28,7 @@ const BATCH: &str = r#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#;
 const READ: &str = r#"{"jsonrpc":"2.0","id":1,"method":"resources/read"}"#;
 const UNVERSIONED: &str = r#"{"id":1,"method":"ping"}"#;
 const PING: &str = r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#;
+const LIST: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
 
 /// Control with every cache listed: alice, cleared for finance, holds `KEY` and `OTHER_KEY` at
 /// finance and `NARROWED_KEY` at `{finance, legal}`; tool `runner` is approved for finance, and
@@ -255,7 +256,7 @@ async fn a_call_of_a_tool_the_session_may_not_use_is_answered_with_an_error_and_
 #[test]
 fn every_refusal_on_mcp_after_the_key_check_writes_one_audit_line_naming_its_code() {
     logged(|log| async move {
-        let (gateway, _received) = gateway(StatusCode::OK).await;
+        let (gateway, received) = gateway(StatusCode::OK).await;
         called(&gateway, mcp(KEY, None, INITIALIZE)).await;
         let tools = gateway.tools.as_ref().unwrap();
         let other = KeyHash::of(OTHER_KEY);
@@ -276,6 +277,7 @@ fn every_refusal_on_mcp_after_the_key_check_writes_one_audit_line_naming_its_cod
                 403,
                 "label_exceeds_clearance",
             ),
+            (NARROWED_KEY, None, LIST, 403, "label_exceeds_clearance"),
         ] {
             let response = gateway.clone().handle(mcp(key, session, body)).await;
             let (answered, error) = answer(response.unwrap()).await;
@@ -289,6 +291,11 @@ fn every_refusal_on_mcp_after_the_key_check_writes_one_audit_line_naming_its_cod
         let refusal = busy.extensions().get::<Refusal>().map(|r| r.code);
         assert_eq!(refusal, Some("too_many_tool_calls"));
         forbade_once(&log, &mut at, "too_many_tool_calls");
+        assert_eq!(
+            received.lock().unwrap().len(),
+            1,
+            "only the first initialize"
+        );
     });
 }
 
@@ -397,24 +404,6 @@ async fn a_session_is_its_keys_alone_until_it_ends_and_get_is_refused() {
     let received = received.lock().unwrap();
     let methods: Vec<_> = received.iter().map(|r| r.0.clone()).collect();
     assert_eq!(methods, [Method::POST, Method::POST, Method::DELETE]);
-}
-
-#[tokio::test]
-async fn a_session_above_its_persons_clearance_now_lists_no_tools() {
-    let (gateway, received) = gateway(StatusCode::OK).await;
-    for body in [
-        INITIALIZE,
-        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
-    ] {
-        let (status, error) = called(&gateway, mcp(NARROWED_KEY, None, body)).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{error}");
-        let error: Value = serde_json::from_str(&error).unwrap();
-        let message = error["error"]["message"].as_str().unwrap();
-        let refused = "label_exceeds_clearance: this key may not use the tools";
-        assert!(message.starts_with(refused), "{error}");
-    }
-    let reached = received.lock().unwrap().len();
-    assert_eq!(reached, 0, "nothing reached the tools");
 }
 
 #[tokio::test]
