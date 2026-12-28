@@ -17,7 +17,8 @@ use super::{Gateway, MAX_ANSWER};
 
 /// How often the gateway asks each Lemonade which engines it has registered and loaded.
 const PRELOAD_EVERY: Duration = Duration::from_secs(5);
-const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a Lemonade gets to answer a GET, within Prometheus's 10 s scrape timeout for its metrics.
+const ASK_TIMEOUT: Duration = Duration::from_secs(5);
 /// On each engine's answer: `true` if the engine wasn't loaded when the request reached it.
 pub const COLD_START: HeaderName = HeaderName::from_static("l8s-cold-start");
 
@@ -159,12 +160,12 @@ impl Gateway {
 
     /// The answer to a GET of `path` from the Lemonade at `endpoint`, or `None` if it didn't
     /// give one in time.
-    async fn ask(&self, endpoint: &str, path: &str) -> Option<Bytes> {
+    pub(super) async fn ask(&self, endpoint: &str, path: &str) -> Option<Bytes> {
         let request = Request::get(format!("http://{endpoint}{path}"))
             .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
             .body(Empty::new().boxed())
             .ok()?;
-        let response = tokio::time::timeout(HEALTH_TIMEOUT, async {
+        let response = tokio::time::timeout(ASK_TIMEOUT, async {
             let response = self.client.request(request).await.ok()?;
             if !response.status().is_success() {
                 return None;

@@ -83,8 +83,6 @@ const USER_READS: usize = 16;
 const WAITING_SHARE: u32 = 4;
 /// Sessions whose last engine the gateway keeps; past this, it forgets the least recently used.
 const STICKY_SESSIONS: usize = 1024;
-/// How long Lemonade gets to serve its metrics, within Prometheus's 10 s scrape timeout.
-const LEMONADE_METRICS_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// What a path serves: an engine's route, which takes POST; the model list, or one model in it,
 /// which take GET; or the tools, which take POST and DELETE.
@@ -773,26 +771,11 @@ impl Gateway {
                     tracing::warn!(service, "no ready endpoint to read Lemonade's metrics from");
                     return None;
                 };
-                let request = Request::get(format!("http://{endpoint}/metrics"))
-                    .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
-                    .body(Full::new(Bytes::new()).boxed())
-                    .ok()?;
-                let read = async {
-                    let response = self.client.request(request).await.ok()?;
-                    if !response.status().is_success() {
-                        return None;
-                    }
-                    Limited::new(response.into_body(), MAX_ANSWER)
-                        .collect()
-                        .await
-                        .ok()
-                };
-                let Ok(Some(body)) = tokio::time::timeout(LEMONADE_METRICS_TIMEOUT, read).await
-                else {
+                let Some(body) = self.ask(endpoint, "/metrics").await else {
                     tracing::warn!(service, "couldn't read Lemonade's metrics");
                     return None;
                 };
-                String::from_utf8(body.to_bytes().into())
+                String::from_utf8(body.into())
                     .ok()
                     .map(|text| (service.as_str(), text))
             }))
