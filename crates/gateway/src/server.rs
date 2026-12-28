@@ -92,52 +92,31 @@ const LEMONADE_METRICS_TIMEOUT: Duration = Duration::from_secs(5);
 enum Served {
     Engine(Route),
     Models,
-    Model,
     Tools,
 }
 
 /// Where one model of the model list is, by its name: `/v1/models/{id}`.
 const MODEL_PATH: &str = "/v1/models/";
 
-/// The paths the gateway serves.
-const PATHS: [(&str, Served); 10] = [
-    (
-        "/v1/chat/completions",
-        Served::Engine(Route::ChatCompletions),
-    ),
-    ("/v1/responses", Served::Engine(Route::Responses)),
-    ("/v1/messages", Served::Engine(Route::Messages)),
-    ("/v1/embeddings", Served::Engine(Route::Embeddings)),
-    ("/v1/rerank", Served::Engine(Route::Rerank)),
-    (
-        "/v1/audio/transcriptions",
-        Served::Engine(Route::Transcriptions),
-    ),
-    ("/v1/audio/speech", Served::Engine(Route::Speech)),
-    (
-        "/v1/images/generations",
-        Served::Engine(Route::ImageGenerations),
-    ),
-    ("/mcp", Served::Tools),
-    ("/v1/models", Served::Models),
-];
-
 /// What `path` serves to `method`, or the refusal that says which methods or paths it takes.
 fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Response<Body>>> {
-    let found = PATHS
-        .iter()
-        .find(|(served, _)| *served == path)
-        .map(|(_, served)| served)
-        .or_else(|| {
-            path.strip_prefix(MODEL_PATH)
+    let found = Route::ALL
+        .into_iter()
+        .find(|route| route.path() == path)
+        .map(Served::Engine)
+        .or_else(|| match path {
+            "/mcp" => Some(Served::Tools),
+            "/v1/models" => Some(Served::Models),
+            _ => path
+                .strip_prefix(MODEL_PATH)
                 .filter(|id| !id.is_empty() && !id.contains('/'))
-                .map(|_| &Served::Model)
+                .map(|_| Served::Models),
         });
     match found {
-        Some(served @ (Served::Models | Served::Model)) if method == Method::GET => Ok(*served),
-        Some(served @ Served::Engine(_)) if method == Method::POST => Ok(*served),
+        Some(served @ Served::Models) if method == Method::GET => Ok(served),
+        Some(served @ Served::Engine(_)) if method == Method::POST => Ok(served),
         Some(served @ Served::Tools) if [Method::POST, Method::DELETE].contains(method) => {
-            Ok(*served)
+            Ok(served)
         }
         Some(served) => {
             let mut refusal = refused(
@@ -149,7 +128,7 @@ fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Re
                 anthropic,
             );
             let allowed = match served {
-                Served::Models | Served::Model => "GET",
+                Served::Models => "GET",
                 Served::Engine(_) => "POST",
                 // GET would open MCP's stream for a server's own messages, which no tool sends yet.
                 Served::Tools => "POST, DELETE",
@@ -160,7 +139,11 @@ fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Re
             Err(Box::new(refusal))
         }
         None => {
-            let listed: Vec<&str> = PATHS.iter().map(|(served, _)| *served).collect();
+            let listed: Vec<&str> = Route::ALL
+                .map(Route::path)
+                .into_iter()
+                .chain(["/mcp", "/v1/models"])
+                .collect();
             Err(Box::new(refused(
                 &Refusal::new(
                     StatusCode::NOT_FOUND,
@@ -880,7 +863,7 @@ impl Gateway {
         let key = key(request.headers());
         let name = match served {
             Served::Engine(route) => route.as_str(),
-            Served::Models | Served::Model => MODELS,
+            Served::Models => MODELS,
             Served::Tools => TOOLS,
         };
         // A caller without a valid key gets its refusal and loses the connection.
@@ -902,9 +885,6 @@ impl Gateway {
         let tags = label.to_string();
         let answered = match served {
             Served::Models => self
-                .models(&key, None)
-                .inspect(|_| self.metrics.request(name, &tags, "ok")),
-            Served::Model => self
                 .models(&key, path.strip_prefix(MODEL_PATH))
                 .inspect(|_| self.metrics.request(name, &tags, "ok")),
             Served::Engine(route) => {
@@ -1369,12 +1349,7 @@ impl Gateway {
             drop(permit.split(permit.num_permits().saturating_sub(sent.capacity())));
         }
         let sent = Bytes::from(sent);
-        // The route's own path, however the client reached it.
-        let path = PATHS
-            .iter()
-            .find(|(_, served)| matches!(served, Served::Engine(r) if *r == route))
-            .map_or("", |(path, _)| *path);
-        let upstream = Request::post(format!("http://{}{path}", engine.endpoint))
+        let upstream = Request::post(format!("http://{}{}", engine.endpoint, route.path()))
             .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
             .header(CONTENT_TYPE, sent_type)
             .header(ACCEPT, accept.unwrap_or(HeaderValue::from_static("*/*")))
@@ -4027,7 +4002,7 @@ mod tests {
             if status == StatusCode::NOT_FOUND {
                 let message = refused["error"]["message"].as_str().unwrap();
                 assert!(
-                    PATHS.iter().all(|(served, _)| message.contains(served)),
+                    Route::ALL.iter().all(|r| message.contains(r.path())),
                     "{message}"
                 );
                 assert!(

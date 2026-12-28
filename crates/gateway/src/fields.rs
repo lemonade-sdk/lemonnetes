@@ -76,6 +76,19 @@ impl Route {
         }
     }
 
+    pub(crate) fn path(self) -> &'static str {
+        match self {
+            Route::ChatCompletions => "/v1/chat/completions",
+            Route::Responses => "/v1/responses",
+            Route::Messages => "/v1/messages",
+            Route::Embeddings => "/v1/embeddings",
+            Route::Rerank => "/v1/rerank",
+            Route::Transcriptions => "/v1/audio/transcriptions",
+            Route::Speech => "/v1/audio/speech",
+            Route::ImageGenerations => "/v1/images/generations",
+        }
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Route::ChatCompletions => "chat_completions",
