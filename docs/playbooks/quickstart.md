@@ -179,15 +179,10 @@ Its answer also has `reasoning_content`: asked with a `reasoning_effort`, Qwen3-
 
 Open WebUI is a chat app for the browser. It runs in the **cluster**, the computers Kubernetes manages, here just this one, in its own **namespace**, a named part of the cluster with its own rules: Open WebUI reaches the gateway, and nothing outside the cluster.
 
-Its steps use `kubectl` and Helm, and a settings file from Lemonnetes. On Linux, point `kubectl` and Helm at your cluster, then download the file where the steps look for it:
+Its steps use `kubectl` and Helm. On Linux, point them at your cluster:
 
 ```bash
 export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
-curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o deploy/open-webui/values.yaml https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha/deploy/open-webui/values.yaml
-```
-
-```powershell
-curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o deploy/open-webui/values.yaml https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha/deploy/open-webui/values.yaml
 ```
 
 Then, in the same terminal, run steps 1 and 2 of [Open WebUI](connect-apps.md#open-webui). `l8s connect` gives Open WebUI a key of alice's, and prints an `env:` block for people building apps; Open WebUI's settings file already has it, so skip it.
