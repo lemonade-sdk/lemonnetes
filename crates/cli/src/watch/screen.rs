@@ -544,7 +544,7 @@ impl App {
                 );
             }
             Some((_, outcome)) => match outcome {
-                Outcome::Completed | Outcome::Allowed => {
+                Outcome::Completed => {
                     routed(&mut spans, Span::from(format!("{wire}▶")).green().bold());
                     spans.push(
                         Span::from(format!(" ✓{took}"))
@@ -552,6 +552,7 @@ impl App {
                             .add_modifier(Modifier::BOLD),
                     );
                 }
+                Outcome::Allowed => spans.push(Span::from(" ✓ allowed").green().bold()),
                 Outcome::Withheld(reason) => {
                     routed(&mut spans, Span::from(format!("{wire}▶")));
                     spans.push(
@@ -911,6 +912,36 @@ mod tests {
                 |line| line.contains(" Qwen3.6") && line.ends_with(" ✗ failed after 1.4s")
             ),
             "{small}"
+        );
+    }
+
+    #[test]
+    fn a_tool_call_let_through_shows_as_allowed_with_no_time() {
+        let mut app = App::new(snapshot(0), TimeZone::UTC);
+        let call = serde_json::json!({
+            "timestamp": "2026-12-19T03:48:00.000100Z",
+            "level": "INFO",
+            "fields": {
+                "event.name": "l8s.decision",
+                "l8s.action": "tool_call",
+                "l8s.decision": "allow",
+                "user.id": "aae58171-e659-4133-98d0-5cc7376fb90f",
+                "gen_ai.conversation.id": "4865b5df-ed8e-4287-9ad3-a035242eabf5",
+                "l8s.label": "finance",
+                "gen_ai.tool.name": "runner",
+            },
+            "target": "audit",
+        });
+        app.trace.take(POD, &call.to_string());
+        app.trace.admit();
+        assert_eq!(app.trace.admit().len(), 1);
+        let screen = shown(&app, at("03:48:01"));
+        let line = screen.lines().find(|line| line.contains("[runner]"));
+        assert!(
+            line.is_some_and(|line| line
+                .trim_end_matches(['│', ' '])
+                .ends_with("[runner] ✓ allowed")),
+            "{screen}"
         );
     }
 
