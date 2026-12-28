@@ -175,8 +175,7 @@ pub fn for_engine(
         let effort_off = effort
             .as_deref()
             .is_some_and(|effort| matches!(effort, "none" | "off"));
-        let from_effort =
-            effort.map(|effort| !matches!(effort.as_str(), "none" | "minimal" | "off"));
+        let from_effort = effort.map(|effort| effort != "minimal");
         let on = if lemonade_off || effort_off {
             Some(false)
         } else {
