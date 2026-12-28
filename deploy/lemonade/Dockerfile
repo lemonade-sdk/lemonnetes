@@ -8,11 +8,11 @@
 ARG SNAPSHOT=20261216T000000Z
 
 # Lemonade's image is amd64 only; its resources are the same files on every architecture.
-FROM --platform=linux/amd64 ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c AS lemonade
+FROM --platform=linux/amd64 ghcr.io/lemonade-sdk/lemonade-server:v2026.52.0@sha256:9d9bb0813fed04a0c65944ad31e53284deb61063d73c4cf39961dc3994a2e60d AS lemonade
 
 # lemond and its CLI for each architecture, from the same release's embeddable archives, which Lemonade's release
 # builds from the tag, as it builds its image.
-FROM --platform=$BUILDPLATFORM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS lemond
+FROM --platform=$BUILDPLATFORM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS lemond
 ADD --checksum=sha256:56deab304c058da23d435bb090baa3ea5af731d76d72b9e68b3798479e357909 \
     https://github.com/lemonade-sdk/lemonade/releases/download/v2026.50.10/lemonade-embeddable-2026.50.10-ubuntu-x64.tar.gz /src/amd64.tar.gz
 ADD --checksum=sha256:e7304dfcfcd21ae0256ed6d3e6d3ad642817adca9b16200b11aea59d9ca4d4d7 \
@@ -26,7 +26,7 @@ RUN mkdir /out && \
 # Debian's patches and hardening flags, but without LLVM, which Debian's build links for a fallback to RADV's own
 # compiler, ACO, and without window-system support, which llama.cpp's compute doesn't use. Debian 13's own Mesa is
 # older, so the image takes only this driver and its manifest, not Debian's mesa-vulkan-drivers.
-FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS radv
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS radv
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ARG SNAPSHOT
 RUN sed -i -e "s|^URIs: http://deb.debian.org/debian\$|URIs: http://snapshot.debian.org/archive/debian/$SNAPSHOT|" \
@@ -61,7 +61,7 @@ RUN cd /src; \
     strip --strip-unneeded "/out/$lib/libvulkan_radeon.so"; \
     find /out -exec touch -h -d @0 {} +
 
-FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 # Packages come from one moment of Debian's snapshot archive, its security updates included, so a rebuild installs the
 # same versions. That's HTTP, since the image has no CA certificates yet, and apt checks the snapshot's signature. Then
