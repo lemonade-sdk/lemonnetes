@@ -1582,21 +1582,25 @@ def long_answer(
 HOLD_SECONDS = 120
 
 
-def held_tokens(gateway: Lemonade, key: str, model: str) -> tuple[float, int]:
-    """Measures an engine's rate on a short stream, and sizes a long answer to hold its connection for `HOLD_SECONDS`.
+def held_tokens(
+    gateway: Lemonade, key: str, model: str, answers: int
+) -> tuple[float, int]:
+    """Measures an engine's rate on a short stream, and sizes each of `answers` long answers, which share the engine, to
+    hold its connection for `HOLD_SECONDS`.
 
     Args:
         gateway: The gateway.
         key: The key to ask with.
         model: The model to ask.
+        answers: How many long answers the engine serves at once.
 
     Returns:
-        The rate in tokens a second, and the tokens a long answer takes at it, at most 3,000.
+        The rate in tokens a second, and the tokens each long answer takes at its share of it, at most 1,500.
     """
     times = []
     long_answer(gateway, key, model, True, 64, times)
     rate = (len(times) - 1) / (times[-1] - times[0])
-    return rate, min(3000, int(rate * HOLD_SECONDS))
+    return rate, min(1500, int(rate / answers * HOLD_SECONDS))
 
 
 def chained(
@@ -1776,6 +1780,8 @@ def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key, set
 
 
 @pytest.mark.download_rollback
+# Past the setup and the 600 s the changed engines get to unload, so a slow answer fails that assertion.
+@pytest.mark.timeout(1200, method="thread")
 def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_once_those_unload(
     tmp_path, gateway, finance_key, settled
 ):
@@ -1806,11 +1812,13 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
     retired = old - now
     assert new and retired, (old, new)
     try:
-        rate, tokens = held_tokens(gateway, finance_key, model)
-        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        streams = 2
+        rate, tokens = held_tokens(gateway, finance_key, model, streams)
+        pool = concurrent.futures.ThreadPoolExecutor(streams)
+        try:
             answers = [
                 pool.submit(long_answer, gateway, finance_key, model, True, tokens)
-                for _ in range(2)
+                for _ in range(streams)
             ]
             deadline = time.monotonic() + 120
             while not any(loaded(name) for name in new):
@@ -1824,16 +1832,21 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
                 f"an answer ended before the rollback did: {rate:.1f} tokens/s on a short stream, {tokens} tokens "
                 f"each, the rollback {time.monotonic() - started:.0f} s"
             )
-            deadline = time.monotonic() + 900
+            deadline = time.monotonic() + 600
             while any(loaded(name) for name in new):
                 assert not any(loaded(name) for name in retired), (
                     "an old engine loaded beside a changed one still answering"
                 )
-                assert time.monotonic() < deadline, "a changed engine never unloaded"
+                assert time.monotonic() < deadline, (
+                    f"a changed engine never unloaded: {rate:.1f} tokens/s on a short stream, {tokens} tokens each"
+                )
                 time.sleep(1)
             for answer in answers:
                 streamed = answer.result()
                 assert streamed["status"] == 200 and streamed["whole"], streamed
+        finally:
+            # Not waiting for the streams, which no timeout bounds while tokens come, so a failure reports at once.
+            pool.shutdown(wait=False)
         until_ready({e["name"]: ("True", "EngineReady") for e in installed["engines"]})
         asked(gateway, finance_key, model)
         assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
