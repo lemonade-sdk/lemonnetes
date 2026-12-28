@@ -20,6 +20,8 @@ use kube::runtime::{reflector, watcher};
 use tokio::time::Sleep;
 
 use super::*;
+use crate::Config;
+use crate::harness::config;
 
 const KEY: &str = "l8s-finance";
 const OTHER_KEY: &str = "l8s-finance-other";
@@ -146,12 +148,14 @@ async fn gateway(status: StatusCode) -> (Arc<Gateway>, Received) {
     });
     let gateway = Gateway::new(
         control(),
-        "lemonade-key".to_owned(),
-        1 << 30,
-        Duration::from_secs(60),
-        4,
-    )
-    .with_tools(Some(url));
+        Config {
+            body_budget: 1 << 30,
+            idle_timeout: Duration::from_secs(60),
+            engine_parallel: 4,
+            tools: Some(url),
+            ..config()
+        },
+    );
     (Arc::new(gateway), received)
 }
 
@@ -661,16 +665,16 @@ async fn a_tools_quiet_stream_outlasts_the_chat_idle_timeout() {
             .await
             .unwrap();
     });
-    let gateway = Arc::new(
-        Gateway::new(
-            control(),
-            "lemonade-key".to_owned(),
-            1 << 30,
-            Duration::from_millis(50),
-            4,
-        )
-        .with_tools(Some(url)),
-    );
+    let gateway = Arc::new(Gateway::new(
+        control(),
+        Config {
+            body_budget: 1 << 30,
+            idle_timeout: Duration::from_millis(50),
+            engine_parallel: 4,
+            tools: Some(url),
+            ..config()
+        },
+    ));
 
     let response = gateway.handle(post(KEY, None, INITIALIZE)).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -853,10 +857,12 @@ fn a_key_runs_at_most_two_tool_calls_at_once() {
 async fn without_tools_the_route_says_so() {
     let gateway = Arc::new(Gateway::new(
         control(),
-        "lemonade-key".to_owned(),
-        1 << 30,
-        Duration::from_secs(60),
-        4,
+        Config {
+            body_budget: 1 << 30,
+            idle_timeout: Duration::from_secs(60),
+            engine_parallel: 4,
+            ..config()
+        },
     ));
     let (status, error) = answer(
         gateway

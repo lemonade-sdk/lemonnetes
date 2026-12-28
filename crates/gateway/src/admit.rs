@@ -201,7 +201,10 @@ impl Gateway {
         let engines = self.engines.lock();
         let room = |deployment: &str| {
             engines.get(deployment).map_or(
-                (self.engine_parallel, self.engine_parallel + ENGINE_WAITING),
+                (
+                    self.config.engine_parallel,
+                    self.config.engine_parallel + ENGINE_WAITING,
+                ),
                 |(admitted, running)| (running.available_permits(), admitted.available_permits()),
             )
         };
@@ -240,8 +243,8 @@ impl Gateway {
                 .entry(candidate.deployment.clone())
                 .or_insert_with(|| {
                     (
-                        Arc::new(Semaphore::new(self.engine_parallel + ENGINE_WAITING)),
-                        Arc::new(Semaphore::new(self.engine_parallel)),
+                        Arc::new(Semaphore::new(self.config.engine_parallel + ENGINE_WAITING)),
+                        Arc::new(Semaphore::new(self.config.engine_parallel)),
                     )
                 })
                 .clone();
@@ -299,7 +302,7 @@ impl Gateway {
                     let Ok(Ok(slot)) = slot else {
                         tracing::warn!(
                             deployment,
-                            seconds = self.slot_wait.as_secs(),
+                            seconds = self.config.slot_wait.as_secs(),
                             "a request waited the slot wait for an engine that stayed full"
                         );
                         return Waited::Full;
@@ -318,7 +321,7 @@ impl Gateway {
     /// The ready engines the key's session may use for `model`, read again for a request already
     /// open, once one is ready, waiting up to `hold` while they're all unready.
     async fn ready_held(&self, key: &KeyHash, model: &Name) -> Result<Vec<Candidate>, ErrorReply> {
-        let held = Instant::now() + self.hold;
+        let held = Instant::now() + self.config.hold;
         let mut changes = self.control.updates();
         loop {
             match self.control.ready_now(key, model) {
@@ -354,8 +357,8 @@ impl Gateway {
             "engine_busy",
             format!(
                 "the engine serving {model} at this key's label stayed full: this request waited {} s for one of its {} slots; try again shortly",
-                self.slot_wait.as_secs(),
-                self.engine_parallel
+                self.config.slot_wait.as_secs(),
+                self.config.engine_parallel
             ),
         )
     }
@@ -377,7 +380,7 @@ impl Gateway {
     ) -> Result<Dispatched, Refusal> {
         let busy =
             |message: String| Refusal::new(StatusCode::TOO_MANY_REQUESTS, "engine_busy", message);
-        let until = Instant::now() + self.slot_wait;
+        let until = Instant::now() + self.config.slot_wait;
         let mut room = None;
         loop {
             // One slot wait in all, however many engines the request waits for.
@@ -392,7 +395,7 @@ impl Gateway {
                 Placed::Busy => {
                     return Err(guard.refuse(busy(format!(
                         "every engine serving {model} at this key's label is full: each runs {} requests and has {ENGINE_WAITING} more waiting; try again shortly",
-                        self.engine_parallel
+                        self.config.engine_parallel
                     ))));
                 }
                 Placed::Admitted {

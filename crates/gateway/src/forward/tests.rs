@@ -17,6 +17,7 @@ use crate::routes::LABEL_HEADER;
 use crate::stream::{PING, PING_EVERY, TAIL};
 
 use super::*;
+use crate::Config;
 use crate::harness::*;
 
 #[tokio::test]
@@ -48,10 +49,10 @@ async fn a_request_that_waited_for_a_slot_goes_on_with_its_models_sampling_as_it
     let engine = tokio::net::TcpListener::from_std(engines.remove(0)).unwrap();
     let gateway = Arc::new(Gateway::new(
         control,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        1,
+        Config {
+            engine_parallel: 1,
+            ..config()
+        },
     ));
     let chat = |body: &'static str| {
         tokio::spawn(

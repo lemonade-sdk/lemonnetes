@@ -36,7 +36,7 @@ use tracing_appender::non_blocking::NonBlockingBuilder;
 
 use gateway::run_to_end;
 use gateway::transport::{self, HEADER_TIMEOUT, Sources, serve_tls};
-use gateway::{Gateway, routes};
+use gateway::{Config, Gateway, routes};
 
 const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13308);
 /// Kubelet's liveness probe, in plain HTTP, apart from the TLS port's connections.
@@ -48,8 +48,7 @@ const PLAIN_CONNECTIONS: usize = 4;
 const CERTIFICATE: &str = "/etc/l8s/tls/tls.crt";
 const KEY: &str = "/etc/l8s/tls/tls.key";
 const MAX_CONNECTIONS: usize = 512;
-/// Bytes of request bodies held at once, well under the gateway's memory limit: each counts
-/// twice while it's read and checked, then as sent on, and is never parsed into more.
+/// Well under the gateway's memory limit.
 const BODY_BUDGET: u32 = 128 << 20;
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
@@ -103,14 +102,9 @@ where
 
 /// What the chart passes the gateway in its environment.
 struct Settings {
-    lemonade_key: String,
+    gateway: Config,
     max_session: Duration,
-    idle: Duration,
     per_source: usize,
-    engine_parallel: usize,
-    headers: Duration,
-    slot_wait: Duration,
-    hold: Duration,
     drain: Duration,
 }
 
@@ -119,14 +113,18 @@ impl Settings {
         let seconds = |name| setting(name).map(Duration::from_secs);
         let max_days: u64 = setting("L8S_MAX_SESSION_DAYS")?;
         Ok(Self {
-            lemonade_key: setting("LEMONADE_API_KEY")?,
+            gateway: Config {
+                lemonade_key: setting("LEMONADE_API_KEY")?,
+                body_budget: BODY_BUDGET,
+                idle_timeout: seconds("L8S_IDLE_TIMEOUT_SECONDS")?,
+                headers_timeout: seconds("L8S_HEADERS_TIMEOUT_SECONDS")?,
+                slot_wait: seconds("L8S_SLOT_WAIT_SECONDS")?,
+                hold: seconds("L8S_HOLD_SECONDS")?,
+                engine_parallel: setting("L8S_ENGINE_PARALLEL")?,
+                tools: std::env::var("L8S_AGENTGATEWAY_URL").ok(),
+            },
             max_session: Duration::from_secs(max_days.saturating_mul(86_400)),
-            idle: seconds("L8S_IDLE_TIMEOUT_SECONDS")?,
             per_source: setting("L8S_CONNECTIONS_PER_SOURCE")?,
-            engine_parallel: setting("L8S_ENGINE_PARALLEL")?,
-            headers: seconds("L8S_HEADERS_TIMEOUT_SECONDS")?,
-            slot_wait: seconds("L8S_SLOT_WAIT_SECONDS")?,
-            hold: seconds("L8S_HOLD_SECONDS")?,
             drain: seconds("L8S_DRAIN_SECONDS")?,
         })
     }
@@ -159,18 +157,8 @@ async fn run() -> Result<(), String> {
         agentgateway()?,
     )
     .map_err(|e| e.to_string())?;
-    let gateway = Arc::new(
-        Gateway::new(
-            control,
-            settings.lemonade_key,
-            BODY_BUDGET,
-            settings.idle,
-            settings.engine_parallel,
-        )
-        .with_waits(settings.headers, settings.slot_wait)
-        .with_hold(settings.hold)
-        .with_tools(std::env::var("L8S_AGENTGATEWAY_URL").ok()),
-    );
+    let idle = settings.gateway.idle_timeout;
+    let gateway = Arc::new(Gateway::new(control, settings.gateway));
     tokio::spawn(certificate.clone().watch());
     tokio::spawn(gateway.clone().preload());
     let listener = TcpListener::bind(LISTEN)
@@ -219,7 +207,7 @@ async fn run() -> Result<(), String> {
                 let watcher = graceful.watcher();
                 tokio::spawn(async move {
                     let _held = (permit, admitted);
-                    serve_tls(stream, settings.idle, &acceptor, gateway, watcher).await;
+                    serve_tls(stream, idle, &acceptor, gateway, watcher).await;
                 });
             }
             ended = control_tasks.join_next() => {

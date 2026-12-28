@@ -143,7 +143,10 @@ impl Gateway {
     /// give one in time.
     pub(super) async fn ask(&self, endpoint: &str, path: &str) -> Option<Bytes> {
         let request = Request::get(format!("http://{endpoint}{path}"))
-            .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
+            .header(
+                AUTHORIZATION,
+                format!("Bearer {}", self.config.lemonade_key),
+            )
             .body(Empty::new().boxed())
             .ok()?;
         let response = tokio::time::timeout(ASK_TIMEOUT, async {
@@ -165,14 +168,18 @@ impl Gateway {
     async fn load(self: Arc<Self>, engine: String, endpoint: String) {
         let body = json!({"model_name": format!("user.{engine}")}).to_string();
         let Ok(request) = Request::post(format!("http://{endpoint}/api/v1/load"))
-            .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
+            .header(
+                AUTHORIZATION,
+                format!("Bearer {}", self.config.lemonade_key),
+            )
             .header(CONTENT_TYPE, "application/json")
             .body(Full::new(Bytes::from(body)).boxed())
         else {
             return;
         };
         let started = tokio::time::Instant::now();
-        match tokio::time::timeout(self.headers_timeout, self.client.request(request)).await {
+        match tokio::time::timeout(self.config.headers_timeout, self.client.request(request)).await
+        {
             Ok(Ok(response)) if response.status().is_success() => {
                 tracing::info!(
                     deployment = engine,

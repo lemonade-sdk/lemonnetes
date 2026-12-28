@@ -374,8 +374,8 @@ impl Gateway {
             .map(|engine| (engine.clone(), (0, 0)))
             .collect();
         for (engine, (admitted, running)) in self.engines.lock().iter() {
-            let running = self.engine_parallel - running.available_permits();
-            let held = self.engine_parallel + ENGINE_WAITING - admitted.available_permits();
+            let running = self.config.engine_parallel - running.available_permits();
+            let held = self.config.engine_parallel + ENGINE_WAITING - admitted.available_permits();
             loads.insert(engine.clone(), (running, held.saturating_sub(running)));
         }
         let now = Instant::now();
@@ -397,10 +397,10 @@ impl Gateway {
             sessions: self.control.sessions(),
             control_current: self.control.current().is_ok(),
             certificate_expires,
-            bodies_held: u64::from(self.body_budget_size).saturating_sub(
+            bodies_held: u64::from(self.config.body_budget).saturating_sub(
                 u64::try_from(self.body_budget.available_permits()).unwrap_or(u64::MAX),
             ),
-            body_budget: u64::from(self.body_budget_size),
+            body_budget: u64::from(self.config.body_budget),
         });
         full(
             StatusCode::OK,

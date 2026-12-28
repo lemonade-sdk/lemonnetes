@@ -11,7 +11,7 @@ use crate::harness::*;
 #[tokio::test]
 async fn every_series_known_without_a_request_is_listed_at_zero_before_any() {
     for (control, engines) in [(unlisted(), false), (control().0, true)] {
-        let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
+        let gateway = Gateway::new(control, config());
         // As main.rs does: the gateway doesn't start without its certificate.
         let response = gateway
             .metrics(
@@ -166,13 +166,7 @@ async fn metrics_count_by_route_tags_outcome_and_engine_and_name_no_person_or_ke
 
 #[tokio::test]
 async fn the_metrics_port_serves_get_metrics_alone() {
-    let gateway = Gateway::new(
-        control().0,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    );
+    let gateway = Gateway::new(control().0, config());
     for (request, status) in [
         (Request::get("/metrics"), StatusCode::OK),
         (Request::post("/metrics"), StatusCode::NOT_FOUND),
@@ -192,7 +186,7 @@ async fn the_metrics_port_serves_get_metrics_alone() {
 async fn the_counts_of_users_and_sessions_are_left_out_while_control_cant_decide_and_an_unknown_expiry_always()
  {
     for (control, users) in [(unlisted(), false), (control().0, true)] {
-        let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
+        let gateway = Gateway::new(control, config());
         let response = gateway
             .metrics(
                 &Request::get("/metrics")

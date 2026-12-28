@@ -12,6 +12,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::Instant;
 
 use super::*;
+use crate::Config;
 use crate::harness::*;
 
 #[test]
@@ -110,13 +111,7 @@ fn one_source_using_up_its_share_leaves_others_theirs() {
 async fn the_readmes_hello_is_answered_after_a_slow_load_in_many_small_writes() {
     let (control, _sessions, engine) = control();
     let engine = tokio::net::TcpListener::from_std(engine).unwrap();
-    let gateway = Arc::new(Gateway::new(
-        control,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let gateway = Arc::new(Gateway::new(control, config()));
     let (address, connector, _graceful) = front_door(&gateway, IDLE).await;
     let mut client = connector
         .connect(
@@ -181,13 +176,7 @@ fn a_header_line_that_isnt_http_is_answered_with_an_empty_400_and_logged_at_warn
             format!("\u{feff}Authorization: Bearer {KEY}\r\n"),
         ] {
             let (control, _sessions, _engine) = control();
-            let gateway = Arc::new(Gateway::new(
-                control,
-                "lemonade-key".to_owned(),
-                ROOMY,
-                IDLE,
-                PARALLEL,
-            ));
+            let gateway = Arc::new(Gateway::new(control, config()));
             let (address, connector, _graceful) = front_door(&gateway, IDLE).await;
             let mut client = connector
                 .connect(
@@ -248,10 +237,10 @@ async fn a_client_that_stops_reading_a_stream_loses_its_connection_and_its_engin
     let engine = tokio::net::TcpListener::from_std(engine).unwrap();
     let gateway = Arc::new(Gateway::new(
         control,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        1,
+        Config {
+            engine_parallel: 1,
+            ..config()
+        },
     ));
     let stall = Duration::from_secs(1);
     let (address, connector, graceful) = front_door(&gateway, stall).await;

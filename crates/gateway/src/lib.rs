@@ -60,42 +60,39 @@ const MAX_ANSWER: usize = 8 << 20;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// How long an answer that isn't streamed may take to load, prefill, and generate, as the chart's
-/// default: Lemonade sends its headers only once it's done.
-const HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
-
-/// How long an admitted request waits for one of its engine's slots, as the chart's default: long
-/// enough for a model's load and a long answer ahead of it.
-const SLOT_WAIT: Duration = Duration::from_secs(300);
-
-/// How long a request waits for its engine to become ready, as the chart's default: through the
-/// kubelet's delivery of a changed engine list, up to its 60 s sync, its pins, and a load.
-const HOLD: Duration = Duration::from_secs(120);
+/// What the chart sets for the gateway, beside control.
+pub struct Config {
+    pub lemonade_key: String,
+    /// Bytes of request bodies held at once: each counts twice while it's read and checked, then
+    /// as sent on, and is never parsed into more.
+    pub body_budget: u32,
+    /// How long a streamed answer may be silent before it ends as not whole.
+    pub idle_timeout: Duration,
+    /// How long an answer that isn't streamed gets until its headers, and a Messages API stream
+    /// gets of silence: Lemonade's converter drops its own heartbeats there, so a prefill sends
+    /// nothing at all.
+    pub headers_timeout: Duration,
+    /// How long an admitted request waits for a slot.
+    pub slot_wait: Duration,
+    /// How long a request whose model has engines at its label, none ready, waits for one.
+    pub hold: Duration,
+    /// Requests each engine works on at once: its llama-server's slots.
+    pub engine_parallel: usize,
+    /// agentgateway's URL, if this install serves tools.
+    pub tools: Option<String>,
+}
 
 pub struct Gateway {
     control: Control,
-    lemonade_key: String,
+    config: Config,
     /// Bytes of request bodies held at once, from before one is read until it's sent on: each
     /// takes twice its declared length, or `MAX_BODY`, while it's read and checked, then the
     /// size of the body sent on.
     body_budget: Arc<Semaphore>,
-    body_budget_size: u32,
     /// By `User` UID.
     user_shares: Mutex<HashMap<String, UserShare>>,
     /// By label: the bytes its requests waiting for a slot hold.
     waiting_shares: Mutex<HashMap<String, Arc<Semaphore>>>,
-    /// How long a streamed answer may be silent before it ends as not whole.
-    idle_timeout: Duration,
-    /// How long an answer that isn't streamed gets until its headers, and a Messages API stream
-    /// gets of silence: Lemonade's converter drops its own heartbeats there, so a prefill sends
-    /// nothing at all.
-    headers_timeout: Duration,
-    /// How long an admitted request waits for a slot.
-    slot_wait: Duration,
-    /// How long a request whose model has engines at its label, none ready, waits for one.
-    hold: Duration,
-    /// Requests each engine works on at once: its llama-server's slots, which the chart sets.
-    engine_parallel: usize,
     client: Client<HttpConnector, BoxBody<Bytes, Infallible>>,
     engines: Mutex<HashMap<String, Admission>>,
     waits: Mutex<HashMap<String, Waits>>,
@@ -105,33 +102,19 @@ pub struct Gateway {
     /// its Lemonade is replaced: Lemonade unloads every engine to retry a failed load.
     load_asked: Mutex<HashMap<String, String>>,
     metrics: Arc<Metrics>,
-    /// agentgateway, if this install serves tools.
     tools: Option<mcp::Tools>,
 }
 
 impl Gateway {
-    pub fn new(
-        control: Control,
-        lemonade_key: String,
-        body_budget: u32,
-        idle_timeout: Duration,
-        engine_parallel: usize,
-    ) -> Self {
+    pub fn new(control: Control, config: Config) -> Self {
         let mut connector = HttpConnector::new();
         connector.set_connect_timeout(Some(CONNECT_TIMEOUT));
         connector.set_nodelay(true);
         Self {
             control,
-            lemonade_key,
-            body_budget: Arc::new(Semaphore::new(body_budget as usize)),
-            body_budget_size: body_budget,
+            body_budget: Arc::new(Semaphore::new(config.body_budget as usize)),
             user_shares: Mutex::default(),
             waiting_shares: Mutex::default(),
-            idle_timeout,
-            headers_timeout: HEADERS_TIMEOUT,
-            slot_wait: SLOT_WAIT,
-            hold: HOLD,
-            engine_parallel,
             // Lemonade closes a connection after a streamed answer though it says keep-alive, so a
             // reused one can fail a request already sent.
             client: Client::builder(TokioExecutor::new())
@@ -142,31 +125,9 @@ impl Gateway {
             sticky: Mutex::default(),
             load_asked: Mutex::default(),
             metrics: Arc::default(),
-            tools: None,
+            tools: config.tools.clone().map(mcp::Tools::new),
+            config,
         }
-    }
-
-    /// Gives an answer that isn't streamed `headers_timeout` until its headers, and an admitted
-    /// request `slot_wait` for a slot.
-    #[must_use]
-    pub fn with_waits(mut self, headers_timeout: Duration, slot_wait: Duration) -> Self {
-        self.headers_timeout = headers_timeout;
-        self.slot_wait = slot_wait;
-        self
-    }
-
-    /// Holds a request whose engines are all unready for up to `hold`, until one is ready.
-    #[must_use]
-    pub fn with_hold(mut self, hold: Duration) -> Self {
-        self.hold = hold;
-        self
-    }
-
-    /// Serves `/mcp` through agentgateway at `url`, if there is one.
-    #[must_use]
-    pub fn with_tools(mut self, url: Option<String>) -> Self {
-        self.tools = url.map(mcp::Tools::new);
-        self
     }
 }
 

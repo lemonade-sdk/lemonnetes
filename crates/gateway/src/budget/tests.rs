@@ -12,11 +12,12 @@ use http_body_util::{BodyExt, Empty, Full, StreamBody};
 use serde_json::Value;
 use tokio::time::Instant;
 
+use crate::fields;
 use crate::fields::Route;
 use crate::forward::{NAME_ROOM, THINKING_ROOM};
-use crate::{HEADERS_TIMEOUT, fields};
 
 use super::*;
+use crate::Config;
 use crate::harness::*;
 
 #[tokio::test(start_paused = true)]
@@ -24,10 +25,10 @@ async fn a_body_waits_for_room_in_the_byte_budget_before_it_is_read_and_is_count
     // A body takes twice its length while it's read: 64 bytes fill 128.
     let gateway = Arc::new(Gateway::new(
         control().0,
-        "lemonade-key".to_owned(),
-        128,
-        IDLE,
-        PARALLEL,
+        Config {
+            body_budget: 128,
+            ..config()
+        },
     ));
     let request = |length: u64, polled: Arc<AtomicBool>| {
         Request::post("/v1/chat/completions")
@@ -83,10 +84,10 @@ async fn a_persons_stalled_bodies_hold_at_most_a_quarter_across_their_keys() {
     );
     let gateway = Arc::new(Gateway::new(
         control,
-        "lemonade-key".to_owned(),
-        128 << 20,
-        IDLE,
-        PARALLEL,
+        Config {
+            body_budget: 128 << 20,
+            ..config()
+        },
     ));
     // Two bodies per key that say 16 MiB and never arrive: 256 MiB, twice the budget.
     let stalled: Vec<_> = alice
@@ -144,10 +145,10 @@ async fn padded_bodies_waiting_behind_a_full_engine_hold_only_what_goes_on_and_l
         let (control, engines) = world(&["finance", "legal"], &people, false);
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
-            128 << 20,
-            IDLE,
-            PARALLEL,
+            Config {
+                body_budget: 128 << 20,
+                ..config()
+            },
         ));
         let _fillers = fill(&gateway, &engines[0], "l8s-d").await;
         let holders: Vec<_> = keys
@@ -204,10 +205,10 @@ async fn requests_waiting_at_one_label_hold_at_most_a_quarter_and_the_next_is_to
     let budget: u32 = 1 << 20;
     let gateway = Arc::new(Gateway::new(
         control,
-        "lemonade-key".to_owned(),
-        budget,
-        IDLE,
-        PARALLEL,
+        Config {
+            body_budget: budget,
+            ..config()
+        },
     ));
     let _fillers = fill(&gateway, &engines[0], "l8s-d").await;
     let prompt = format!(
@@ -307,10 +308,11 @@ fn every_refusal_after_a_wait_for_a_body_or_the_budget_writes_one_audit_line_nam
         );
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
-            128,
-            IDLE,
-            1,
+            Config {
+                body_budget: 128,
+                engine_parallel: 1,
+                ..config()
+            },
         ));
         let stalled = |key: &str| {
             Request::post("/v1/chat/completions")
@@ -346,10 +348,11 @@ async fn a_gateway_holding_its_byte_budget_says_to_retry_in_1_second() {
     );
     let gateway = Arc::new(Gateway::new(
         control,
-        "lemonade-key".to_owned(),
-        128,
-        IDLE,
-        1,
+        Config {
+            body_budget: 128,
+            engine_parallel: 1,
+            ..config()
+        },
     ));
     // Waiting for the engine's one slot, alice's request holds the whole budget it took to read.
     let _running = fill(&gateway, &engines[0], KEY).await;
@@ -366,13 +369,7 @@ async fn a_gateway_holding_its_byte_budget_says_to_retry_in_1_second() {
 #[tokio::test(start_paused = true)]
 async fn a_person_reads_at_most_16_bodies_at_once_across_their_keys() {
     let (control, _sessions, _models, _engines) = hosts(2);
-    let gateway = Arc::new(Gateway::new(
-        control,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let gateway = Arc::new(Gateway::new(control, config()));
     let stalled = |key: &str| {
         Request::post("/v1/chat/completions")
             .header(AUTHORIZATION, format!("Bearer {key}"))
@@ -404,13 +401,7 @@ async fn a_persons_share_stays_while_their_bodies_are_read_and_goes_once_none_is
         ],
         false,
     );
-    let gateway = Arc::new(Gateway::new(
-        control,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let gateway = Arc::new(Gateway::new(control, config()));
     let stalled = |key: &str| {
         Request::post("/v1/chat/completions")
             .header(AUTHORIZATION, format!("Bearer {key}"))
@@ -451,10 +442,15 @@ async fn a_labels_waiting_requests_hold_their_own_share_whatever_another_label_h
         ],
         false,
     );
-    let gateway = Arc::new(
-        Gateway::new(control, "lemonade-key".to_owned(), 1 << 20, IDLE, 1)
-            .with_waits(HEADERS_TIMEOUT, Duration::from_millis(200)),
-    );
+    let gateway = Arc::new(Gateway::new(
+        control,
+        Config {
+            body_budget: 1 << 20,
+            engine_parallel: 1,
+            slot_wait: Duration::from_millis(200),
+            ..config()
+        },
+    ));
     let _finance = fill(&gateway, &engines[0], "l8s-d").await;
     let _legal = fill(&gateway, &engines[1], "l8s-b").await;
     // Alice's 300 KiB prompt, waiting, holds all of finance's quarter of the budget.

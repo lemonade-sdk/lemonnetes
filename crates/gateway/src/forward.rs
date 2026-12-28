@@ -175,7 +175,10 @@ impl Gateway {
         }
         let sent = Bytes::from(sent);
         let upstream = Request::post(format!("http://{}{}", engine.endpoint, route.path()))
-            .header(AUTHORIZATION, format!("Bearer {}", self.lemonade_key))
+            .header(
+                AUTHORIZATION,
+                format!("Bearer {}", self.config.lemonade_key),
+            )
             .header(CONTENT_TYPE, sent_type)
             .header(ACCEPT, accept.unwrap_or(HeaderValue::from_static("*/*")))
             .body(
@@ -197,7 +200,9 @@ impl Gateway {
             Refusal::new(StatusCode::BAD_GATEWAY, code, message).audited()
         };
         let response =
-            match tokio::time::timeout(self.headers_timeout, self.client.request(upstream)).await {
+            match tokio::time::timeout(self.config.headers_timeout, self.client.request(upstream))
+                .await
+            {
                 Ok(Ok(response)) => response,
                 Ok(Err(_)) => {
                     return Err(unreachable(
@@ -288,9 +293,12 @@ impl Gateway {
             };
             if streamed {
                 let (silence, pings) = if route == Route::Messages {
-                    (self.idle_timeout.max(self.headers_timeout), true)
+                    (
+                        self.config.idle_timeout.max(self.config.headers_timeout),
+                        true,
+                    )
                 } else {
-                    (self.idle_timeout, false)
+                    (self.config.idle_timeout, false)
                 };
                 // Sent already, so an answer whose request no longer passes is only counted.
                 let end: End = Box::new(move |ended| {
@@ -301,12 +309,12 @@ impl Gateway {
                 Response::new(pumped(body, held))
             } else {
                 let end: End = Box::new(move |ended| end(ended).map_err(BoxError::from));
-                let body = Passed::new(incoming, self.idle_timeout, None, Some(end));
+                let body = Passed::new(incoming, self.config.idle_timeout, None, Some(end));
                 Response::new(pumped(body, held))
             }
         } else {
             let answer = Limited::new(
-                Passed::new(incoming, self.idle_timeout, None, None),
+                Passed::new(incoming, self.config.idle_timeout, None, None),
                 MAX_ANSWER,
             )
             .collect()

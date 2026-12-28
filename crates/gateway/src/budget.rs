@@ -46,7 +46,7 @@ impl Gateway {
     /// Room for `bytes` in the share of the byte budget that requests at `tags` waiting for a
     /// slot hold, if it has that much left.
     pub(crate) fn waiting_room(&self, tags: &str, bytes: usize) -> Option<OwnedSemaphorePermit> {
-        let size = (self.body_budget_size / WAITING_SHARE).max(1);
+        let size = (self.config.body_budget / WAITING_SHARE).max(1);
         let share = {
             let mut shares = self.waiting_shares.lock();
             shares.retain(|_, share| Arc::strong_count(share) > 1);
@@ -85,7 +85,7 @@ impl Gateway {
         let length = declared
             .map_or(Some(max), |n| usize::try_from(n).ok().filter(|n| *n <= max))
             .ok_or_else(too_large)?;
-        let share_size = (self.body_budget_size / USER_SHARE).max(1);
+        let share_size = (self.config.body_budget / USER_SHARE).max(1);
         let (share, reads) = {
             let mut shares = self.user_shares.lock();
             // A person's entry goes once nothing holds or awaits its permits: a request holds its
@@ -125,7 +125,7 @@ impl Gateway {
             deadline,
             self.body_budget
                 .clone()
-                .acquire_many_owned(wanted.min(self.body_budget_size)),
+                .acquire_many_owned(wanted.min(self.config.body_budget)),
         )
         .await
         .ok()

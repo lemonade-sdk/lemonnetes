@@ -16,20 +16,14 @@ use serde_json::{Value, json};
 
 use crate::admit::ENGINE_WAITING;
 use crate::budget::MAX_BODY;
-use crate::{HEADERS_TIMEOUT, SLOT_WAIT};
 
 use super::*;
+use crate::Config;
 use crate::harness::*;
 
 #[tokio::test]
 async fn a_path_not_served_or_a_method_its_route_doesnt_take_is_refused() {
-    let gateway = Arc::new(Gateway::new(
-        control().0,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let gateway = Arc::new(Gateway::new(control().0, config()));
     for (method, path, status, code, allowed) in [
         (
             Method::GET,
@@ -183,13 +177,7 @@ async fn one_model_is_answered_only_to_a_key_whose_label_may_use_it() {
         ],
         false,
     );
-    let gateway = Arc::new(Gateway::new(
-        control,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let gateway = Arc::new(Gateway::new(control, config()));
     let get = |key: &str, path: &str| {
         gateway.clone().handle(
             Request::get(path)
@@ -225,13 +213,7 @@ async fn one_model_is_answered_only_to_a_key_whose_label_may_use_it() {
 
 #[tokio::test]
 async fn every_answer_carries_the_label_once_the_session_is_known_and_none_before() {
-    let gateway = Arc::new(Gateway::new(
-        control().0,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let gateway = Arc::new(Gateway::new(control().0, config()));
     let call = |path: &str, key: &str, body: &'static str| {
         Request::post(path)
             .header(AUTHORIZATION, format!("Bearer {key}"))
@@ -268,13 +250,7 @@ async fn every_answer_carries_the_label_once_the_session_is_known_and_none_befor
 
 #[tokio::test]
 async fn every_answer_before_the_key_is_checked_closes_the_connection() {
-    let gateway = Arc::new(Gateway::new(
-        control().0,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let gateway = Arc::new(Gateway::new(control().0, config()));
     for (request, status) in [
         (Request::post("/v1/completions"), StatusCode::NOT_FOUND),
         (
@@ -293,13 +269,7 @@ async fn every_answer_before_the_key_is_checked_closes_the_connection() {
 
 #[tokio::test]
 async fn a_request_refused_while_the_gateway_or_its_engine_isnt_ready_says_when_to_retry() {
-    let gateway = Arc::new(Gateway::new(
-        unlisted(),
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let gateway = Arc::new(Gateway::new(unlisted(), config()));
     let request = Request::post("/v1/chat/completions")
         .header(AUTHORIZATION, format!("Bearer {KEY}"))
         .body(Full::new(Bytes::from_static(
@@ -328,13 +298,7 @@ async fn liveness_is_the_health_ports_alone_while_readiness_needs_control_curren
         (unlisted(), StatusCode::SERVICE_UNAVAILABLE),
         (control().0, StatusCode::OK),
     ] {
-        let gateway = Arc::new(Gateway::new(
-            control,
-            "lemonade-key".to_owned(),
-            ROOMY,
-            IDLE,
-            PARALLEL,
-        ));
+        let gateway = Arc::new(Gateway::new(control, config()));
         for (path, status) in [("/readyz", ready), ("/livez", StatusCode::NOT_FOUND)] {
             let response = gateway
                 .clone()
@@ -359,13 +323,7 @@ async fn liveness_is_the_health_ports_alone_while_readiness_needs_control_curren
 
 #[tokio::test]
 async fn the_messages_api_refuses_in_anthropics_shape_with_the_code_in_its_message() {
-    let gateway = Arc::new(Gateway::new(
-        control().0,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let gateway = Arc::new(Gateway::new(control().0, config()));
     let call = |path: &str, key: &str, body: &'static str| {
         Request::post(path)
             .header("x-api-key", key)
@@ -419,13 +377,7 @@ async fn the_messages_api_refuses_in_anthropics_shape_with_the_code_in_its_messa
 
 #[tokio::test]
 async fn an_unknown_key_is_refused_before_its_body_is_read() {
-    let gateway = Arc::new(Gateway::new(
-        control().0,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let gateway = Arc::new(Gateway::new(control().0, config()));
     let never_ends = StreamBody::new(stream::pending::<Result<Frame<Bytes>, Infallible>>());
     let request = Request::post("/v1/chat/completions")
         .header(AUTHORIZATION, "Bearer l8s-unknown")
@@ -453,13 +405,7 @@ fn a_request_refused_before_it_opens_is_audited_under_its_key() {
         .build()
         .unwrap();
     runtime.block_on(async {
-        let gateway = Arc::new(Gateway::new(
-            control().0,
-            "lemonade-key".to_owned(),
-            ROOMY,
-            IDLE,
-            PARALLEL,
-        ));
+        let gateway = Arc::new(Gateway::new(control().0, config()));
         let response = gateway
             .handle(
                 Request::post("/v1/chat/completions")
@@ -502,13 +448,7 @@ fn every_refusal_after_the_key_check_writes_one_audit_line_naming_its_code() {
     runtime.block_on(async {
         let (control, _sessions, engine) = control();
         let engine = tokio::net::TcpListener::from_std(engine).unwrap();
-        let gateway = Arc::new(Gateway::new(
-            control.clone(),
-            "lemonade-key".to_owned(),
-            ROOMY,
-            IDLE,
-            PARALLEL,
-        ));
+        let gateway = Arc::new(Gateway::new(control.clone(), config()));
         let send = |request| gateway.clone().handle(request);
         let path = "/v1/chat/completions";
         for (body, code) in [
@@ -549,10 +489,15 @@ fn every_refusal_after_the_key_check_writes_one_audit_line_naming_its_code() {
         // After the request opens, behind an engine whose one slot a request holds that it
         // never answers: admission full, the slot wait, and the waiting share.
         let one_slot = |control, budget, wait| {
-            Arc::new(
-                Gateway::new(control, "lemonade-key".to_owned(), budget, IDLE, 1)
-                    .with_waits(HEADERS_TIMEOUT, wait),
-            )
+            Arc::new(Gateway::new(
+                control,
+                Config {
+                    body_budget: budget,
+                    engine_parallel: 1,
+                    slot_wait: wait,
+                    ..config()
+                },
+            ))
         };
         let admitting = one_slot(control.clone(), ROOMY, SLOT_WAIT);
         let _running = fill(&admitting, &engine, KEY).await;
@@ -607,13 +552,7 @@ fn every_refusal_of_a_session_beyond_its_clearance_or_at_an_unready_engine_write
         .unwrap();
     runtime.block_on(async {
         let (control, mut sessions, _engine) = control();
-        let gateway = Arc::new(Gateway::new(
-            control,
-            "lemonade-key".to_owned(),
-            ROOMY,
-            IDLE,
-            PARALLEL,
-        ));
+        let gateway = Arc::new(Gateway::new(control, config()));
         let send = |request| gateway.clone().handle(request);
         let path = "/v1/chat/completions";
         // A session beyond its person's clearance.
@@ -637,10 +576,13 @@ fn every_refusal_of_a_session_beyond_its_clearance_or_at_an_unready_engine_write
 
         // An engine on a cordoned node.
         let (cordoned, _engines) = world(&["finance"], &[("bob", "finance", &[KEY])], true);
-        let gateway = Arc::new(
-            Gateway::new(cordoned, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL)
-                .with_hold(Duration::from_millis(100)),
-        );
+        let gateway = Arc::new(Gateway::new(
+            cordoned,
+            Config {
+                hold: Duration::from_millis(100),
+                ..config()
+            },
+        ));
         check(
             refusal_code(gateway.handle(chat(KEY, path, CHAT)).await.unwrap()).await,
             "not_ready",
@@ -675,25 +617,13 @@ async fn a_busy_engine_says_to_retry_in_1_second_in_both_shapes() {
 
 #[tokio::test]
 async fn an_unready_gateway_says_to_retry_in_5_seconds_and_other_refusals_say_nothing() {
-    let unready = Arc::new(Gateway::new(
-        unlisted(),
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let unready = Arc::new(Gateway::new(unlisted(), config()));
     for path in ["/v1/chat/completions", "/v1/messages"] {
         let (status, after) = retry_after(&unready, chat(KEY, path, CHAT)).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
         assert_eq!(after.as_deref(), Some("5"), "{path}");
     }
-    let gateway = Arc::new(Gateway::new(
-        control().0,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let gateway = Arc::new(Gateway::new(control().0, config()));
     for (key, body, status) in [
         (KEY, r#"{"messages": []}"#, StatusCode::BAD_REQUEST),
         ("l8s-unknown", CHAT, StatusCode::UNAUTHORIZED),

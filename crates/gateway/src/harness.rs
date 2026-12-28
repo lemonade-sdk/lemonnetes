@@ -42,6 +42,24 @@ pub(crate) const OTHER_KEY: &str = "l8s-test-other";
 pub(crate) const IDLE: Duration = Duration::from_secs(60);
 pub(crate) const ROOMY: u32 = 1 << 30;
 pub(crate) const PARALLEL: usize = 4;
+/// The chart's defaults.
+pub(crate) const HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
+pub(crate) const SLOT_WAIT: Duration = Duration::from_secs(300);
+pub(crate) const HOLD: Duration = Duration::from_secs(120);
+
+/// A gateway's settings as the chart's defaults give them, with a roomy body budget.
+pub(crate) fn config() -> Config {
+    Config {
+        lemonade_key: "lemonade-key".to_owned(),
+        body_budget: ROOMY,
+        idle_timeout: IDLE,
+        headers_timeout: HEADERS_TIMEOUT,
+        slot_wait: SLOT_WAIT,
+        hold: HOLD,
+        engine_parallel: PARALLEL,
+        tools: None,
+    }
+}
 
 /// A body that declares `length` bytes, as hyper's does from a Content-Length, and never sends
 /// them; `polled` is set once it's read.
@@ -541,13 +559,7 @@ pub(crate) fn gateway_and_engine(
     control: Control,
     engine: std::net::TcpListener,
 ) -> (Arc<Gateway>, tokio::net::TcpListener) {
-    let gateway = Arc::new(Gateway::new(
-        control,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let gateway = Arc::new(Gateway::new(control, config()));
     (gateway, tokio::net::TcpListener::from_std(engine).unwrap())
 }
 
@@ -735,11 +747,15 @@ pub(crate) async fn held_by_a_stream(
     slices.apply_watcher_event(&watcher::Event::Apply(ready));
     control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
     let engine = tokio::net::TcpListener::from_std(engine).unwrap();
-    let gateway = Arc::new(
-        Gateway::new(control.clone(), "lemonade-key".to_owned(), ROOMY, IDLE, 1)
-            .with_waits(HEADERS_TIMEOUT, slot_wait)
-            .with_hold(hold),
-    );
+    let gateway = Arc::new(Gateway::new(
+        control.clone(),
+        Config {
+            engine_parallel: 1,
+            slot_wait,
+            hold,
+            ..config()
+        },
+    ));
     let streamed = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
     let holder = tokio::spawn(
         gateway
@@ -803,7 +819,7 @@ pub(crate) async fn fill(
     tokio::net::TcpStream,
 )> {
     let mut held = Vec::new();
-    for _ in 0..gateway.engine_parallel {
+    for _ in 0..gateway.config.engine_parallel {
         let call = tokio::spawn(
             gateway
                 .clone()

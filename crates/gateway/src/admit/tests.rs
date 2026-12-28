@@ -16,16 +16,23 @@ use tokio::sync::Semaphore;
 use tokio::time::Instant;
 
 use crate::budget::WAITING_SHARE;
+use crate::fields;
 use crate::fields::Route;
 use crate::forward::{NAME_ROOM, THINKING_ROOM};
-use crate::{HEADERS_TIMEOUT, SLOT_WAIT, fields};
 
 use super::*;
+use crate::Config;
 use crate::harness::*;
 
 #[tokio::test]
 async fn requests_for_the_last_places_take_one_on_each_engine_and_no_more() {
-    let gateway = Gateway::new(unlisted(), "lemonade-key".to_owned(), ROOMY, IDLE, 1);
+    let gateway = Gateway::new(
+        unlisted(),
+        Config {
+            engine_parallel: 1,
+            ..config()
+        },
+    );
     let candidates: Vec<Candidate> = ["engine-a", "engine-b"]
         .iter()
         .enumerate()
@@ -65,13 +72,7 @@ async fn requests_for_the_last_places_take_one_on_each_engine_and_no_more() {
 #[tokio::test]
 async fn a_label_on_two_hosts_takes_the_idler_engine_and_keeps_each_session_on_its_own() {
     let (control, _sessions, _models, engines) = hosts(2);
-    let gateway = Arc::new(Gateway::new(
-        control,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let gateway = Arc::new(Gateway::new(control, config()));
     let engines: Vec<tokio::net::TcpListener> = engines
         .into_iter()
         .map(|e| tokio::net::TcpListener::from_std(e).unwrap())
@@ -95,7 +96,7 @@ async fn a_label_on_two_hosts_takes_the_idler_engine_and_keeps_each_session_on_i
 #[tokio::test]
 async fn admission_moves_on_when_the_chosen_engine_has_no_place_left() {
     let (control, _sessions, _models, _engines) = hosts(2);
-    let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
+    let gateway = Gateway::new(control, config());
     let candidates = gateway
         .control
         .open_request(&KeyHash::of(KEY), None)
@@ -163,13 +164,7 @@ fn the_sticky_map_forgets_the_least_recently_used_session_and_keeps_its_queue_bo
 #[tokio::test]
 async fn sessions_that_start_one_at_a_time_while_both_engines_are_idle_take_one_each() {
     let (control, _sessions, _models, engines) = hosts(2);
-    let gateway = Arc::new(Gateway::new(
-        control,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let gateway = Arc::new(Gateway::new(control, config()));
     let engines: Vec<tokio::net::TcpListener> = engines
         .into_iter()
         .map(|e| tokio::net::TcpListener::from_std(e).unwrap())
@@ -187,13 +182,7 @@ async fn sessions_that_start_one_at_a_time_while_both_engines_are_idle_take_one_
 #[tokio::test]
 async fn a_new_session_takes_the_idler_engine_then_the_first_by_name() {
     let (control, _sessions, _models, engines) = hosts(2);
-    let gateway = Arc::new(Gateway::new(
-        control,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        PARALLEL,
-    ));
+    let gateway = Arc::new(Gateway::new(control, config()));
     let engines: Vec<tokio::net::TcpListener> = engines
         .into_iter()
         .map(|e| tokio::net::TcpListener::from_std(e).unwrap())
@@ -229,7 +218,7 @@ async fn a_new_session_takes_the_idler_engine_then_the_first_by_name() {
 #[tokio::test]
 async fn a_session_leaves_its_engine_for_a_free_slot_elsewhere_or_when_it_admits_no_more() {
     let (control, _sessions, _models, _engines) = hosts(2);
-    let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
+    let gateway = Gateway::new(control, config());
     let candidates = gateway
         .control
         .open_request(&KeyHash::of(KEY), None)
@@ -293,10 +282,12 @@ async fn a_request_waits_for_a_slot_as_long_as_the_slot_wait_and_no_longer() {
     let (control, _sessions, engine) = control();
     let engine = tokio::net::TcpListener::from_std(engine).unwrap();
     let wait = Duration::from_millis(1500);
-    let gateway = Arc::new(
-        Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, 1)
-            .with_waits(HEADERS_TIMEOUT, wait),
-    );
+    let config = Config {
+        engine_parallel: 1,
+        slot_wait: wait,
+        ..config()
+    };
+    let gateway = Arc::new(Gateway::new(control, config));
     let request = || {
         Request::post("/v1/chat/completions")
             .header(AUTHORIZATION, format!("Bearer {KEY}"))
@@ -420,10 +411,10 @@ async fn a_request_waiting_for_an_engines_slot_is_timed_until_it_gets_one() {
     let engine = tokio::net::TcpListener::from_std(engine).unwrap();
     let gateway = Arc::new(Gateway::new(
         control,
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        1,
+        Config {
+            engine_parallel: 1,
+            ..config()
+        },
     ));
     let lemonade = tokio::spawn(async move {
         let (mut first, _) = engine.accept().await.unwrap();
@@ -499,13 +490,9 @@ async fn a_request_whose_engine_isnt_ready_waits_until_it_is() {
 
 #[tokio::test]
 async fn a_request_whose_engine_stays_unready_through_the_hold_is_refused_as_not_ready() {
-    let (control, _slices, _ready, _deployments, engine, _models) = unready();
-    let (gateway, _engine) = gateway_and_engine(control, engine);
-    let gateway = Arc::new(
-        Arc::into_inner(gateway)
-            .unwrap()
-            .with_hold(Duration::from_millis(300)),
-    );
+    let (control, _slices, _ready, _deployments, _engine, _models) = unready();
+    let hold = Duration::from_millis(300);
+    let gateway = Arc::new(Gateway::new(control, Config { hold, ..config() }));
     let started = Instant::now();
     let response = gateway
         .handle(chat(KEY, "/v1/chat/completions", CHAT))
@@ -527,10 +514,10 @@ async fn a_request_waiting_for_a_slot_on_an_engine_an_upgrade_replaces_goes_to_i
     let engine = tokio::net::TcpListener::from_std(engine).unwrap();
     let gateway = Arc::new(Gateway::new(
         control.clone(),
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        1,
+        Config {
+            engine_parallel: 1,
+            ..config()
+        },
     ));
     let streamed = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
     let holder = tokio::spawn(
@@ -732,10 +719,10 @@ async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_g
     let engine = tokio::net::TcpListener::from_std(engine).unwrap();
     let gateway = Arc::new(Gateway::new(
         control.clone(),
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        1,
+        Config {
+            engine_parallel: 1,
+            ..config()
+        },
     ));
     let streamed = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
     let holder = tokio::spawn(
@@ -828,10 +815,10 @@ async fn a_request_waiting_for_a_slot_goes_to_its_engines_replacement_while_the_
     let engine = tokio::net::TcpListener::from_std(engine).unwrap();
     let gateway = Arc::new(Gateway::new(
         control.clone(),
-        "lemonade-key".to_owned(),
-        ROOMY,
-        IDLE,
-        1,
+        Config {
+            engine_parallel: 1,
+            ..config()
+        },
     ));
     let streamed = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
     let holder = tokio::spawn(
@@ -896,10 +883,10 @@ fn a_request_whose_session_closes_while_it_waits_for_a_slot_is_refused_in_the_au
         let engine = tokio::net::TcpListener::from_std(engine).unwrap();
         let gateway = Arc::new(Gateway::new(
             control,
-            "lemonade-key".to_owned(),
-            ROOMY,
-            IDLE,
-            1,
+            Config {
+                engine_parallel: 1,
+                ..config()
+            },
         ));
         // Another of alice's sessions holds the engine's one slot.
         let (_, mut other, ..) = objects(0);
