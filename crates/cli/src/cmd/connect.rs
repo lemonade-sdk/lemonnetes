@@ -692,13 +692,11 @@ mod tests {
             name: "l8s-key".to_owned(),
         };
         let policies = Api::<NetworkPolicy>::namespaced(client.clone(), &namespace);
+        let excluded = ["10.0.0.0/8", "fc00::/7"].map(String::from);
+        let open = |key| network_policy(&settings, Some((key, &excluded)));
         // Read missing, then made by an --internet run, as `open` applies it.
         policies
-            .patch(
-                NETWORK_POLICY,
-                &force,
-                &Patch::Apply(&network_policy(&settings, Some(("first", &[])))),
-            )
+            .patch(NETWORK_POLICY, &force, &Patch::Apply(&open("first")))
             .await
             .unwrap();
         let over_made = request
@@ -711,11 +709,7 @@ mod tests {
             .unwrap()
             .resource_version();
         policies
-            .patch(
-                NETWORK_POLICY,
-                &force,
-                &Patch::Apply(&network_policy(&settings, Some(("second", &[])))),
-            )
+            .patch(NETWORK_POLICY, &force, &Patch::Apply(&open("second")))
             .await
             .unwrap();
         let over_opened = request
@@ -751,7 +745,12 @@ mod tests {
             kept.annotations().get(INTERNET_FOR).map(String::as_str),
             Some("second")
         );
-        assert_eq!(kept.spec, applied(Some(("second", &[]))).unwrap().spec);
+        assert_eq!(
+            kept.spec,
+            serde_json::from_value::<NetworkPolicy>(open("second"))
+                .unwrap()
+                .spec
+        );
         assert_eq!(current, Ok(()));
         assert!(closed.annotations().get(INTERNET_FOR).is_none());
         assert_eq!(closed.spec, applied(None).unwrap().spec);
