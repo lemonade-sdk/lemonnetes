@@ -258,6 +258,9 @@ gateway_url=https://$release.$namespace.svc:$(jq -b -r .service.port <<< "$value
 echo "== PostgreSQL, the agents namespace, and Coder"
 kubectl create namespace coder --dry-run=client -o yaml | kubectl apply -f -
 kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted l8s.lemonade-server.ai/on-server=true --overwrite
+# agents.yaml labels agents too, but after the check below, whose restarts need the label already.
+agents=$(kubectl get namespace agents --ignore-not-found -o name)
+[ -z "$agents" ] || kubectl label namespace agents l8s.lemonade-server.ai/on-server=true --overwrite
 # A host that ran a pod in coder or agents could read alice's key, or Coder's token, which starts pods that read it.
 if [ -n "$server" ]; then
   off=$(for ns in coder agents; do
