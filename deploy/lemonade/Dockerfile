@@ -8,15 +8,15 @@
 ARG SNAPSHOT=20261216T000000Z
 
 # Lemonade's image is amd64 only; its resources are the same files on every architecture.
-FROM --platform=linux/amd64 ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c AS lemonade
+FROM --platform=linux/amd64 ghcr.io/lemonade-sdk/lemonade-server:v2026.52.0@sha256:9d9bb0813fed04a0c65944ad31e53284deb61063d73c4cf39961dc3994a2e60d AS lemonade
 
 # lemond and its CLI for each architecture, from the same release's embeddable archives, which Lemonade's release
 # builds from the tag, as it builds its image.
 FROM --platform=$BUILDPLATFORM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS lemond
-ADD --checksum=sha256:56deab304c058da23d435bb090baa3ea5af731d76d72b9e68b3798479e357909 \
-    https://github.com/lemonade-sdk/lemonade/releases/download/v2026.50.10/lemonade-embeddable-2026.50.10-ubuntu-x64.tar.gz /src/amd64.tar.gz
-ADD --checksum=sha256:e7304dfcfcd21ae0256ed6d3e6d3ad642817adca9b16200b11aea59d9ca4d4d7 \
-    https://github.com/lemonade-sdk/lemonade/releases/download/v2026.50.10/lemonade-embeddable-2026.50.10-ubuntu-arm64.tar.gz /src/arm64.tar.gz
+ADD --checksum=sha256:8072987e5696494bd812352b0feda26c42929a16bae5497803072e9b7564af8c \
+    https://github.com/lemonade-sdk/lemonade/releases/download/v2026.52.0/lemonade-embeddable-2026.52.0-ubuntu-x64.tar.gz /src/amd64.tar.gz
+ADD --checksum=sha256:6128a3f640904943ba797eb00e170a9e06a2aba95c621c4b70c5469174c62a7c \
+    https://github.com/lemonade-sdk/lemonade/releases/download/v2026.52.0/lemonade-embeddable-2026.52.0-ubuntu-arm64.tar.gz /src/arm64.tar.gz
 ARG TARGETARCH
 RUN mkdir /out && \
     tar -xzf "/src/$TARGETARCH.tar.gz" -C /out --strip-components=1 --wildcards '*/lemond' '*/lemonade' && \
@@ -98,8 +98,8 @@ COPY --from=radv /out/ /
 COPY --from=lemond /out/lemond /out/lemonade /opt/lemonade/
 COPY --from=lemonade /opt/lemonade/resources /opt/lemonade/resources
 # Lemonade's license, which its image doesn't carry, from its repository at the release's tag.
-ADD --checksum=sha256:dd5babd1918bf0e410747a1a2c4e77ec95273c8a5e128274468e05af26bacd18 \
-    https://raw.githubusercontent.com/lemonade-sdk/lemonade/v2026.50.10/LICENSE /usr/share/doc/lemonade/LICENSE
+ADD --checksum=sha256:538c7744904f665cd2d9f28c1068e3298538244984d73ce265af22b4cac6cf31 \
+    https://raw.githubusercontent.com/lemonade-sdk/lemonade/v2026.52.0/LICENSE /usr/share/doc/lemonade/LICENSE
 ENV HOME=/opt/lemonade XDG_RUNTIME_DIR=/run/lemonade PATH=/opt/lemonade:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 WORKDIR /opt/lemonade
 USER 10001:10001

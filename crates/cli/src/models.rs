@@ -773,7 +773,7 @@ async fn serving(
 /// `lemonade load` options that take llama-server's arguments.
 const LLAMA_SERVER_ARGS: [&str; 3] = ["--llamacpp-args", "--hrx-args", "--rocmfpx-args"];
 
-/// llama-server's arguments in `text` split as Lemonade v2026.50.10's `custom_args.h` splits them, as
+/// llama-server's arguments in `text` split as Lemonade v2026.52.0's `custom_args.h` splits them, as
 /// the chart's l8s.llamaArgs does: on spaces, with quotes grouping and dropping out.
 pub fn llama_server_tokens(text: &str) -> Vec<String> {
     let mut tokens = Vec::new();
