@@ -109,7 +109,7 @@ case "$flavor" in
     ;;
   kubeadm)
     fetch https://pkgs.k8s.io/core:/stable:/v1.37/deb/Release.key \
-      7627818cf7bae52f9008c93e8b1f961f53dea11d40891778de216fb1b43be54d "$RUNNER_TEMP/kubernetes.asc"
+      63eefeef53f8cdf335fea58407ddfc47b2405eefb470f22ea157f7f1c0822f53 "$RUNNER_TEMP/kubernetes.asc"
     sudo install -m 644 "$RUNNER_TEMP/kubernetes.asc" /etc/apt/keyrings/
     echo "deb [signed-by=/etc/apt/keyrings/kubernetes.asc] https://pkgs.k8s.io/core:/stable:/v1.37/deb/ /" |
       sudo tee /etc/apt/sources.list.d/kubernetes.list >/dev/null
