@@ -25,7 +25,7 @@ Put the CLI on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnet
 
 ```bash
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-$arch
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-linux-$arch
 sudo install l8s /usr/local/bin/
 l8s install --model Qwen3-4B-Instruct-2507-GGUF
 ```
@@ -38,7 +38,7 @@ You need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://doc
 
 ```powershell
 $bin = "$env:LOCALAPPDATA\Programs\l8s"
-curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o "$bin\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o "$bin\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-windows-amd64.exe
 [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$bin", "User")
 $env:Path += ";$bin"
 l8s install --model Qwen3-4B-Instruct-2507-GGUF
@@ -50,7 +50,7 @@ For Tab completion, add `l8s completions powershell | Out-String | Invoke-Expres
 
 A package manager can install `l8s` in place of the download, before `l8s install`:
 
-- **apt or dnf:** on Debian or Ubuntu, `curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64.deb && sudo apt install ./l8s-linux-amd64.deb`; on Fedora, `sudo dnf install https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64.rpm`. For an Arm computer, use the `arm64` files. Both install `l8s`'s completions for bash, zsh, and fish, and `man l8s`.
+- **apt or dnf:** on Debian or Ubuntu, `curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-linux-amd64.deb && sudo apt install ./l8s-linux-amd64.deb`; on Fedora, `sudo dnf install https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-linux-amd64.rpm`. For an Arm computer, use the `arm64` files. Both install `l8s`'s completions for bash, zsh, and fish, and `man l8s`.
 - **Homebrew,** on a Mac or Linux: `brew tap lemonade-sdk/lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `brew install lemonade-sdk/lemonnetes/l8s`, with its completions and `man l8s`.
 - **Scoop,** on Windows: `scoop bucket add lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `scoop install lemonnetes/l8s`.
 
@@ -200,11 +200,11 @@ Its steps use `kubectl` and Helm, and a settings file from Lemonnetes. On Linux,
 
 ```bash
 export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
-curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o deploy/open-webui/values.yaml https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha/deploy/open-webui/values.yaml
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o deploy/open-webui/values.yaml https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha.1/deploy/open-webui/values.yaml
 ```
 
 ```powershell
-curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o deploy/open-webui/values.yaml https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha/deploy/open-webui/values.yaml
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o deploy/open-webui/values.yaml https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha.1/deploy/open-webui/values.yaml
 ```
 
 Then, in the same terminal, run steps 1 and 2 of [Open WebUI](connect-apps.md#open-webui). `l8s connect` gives Open WebUI a key of alice's, and prints an `env:` block for people building apps; Open WebUI's settings file already has it, so skip it.

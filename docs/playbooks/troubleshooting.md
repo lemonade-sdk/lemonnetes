@@ -41,7 +41,7 @@ Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s
 `l8s status` shows when it expires. Upgrade for a new one:
 
 ```bash
-helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values
+helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values
 ```
 
 Then give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5).
@@ -59,7 +59,7 @@ The chart reads the API server's address, and the node's for its own certificate
 **Fix:** upgrade:
 
 ```bash
-helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values
+helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values
 ```
 
 If the certificate changed, give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5).
@@ -111,7 +111,7 @@ With several hosts, Helm 3, or a chart before 0.2.0, an install's download runs 
 **Fix:** install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
 
 ```bash
-helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values
+helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values
 ```
 
 ### `helm install` stops with "Set deviceGroups"

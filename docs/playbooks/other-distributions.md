@@ -38,8 +38,8 @@ l8s keeps its settings, such as the namespace and release, `lemonade` by default
 Apart from the pod writes, which come only with their policy, that grants nothing new: a namespace admin can already read Lemonade's key. The cluster admin runs these with the namespace admin's `values.yaml`, and the first two again before each upgrade to a new chart version:
 
 ```bash
-helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | kubectl apply --server-side -f -
-helm template lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha -n lemonade -f values.yaml --dry-run=server --show-only templates/cluster.yaml | kubectl apply -f -
+helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 | kubectl apply --server-side -f -
+helm template lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 -n lemonade -f values.yaml --dry-run=server --show-only templates/cluster.yaml | kubectl apply -f -
 kubectl get endpointslice -n default kubernetes -o jsonpath='{.endpoints[*].addresses[*]} {.ports[*].port}'
 kubectl -n kube-system get service -l k8s-app=kube-dns -o jsonpath='{.items[0].spec.clusterIP}'
 ```
@@ -57,7 +57,7 @@ To remove the cluster-scoped objects after an uninstall, the cluster admin pipes
 Helm never upgrades a chart's `crds/`, so `l8s install` applies the custom resource definitions itself. With Helm alone, or a GitOps tool, install them from their own chart, at the main chart's version, first. `helm upgrade` updates them, and `helm uninstall` keeps them, since removing one removes every object of its kind, Users and Sessions among them:
 
 ```bash
-helm upgrade --install lemonnetes-crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes-crds --version 0.1.0-alpha -n lemonade --create-namespace
+helm upgrade --install lemonnetes-crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes-crds --version 0.1.0-alpha.1 -n lemonade --create-namespace
 ```
 
 Install the main chart with `--skip-crds`, and upgrade the CRD chart to the same version before each upgrade of it. `l8s install` leaves the definitions to the CRD chart, and while the two versions differ, stops before Helm runs, printing the command above.

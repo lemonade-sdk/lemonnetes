@@ -321,7 +321,7 @@ Set up K3s and the chart yourself, as with Helm alone:
    kubectl label namespace lemonade pod-security.kubernetes.io/enforce=restricted
    kubectl -n lemonade create secret generic l8s-registry-tls --from-file=tls.crt --from-file=tls.key --from-file=ca.crt
    rm tls.key
-   helm install lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --namespace lemonade -f hosts.yaml --timeout 30m
+   helm install lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --namespace lemonade -f hosts.yaml --timeout 30m
    ```
 
    Anyone in `registry.clients` can pull from zot.
@@ -398,7 +398,7 @@ Upgrade with `l8s` or the Helm CLI, which let the chart read the hosts' labels, 
 **First, apply the new version's custom resource definitions.** The chart refuses to upgrade until you do, since an older ModelDeployment definition would drop a field control reads:
 
 ```bash
-helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | kubectl apply --server-side --force-conflicts --field-manager=helm -f -
+helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 | kubectl apply --server-side --force-conflicts --field-manager=helm -f -
 ```
 
 **Then upgrade.** The chart refuses two upgrades whose Jobs would run before their passwords exist: one that builds for ROCm from a release before the ROCm build Jobs' own registry password, and one with hosts from a release that gave `registry.existingSecret`. Uninstall such a release with `helm -n lemonade uninstall lemonade`, which keeps the custom resource definitions and both volumes, then install as above.
