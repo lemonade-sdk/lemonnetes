@@ -1257,10 +1257,12 @@ def long_answer(
     stream: bool,
     tokens: int = 3000,
     times: list[float] | None = None,
+    until: float = float("inf"),
 ) -> dict:
     """Asks for a long answer, as an open answer during an upgrade: `tokens` long, or not streamed, at most that, by
-    `UNSTREAMED_MS`. `times` gets when each streamed event arrives. Returns the status, the error code if any, and
-    for a stream, whether it ended whole and when."""
+    `UNSTREAMED_MS`. `times` gets when each streamed event arrives, and a stream stops reading past monotonic `until`
+    and closes, not whole. Returns the status, the error code if any, and for a stream, whether it ended whole and
+    when."""
     body = {
         "model": model,
         "messages": [{"role": "user", "content": "Write a long story."}],
@@ -1296,6 +1298,8 @@ def long_answer(
         }
     with opened as answer:
         for at, event in server_sent(answer):
+            if at > until:
+                break
             if event == "[DONE]":
                 done = True
                 continue
@@ -1440,7 +1444,7 @@ def test_removing_an_engine_waits_for_its_answers(gateway, keys):
 
 
 @pytest.mark.download_rollback
-# Past the setup and the 600 s the changed engines get to unload, so a slow answer fails that assertion.
+# Past the setup and the 900 s the answers and the changed engines' unload get, so a slow answer fails that assertion.
 @pytest.mark.timeout(1200, method="thread")
 def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_once_those_unload(
     gateway, keys
@@ -1474,10 +1478,20 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
     try:
         streams = 2
         rate, tokens = held_tokens(gateway, keys["finance"], model, streams)
+        # The changed engines must unload by then, and the answers stop reading then, so no stream outlives the test.
+        ends = time.monotonic() + 900
         pool = concurrent.futures.ThreadPoolExecutor(streams)
         try:
             answers = [
-                pool.submit(long_answer, gateway, keys["finance"], model, True, tokens)
+                pool.submit(
+                    long_answer,
+                    gateway,
+                    keys["finance"],
+                    model,
+                    True,
+                    tokens,
+                    until=ends,
+                )
                 for _ in range(streams)
             ]
             deadline = time.monotonic() + 120
@@ -1492,12 +1506,11 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
                 f"an answer ended before the rollback did: {rate:.1f} tokens/s on a short stream, {tokens} tokens "
                 f"each, the rollback {time.monotonic() - started:.0f} s"
             )
-            deadline = time.monotonic() + 600
             while any(loaded(name) for name in new):
                 assert not any(loaded(name) for name in retired), (
                     "an old engine loaded beside a changed one still answering"
                 )
-                assert time.monotonic() < deadline, (
+                assert time.monotonic() < ends, (
                     f"a changed engine never unloaded: {rate:.1f} tokens/s on a short stream, {tokens} tokens each"
                 )
                 time.sleep(1)
@@ -1505,7 +1518,7 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
                 streamed = answer.result()
                 assert streamed["status"] == 200 and streamed["whole"], streamed
         finally:
-            # Not waiting for the streams, which no timeout bounds while tokens come, so a failure reports at once.
+            # Not waiting for the streams, which stop at `ends`, so a failure reports at once.
             pool.shutdown(wait=False)
         until_ready([e["name"] for e in installed["engines"]])
         asked(gateway, keys["finance"], model)
