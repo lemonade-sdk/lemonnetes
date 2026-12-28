@@ -232,7 +232,11 @@ impl Settings {
     pub fn of_process(flags: Flags) -> Result<Self, String> {
         let dirs = Dirs::of_user()?;
         let file = File::read(&dirs.file())?;
-        Ok(Self::resolve(flags, file, dirs))
+        let mut settings = Self::resolve(flags, file, dirs);
+        if let Some(helm) = std::env::var_os("L8S_HELM").filter(|helm| !helm.is_empty()) {
+            settings.helm = PathBuf::from(helm);
+        }
+        Ok(settings)
     }
 
     /// A client of the cluster; `impersonate` acts as `as_user` in `as_groups`, as kubectl's

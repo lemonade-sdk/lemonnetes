@@ -25,7 +25,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::cluster::fits::{Fits, may_run_on};
-use crate::cluster::helm::{HELM_VERSION, check_release, fetch_helm, helm_output};
+use crate::cluster::helm::{HELM_VERSION, check_release, fetch_helm, helm_output, pinned};
 use crate::cmd::install::{
     CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, Removals, device_plugin_runs,
 };
@@ -866,7 +866,7 @@ impl fmt::Display for Plan {
             writeln!(f, "  {step}")?;
         }
         writeln!(f, "\nPlan:")?;
-        if let Some(helm) = self.helm() {
+        if let Some(helm) = self.helm().filter(|helm| pinned(helm)) {
             writeln!(
                 f,
                 "  [you]   Helm {HELM_VERSION} at {}, unless it's there: from get.helm.sh, checked by SHA-256",

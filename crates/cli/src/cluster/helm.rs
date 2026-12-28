@@ -66,11 +66,23 @@ pub fn helm_path(cache: &Path) -> PathBuf {
         .join(if cfg!(windows) { "helm.exe" } else { "helm" })
 }
 
-/// Makes sure Helm is at `path`: there already, as one an operator put there for an install with no
-/// internet, or fetched from get.helm.sh, checked against its pinned SHA-256, and unpacked.
+/// Whether `path` is where l8s keeps its pinned Helm, rather than one `L8S_HELM` names.
+pub fn pinned(path: &Path) -> bool {
+    path.parent().and_then(Path::file_name) == Some(format!("helm-{HELM_VERSION}").as_ref())
+}
+
+/// Makes sure Helm is at `path`: there already, as `L8S_HELM`'s or one an operator put there for an
+/// install with no internet, or fetched from get.helm.sh, checked against its pinned SHA-256, and
+/// unpacked.
 pub fn fetch_helm(path: &Path) -> Result<(), String> {
     if path.exists() {
         return Ok(());
+    }
+    if !pinned(path) {
+        return Err(format!(
+            "{}, which L8S_HELM names, isn't there",
+            path.display()
+        ));
     }
     let (archive, sha256) = HELM_ARCHIVES
         .iter()

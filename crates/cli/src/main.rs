@@ -64,7 +64,7 @@ use crate::host::k3s::Panic;
     name = "l8s",
     version = config::RELEASE_VERSION.unwrap_or(env!("CARGO_PKG_VERSION")),
     about = "Install Lemonnetes, join hosts, and manage its models, people, and keys",
-    after_help = "Each flag overrides its variable, which overrides l8s's config.json, which l8s install writes. l8s env prints L8S_KEY's key, else one l8s key create saved."
+    after_help = "Each flag overrides its variable, which overrides l8s's config.json, which l8s install writes. l8s env prints L8S_KEY's key, else one l8s key create saved. Set L8S_HELM to use your own Helm, for example an approved or offline one."
 )]
 struct Cli {
     #[command(flatten)]
