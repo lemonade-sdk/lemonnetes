@@ -22,7 +22,7 @@ use crate::plan::{Input, Run, Step};
 pub const REGISTRIES: &str = "/etc/rancher/k3s/registries.yaml";
 pub const REGISTRY_CA: &str = "/etc/rancher/k3s/l8s-registry-ca.crt";
 /// The port zot listens on, as the chart's `zot.service.nodePort`.
-pub const REGISTRY_PORT: u16 = 30500;
+pub const REGISTRY_PORT: u16 = 30050;
 /// The CA's files in l8s's own config directory, on the K3s server but off the cluster.
 pub const CA_CERT: &str = "registry-ca.crt";
 pub const CA_KEY: &str = "registry-ca.key";
@@ -434,11 +434,11 @@ mod tests {
             text: Some(OTHERS.to_owned()),
             ..Existing::default()
         };
-        let steps = registries_steps(&existing, "server.example.lan:30500").unwrap();
+        let steps = registries_steps(&existing, "server.example.lan:30050").unwrap();
         assert_eq!(mode(&steps, REGISTRIES).as_deref(), Some("0600"));
         assert_eq!(mode(&steps, REGISTRIES_BACKUP).as_deref(), Some("0600"));
         assert_eq!(mode(&steps, REGISTRIES_OWNED).as_deref(), Some("0644"));
-        let fresh = registries_steps(&Existing::default(), "server.example.lan:30500").unwrap();
+        let fresh = registries_steps(&Existing::default(), "server.example.lan:30050").unwrap();
         assert_eq!(mode(&fresh, REGISTRIES).as_deref(), Some("0644"));
         // Run again over the file it merged, which still holds the other registry's password.
         let again = Existing {
@@ -446,7 +446,7 @@ mod tests {
             owned: serde_json::from_str(&written(&steps, REGISTRIES_OWNED).unwrap()).unwrap(),
             backed_up: true,
         };
-        let steps = registries_steps(&again, "server.example.lan:30500").unwrap();
+        let steps = registries_steps(&again, "server.example.lan:30050").unwrap();
         assert_eq!(mode(&steps, REGISTRIES).as_deref(), Some("0600"));
     }
 
@@ -469,7 +469,7 @@ mod tests {
             text: Some(OTHERS.to_owned()),
             ..Existing::default()
         };
-        let steps = registries_steps(&existing, "server.example.lan:30500").unwrap();
+        let steps = registries_steps(&existing, "server.example.lan:30050").unwrap();
         assert_eq!(written(&steps, REGISTRIES_BACKUP).unwrap(), OTHERS);
         let merged = written(&steps, REGISTRIES).unwrap();
         let parsed: Value = serde_saphyr::from_str(&merged).unwrap();
@@ -488,18 +488,18 @@ mod tests {
         );
         assert_eq!(
             crate::join::registry_of(&merged).unwrap(),
-            "server.example.lan:30500"
+            "server.example.lan:30050"
         );
         assert_eq!(
             written(&steps, REGISTRIES_OWNED).unwrap(),
-            "{\"mirrors\":[\"*\",\"server.example.lan:30500\"],\"configs\":[\"server.example.lan:30500\"]}\n"
+            "{\"mirrors\":[\"*\",\"server.example.lan:30050\"],\"configs\":[\"server.example.lan:30050\"]}\n"
         );
         let again = Existing {
             text: Some(merged.clone()),
             owned: serde_json::from_str(&written(&steps, REGISTRIES_OWNED).unwrap()).unwrap(),
             backed_up: true,
         };
-        let steps = registries_steps(&again, "server.example.lan:30500").unwrap();
+        let steps = registries_steps(&again, "server.example.lan:30050").unwrap();
         assert_eq!(written(&steps, REGISTRIES).unwrap(), merged);
         assert_eq!(written(&steps, REGISTRIES_BACKUP), None);
     }
@@ -512,20 +512,20 @@ mod tests {
             text: Some(theirs.to_owned()),
             ..Existing::default()
         };
-        let (merged, owned) = merged(&existing, "server.example.lan:30500").unwrap();
+        let (merged, owned) = merged(&existing, "server.example.lan:30050").unwrap();
         let parsed: Value = serde_saphyr::from_str(&merged).unwrap();
         assert_eq!(
             parsed["mirrors"]["*"]["endpoint"][0],
             "https://mirror.example.lan:5000"
         );
         assert!(!owned.mirrors.contains("*"));
-        let unlike = "configs:\n  \"server.example.lan:30500\":\n    tls:\n      insecure_skip_verify: true\n";
+        let unlike = "configs:\n  \"server.example.lan:30050\":\n    tls:\n      insecure_skip_verify: true\n";
         let refused = super::merged(
             &Existing {
                 text: Some(unlike.to_owned()),
                 ..Existing::default()
             },
-            "server.example.lan:30500",
+            "server.example.lan:30050",
         )
         .unwrap_err();
         assert!(refused.contains("remove that entry"), "{refused}");
@@ -533,9 +533,9 @@ mod tests {
 
     #[test]
     fn l8s_replaces_the_entries_it_wrote_for_an_older_address_and_writes_its_own_file_as_it_was() {
-        let old = registries_yaml("192.0.2.10:30500");
+        let old = registries_yaml("192.0.2.10:30050");
         let owned: Owned = serde_json::from_str(
-            "{\"mirrors\":[\"*\",\"192.0.2.10:30500\"],\"configs\":[\"192.0.2.10:30500\"]}",
+            "{\"mirrors\":[\"*\",\"192.0.2.10:30050\"],\"configs\":[\"192.0.2.10:30050\"]}",
         )
         .unwrap();
         let existing = Existing {
@@ -543,20 +543,20 @@ mod tests {
             owned,
             backed_up: false,
         };
-        let steps = registries_steps(&existing, "server.example.lan:30500").unwrap();
+        let steps = registries_steps(&existing, "server.example.lan:30050").unwrap();
         assert_eq!(
             written(&steps, REGISTRIES).unwrap(),
-            registries_yaml("server.example.lan:30500")
+            registries_yaml("server.example.lan:30050")
         );
         let unchanged = Existing {
-            text: Some(registries_yaml("server.example.lan:30500")),
+            text: Some(registries_yaml("server.example.lan:30050")),
             ..Existing::default()
         };
-        let steps = registries_steps(&unchanged, "server.example.lan:30500").unwrap();
+        let steps = registries_steps(&unchanged, "server.example.lan:30050").unwrap();
         assert_eq!(written(&steps, REGISTRIES_BACKUP), None);
         assert_eq!(
             written(&steps, REGISTRIES).unwrap(),
-            registries_yaml("server.example.lan:30500")
+            registries_yaml("server.example.lan:30050")
         );
     }
 
@@ -564,10 +564,10 @@ mod tests {
     fn a_backup_holding_l8s_s_own_entries_is_never_restored() {
         // Installed with the registry at A, then B, then A again: the second install backed up
         // A's entries, which are l8s's again now.
-        let a = "mirrors:\n  \"*\": {}\n  192.0.2.10:30500:\n    endpoint: [\"https://192.0.2.10:30500\"]\nconfigs:\n  192.0.2.10:30500:\n    tls: {ca_file: /etc/rancher/k3s/l8s-registry-ca.crt}\n";
+        let a = "mirrors:\n  \"*\": {}\n  192.0.2.10:30050:\n    endpoint: [\"https://192.0.2.10:30050\"]\nconfigs:\n  192.0.2.10:30050:\n    tls: {ca_file: /etc/rancher/k3s/l8s-registry-ca.crt}\n";
         let owned = Owned {
-            mirrors: ["*".to_owned(), "192.0.2.10:30500".to_owned()].into(),
-            configs: ["192.0.2.10:30500".to_owned()].into(),
+            mirrors: ["*".to_owned(), "192.0.2.10:30050".to_owned()].into(),
+            configs: ["192.0.2.10:30050".to_owned()].into(),
         };
         assert!(matches!(
             unmerged(Some(a), &owned, Some(a)).unwrap(),

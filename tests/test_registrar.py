@@ -307,3 +307,20 @@ def test_a_pipe_in_a_served_file_s_place_differs_without_being_read(tmp_path, re
     assert status == 2, said
     assert f"{FILE}: FAILED" in said, said
     assert "l8s: a pinned path isn't a regular file, so it isn't read" in said, said
+
+
+def test_a_pipe_beside_a_changed_file_fails_both_and_the_changed_file_is_still_hashed(
+    tmp_path, rendered
+):
+    snapshot(tmp_path, "a-served", b"the weights, changed")
+    served = tmp_path / "hub" / REPO / "snapshots" / "a-served"
+    os.mkfifo(served / MMPROJ)
+    pins = tmp_path / "etc" / "model-0-main.sha256"
+    call = (
+        f"printf '%s  %s\\n' {hashlib.sha256(PINNED).hexdigest()} {MMPROJ} >> {pins}; "
+        f"cd {served} && pinned_sums {pins} --strict"
+    )
+    status, said = registrar(tmp_path, rendered, "a-served", call)
+    assert status != 0, said
+    assert f"{FILE}: FAILED" in said, said
+    assert f"{MMPROJ}: FAILED" in said, said

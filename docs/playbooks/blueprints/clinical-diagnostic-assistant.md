@@ -23,13 +23,13 @@ The prompts carry the note's text and the entities found in it. GLiNER-BioMed an
 - **No token:** Unsloth's repositories aren't gated, so the download needs no Hugging Face token, and none is used. Google's own, such as `google/medgemma-27b-it`, are gated; for those, `huggingFace.existingSecret` gives the download Job a token, as [Gated models](../models.md#gated-models) says.
 - **Google's terms:** Google's [Health AI Developer Foundations terms](https://developers.google.com/health-ai-developer-foundations/terms) apply to anyone who uses MedGemma, these quantizations included.
 - **Text only:** the blueprint sends the model text, so neither file declares the vision projector.
-- **On a GPU:** [medgemma-27b.yaml](../../../deploy/blueprints/clinical-diagnostic-assistant/medgemma-27b.yaml) declares MedGemma 27B, the model AMD intends, as Unsloth's Q4_K_M: one file of 15,781 MiB. At a GPU's default `ctxSize` of 16,384 and 4 slots, the chart's GPU check counts 22,437 MiB: the weights, 5,120 MiB of KV cache at 80 KiB a token, and 1,536 MiB of overhead. Its 52 sliding-window layers need about 416 MiB a slot more. These come from the file and its header: MedGemma 27B hasn't run this blueprint. To use it, declare it with that file in step 1, and set `pipeline.llmModel` to MedGemma-27b-it-GGUF.
+- **On a GPU:** [medgemma-27b.yaml](../../../deploy/blueprints/clinical-diagnostic-assistant/medgemma-27b.yaml) declares MedGemma 27B, the model AMD intends, as Unsloth's Q4_K_M: one file of 15,781 MiB. At a GPU's default `ctxSize` of 16,384 and 4 slots, the chart's GPU check counts 24,937 MiB: the weights, 5,120 MiB of KV cache at 80 KiB a token, 2,500 MiB for its 52 sliding-window layers at 625 MiB a slot, and 1,536 MiB of overhead. That fits a 32 GB GPU, such as a Radeon AI PRO R9700, but not a 24 GB one. These come from the file and its header: MedGemma 27B hasn't run this blueprint. To use it, declare it with that file in step 1, and set `pipeline.llmModel` to MedGemma-27b-it-GGUF.
 
 ## Install it
 
 You need what [Set up a namespace](README.md#set-up-a-namespace) lists, and Docker for step 4.
 
-1. Declare MedGemma 4B in Lemonnetes, the same in either shell. A values file's models replace the install's, so if it serves others, add them to the file first:
+1. Declare MedGemma 4B in Lemonnetes, the same in either shell. A values file's models replace the install's, so if it serves others, add them to the file first. If the install declares `engines`, the chart makes no engine for a new model: add the install's engines to the file too, with one for MedGemma, such as `{name: medgemma, model: MedGemma-4b-it-GGUF, tags: []}`, as [Give each person a key](../lemonade-on-kubernetes.md#give-each-person-a-key) shows:
 
    ```bash
    l8s install --values deploy/blueprints/clinical-diagnostic-assistant/medgemma-4b.yaml

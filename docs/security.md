@@ -128,7 +128,7 @@ These are assumptions, not defenses; each states what follows if it fails.
 ### 5. Processes sharing the GPU
 
 - `radv_clear_lds=true` on Vulkan.
-- `enforce_isolation` on amdgpu, which Lemonade's pod checks where its engines serve more than one label.
+- `enforce_isolation` on amdgpu, which a Lemonade pod given a GPU checks where its engines serve more than one label.
 - No weights shared between engines.
 
 ### 6. A workspace and everything else
@@ -198,7 +198,7 @@ Each threat gives what Lemonnetes does, what remains, and the roadmap entry that
 
 **Reading another process's GPU local memory.** On a Strix Halo, a Vulkan listener recovered a writer's canary, and a ROCm process left all of its local memory to the next ([findings](findings.md#on-a-strix-halo-llamacpp-and-vllm-on-rocm-ran-in-a-restricted-pod-and-a-rocm-process-left-all-of-its-gpu-local-memory-for-the-next-process-to-read)).
 
-- **Mitigation:** `radv_clear_lds=true` in every Vulkan engine, after which listeners recovered nothing in the runs measured. ROCm has no such setting, so amdgpu's `enforce_isolation` runs one GPU process at a time and clears local memory between them: a ROCm reader then matched a writer beside it in 0 of 20,000 launches ([findings](findings.md#on-a-strix-halo-amdgpus-enforce_isolation-kept-a-rocm-writers-local-memory-from-a-reader-running-beside-it-and-two-engines-then-took-turns)). `l8s install` and `l8s join` set it on every amdgpu GPU that offers it with the cleaner shader, at each boot, whatever its engines, and name any that can't; `--no-gpu-isolation` sets it to 0, removing a rule l8s wrote, never one an admin wrote. Lemonade's pod refuses to start engines of more than one label where any partition of an amdgpu GPU doesn't read 1, or lacks the cleaner shader, whatever the engines' backends, since one can change as an engine loads.
+- **Mitigation:** `radv_clear_lds=true` in every Vulkan engine, after which listeners recovered nothing in the runs measured. ROCm has no such setting, so amdgpu's `enforce_isolation` runs one GPU process at a time and clears local memory between them: a ROCm reader then matched a writer beside it in 0 of 20,000 launches ([findings](findings.md#on-a-strix-halo-amdgpus-enforce_isolation-kept-a-rocm-writers-local-memory-from-a-reader-running-beside-it-and-two-engines-then-took-turns)). `l8s install` and `l8s join` set it on every amdgpu GPU that offers it with the cleaner shader, at each boot, whatever its engines, and name any that can't; `--no-gpu-isolation` sets it to 0, removing a rule l8s wrote, never one an admin wrote. A Lemonade pod given a GPU refuses to start engines of more than one label where any partition of an amdgpu GPU doesn't read 1, or lacks the cleaner shader, whatever the engines' backends, since one can change as an engine loads.
 - **Cost:** engines running at once take turns ([design](design.md#the-back-end-and-gpu-local-memory-cleared)), and so does a workstation owner's desktop, at a cost not measured.
 - **Stated risk:** with `--no-gpu-isolation`, or on a GPU that can't isolate, a ROCm engine's local memory and a workstation owner's GPU programs running beside it reach each other, though the pod's check keeps other labels' engines off the host. GPU state beyond local memory is untested. AMD-SB-6010 lists Strix Halo as affected by LeftoverLocals.
 
