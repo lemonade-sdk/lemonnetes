@@ -73,7 +73,7 @@ fn the_mode_is_the_one_lemonade_and_llama_server_will_use_and_gets_that_modes_sa
         r#"{"model": "m", "messages": [], "thinking": false, "reasoning_effort": "high"}"#,
         r#"{"model": "m", "messages": [], "thinking": {"type": "disabled"}, "reasoning_effort": "high"}"#,
         r#"{"model": "m", "messages": [], "reasoning_effort": "none", "chat_template_kwargs": {"enable_thinking": true}}"#,
-        r#"{"model": "m", "messages": [], "reasoning_effort": "off"}"#,
+        r#"{"model": "m", "messages": [], "reasoning_effort": "off", "chat_template_kwargs": {"enable_thinking": true}}"#,
     ] {
         off(ChatCompletions, chat);
     }
