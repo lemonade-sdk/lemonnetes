@@ -29,14 +29,22 @@ RUN apt-get -o Acquire::Retries=5 update; \
     apt-get -o Acquire::Retries=5 install -y --no-install-recommends curl; \
     rm -rf /var/lib/apt/lists/*
 
+# From Zig's community mirrors, in random order, as Zig asks of CI, then ziglang.org; the checksum holds each to the
+# same bytes.
 FROM download AS zig
 ARG BUILDARCH
 RUN case $BUILDARCH in \
       amd64) set -- x86_64 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a ;; \
       arm64) set -- aarch64 a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795 ;; \
     esac; \
-    curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o /zig.tar.xz "https://ziglang.org/download/0.17.1/zig-$1-linux-0.17.1.tar.xz"; \
-    echo "$2  /zig.tar.xz" | sha256sum -c -
+    mirrors=$(curl -fsSL --retry 3 --connect-timeout 10 --max-time 30 https://ziglang.org/download/community-mirrors.txt | shuf || true); \
+    for url in $mirrors https://ziglang.org/download/0.17.1; do \
+      if curl -fsSL --retry 2 --retry-all-errors --connect-timeout 10 --speed-limit 1024 --speed-time 20 -o /zig.tar.xz "$url/zig-$1-linux-0.17.1.tar.xz" && \
+         echo "$2  /zig.tar.xz" | sha256sum -c -; then \
+        exit 0; \
+      fi; \
+    done; \
+    exit 1
 
 FROM rust AS zigbuild
 COPY --from=zig /zig.tar.xz /tmp/
