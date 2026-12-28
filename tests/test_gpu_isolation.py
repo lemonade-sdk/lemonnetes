@@ -72,6 +72,7 @@ def card(
         ({"card1": "2\n"}, NOT_SET),
         ({"card1": ""}, NOT_SET),
         ({"card1": None}, UNABLE),
+        ({"card0": "1\n", "card1": None}, UNABLE),
         ({}, None),
     ],
 )
@@ -91,15 +92,6 @@ def test_a_gpu_without_the_cleaner_shader_refuses_though_it_reads_1(tmp_path):
     drm = tmp_path / "drm"
     card(drm, "card0", "1\n")
     card(drm, "card1", "1\n", cleaner=False)
-    ran = check(drm)
-    assert ran.returncode == 1, ran
-    assert f"{drm}/card1{UNABLE}" in ran.stdout, ran
-
-
-def test_an_amdgpu_gpu_without_the_setting_refuses_beside_one_that_reads_1(tmp_path):
-    drm = tmp_path / "drm"
-    card(drm, "card0", "1\n")
-    card(drm, "card1", None)
     ran = check(drm)
     assert ran.returncode == 1, ran
     assert f"{drm}/card1{UNABLE}" in ran.stdout, ran

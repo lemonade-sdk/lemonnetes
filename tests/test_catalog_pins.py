@@ -50,35 +50,26 @@ def unread():
     pytest.fail("read a file whose headers give its SHA-256")
 
 
-def edited(pin, **changes):
-    return catalog_pins.Pin(
-        **{
-            "repo": pin.repo,
-            "path": pin.path,
-            "size": pin.size,
-            "sha256": pin.sha256,
-            "revision": pin.revision,
-            **changes,
-        }
-    )
-
-
 def test_a_pin_matches_hugging_faces_answer_at_its_commit():
     assert GGUF.refusal(GGUF_HEADERS, unread) is None
     assert INDEX.refusal(INDEX_HEADERS, lambda: INDEX_BODY) is None
 
 
 def test_a_pin_one_character_off_is_refused():
-    off = edited(GGUF, sha256=GGUF.sha256[:-1] + "a")
+    off = catalog_pins.Pin(**vars(GGUF) | {"sha256": GGUF.sha256[:-1] + "a"})
     assert "SHA-256 33bcc570" in off.refusal(GGUF_HEADERS, unread)
-    off = edited(INDEX, sha256=INDEX.sha256[:-1] + "4")
+    off = catalog_pins.Pin(**vars(INDEX) | {"sha256": INDEX.sha256[:-1] + "4"})
     assert "SHA-256 c2fb8a81" in off.refusal(INDEX_HEADERS, lambda: INDEX_BODY)
 
 
 def test_another_size_or_commit_is_refused():
-    assert "bytes" in edited(GGUF, size=GGUF.size + 1).refusal(GGUF_HEADERS, unread)
+    assert "bytes" in catalog_pins.Pin(**vars(GGUF) | {"size": GGUF.size + 1}).refusal(
+        GGUF_HEADERS, unread
+    )
     other = "0" * 40
-    assert "commit" in edited(GGUF, revision=other).refusal(GGUF_HEADERS, unread)
+    assert "commit" in catalog_pins.Pin(**vars(GGUF) | {"revision": other}).refusal(
+        GGUF_HEADERS, unread
+    )
 
 
 def test_a_file_outside_lfs_is_checked_by_its_bytes_not_its_git_sha1():
@@ -87,7 +78,7 @@ def test_a_file_outside_lfs_is_checked_by_its_bytes_not_its_git_sha1():
 
 
 def test_a_file_in_lfs_recorded_as_small_is_refused_by_its_headers_unread():
-    small = edited(GGUF, size=INDEX.size)
+    small = catalog_pins.Pin(**vars(GGUF) | {"size": INDEX.size})
     assert "382156480 bytes" in small.refusal(GGUF_HEADERS, unread)
 
 
@@ -102,7 +93,7 @@ def test_a_file_outside_lfs_past_the_read_limit_is_refused(tmp_path):
 
 
 def test_a_change_of_a_pins_recorded_commit_alone_is_checked():
-    moved = edited(GGUF, revision="0" * 40)
+    moved = catalog_pins.Pin(**vars(GGUF) | {"revision": "0" * 40})
     base = {(GGUF.repo, GGUF.path): GGUF, (INDEX.repo, INDEX.path): INDEX}
     head = {(GGUF.repo, GGUF.path): moved, (INDEX.repo, INDEX.path): INDEX}
     assert catalog_pins.changes(base, head) == [(GGUF, moved)]
@@ -129,7 +120,7 @@ def test_pins_read_each_used_file_with_the_commit_of_its_repository():
 
 
 def test_a_new_sha256_under_an_old_name_needs_a_line_with_its_reason():
-    new = edited(GGUF, sha256="f" * 64)
+    new = catalog_pins.Pin(**vars(GGUF) | {"sha256": "f" * 64})
     changed = [(GGUF, new), (None, INDEX)]
     assert catalog_pins.reuploads(changed, "") == [(GGUF, new)]
     assert catalog_pins.reuploads(changed, f"{new} {new.sha256}\n") == [(GGUF, new)]
