@@ -1190,3 +1190,18 @@ tests:
           content:
             name: HOME
             value: /var/lib/lemonade
+
+  - it: without the gateway, lets helm test's pod alone reach Lemonade, on its port
+    template: networkpolicy.yaml
+    set:
+      gateway.enabled: false
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - podSelector:
+                    matchLabels: {app.kubernetes.io/name: l8s, app.kubernetes.io/instance: lemonade, app.kubernetes.io/component: test}
+              ports:
+                - port: http
+        documentSelector: {path: metadata.name, value: lemonade}

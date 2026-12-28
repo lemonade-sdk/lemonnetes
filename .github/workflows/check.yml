@@ -1286,6 +1286,8 @@ jobs:
           echo "Lemonade lists these models without the gateway: $(jq -c '[.data[].id]' <<< "$models")"
           jq -e '.data | length > 0' <<< "$models"
           [ -z "$(kubectl -n lemonade get deploy lemonade-gateway --ignore-not-found -o name)" ]
+          helm -n lemonade test lemonade --logs | tee "$RUNNER_TEMP/helm-test.log"
+          grep -q 'lists its models with its key alone$' "$RUNNER_TEMP/helm-test.log"
           # The playbook's port-forward holds the step's output open until it ends.
           pkill -f 'port-forward svc/lemonade 13308'
 
