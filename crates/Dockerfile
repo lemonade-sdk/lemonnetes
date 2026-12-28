@@ -78,13 +78,15 @@ RUN apt-get -o Acquire::Retries=5 update; \
     done; \
     rm -r /tmp/zig.tar.xz /tmp/tools
 ENV PATH=/opt/zig:$PATH
-WORKDIR /src
 
+# The stages below work in /src without WORKDIR, whose cache key holds SOURCE_DATE_EPOCH, so a release's build reads
+# the layers a build without it cached.
 # The crates' manifests and lock, alone, so each build below compiles its dependencies in a layer that a change to
 # the sources alone leaves cached.
 FROM zigbuild AS recipe
-COPY . .
-RUN cargo chef prepare --recipe-path /recipe.json
+COPY . /src/
+RUN cd /src; \
+    cargo chef prepare --recipe-path /recipe.json
 
 # Linked statically with musl, so the image holds nothing else. cargo-auditable records each binary's crates in
 # it, for the image's SBOM and for scanners.
@@ -94,9 +96,12 @@ COPY --from=recipe /recipe.json /
 RUN case $TARGETARCH in amd64) target=x86_64-unknown-linux-musl ;; arm64) target=aarch64-unknown-linux-musl ;; esac; \
     echo "$target" > /target; \
     rustup target add "$target"; \
+    mkdir /src; \
+    cd /src; \
     cargo chef cook --recipe-path /recipe.json --release --locked --zigbuild --target "$target" -p gateway -p runner
-COPY . .
-RUN target=$(cat /target); \
+COPY . /src/
+RUN cd /src; \
+    target=$(cat /target); \
     cargo auditable zigbuild --release --locked --target "$target" -p gateway -p runner; \
     cp "target/$target/release/l8s-gateway" "target/$target/release/l8s-code-runner" /; \
     touch -d @0 /l8s-gateway /l8s-code-runner
@@ -116,10 +121,13 @@ RUN case $TARGETOS/$TARGETARCH in \
     esac; \
     echo "$target" > /target; \
     rustup target add "$target"; \
+    mkdir /src; \
+    cd /src; \
     cargo chef cook --recipe-path /recipe.json --release --locked --zigbuild --target "$target" -p cli
-COPY . .
+COPY . /src/
 ARG L8S_VERSION
-RUN target=$(cat /target); \
+RUN cd /src; \
+    target=$(cat /target); \
     cargo auditable zigbuild --release --locked --target "$target" -p cli; \
     cp "target/$target/release/l8s$([ "$TARGETOS" != windows ] || echo .exe)" /
 
@@ -146,9 +154,9 @@ RUN tar -xzf /tmp/about.tar.gz -C /usr/local/bin --strip-components=1 --wildcard
 COPY --from=zigbuild /opt/zig/LICENSE /zig/zig
 COPY --from=zigbuild /opt/zig/lib/libc/musl/COPYRIGHT /zig/musl
 COPY --from=zigbuild /opt/zig/lib/libunwind/LICENSE.TXT /zig/libunwind
-WORKDIR /src
-COPY . .
-RUN mkdir /about /licenses; \
+COPY . /src/
+RUN cd /src; \
+    mkdir /about /licenses; \
     cp about.hbs /about/; \
     for text in /zig/*; do printf '%s' "$(< "$text")" > "/about/${text##*/}.hbs"; done; \
     sed '1,/<body>/d; /<\/body>/,$d' "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" > /about/rust-library.hbs; \

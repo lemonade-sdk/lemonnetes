@@ -71,13 +71,24 @@ jobs:
         name: BuildKit
         run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
 
+      # On a pull request, the first runner reads the cache main's Checks saved, and the other builds cold, so the two
+      # digests show the cache changes no byte. A release reads none.
+      - if: ${{ !matrix.again && github.event_name == 'pull_request' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: buildx-${{ github.sha }}
+          restore-keys: buildx-
+
       - name: Build the image for amd64 and arm64
         run: |
           # The commit's time, so that a rebuild at the tag matches the draft's image byte for byte.
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
           mkdir "$RUNNER_TEMP/image"
-          docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --sbom=false \
+          cache=()
+          [ ! -d "$RUNNER_TEMP/buildx-cache/gateway" ] || cache=(--cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/gateway")
+          docker buildx build "${cache[@]}" --platform linux/amd64,linux/arm64 --provenance=false --sbom=false \
             --output "type=oci,dest=$RUNNER_TEMP/image/gateway.tar,rewrite-timestamp=true" crates
           tar -xOf "$RUNNER_TEMP/image/gateway.tar" index.json | jq -r '.manifests[0].digest' > "$RUNNER_TEMP/image/digest"
           echo "The gateway's image is $IMAGE@$(cat "$RUNNER_TEMP/image/digest")." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -398,23 +409,34 @@ jobs:
     strategy:
       matrix:
         again: [false, true]
+        # cache: Checks' build cache for this platform, which the first runner reads on a pull request.
         build:
-          - {platform: linux/amd64, file: l8s-linux-amd64}
+          - {platform: linux/amd64, file: l8s-linux-amd64, cache: cli}
           - {platform: linux/arm64, file: l8s-linux-arm64}
-          - {platform: windows/amd64, file: l8s-windows-amd64.exe}
+          - {platform: windows/amd64, file: l8s-windows-amd64.exe, cache: cli-windows}
           - {platform: windows/arm64, file: l8s-windows-arm64.exe}
     steps:
       - *checkout
 
       - *buildkit
 
+      - if: ${{ !matrix.again && github.event_name == 'pull_request' && matrix.build.cache }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: ${{ matrix.build.cache }}-buildx-${{ github.sha }}
+          restore-keys: ${{ matrix.build.cache }}-buildx-
+
       - name: Build it
         env:
           FILE: ${{ matrix.build.file }}
           PLATFORM: ${{ matrix.build.platform }}
+          CACHE: ${{ matrix.build.cache }}
         run: |
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          docker buildx build --platform "$PLATFORM" --target cli --build-arg "L8S_VERSION=$version" \
+          cache=()
+          [ -z "$CACHE" ] || [ ! -d "$RUNNER_TEMP/buildx-cache/$CACHE" ] || cache=(--cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/$CACHE")
+          docker buildx build "${cache[@]}" --platform "$PLATFORM" --target cli --build-arg "L8S_VERSION=$version" \
             --output "type=local,dest=$RUNNER_TEMP/build" crates
           mkdir "$RUNNER_TEMP/cli"
           mv "$RUNNER_TEMP"/build/l8s* "$RUNNER_TEMP/cli/$FILE"
