@@ -66,7 +66,7 @@ jq -e --slurpfile main "$RUNNER_TEMP/dashboard.json" \
   '(.spec.panels | length > 0) and (.spec.panels | to_entries | all(.value == $main[0].spec.panels[.key]))' "$RUNNER_TEMP/demo.json" >/dev/null
 jq -r '.spec.panels | to_entries[] | .key as $panel | .value.spec.plugin.kind as $kind | .value.spec.queries[] | "\($panel)\t\($kind)\t\(.spec.plugin.spec.query)"' \
   "$RUNNER_TEMP/dashboard.json" | tr -d '\r' > "$RUNNER_TEMP/queries.tsv"
-[ "$(grep -c . "$RUNNER_TEMP/queries.tsv")" = "$(grep -c '^ *query:' deploy/chart/lemonnetes/files/dashboard.yaml)" ]
+[ "$(grep -c . "$RUNNER_TEMP/queries.tsv")" = "$(grep -cE '^ *(- )?query:' deploy/chart/lemonnetes/files/dashboard.yaml)" ]
 # A query that reads the View is checked once for each of its values.
 jq -r '.spec.variables[] | select(.spec.name == "view") | .spec.plugin.spec.values[].value' "$RUNNER_TEMP/dashboard.json" |
   tr -d '\r' > "$RUNNER_TEMP/views.txt"

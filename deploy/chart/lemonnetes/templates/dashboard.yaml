@@ -4,13 +4,27 @@
 {{- $_ := set $dashboards $name ($.Files.Get (printf "files/%s.yaml" $name) | fromYaml) }}
 {{- end }}
 {{- $panels := dict }}
-{{- range $layout := $dashboards.demo.spec.layouts }}
-{{- range $item := $layout.spec.items }}
-{{- $name := trimPrefix "#/spec/panels/" (index $item.content "$ref") }}
-{{- $_ := set $panels $name (index $dashboards.dashboard.spec.panels $name | required (printf "files/demo.yaml names %s, which files/dashboard.yaml has no panel of" $name)) }}
+{{- range $id, $panel := $dashboards.dashboard.spec.panels }}
+{{- $queries := list }}
+{{- range $panel.queries }}
+{{- $queries = append $queries (dict "kind" "TimeSeriesQuery" "spec" (dict "plugin" (dict "kind" "PrometheusTimeSeriesQuery" "spec" .))) }}
+{{- end }}
+{{- $display := dict "name" $panel.name "description" $panel.description }}
+{{- $_ := set $panels $id (dict "kind" "Panel" "spec" (dict "display" $display "plugin" (dict "kind" $panel.chart "spec" $panel.spec) "queries" $queries)) }}
+{{- end }}
+{{- $_ := set $dashboards.dashboard.spec "panels" $panels }}
+{{- $_ := set $dashboards.demo.spec "panels" dict }}
+{{- range $dashboard := $dashboards }}
+{{- range $dashboard.spec.layouts }}
+{{- $items := list }}
+{{- range .spec.items }}
+{{- $name := index . 0 }}
+{{- $_ := set $dashboard.spec.panels $name (get $panels $name | required (printf "a layout names %s, which files/dashboard.yaml has no panel of" $name)) }}
+{{- $items = append $items (dict "x" (index . 1) "y" (index . 2) "width" (index . 3) "height" (index . 4) "content" (dict "$ref" (printf "#/spec/panels/%s" $name))) }}
+{{- end }}
+{{- $_ := set .spec "items" $items }}
 {{- end }}
 {{- end }}
-{{- $_ := set $dashboards.demo.spec "panels" $panels }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
