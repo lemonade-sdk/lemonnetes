@@ -1129,47 +1129,118 @@ def asked(gateway: Lemonade, key: str, model: str, *, seconds: float = 300) -> f
 
 
 @pytest.mark.download_change
-def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
-    tmp_path, gateway, finance_key, keys
+@pytest.mark.parametrize(
+    ("change", "restarts"),
+    [
+        ("a model and its engine", False),
+        ("an engine of a model", False),
+        ("an engine", False),
+    ]
+    + [("settings", True), ("builds", True)],
+)
+def test_a_change_drops_no_request_and_restarts_lemonade_only_for_settings_and_builds(
+    gateway, finance_key, keys, change, restarts
 ):
     installed = values()
     revision = release()["version"]
     model = installed["models"][0]
-    before = lemonade_pod()["metadata"]["uid"]
+    settings = installed.get("settings", {})
     again = {**model, "name": f"{model['name']}-Again"}
-    e2 = {"name": "e2", "model": again["name"], "tags": ["finance"], "ctxSize": 2048}
-    e3 = {"name": "e3", "model": model["name"], "tags": ["legal"], "ctxSize": 2048}
+    asking = None
+    if change == "a model and its engine":
+        e2 = {
+            "name": "e2",
+            "model": again["name"],
+            "tags": ["finance"],
+            "ctxSize": 2048,
+        }
+        changed = {
+            "models": [*installed["models"], again],
+            "engines": [*installed["engines"], e2],
+        }
+        asking = (finance_key, again["name"])
+    elif change == "an engine of a model":
+        e3 = {"name": "e3", "model": model["name"], "tags": ["legal"], "ctxSize": 2048}
+        changed = {"engines": [*installed["engines"], e3]}
+        asking = (keys["legal"], model["name"])
+    elif change == "an engine":
+        changed = {
+            "engines": [
+                {**e, "ctxSize": e["ctxSize"] // 2}
+                if e["tags"] == ["finance"] and e["model"] == model["name"]
+                else e
+                for e in installed["engines"]
+            ]
+        }
+    elif change == "settings":
+        changed = {
+            "settings": {**settings, "ctx_size": settings.get("ctx_size", 4096) // 2}
+        }
+    else:
+        if installed.get("backend") not in ("cpu", "vulkan"):
+            raise pytest.UsageError(
+                "run on an install with backend cpu or vulkan, whose builds install without its devices"
+            )
+        # The llama.cpp release before the image's own, which publishes the same builds.
+        changed = {
+            "settings.llamacpp": {
+                **settings.get("llamacpp", {}),
+                f"{installed['backend']}_bin": "b12972",
+            }
+        }
+    before = lemonade_pod()
     since = datetime.datetime.now(datetime.UTC)
     try:
-        with Load(gateway, finance_key, model["name"], threads=4, name="add") as load:
+        with (
+            Load(
+                gateway,
+                finance_key,
+                model["name"],
+                threads=3,
+                name=f"{change}, streamed",
+            ) as streamed,
+            Load(
+                gateway,
+                finance_key,
+                model["name"],
+                threads=2,
+                name=change,
+                stream=False,
+            ) as unstreamed,
+        ):
             time.sleep(5)
             started = time.monotonic()
-            added = upgrade(
-                models=[*installed["models"], again],
-                engines=[*installed["engines"], e2],
-            )
-            assert added.returncode == 0, added.stderr
-            first = time.monotonic() - started
-            print(f"adding a model and an engine took {first:.1f} s")
-            print(
-                f"e2 answered {asked(gateway, finance_key, again['name']):.1f} s later"
-            )
-            started_second = time.monotonic()
-            added = upgrade(
-                models=[*installed["models"], again],
-                engines=[*installed["engines"], e2, e3],
-            )
-            assert added.returncode == 0, added.stderr
-            print(f"adding an engine took {time.monotonic() - started_second:.1f} s")
-            print(
-                f"e3 answered {asked(gateway, keys['legal'], model['name']):.1f} s later"
-            )
+            upgraded = upgrade(**changed)
+            assert upgraded.returncode == 0, upgraded.stderr
+            print(f"the upgrade took {time.monotonic() - started:.1f} s")
+            if asking:
+                print(f"the new engine answered {asked(gateway, *asking):.1f} s later")
+            until_ready([e["name"] for e in values()["engines"]])
+            time.sleep(10)
             ended = time.monotonic()
-        window = load.whole(started, ended)
-        longest = max(a.first_event - a.started for a in window)
-        print(f"the longest wait to a first event was {longest:.1f} s")
-        assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
-        assert not stopped_since(since), "a stop Job ran"
+        window = streamed.whole(started, ended) + unstreamed.whole(started, ended)
+        print(
+            f"the longest wait to a first event was {max(a.first_event - a.started for a in window):.1f} s"
+        )
+        after = lemonade_pod()
+        assert (after["metadata"]["uid"] != before["metadata"]["uid"]) == restarts, (
+            "Lemonade restarted, or didn't"
+        )
+        if change != "settings":
+            assert not stopped_since(since), "a stop Job ran"
+        if change == "builds":
+            key = after["metadata"]["annotations"]["checksum/builds"]
+            assert key != before["metadata"]["annotations"]["checksum/builds"]
+            version = kubectl(
+                "exec",
+                "deploy/lemonade",
+                "-c",
+                "lemonade",
+                "--",
+                "cat",
+                f"/var/lib/lemonade/builds/{key}/bin/llamacpp/{installed['backend']}/version.txt",
+            )
+            assert version.strip() == "b12972", version
     finally:
         roll_back(revision)
 
@@ -1381,43 +1452,6 @@ def test_removing_an_engine_waits_for_its_answers(tmp_path, gateway, finance_key
         roll_back(revision)
 
 
-@pytest.mark.download_change
-def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key):
-    installed = values()
-    revision = release()["version"]
-    model = installed["models"][0]["name"]
-    before = lemonade_pod()["metadata"]["uid"]
-    changed = [
-        {**e, "ctxSize": e["ctxSize"] // 2}
-        if e["tags"] == ["finance"] and e["model"] == model
-        else e
-        for e in installed["engines"]
-    ]
-    assert changed != installed["engines"], installed["engines"]
-    try:
-        with (
-            Load(
-                gateway, finance_key, model, threads=3, name="change-streamed"
-            ) as streamed,
-            Load(
-                gateway, finance_key, model, threads=2, name="change", stream=False
-            ) as unstreamed,
-        ):
-            time.sleep(5)
-            started = time.monotonic()
-            upgraded = upgrade(engines=changed)
-            assert upgraded.returncode == 0, upgraded.stderr
-            until_ready([e["name"] for e in changed])
-            time.sleep(10)
-            ended = time.monotonic()
-        window = streamed.whole(started, ended) + unstreamed.whole(started, ended)
-        held = max(a.first_event - a.started for a in window)
-        print(f"the longest wait to a first event was {held:.1f} s")
-        assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
-    finally:
-        roll_back(revision)
-
-
 @pytest.mark.download_rollback
 # Past the setup and the 600 s the changed engines get to unload, so a slow answer fails that assertion.
 @pytest.mark.timeout(1200, method="thread")
@@ -1492,82 +1526,6 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
     finally:
         if release()["version"] == revision + 1:
             roll_back(revision)
-
-
-@pytest.mark.download_change
-def test_a_settings_change_drains_and_drops_no_request(tmp_path, gateway, finance_key):
-    installed = values()
-    revision = release()["version"]
-    model = installed["models"][0]["name"]
-    before = lemonade_pod()["metadata"]["uid"]
-    settings = installed.get("settings", {})
-    try:
-        with Load(gateway, finance_key, model, threads=4, name="settings") as load:
-            time.sleep(5)
-            started = time.monotonic()
-            upgraded = upgrade(
-                settings={**settings, "ctx_size": settings.get("ctx_size", 4096) // 2}
-            )
-            assert upgraded.returncode == 0, upgraded.stderr
-            after = lemonade_pod()["metadata"]["uid"]
-            until_ready([e["name"] for e in installed["engines"]])
-            time.sleep(10)
-            ended = time.monotonic()
-        window = load.whole(started, ended)
-        gap = max(a.first_event - a.started for a in window)
-        print(f"the restart's longest wait to a first event was {gap:.1f} s")
-        assert after != before, "a settings change didn't restart Lemonade"
-    finally:
-        roll_back(revision)
-
-
-@pytest.mark.download_change
-def test_a_build_change_restarts_lemonade_once_onto_its_new_builds_with_no_stop(
-    tmp_path, gateway, finance_key
-):
-    installed = values()
-    if installed.get("backend") not in ("cpu", "vulkan"):
-        raise pytest.UsageError(
-            "run on an install with backend cpu or vulkan, whose builds install without its devices"
-        )
-    revision = release()["version"]
-    model = installed["models"][0]["name"]
-    before = lemonade_pod()
-    since = datetime.datetime.now(datetime.UTC)
-    settings = installed.get("settings", {})
-    # The llama.cpp release before the image's own, which publishes the same builds.
-    llamacpp = {**settings.get("llamacpp", {}), f"{installed['backend']}_bin": "b12972"}
-    try:
-        with Load(gateway, finance_key, model, threads=4, name="builds") as load:
-            time.sleep(5)
-            started = time.monotonic()
-            upgraded = upgrade(
-                "--set-json", f"settings.llamacpp={json.dumps(llamacpp)}"
-            )
-            assert upgraded.returncode == 0, upgraded.stderr
-            until_ready([e["name"] for e in installed["engines"]])
-            time.sleep(10)
-            ended = time.monotonic()
-        load.whole(started, ended)
-        after = lemonade_pod()
-        assert after["metadata"]["uid"] != before["metadata"]["uid"], (
-            "new builds didn't restart Lemonade"
-        )
-        assert not stopped_since(since), "a stop Job ran"
-        key = after["metadata"]["annotations"]["checksum/builds"]
-        assert key != before["metadata"]["annotations"]["checksum/builds"]
-        version = kubectl(
-            "exec",
-            "deploy/lemonade",
-            "-c",
-            "lemonade",
-            "--",
-            "cat",
-            f"/var/lib/lemonade/builds/{key}/bin/llamacpp/{installed['backend']}/version.txt",
-        )
-        assert version.strip() == "b12972", version
-    finally:
-        roll_back(revision)
 
 
 @pytest.mark.download_change
