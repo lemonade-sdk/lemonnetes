@@ -226,7 +226,7 @@ Open WebUI runs from its own chart, with values Lemonnetes ships and tests, in a
 
 ### Routing by the key's exact label
 
-Control lists the ready engines whose label equals the key's and that serve the model asked for. The gateway rewrites `model` to the engine's per-label name, and restores the client's in the answer. An engine is ready once its Lemonade has registered it and every ready endpoint of its Service is on its node; the gateway connects to that endpoint, never the Service's name, and asks Lemonade to load the engine ahead of its first request. An answer from an engine that wasn't loaded carries `L8s-Cold-Start: true`.
+Control lists the ready engines whose label equals the key's and that serve the model asked for. The gateway rewrites `model` to the engine's per-label name, and restores the client's in the answer. An engine is ready once its Lemonade has registered it and every ready endpoint of its Service is on its node; the gateway connects to that endpoint, never the Service's name, and asks Lemonade to load the engine ahead of its first request.
 
 With one label's engines on several hosts, a key stays on its last engine, for up to 1,024 keys, while that engine has a free slot or no engine has one, so it finds its cache. Otherwise the gateway takes the engine with the most free slots. Lemonade unloads every engine to retry a failed load, so the gateway asks only once, and logs the failure.
 

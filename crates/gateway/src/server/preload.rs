@@ -1,14 +1,14 @@
 //! Which engines each Lemonade has registered, which control's readiness needs; each ready engine,
 //! loaded once ahead of its first request; and which engines Lemonade has loaded, so routing
-//! prefers them and an answer says whether it waited for a load.
+//! prefers them.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use http::Request;
 use http::header::{AUTHORIZATION, CONTENT_TYPE};
-use http::{HeaderName, Request};
 use http_body_util::{BodyExt, Empty, Full, Limited};
 use serde::Deserialize;
 use serde_json::json;
@@ -19,8 +19,6 @@ use super::{Gateway, MAX_ANSWER};
 const PRELOAD_EVERY: Duration = Duration::from_secs(5);
 /// How long a Lemonade gets to answer a GET, within Prometheus's 10 s scrape timeout for its metrics.
 const ASK_TIMEOUT: Duration = Duration::from_secs(5);
-/// On each engine's answer: `true` if the engine wasn't loaded when the request reached it.
-pub const COLD_START: HeaderName = HeaderName::from_static("l8s-cold-start");
 
 /// Which engines are loaded, and where each was last asked to load.
 #[derive(Default)]

@@ -1354,7 +1354,6 @@ impl Gateway {
             );
             Refusal::new(StatusCode::BAD_GATEWAY, code, message).audited()
         };
-        let cold = !self.loaded.lock().engines.contains(&engine.deployment);
         let response =
             match tokio::time::timeout(self.headers_timeout, self.client.request(upstream)).await {
                 Ok(Ok(response)) => response,
@@ -1512,10 +1511,6 @@ impl Gateway {
                 out.headers_mut().insert(name, value.clone());
             }
         }
-        out.headers_mut().insert(
-            preload::COLD_START,
-            HeaderValue::from_static(if cold { "true" } else { "false" }),
-        );
         Ok(out)
     }
 }
@@ -2818,8 +2813,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn each_ready_engine_is_loaded_once_ahead_and_an_answer_says_whether_it_waited_for_a_load()
-     {
+    async fn each_ready_engine_is_loaded_once_ahead_or_by_its_first_answer() {
         let chat = || {
             Request::post("/v1/chat/completions")
                 .header(AUTHORIZATION, format!("Bearer {KEY}"))
@@ -2831,16 +2825,10 @@ mod tests {
         let (first, _first_sessions, engine) = control();
         let (gateway, engine) = gateway_and_engine(first, engine);
         let asked = lemonade(engine);
-        let answer = gateway.clone().handle(chat()).await.unwrap();
-        assert_eq!(
-            answer.headers()[preload::COLD_START],
-            "true",
-            "none loaded yet"
-        );
-        let answer = gateway.clone().handle(chat()).await.unwrap();
-        assert_eq!(
-            answer.headers()[preload::COLD_START],
-            "false",
+        assert!(gateway.loaded.lock().engines.is_empty(), "none loaded yet");
+        gateway.clone().handle(chat()).await.unwrap();
+        assert!(
+            gateway.loaded.lock().engines.contains("engine-finance"),
             "loaded by its first answer"
         );
 
@@ -2861,8 +2849,7 @@ mod tests {
             ["user.engine-finance"],
             "once"
         );
-        let answer = gateway.clone().handle(chat()).await.unwrap();
-        assert_eq!(answer.headers()[preload::COLD_START], "false");
+        assert!(gateway.loaded.lock().engines.contains("engine-finance"));
         assert!(asked.lock().unwrap().is_empty());
     }
 
