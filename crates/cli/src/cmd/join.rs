@@ -524,12 +524,22 @@ pub async fn issue(
     JoinToken::parse(&serde_json::to_string(&token).map_err(|e| e.to_string())?).map(Some)
 }
 
+/// The K3s a host already has, as `l8s join` finds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Found {
+    None,
+    /// An earlier `l8s join`'s, which left its token.
+    Joined,
+    /// Another K3s, or what's left of one.
+    Other,
+}
+
 /// What `l8s join` depends on about this host.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewHost {
     pub os: Os,
-    /// K3s is already here.
-    pub k3s: bool,
+    /// The K3s already here.
+    pub k3s: Found,
     /// ufw is on.
     pub ufw: bool,
     /// The unit from an earlier `--no-panic-reboot` is here.
@@ -556,7 +566,13 @@ impl NewHost {
         }
         Ok(Self {
             os,
-            k3s: Path::new(K3S_DATA).exists() || Path::new(K3S_BINARY).exists(),
+            k3s: if Path::new(TOKEN_FILE).exists() {
+                Found::Joined
+            } else if Path::new(K3S_DATA).exists() || Path::new(K3S_BINARY).exists() {
+                Found::Other
+            } else {
+                Found::None
+            },
             ufw: fs::read_to_string(UFW)
                 .is_ok_and(|conf| conf.lines().any(|line| line.trim() == "ENABLED=yes")),
             panic_unit: os == Os::Linux && panic_unit_here(),
@@ -584,7 +600,10 @@ impl NewHost {
             }
             Os::Other => return Err("l8s join joins a Linux host".to_owned()),
         }
-        if self.k3s {
+        if self.k3s == Found::Joined {
+            return Err("an earlier l8s join stopped partway or joined this host already: l8s uninstall removes the K3s agent an earlier l8s join set up here; then run l8s join again with a new token".to_owned());
+        }
+        if self.k3s == Found::Other {
             return Err(format!(
                 "K3s is already on this host ({K3S_DATA} or {K3S_BINARY} exists), and l8s join sets up a host without it. To join this host anew, remove K3s first with k3s-agent-uninstall.sh, or k3s-uninstall.sh on a K3s server, which delete its pods and data"
             ));
@@ -906,7 +925,7 @@ mod tests {
     fn linux() -> NewHost {
         NewHost {
             os: Os::Linux,
-            k3s: false,
+            k3s: Found::None,
             ufw: false,
             panic_unit: false,
             gpus: vec![AmdGpu {
@@ -1195,11 +1214,20 @@ mod tests {
         let refused = windows.check("host-2").unwrap_err();
         golden("join-windows", &format!("{refused}\n"));
         let k3s = NewHost {
-            k3s: true,
+            k3s: Found::Other,
             ..linux()
         };
         let refused = k3s.check("host-2").unwrap_err();
         assert!(refused.contains("k3s-agent-uninstall.sh"), "{refused}");
+        let stopped = NewHost {
+            k3s: Found::Joined,
+            ..linux()
+        };
+        let refused = stopped.check("host-2").unwrap_err();
+        assert!(
+            refused.contains("l8s uninstall removes the K3s agent an earlier l8s join set up here; then run l8s join again with a new token"),
+            "{refused}"
+        );
     }
 
     #[test]
