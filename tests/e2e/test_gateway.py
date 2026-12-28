@@ -1029,14 +1029,11 @@ def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
     )
 
 
+# One field of each refusal; crates/gateway/src/fields.rs's tests check every field the gateway refuses.
 @pytest.mark.parametrize(
     ("path", "field", "value", "code"),
     [
-        ("/v1/chat/completions", "id_slot", 0, "operator_field"),
         ("/v1/chat/completions", "cache_prompt", False, "operator_field"),
-        ("/v1/chat/completions", "n_cache_reuse", 256, "operator_field"),
-        ("/v1/responses", "cache_prompt", False, "operator_field"),
-        ("/v1/chat/completions", "llamacpp_args", "--threads 1", "operator_field"),
         (
             "/v1/chat/completions",
             "chat_template_kwargs",
@@ -1044,17 +1041,10 @@ def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
             "template_argument",
         ),
         ("/v1/responses", "previous_response_id", "resp_1", "stored_state"),
-        ("/v1/responses", "conversation", "conv_1", "stored_state"),
-        ("/v1/responses", "input", [{"id": "msg_1"}], "stored_state"),
-        (
-            "/v1/responses",
-            "input",
-            [{"type": "item_reference", "id": "msg_1"}],
-            "stored_state",
-        ),
+        ("/v1/chat/completions", "n", 4, "field_out_of_range"),
     ],
 )
-def test_fields_the_operator_owns_are_refused(
+def test_each_refusal_reaches_the_client_with_its_code_and_label(
     gateway, model, keys, path, field, value, code
 ):
     body = {"model": model, "input": "hi", "messages": ANSWER["messages"], field: value}
@@ -1075,32 +1065,13 @@ def test_a_body_nested_past_64_levels_is_refused_before_lemonade_reads_it(
     assert json.loads(answer)["error"]["code"] == "nesting_too_deep", answer
 
 
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [("n", 4), ("n_cmpl", 2), ("top_logprobs", 21), ("n_probs", 21)],
-)
-def test_a_chat_request_for_several_answers_or_many_alternatives_per_token_is_refused(
-    gateway, model, keys, field, value
-):
-    body = {
-        "model": model,
-        "messages": ANSWER["messages"],
-        "logprobs": True,
-        field: value,
-    }
-    status, refused, _ = gateway.call("/v1/chat/completions", body, key=keys["finance"])
-    assert status == 400, refused
-    assert refused["error"]["code"] == "field_out_of_range", refused
-
-
-@pytest.mark.parametrize(
-    ("field", "value"), [("ctx_size", 4096), ("cache_prompt", False)]
-)
-def test_the_messages_api_refuses_the_operators_fields(
-    gateway, model, keys, field, value
+def test_the_messages_api_refuses_the_operators_fields_in_its_own_error_shape(
+    gateway, model, keys
 ):
     status, refused, headers = gateway.call(
-        "/v1/messages", {"model": model, **MESSAGE, field: value}, key=keys["finance"]
+        "/v1/messages",
+        {"model": model, **MESSAGE, "ctx_size": 4096},
+        key=keys["finance"],
     )
     assert status == 400, refused
     assert refused["type"] == "error", refused
@@ -1269,20 +1240,12 @@ def test_speech_to_text_writes_down_what_was_said(request, gateway, keys, source
     ("path", "body", "code"),
     [
         ("embeddings", {"input": "a", "ctx_size": 4096}, "operator_field"),
-        ("embeddings", {"input": "a", "embd_normalize": 2}, "field_not_served"),
         (
             "rerank",
-            {"query": "q", "documents": ["a"], "llamacpp_args": "--threads 1"},
-            "operator_field",
-        ),
-        (
-            "audio/speech",
-            {"input": SPOKEN, "reference_wav_b64": "UklGRg=="},
+            {"query": "q", "documents": ["a"], "embd_normalize": 2},
             "field_not_served",
         ),
-        ("audio/speech", {"input": SPOKEN, "stream": True}, "field_not_served"),
         ("audio/speech", {"input": "a" * 4097}, "field_out_of_range"),
-        ("audio/speech", {"input": SPOKEN, "speed": 0.01}, "field_out_of_range"),
     ],
 )
 def test_the_other_engines_routes_take_only_the_fields_lemonade_lists_for_them(
