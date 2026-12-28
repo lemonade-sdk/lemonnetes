@@ -4,15 +4,10 @@ import json
 import pathlib
 import subprocess
 
-import pytest
-from test_kubectl import NOWHERE
-from test_redact import BASH
+from conftest import BASH, NEEDS_BASH, NOWHERE
 
 DEMO = pathlib.Path(__file__).parent.parent / "deploy" / "coder" / "demo.sh"
-pytestmark = pytest.mark.skipif(
-    BASH is None,
-    reason="no bash but WSL's on PATH; CI's steps run the script with Git's",
-)
+pytestmark = NEEDS_BASH
 
 
 def test_an_unreachable_cluster_stops_the_demo_before_it_changes_anything(

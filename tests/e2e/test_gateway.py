@@ -21,7 +21,15 @@ import wave
 
 import fastjsonschema
 import pytest
-from conftest import Lemonade, Load, endings, engine_cache, gateway_metrics, kubectl
+from conftest import (
+    Lemonade,
+    Load,
+    endings,
+    engine_cache,
+    gateway_metrics,
+    kubectl,
+    masked,
+)
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 # The label header's schema, as the chart ships it.
@@ -757,27 +765,6 @@ def grants_at(label: str) -> int:
             fields.get("l8s.action") == "granted" and fields.get("l8s.label") == label
         )
     return count
-
-
-def masked(text: str, secrets: dict[str, str]) -> list[str]:
-    """The lines of `text` that hold any of `secrets`, each by its number, with every secret it
-    holds replaced by its name, so a failure never prints one.
-
-    Args:
-        text: The log or metrics to search.
-        secrets: Each secret's value, by the name to show in its place.
-
-    Returns:
-        The offending lines, masked.
-    """
-    found = []
-    for number, line in enumerate(text.splitlines(), start=1):
-        held = [name for name, value in secrets.items() if value in line]
-        for name in held:
-            line = line.replace(secrets[name], f"<{name}>")
-        if held:
-            found.append(f"line {number}: {line}")
-    return found
 
 
 def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(

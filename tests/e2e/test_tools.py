@@ -12,8 +12,7 @@ import urllib.parse
 from typing import Self
 
 import pytest
-from conftest import Lemonade, forwarded, gateway_metrics, kubectl, pinned
-from test_gateway import masked
+from conftest import Lemonade, forwarded, gateway_metrics, kubectl, masked, pinned
 
 # The code runner's tool, as agentgateway names it: the Tool's name, then the server's own.
 RUN = "code-runner_run"

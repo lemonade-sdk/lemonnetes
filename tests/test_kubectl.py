@@ -4,19 +4,7 @@ import json
 import subprocess
 
 import pytest
-from conftest import kubectl
-
-# A cluster that nothing serves, so kubectl fails at once, saying why.
-NOWHERE = {
-    "apiVersion": "v1",
-    "kind": "Config",
-    "clusters": [{"name": "nowhere", "cluster": {"server": "https://127.0.0.1:1"}}],
-    "users": [{"name": "nobody", "user": {"token": "nobody"}}],
-    "contexts": [
-        {"name": "nowhere", "context": {"cluster": "nowhere", "user": "nobody"}}
-    ],
-    "current-context": "nowhere",
-}
+from conftest import NOWHERE, kubectl
 
 
 def test_a_failed_apply_says_what_kubectl_said(tmp_path, monkeypatch):

@@ -9,6 +9,7 @@ import os
 import pathlib
 import queue
 import re
+import shutil
 import signal
 import ssl
 import subprocess
@@ -23,6 +24,32 @@ from typing import Self
 
 import pytest
 import pytest_timeout
+
+# Git's bash, as CI's steps run scripts: on Windows, the bash.exe in System32 and WindowsApps is WSL's.
+BASH = shutil.which(
+    "bash",
+    path=os.pathsep.join(
+        entry
+        for entry in os.environ.get("PATH", "").split(os.pathsep)
+        if pathlib.PureWindowsPath(entry).name.lower()
+        not in {"system32", "windowsapps"}
+    ),
+)
+NEEDS_BASH = pytest.mark.skipif(
+    BASH is None,
+    reason="no bash but WSL's on PATH; CI's steps run the script with Git's",
+)
+# A cluster that nothing serves, so kubectl fails at once, saying why.
+NOWHERE = {
+    "apiVersion": "v1",
+    "kind": "Config",
+    "clusters": [{"name": "nowhere", "cluster": {"server": "https://127.0.0.1:1"}}],
+    "users": [{"name": "nobody", "user": {"token": "nobody"}}],
+    "contexts": [
+        {"name": "nowhere", "context": {"cluster": "nowhere", "user": "nobody"}}
+    ],
+    "current-context": "nowhere",
+}
 
 
 class Lemonade:
@@ -328,6 +355,27 @@ def ended_as_a_removal_allows(answer: dict, removing: float) -> bool:
         answer["started"] >= removing
         and (answer["status"], answer["code"]) in REMOVAL_REFUSALS
     )
+
+
+def masked(text: str, secrets: dict[str, str]) -> list[str]:
+    """The lines of `text` that hold any of `secrets`, each by its number, with every secret it
+    holds replaced by its name, so a failure never prints one.
+
+    Args:
+        text: The log or metrics to search.
+        secrets: Each secret's value, by the name to show in its place.
+
+    Returns:
+        The offending lines, masked.
+    """
+    found = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        held = [name for name, value in secrets.items() if value in line]
+        for name in held:
+            line = line.replace(secrets[name], f"<{name}>")
+        if held:
+            found.append(f"line {number}: {line}")
+    return found
 
 
 def kubectl(*args: str, stdin: str | None = None) -> str:

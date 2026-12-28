@@ -7,15 +7,12 @@ import shutil
 import subprocess
 
 import pytest
-from test_redact import BASH
+from conftest import BASH, NEEDS_BASH
 
 SCRIPT = pathlib.Path(__file__).parent.parent / ".github" / "scripts" / "mutants.sh"
 REPORT = SCRIPT.with_name("mutants-report.sh")
 REFUSED = "::error title=Mutants::the diff names Rust files"
-pytestmark = pytest.mark.skipif(
-    BASH is None,
-    reason="no bash but WSL's on PATH; CI's steps run the script with Git's",
-)
+pytestmark = NEEDS_BASH
 
 
 def git(repo, *args):

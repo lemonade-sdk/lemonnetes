@@ -6,8 +6,7 @@ import re
 import subprocess
 
 import pytest
-from conftest import annotate
-from test_redact import BASH
+from conftest import BASH, NEEDS_BASH, annotate
 
 SCRIPTS = pathlib.Path(__file__).parent.parent / ".github" / "scripts"
 STEP_SCRIPT = SCRIPTS / "annotate-failures.sh"
@@ -64,12 +63,6 @@ def test_nothing_is_annotated_outside_github_actions(monkeypatch, capsys, enviro
     assert capsys.readouterr().out == ""
 
 
-needs_bash = pytest.mark.skipif(
-    BASH is None,
-    reason="no bash but WSL's on PATH; CI's steps run the script with Git's",
-)
-
-
 def annotations(script, cwd=None, env=None, given=None):
     """Runs `script` as CI runs a step, and returns the annotations it printed.
 
@@ -113,7 +106,7 @@ def annotations(script, cwd=None, env=None, given=None):
     return found
 
 
-@needs_bash
+@NEEDS_BASH
 def test_a_failed_steps_annotation_holds_no_part_of_a_key_from_its_output():
     printed = [
         f"cut short: {KEY[:20]}",
@@ -136,7 +129,7 @@ def test_a_failed_steps_annotation_holds_no_part_of_a_key_from_its_output():
             assert part not in annotation["message"], part
 
 
-@needs_bash
+@NEEDS_BASH
 def test_a_step_that_changes_folder_still_names_its_failed_command(tmp_path):
     step = (
         'source .github/scripts/annotate-failures.sh "a step"\n'
@@ -153,7 +146,7 @@ def test_a_step_that_changes_folder_still_names_its_failed_command(tmp_path):
     assert "the last line" in annotation["message"], annotation
 
 
-@needs_bash
+@NEEDS_BASH
 def test_a_long_outputs_annotation_keeps_its_command_and_last_lines_within_the_runners_4096_characters():
     step = (
         'source .github/scripts/annotate-failures.sh "a step"\n'
@@ -172,7 +165,7 @@ def test_a_long_outputs_annotation_keeps_its_command_and_last_lines_within_the_r
     assert len(annotation["message"]) <= 3900
 
 
-@needs_bash
+@NEEDS_BASH
 def test_a_step_must_name_itself():
     step = "source .github/scripts/annotate-failures.sh\necho 'not reached'\n"
 
@@ -189,7 +182,7 @@ def test_a_step_must_name_itself():
     assert "the step's name" in shown.stderr
 
 
-@needs_bash
+@NEEDS_BASH
 @pytest.mark.parametrize("action_path", ["", "/runner/_actions/e2e-cpu"])
 def test_only_a_composite_actions_step_notes_its_time(action_path):
     env = {**os.environ, "GITHUB_ACTION_PATH": action_path}
@@ -202,7 +195,7 @@ def test_only_a_composite_actions_step_notes_its_time(action_path):
     assert len(timed) == (1 if action_path else 0), shown
 
 
-@needs_bash
+@NEEDS_BASH
 def test_a_cluster_warning_escapes_its_title_and_masks_its_lines():
     logs = (
         "gateway listening on :8443\n"
@@ -227,7 +220,7 @@ def test_a_cluster_warning_escapes_its_title_and_masks_its_lines():
     )
 
 
-@needs_bash
+@NEEDS_BASH
 def test_a_warning_masks_a_minted_key_and_keeps_object_names():
     (annotation,) = annotations(
         f'bash "{ANNOTATE.as_posix()}" warning "Its last events"',
@@ -239,7 +232,7 @@ def test_a_warning_masks_a_minted_key_and_keeps_object_names():
     )
 
 
-@needs_bash
+@NEEDS_BASH
 @pytest.mark.parametrize(
     "token",
     [
