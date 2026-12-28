@@ -87,7 +87,7 @@ tests:
   - it: keeps the push password and its hash across upgrades
     template: registry.yaml
     kubernetesProvider:
-      scheme:
+      scheme: &secretScheme
         "v1/Secret":
           gvr: {version: v1, resource: secrets}
           namespaced: true
@@ -127,10 +127,7 @@ tests:
   - it: adds the ROCm build Jobs' credential, which writes only ROCm builds, on an upgrade from a release without it, keeping the push password
     template: registry.yaml
     kubernetesProvider:
-      scheme:
-        "v1/Secret":
-          gvr: {version: v1, resource: secrets}
-          namespaced: true
+      scheme: *secretScheme
       objects:
         - kind: Secret
           apiVersion: v1
@@ -164,10 +161,7 @@ tests:
   - it: hashes both passwords again, keeping them, when zot's htpasswd lacks the ROCm build Jobs' user
     template: registry.yaml
     kubernetesProvider:
-      scheme:
-        "v1/Secret":
-          gvr: {version: v1, resource: secrets}
-          namespaced: true
+      scheme: *secretScheme
       objects:
         - kind: Secret
           apiVersion: v1
