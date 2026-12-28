@@ -27,7 +27,8 @@ from typing import Self
 import pytest
 import pytest_timeout
 
-CHART = pathlib.Path(__file__).parents[1] / "deploy/chart/lemonnetes"
+ROOT = pathlib.Path(__file__).parents[1]
+CHART = ROOT / "deploy/chart/lemonnetes"
 # Git's bash, as CI's steps run scripts: on Windows, the bash.exe in System32 and WindowsApps is WSL's.
 BASH = shutil.which(
     "bash",
@@ -304,8 +305,7 @@ def ended_as_a_removal_allows(answer: dict, removing: float) -> bool:
 
 def rendered(template: str) -> str:
     """One of the chart's templates, as it renders on the CPU with the e2e models and their finance engine."""
-    root = pathlib.Path(__file__).parents[1]
-    engines = json.loads((root / "tests/e2e/engines.json").read_text())["engines"]
+    engines = json.loads((ROOT / "tests/e2e/engines.json").read_text())["engines"]
     finance = [e for e in engines if e["name"] == "finance"]
     sets = [
         "node=node-a",
@@ -319,8 +319,8 @@ def rendered(template: str) -> str:
         "gateway.apiServer.ports={6443}",
     ]
     return subprocess.run(
-        ["helm", "template", "lemonade", str(root / "deploy/chart/lemonnetes")]
-        + ["-f", str(root / "tests/e2e/models.yaml")]
+        ["helm", "template", "lemonade", str(CHART)]
+        + ["-f", str(ROOT / "tests/e2e/models.yaml")]
         + ["--set-json", f"engines={json.dumps(finance)}"]
         + [arg for value in sets for arg in ("--set", value)]
         + ["--show-only", f"templates/{template}"],
@@ -611,13 +611,8 @@ def engine_cache(deployment: str) -> tuple[int, int]:
 def pinned(image: str) -> str:
     """An image, such as `docker.io/library/busybox`, with the tag and digest the pins file gives it, where Dependabot
     keeps them up to date."""
-    pins = os.path.join(
-        os.path.dirname(__file__), "..", ".github", "pins", "Dockerfile"
-    )
-    with open(pins, encoding="utf-8") as lines:
-        return next(
-            line.split()[1] for line in lines if line.startswith(f"FROM {image}:")
-        )
+    lines = (ROOT / ".github/pins/Dockerfile").read_text().splitlines()
+    return next(line.split()[1] for line in lines if line.startswith(f"FROM {image}:"))
 
 
 class Keys(dict):
@@ -767,31 +762,33 @@ def pytest_collection_modifyitems(
 
 
 ANNOTATIONS = {"left": 10}
-# pytest cuts a long value's repr with "...", so a key's halves are redacted wherever they show: a key, l8s- and
-# 64 hex digits, and any run of 8 hex digits. Names such as l8s-ca stay.
-KEYLIKE = re.compile(
-    r"l8s[-_][0-9a-fA-F]{8,}|[0-9a-fA-F]{8,}|(?i:bearer)\s+\S+"
-    r"|(?i:api[-_]?key)[\"']?\s*[:=]\s*[\"']?[^\"'\s,}]+"
-)
 # The arguments pytest prints for a failing frame, one name = value per line, such as the keys.
 ARGUMENT = re.compile(r"^[A-Za-z_]\w* = .*$\n?", re.MULTILINE)
 
 
 def annotate(title: str, text: str) -> None:
-    """Shows `text`, a failure without its frames' arguments, on the GitHub Actions run's page as an error, which anyone
-    can read signed out; only its last 3,000 characters, which end with the assertion, show."""
-    if os.environ.get("GITHUB_ACTIONS") != "true" or ANNOTATIONS["left"] == 0:
+    """Shows `text`, a failure without its frames' arguments and with the tests' keys by name, on the GitHub Actions
+    run's page as an error, which anyone can read signed out, through .github/scripts/annotate.sh, which masks the
+    rest as it masks CI's other annotations."""
+    if (
+        os.environ.get("GITHUB_ACTIONS") != "true"
+        or ANNOTATIONS["left"] == 0
+        or BASH is None
+    ):
         return
     ANNOTATIONS["left"] -= 1
     for name, value in os.environ.items():
         if name.startswith("KEY") or name == "OPENAI_API_KEY":
             for secret in value.split():
                 text = text.replace(secret, f"<{name}>")
-    text = KEYLIKE.sub("<redacted>", ARGUMENT.sub("", text))[-3000:]
-    escape = {"%": "%25", "\r": "%0D", "\n": "%0A"}
-    data = "".join(escape.get(c, c) for c in text)
-    title = "".join({**escape, ":": "%3A", ",": "%2C"}.get(c, c) for c in title)
-    print(f"\n::error title={title}::{data}", flush=True)
+    shown = subprocess.run(
+        [BASH, str(ROOT / ".github/scripts/annotate.sh"), "error", title],
+        input=ARGUMENT.sub("", text),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    print(shown.stdout or shown.stderr, end="", flush=True)
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:

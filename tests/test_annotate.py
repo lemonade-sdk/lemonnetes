@@ -28,7 +28,10 @@ E       AssertionError: Bearer {KEY} got 401 from api_key={KEY[4:]}, then {KEY[4
 tests/e2e/test_tools.py:10: AssertionError"""
 
 
-def test_an_annotation_holds_no_part_of_a_key_even_cut_short(monkeypatch, capsys):
+@NEEDS_BASH
+def test_an_annotation_holds_no_argument_or_part_of_a_key_even_cut_short(
+    monkeypatch, capsys
+):
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
 
     annotate("tests/e2e/test_tools.py::test_a_tool", FAILURE)
@@ -38,20 +41,10 @@ def test_an_annotation_holds_no_part_of_a_key_even_cut_short(monkeypatch, capsys
         "\n::error title=tests/e2e/test_tools.py%3A%3Atest_a_tool::"
     )
     assert "keys = " not in shown and "gateway = " not in shown
-    assert "AssertionError: <redacted> got 401" in shown
+    assert "AssertionError: Bearer <redacted> got 401" in shown
     for hex_run in re.findall(r"[0-9a-fA-F]{8,}", KEY):
         for part in (hex_run[i : i + 8] for i in range(len(hex_run) - 7)):
             assert part not in shown, part
-
-
-def test_an_annotation_masks_a_minted_key_and_keeps_object_names(monkeypatch, capsys):
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
-
-    annotate("a test", f"refused {MINTED} after {OBJECTS}")
-
-    shown = capsys.readouterr().out
-    assert MINTED[4:12] not in shown
-    assert f"refused <redacted> after {OBJECTS}" in shown
 
 
 @pytest.mark.parametrize("environment", ["false", ""])
