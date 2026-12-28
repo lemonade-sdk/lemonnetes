@@ -549,20 +549,20 @@ jobs:
         run: cargo about generate --fail --locked -o "$RUNNER_TEMP/NOTICES.html" about.hbs
 
   mutants:
-    name: Mutants (${{ matrix.shard }}/${{ inputs.full && 8 || 4 }})
+    name: Mutants (${{ matrix.shard }}/8)
     # Report only, while some mutants are reachable only from a cluster: a missed mutant or a timeout passes, listed in the
-    # summary. A pull request's own Rust; nightly, a sixth of the whole tree's 4,017 mutants, by the run's number, as
-    # all of them take about 48 h of one runner, at 43.5 s each. Main's pushes skip it.
+    # summary. A pull request's own Rust, in 8 shards; nightly, 8 of the whole tree's 48, by the run's number, as its 4,017
+    # mutants take about 48 h of one runner, at 43.5 s each. Main's pushes skip it.
     if: github.event_name == 'pull_request' || inputs.full
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.full && 120 || 45 }}
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.full && '[0, 1, 2, 3, 4, 5, 6, 7]' || '[0, 1, 2, 3]') }}
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     env:
       CARGO_INCREMENTAL: 0
-      SHARDS: ${{ inputs.full && 48 || 4 }}
+      SHARDS: ${{ inputs.full && 48 || 8 }}
       BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
       SHARD: ${{ matrix.shard }}
       RUN_NUMBER: ${{ github.run_number }}
