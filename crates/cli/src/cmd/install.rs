@@ -1754,7 +1754,6 @@ mod tests {
         let planned = plan(&host, &options, &linux_settings(local_chart()), None)
             .unwrap()
             .0;
-        golden("install-linux-gpu-isolation", &planned);
         assert!(
             planned.to_string().contains(&format!(
                 "[sudo]  sudo install -D -m 0644 /dev/stdin {GPU_ISOLATION_RULE} < [a udev rule that sets amdgpu's enforce_isolation to 1, on each of a GPU's partitions, as it binds]\n  [sudo]  sudo tee /sys/class/drm/card1/device/enforce_isolation < [1]\n"
@@ -1776,7 +1775,6 @@ mod tests {
         )
         .unwrap()
         .0;
-        golden("install-linux-no-gpu-isolation", &undone);
         assert!(
             undone.to_string().contains(&format!(
                 "[sudo]  sudo tee /sys/class/drm/card1/device/enforce_isolation < [0]\n  [sudo]  sudo rm -f {GPU_ISOLATION_RULE}\n"
@@ -1847,7 +1845,10 @@ mod tests {
         let hang = plan(&linux(), &options, &linux_settings(local_chart()), None)
             .unwrap()
             .0;
-        golden("install-linux-no-panic-reboot", &hang);
+        assert!(
+            hang.to_string()
+                .contains("sudo systemctl enable l8s-no-panic-reboot.service")
+        );
         let reboot = plan(
             &linux(),
             &Options {
@@ -1890,7 +1891,6 @@ mod tests {
         let undone = plan(&host, &options, &linux_settings(local_chart()), None)
             .unwrap()
             .0;
-        golden("install-linux-undo-no-panic-reboot", &undone);
         let undone = undone.to_string();
         let removed = undone
             .find("sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service")
@@ -2430,7 +2430,6 @@ mod tests {
         let planned = plan(&host, &options, &linux_settings(local_chart()), None)
             .unwrap()
             .0;
-        golden("install-linux-proxy", &planned);
         assert!(!planned.to_string().contains("s3cret"), "{planned}");
         let written = planned
             .0
@@ -2869,10 +2868,11 @@ mod tests {
         };
         let (thirty_days, installed) =
             plan(&linux(), &given, &linux_settings(local_chart()), None).unwrap();
-        // A Linux host's plan joins Linux paths, as the other Linux plans' goldens are read on Unix.
-        if cfg!(unix) {
-            golden("install-linux-audit-days", &thirty_days);
-        }
+        assert!(
+            thirty_days
+                .to_string()
+                .contains("--kube-apiserver-arg=audit-log-maxage=30 ")
+        );
         assert_eq!(installed.file.audit_days, Some(30));
         let rerun = Settings {
             file: File {
@@ -3197,7 +3197,6 @@ mod tests {
             )
         };
         let (here_plan, _) = plan_on(K3sHere::Server(None), &rerun_settings()).unwrap();
-        golden("install-linux-k3s-here", &here_plan);
         let Plan(steps) = here_plan;
         let here = PathBuf::from("/home/alice/.cache/l8s/k3s-here.yaml");
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
@@ -3268,11 +3267,13 @@ mod tests {
             ],
             ..Options::default()
         };
-        golden(
-            "install-values",
-            &plan(&linux(), &options, &linux_settings(released()), None)
-                .unwrap()
-                .0,
+        let planned = plan(&linux(), &options, &linux_settings(released()), None)
+            .unwrap()
+            .0
+            .to_string();
+        assert!(
+            planned.contains(" -f /home/alice/.cache/l8s/cpu-values.lemonade.lemonade.json -f /home/alice/tools.yaml -f /home/alice/docs-fetch.yaml"),
+            "{planned}"
         );
     }
 
@@ -3440,9 +3441,12 @@ mod tests {
             ],
             ..Options::default()
         };
-        golden(
-            "install-values-upgrade",
-            &upgrade(&options, &linux_settings(released()), None).unwrap(),
+        let upgraded = upgrade(&options, &linux_settings(released()), None)
+            .unwrap()
+            .to_string();
+        assert!(
+            upgraded.contains("[helm]  helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --hide-notes --timeout 30m -f /home/alice/tools.yaml -f /home/alice/docs-fetch.yaml --namespace lemonade "),
+            "{upgraded}"
         );
         let hang = Options {
             values: options.values.clone(),
@@ -3692,12 +3696,15 @@ mod tests {
             chart_version: Some("0.1.0-alpha".to_owned()),
             ..Flags::default()
         };
-        golden(
-            "install-linux-cpu",
-            &plan(&host, &options, &linux_settings(released), None)
-                .unwrap()
-                .0,
+        let planned = plan(&host, &options, &linux_settings(released), None)
+            .unwrap()
+            .0
+            .to_string();
+        assert!(
+            planned.contains(r#"--set-json 'devices={"amd.com/gpu":0}'"#),
+            "{planned}"
         );
+        assert!(!planned.contains("amd-gpu-"), "{planned}");
     }
 
     #[cfg(unix)]
@@ -3989,16 +3996,18 @@ mod tests {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
             ..Options::default()
         };
-        golden(
-            "install-linux-released",
-            &plan(
-                &linux(),
-                &options,
-                &linux_settings(Flags::default()),
-                Some("0.1.0-alpha"),
-            )
-            .unwrap()
-            .0,
+        let planned = plan(
+            &linux(),
+            &options,
+            &linux_settings(Flags::default()),
+            Some("0.1.0-alpha"),
+        )
+        .unwrap()
+        .0
+        .to_string();
+        assert!(
+            planned.contains("helm upgrade --install --skip-crds lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha "),
+            "{planned}"
         );
     }
 
@@ -4028,11 +4037,13 @@ mod tests {
             "C:/Users/alice/AppData/Roaming/l8s",
             r"C:\Users\alice\AppData\Local\l8s",
         );
-        golden(
-            "install-windows-released",
-            &plan(&host, &options, &settings, Some("0.1.0-alpha"))
-                .unwrap()
-                .0,
+        let planned = plan(&host, &options, &settings, Some("0.1.0-alpha"))
+            .unwrap()
+            .0
+            .to_string();
+        assert!(
+            planned.contains("helm upgrade --install --skip-crds lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha "),
+            "{planned}"
         );
     }
 

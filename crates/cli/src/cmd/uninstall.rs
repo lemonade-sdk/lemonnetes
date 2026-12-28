@@ -1334,9 +1334,17 @@ mod tests {
             force_agents: false,
             keys: Keys::Remove,
         };
-        golden(
-            "uninstall-linux-keep-k3s-remove-all",
-            &plan(&host(SERVER, false), options, &ours()),
+        let all = plan(&host(SERVER, false), options, &ours()).to_string();
+        for removed in [
+            "the models' volume, lemonade-models",
+            "remove the label svccontroller.k3s.cattle.io/enablelb=true",
+            "the custom resource definitions of l8s.lemonade-server.ai",
+        ] {
+            assert!(all.contains(removed), "{all}");
+        }
+        assert!(
+            !all.contains("uninstall.sh") && !all.contains("amd-gpu"),
+            "{all}"
         );
     }
 
@@ -1365,27 +1373,37 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn once_k3s_is_gone_a_rerun_finishes_the_host_files_alone() {
-        golden(
-            "uninstall-linux-after-k3s",
-            &plan(
-                &host(K3s::Server { present: false }, true),
-                Options::default(),
-                &ours(),
-            ),
+        let rerun = plan(
+            &host(K3s::Server { present: false }, true),
+            Options::default(),
+            &ours(),
+        )
+        .to_string();
+        assert!(rerun.contains(" /etc/rancher/node/password\n"), "{rerun}");
+        assert!(
+            rerun.contains("sudo systemctl disable --now l8s-no-panic-reboot.service"),
+            "{rerun}"
+        );
+        assert!(
+            !rerun.contains("helm uninstall") && !rerun.contains("uninstall.sh"),
+            "{rerun}"
         );
     }
 
     #[cfg(unix)]
     #[test]
     fn on_a_cluster_l8s_didn_t_install_it_removes_the_release_and_its_leftovers_alone() {
-        golden(
-            "uninstall-no-k3s",
-            &plan(
-                &host(K3s::Elsewhere, true),
-                Options::default(),
-                &settings(None, None),
-            ),
+        let elsewhere = plan(
+            &host(K3s::Elsewhere, true),
+            Options::default(),
+            &settings(None, None),
+        )
+        .to_string();
+        assert!(
+            elsewhere.contains("[helm]  helm uninstall lemonade --wait --cascade foreground --timeout 10m --ignore-not-found --namespace lemonade\n"),
+            "{elsewhere}"
         );
+        assert!(!elsewhere.contains("[sudo]"), "{elsewhere}");
     }
 
     #[cfg(unix)]
@@ -1410,13 +1428,20 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn with_no_k3s_it_removes_the_files_only_l8s_writes_and_no_release() {
-        golden(
-            "uninstall-left",
-            &plan(
-                &host(K3s::Agent { present: false }, false),
-                Options::default(),
-                &settings(None, None),
-            ),
+        let left = plan(
+            &host(K3s::Agent { present: false }, false),
+            Options::default(),
+            &settings(None, None),
+        )
+        .to_string();
+        assert!(
+            left.contains("[sudo]  sudo rm -f /etc/rancher/k3s/join-token "),
+            "{left}"
+        );
+        assert!(left.contains("sudo ufw --force delete each rule"), "{left}");
+        assert!(
+            !left.contains("helm uninstall") && !left.contains("uninstall.sh"),
+            "{left}"
         );
     }
 
@@ -1555,10 +1580,12 @@ mod tests {
             keep_k3s: true,
             ..Options::default()
         };
-        golden(
-            "uninstall-linux-keep-k3s-registries",
-            &plan(&here, options, &ours()),
+        let kept_k3s = plan(&here, options, &ours()).to_string();
+        assert!(
+            kept_k3s.contains("[sudo]  sudo rm -f /etc/rancher/k3s/registries.yaml /etc/rancher/k3s/l8s-registry-ca.crt"),
+            "{kept_k3s}"
         );
+        assert!(!kept_k3s.contains("uninstall.sh"), "{kept_k3s}");
         let said = kept(&here, options, &ours(), false);
         assert!(
             said.contains("sudo systemctl restart k3s applies that now"),

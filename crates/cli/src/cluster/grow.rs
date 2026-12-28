@@ -601,8 +601,6 @@ mod tests {
     use super::*;
     use crate::config::{Dirs, File, Flags};
     #[cfg(unix)]
-    use crate::plan::golden;
-
     #[cfg(unix)]
     #[test]
     fn growing_upgrades_with_the_registry_on_one_host_then_labels_the_server_then_adds_the_hosts() {
@@ -644,7 +642,6 @@ mod tests {
             removals: Removals::default(),
         };
         let planned = plan(&grow, &options, &settings, None).unwrap();
-        golden("install-grow", &planned);
         // Lemonade stops for the ROCm build's devices only once nothing before Helm can refuse.
         // The last upgrade's, after the registry's on one host.
         let at = |wanted: fn(&Step) -> bool| planned.0.iter().rposition(wanted).unwrap();

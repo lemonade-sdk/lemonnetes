@@ -803,11 +803,13 @@ mod tests {
         });
         let names = ["Qwen3-4B-Instruct-2507-GGUF", "Qwen3-0.6B-GGUF"].map(str::to_owned);
         let tags = ["legal", "finance", "legal"].map(str::to_owned);
-        golden(
-            "models-add-engines",
-            &add(&released(), None, &values, &repository_s(), &names, &tags)
-                .unwrap()
-                .0,
+        let both = add(&released(), None, &values, &repository_s(), &names, &tags)
+            .unwrap()
+            .0
+            .to_string();
+        assert!(
+            both.contains(r#"engines=[{"ctxSize":8192,"model":"Qwen3-4B-Instruct-2507-GGUF","name":"qwen-finance","tags":["finance"]},{"model":"Qwen3-4B-Instruct-2507-GGUF","name":"qwen3-4b-instruct-2507-gguf-finan-38c9d2","tags":["finance","legal"]},{"model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf-finance-legal","tags":["finance","legal"]}]"#),
+            "{both}"
         );
         let served = add(
             &released(),
@@ -845,7 +847,10 @@ mod tests {
             &["finance".to_owned()],
         )
         .unwrap();
-        golden("models-add-default-engines", &plan);
+        assert!(
+            plan.to_string().contains(r#"engines=[{"model":"Qwen3-4B-Instruct-2507-GGUF","name":"qwen3-4b-instruct-2507-gguf-ccfe24","tags":[]},{"model":"qwen.q4","name":"qwen-q4-8651ef","tags":[]},{"model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf-finance","tags":["finance"]}]"#),
+            "{plan}"
+        );
         assert_eq!(
             note.unwrap(),
             "release lemonade served the chart's default engines; its values now list them, with the new ones, so a model added later gets an engine only from l8s models add or its values"

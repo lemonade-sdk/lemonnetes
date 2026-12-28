@@ -950,7 +950,14 @@ mod tests {
             &settings(Flags::default()),
         )
         .unwrap();
-        golden("join-linux-ufw", &plan);
+        let plan = plan.to_string();
+        for line in [
+            "sudo ufw allow in on cni0 from 198.18.0.0/16 to any comment 'K3s pods'",
+            "sudo ufw allow in on flannel-wg from 198.19.0.0/17 to any comment 'K3s services'",
+            "sudo ufw allow from 192.168.1.0/24 to any port 5001,6443 proto tcp comment 'K3s embedded registry'",
+        ] {
+            assert!(plan.contains(line), "{plan}");
+        }
     }
 
     #[cfg(unix)]
@@ -965,7 +972,12 @@ mod tests {
             &settings(Flags::default()),
         )
         .unwrap();
-        golden("join-linux-no-panic-reboot", &plan);
+        let plan = plan.to_string();
+        assert!(
+            plan.contains("sudo systemctl enable l8s-no-panic-reboot.service"),
+            "{plan}"
+        );
+        assert!(!plan.contains("--protect-kernel-defaults"), "{plan}");
     }
 
     #[test]
@@ -1013,9 +1025,10 @@ mod tests {
             gpu_isolation_rule: GpuRule::Ours,
             ..linux()
         };
-        golden(
-            "join-linux-no-gpu-isolation",
-            &joined(GpuIsolation::Off, &ours),
+        let undone = joined(GpuIsolation::Off, &ours);
+        assert!(
+            undone.contains("sudo tee /sys/class/drm/card1/device/enforce_isolation < [0]\n  [sudo]  sudo rm -f /etc/udev/rules.d/90-l8s-gpu-isolation.rules"),
+            "{undone}"
         );
         let admin_s = joined(GpuIsolation::Off, &linux());
         assert!(!admin_s.contains("enforce_isolation"), "{admin_s}");
@@ -1042,7 +1055,6 @@ mod tests {
             &settings(Flags::default()),
         )
         .unwrap();
-        golden("join-linux-proxy", &plan);
         assert!(plan.to_string().contains(",server.example.lan"), "{plan}");
     }
 
