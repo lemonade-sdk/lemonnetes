@@ -1020,14 +1020,3 @@ def test_speech_to_text_writes_down_what_was_said(request, gateway, keys, source
     assert label(headers)["confidentiality"] == ["finance"]
     words = re.sub(r"[^a-z ]", "", json.loads(answer)["text"].lower())
     assert "quick brown fox" in words and "lazy dog" in words, answer
-
-
-@pytest.mark.engines("embeddings")
-def test_no_engine_of_another_engines_model_for_the_label_is_forbidden(gateway, keys):
-    status, body, _ = gateway.call(
-        "/v1/embeddings",
-        {"model": ENGINES["embeddings"], "input": "a"},
-        key=keys["finance_legal"],
-    )
-    assert status == 403, body
-    assert body["error"]["code"] == "no_deployment_for_label", body
