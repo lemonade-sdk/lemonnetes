@@ -1,9 +1,7 @@
-# Lemonade's own image, which vLLM engines and slim: false run; slimImage holds this release's lemond, so another
-# image here doesn't change what the other engines run.
+# Lemonade's own image, for vLLM engines and slim: false; every other engine runs slimImage.
 image: ghcr.io/lemonade-sdk/lemonade-server:v2026.50.10@sha256:6a959323c77724c39a362edf6bc08ecf88878e5fc4f54e185c75c222555a855c
 
-# Lemonade's pods and Jobs run slimImage, Lemonnetes's image of image's lemond on Debian, without its compiler, except
-# a pod with a vLLM engine, which compiles at runtime and runs image. false: all run image, to rule the slim image out.
+# Run slimImage, Lemonade without its compiler, in every pod but a vLLM engine's. false: run image everywhere.
 slim: true
 # A released chart pins it; a chart from the repository needs one built from deploy/lemonade.
 slimImage: ""
@@ -24,9 +22,8 @@ engines: []
 # Requests each engine works on at once, and a llama.cpp engine's slots, each of the engine's ctxSize.
 engineParallel: 4
 
-# On a device, the host memory each engine's process takes, in MiB, which Lemonade's pod requests per
-# engine; not measured. On the CPU, the pod requests each engine's memory from its model's sizes instead:
-# docs/playbooks/models.md, Size engines.
+# Host memory each engine's process takes beside a device, in MiB, which Lemonade's pod requests; on
+# the CPU, its model's sizes count instead: docs/playbooks/models.md, Size engines.
 engineMemoryMiB: 1024
 
 # Seconds a stopping Lemonade gives its engines' open answers, while the gateway holds new requests.
@@ -85,7 +82,6 @@ zot:
   # range, 30000-32767, min(max(16, 2768/32), 128) = 86 ports, 30000-30085, so a Service's random node port can't take
   # it first. Every host's registries.yaml names it in registry.address, so keep it across upgrades.
   service:
-    type: NodePort
     nodePort: 30050
     externalTrafficPolicy: Local
   httpGet:
@@ -310,10 +306,8 @@ sessions:
 # Make the cluster-scoped objects; false when a cluster admin applies them for a namespace admin.
 clusterResources: true
 
-# Devices for Lemonade's pod and the download Job, by resource name. Unset, one amd.com/gpu; a map
-# replaces it, such as {amd.com/gpu-pro-w7900: 1} under the device plugin's product naming; 0 leaves
-# one out, and null or {} runs on the CPU: {} in values a custom resource holds, such as Argo CD's
-# valuesObject, which drops a null. Left out here, since a default would merge with your map.
+# Devices for Lemonade's pod and the download Job, by resource name; unset: one amd.com/gpu.
+# A map replaces it, a count of 0 drops one, and {} runs on the CPU. Unset here so your map isn't merged.
 # devices: {amd.com/gpu: 1}
 
 # The host groups that may open those devices, such as the render group's ID; [] if none.
