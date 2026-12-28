@@ -1,6 +1,6 @@
 # Watch the hosts on a dashboard
 
-Give whoever runs the cluster one dashboard for its hosts, engines, and requests: what's up, what waits, how full the GPUs are, and what's wrong. [Prometheus](https://prometheus.io) collects the numbers, and [Perses](https://perses.dev) draws them, each from its own chart, with values in [deploy/monitoring](../../deploy/monitoring). It needs the gateway, which the chart runs by default.
+Give whoever runs the cluster one dashboard for its hosts, engines, and requests: what's up, what waits, how full the GPUs are, and what's wrong. [Prometheus](https://prometheus.io) collects the numbers, and [Perses](https://perses.dev) draws them, each from its own chart, with values in [deploy/monitoring](../../deploy/monitoring). The dashboard needs the gateway, which the chart runs by default.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/metrics.dark.svg">

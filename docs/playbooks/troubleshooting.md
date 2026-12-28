@@ -73,7 +73,7 @@ kubectl get node -o jsonpath='{.items[0].status.allocatable}'
 
 ### An install, upgrade, or rollback fails on a hook
 
-`l8s logs download` says why, and [Declare models](models.md#declare-models) covers each failure. `l8s install --values` and `l8s models add` print the Job's failing lines, then roll back to the last revision that deployed, or print the rollback to run. Lemonade keeps serving the previous models, unless the upgrade stopped it to install engine builds that need its devices. **Fix:** fix the values and upgrade again. Or roll back to the revision before the failed one, which downloads the previous models and starts Lemonade. With `3` before a failed `4`:
+`l8s logs download` says why, and [Declare models](models.md#declare-models) covers each failure. `l8s install --values` and `l8s models add` print the Job's failing lines, then roll back to the last revision that deployed, or, if that fails, print the one to run. Lemonade keeps serving the previous models, unless the upgrade stopped it to install engine builds that need its devices. **Fix:** fix the values and upgrade again. Or roll back to the revision before the failed one, which downloads the previous models and starts Lemonade. With `3` before a failed `4`:
 
 ```bash
 helm -n lemonade history lemonade

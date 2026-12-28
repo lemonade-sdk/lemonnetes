@@ -255,7 +255,7 @@ The old keys stop working once the pod restarts. With the gateway, also run `kub
 What to keep:
 
 - **K3s's datastore and token,** `db` and `token` in `/var/lib/rancher/k3s/server` on the K3s server: Users, keys, engines, Tools, and every Secret. Lose them, and people need new keys, and apps the new certificate.
-- **Volumes:** Open WebUI's accounts and chats, Coder's PostgreSQL, Workspaces' files, and, with several hosts, zot's images. The models' volume costs only time to lose: the next install downloads them again.
+- **Volumes:** Open WebUI's accounts and chats, Coder's PostgreSQL, workspaces' files, and, with several hosts, zot's images. The models' volume costs only time to lose: the next install downloads them again.
 
 ### K3s's datastore
 

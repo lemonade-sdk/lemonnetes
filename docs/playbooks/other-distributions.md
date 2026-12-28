@@ -11,7 +11,7 @@ The gateway's Service is a LoadBalancer, which stays Pending unless the cluster 
 
 - **K3s and Rancher Desktop:** built in (ServiceLB), unless K3s was installed with `--disable=servicelb`.
 - **RKE2, kubeadm, and k0s:** MetalLB, or RKE2's `--enable-servicelb`, or Cilium's LB IPAM on kubeadm.
-- **kind and minikube:** cloud-provider-kind, or `minikube tunnel`.
+- **kind and minikube:** cloud-provider-kind for kind, and `minikube tunnel` for minikube.
 
 ## Windows
 

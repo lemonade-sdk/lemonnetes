@@ -26,7 +26,7 @@ A values file can name catalog models:
 models: [Qwen3-4B-Instruct-2507-GGUF, Llama-3.2-3B-Instruct-GGUF]
 ```
 
-Or declare a model in full, with the SHA-256 of every file it loads. A full entry under a catalog name replaces the catalog's. Then upgrade with the file:
+Or declare a model in full, with the SHA-256 of every file it loads, then upgrade with the file. A full entry under a catalog name replaces the catalog's:
 
 ```yaml
 # models.yaml

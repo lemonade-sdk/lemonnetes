@@ -1,6 +1,6 @@
 # Run it on several hosts
 
-Add more computers to one Lemonnetes, behind the same gateway and URL. You need Linux hosts on one LAN; one of them, the **K3s server**, runs the gateway and [zot](https://zotregistry.dev), the registry each host pulls models from ([how it works](../design.md#several-hosts)).
+Add more computers to one Lemonnetes, behind the same gateway and URL. You need Linux hosts on one LAN; one of them, the **K3s server**, runs the gateway and [zot](https://zotregistry.dev), a registry hosts pull models and builds from ([how it works](../design.md#several-hosts)).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/several-hosts.dark.svg">
@@ -92,7 +92,7 @@ Run these on the K3s server:
 
 ## Override with values
 
-`l8s install --values` overrides what l8s makes: `hostKinds` (such as a `rocm` kind, or hardware a host's report doesn't fit), `registry.address`, `registry.clients`, `zot`, and `node`. A host gets your kind when its hardware matches. Each engine runs on every host trusted for all its tags; with `hostKind`, only on that kind's hosts. Or label a host with your kind before it serves, and l8s makes none for it: `kubectl label node host-3 node-restriction.kubernetes.io/l8s-host-kind=w7900`.
+`l8s install --values` overrides what l8s makes: `hostKinds` (such as a `rocm` kind, or hardware a host's report doesn't fit), `registry.address`, `registry.clients`, `zot`, and `node`. A host gets your kind when its hardware matches. Or label a host with your kind before it serves, and l8s makes none for it: `kubectl label node host-3 node-restriction.kubernetes.io/l8s-host-kind=w7900`. Each engine runs on every host trusted for all its tags; with `hostKind`, only on that kind's hosts:
 
 ```yaml
 hostKinds:
@@ -287,7 +287,7 @@ engines:
      - {name: qwen-finance, model: Qwen3-4B-Instruct-2507-GGUF, tags: [finance], ctxSize: 8192, hostKind: w7900}
    ```
 
-   **Label each host** with its kind, and each tag whose data its owner may see. Here, `qwen` runs on both hosts, and `qwen-finance` on `host-3` alone. A host can't set these labels on its own Node, and a tag label not set to `true` trusts it for nothing:
+   **Label each host** with its kind, and each tag whose data its owner may see. A host can't set these labels on its own Node, and a tag label not set to `true` trusts it for nothing. Here, `qwen` runs on both hosts, and `qwen-finance` on `host-3` alone:
 
    ```bash
    kubectl label node host-2 node-restriction.kubernetes.io/l8s-host-kind=radeon-780m
@@ -306,7 +306,7 @@ engines:
 
 ## On a shared machine, hang rather than reboot on a kernel panic
 
-Every kubelet makes a kernel panic or oops reboot the host ([why](../security.md#the-clusters-own-hardening)). Where that would cut off the machine's other users, make it hang instead:
+Every kubelet makes a kernel panic or oops reboot the host ([why](../security.md#the-clusters-own-hardening)). Where that would cut off the machine's other users, make a panic hang the host instead:
 
 1. On the K3s server, install with `l8s install --no-panic-reboot`, which adds a unit that sets both settings back to 0 once K3s's kubelet has set them. [Without l8s install](#without-l8s-install), leave out step 3's `printf` and `sysctl` lines and `protect-kernel-defaults: true`, and add the unit yourself before installing K3s:
 
@@ -335,7 +335,7 @@ Every kubelet makes a kernel panic or oops reboot the host ([why](../security.md
 
 ## Keep Docker's networks off clients' addresses
 
-If a VPN or Wi-Fi hands a laptop an address in Docker's default networks, 172.17.0.0/12 or 192.168.0.0/16, the host sends its replies, SSH's included, into Docker. Move Docker's networks to 198.19.128.0/17 in `/etc/docker/daemon.json`:
+If a VPN or Wi-Fi hands a laptop an address in Docker's default networks, 172.17.0.0/12 or 192.168.0.0/16, the host sends the laptop's replies, SSH's included, into Docker. Move Docker's networks to 198.19.128.0/17 in `/etc/docker/daemon.json`:
 
 ```json
 {
