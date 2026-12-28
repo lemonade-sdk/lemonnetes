@@ -9,7 +9,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use control::policy::{Label, TOOL_ANSWER_TIMEOUT};
 use control::{KeyHash, Name, TAGS_HEADER};
-use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER};
+use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, ORIGIN, RETRY_AFTER};
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use parking_lot::Mutex;
@@ -169,7 +169,13 @@ fn refused(status: StatusCode, refusal: &Refusal, id: &Value) -> Response<crate:
         _ => -32603,
     };
     let message = format!("{}: {}", refusal.code, refusal.message);
-    let body = json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}});
+    let error = json!({"code": code, "message": message});
+    // MCP's error for a message whose id isn't known has none; its ids are strings or numbers.
+    let body = if id.is_null() {
+        json!({"jsonrpc": "2.0", "error": error})
+    } else {
+        json!({"jsonrpc": "2.0", "id": id, "error": error})
+    };
     let mut response = full(status, "application/json", body.to_string());
     // A JSON-RPC error sent as a 200 carries no Retry-After: only the 429s and 503s do.
     if matches!(
@@ -251,6 +257,14 @@ impl Tools {
     }
 
     fn session(&self, headers: &http::HeaderMap, key: &KeyHash) -> Result<Option<String>, Refusal> {
+        // No browser's client is served, so any Origin is one a DNS-rebinding page could send.
+        if headers.contains_key(ORIGIN) {
+            return Err(Refusal::new(
+                StatusCode::FORBIDDEN,
+                "origin_not_allowed",
+                "the gateway serves no MCP client in a browser: send no Origin header",
+            ));
+        }
         let Some(id) = headers.get(SESSION) else {
             return Ok(None);
         };

@@ -2,7 +2,7 @@ use std::sync::Mutex as StdMutex;
 
 use control::crd::{Model, ModelDeployment, Session, Tool, User};
 use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, Stores};
-use http::header::AUTHORIZATION;
+use http::header::{AUTHORIZATION, ORIGIN};
 use http_body_util::Empty;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
@@ -497,6 +497,33 @@ async fn without_tools_the_route_says_so() {
     let response = gateway.handle(mcp(KEY, None, PING)).await.unwrap();
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(refusal_code(response).await, "tools_not_enabled");
+}
+
+#[test]
+fn a_message_with_an_origin_is_forbidden_with_an_error_without_an_id_and_never_sent() {
+    logged(|log| async move {
+        let (gateway, received) = gateway(StatusCode::OK).await;
+        let mut at = 0;
+        for (method, origin) in [
+            (Method::POST, "https://attacker.example"),
+            (Method::DELETE, "null"),
+        ] {
+            let mut request = mcp(KEY, Some("session-1"), PING);
+            *request.method_mut() = method.clone();
+            request
+                .headers_mut()
+                .insert(ORIGIN, HeaderValue::from_static(origin));
+            let (status, error) = answer(gateway.clone().handle(request).await.unwrap()).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method}");
+            assert_eq!(error["jsonrpc"], "2.0", "{error}");
+            assert!(error.get("id").is_none(), "{error}");
+            assert_eq!(error["error"]["code"], -32600, "{error}");
+            let message = error["error"]["message"].as_str().unwrap();
+            assert!(message.starts_with("origin_not_allowed: "), "{message}");
+            forbade_once(&log, &mut at, "origin_not_allowed");
+        }
+        assert!(received.lock().unwrap().is_empty());
+    });
 }
 
 #[test]
