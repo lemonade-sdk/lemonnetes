@@ -78,6 +78,34 @@
     {
       "if": {"properties": {"hostKinds": {"type": "object", "not": {"additionalProperties": {"not": {"properties": {"backend": {"const": "rocm"}}}}}}}, "required": ["hostKinds"]},
       "then": {"properties": {"settings": {"properties": {"rocm_install_method": {"const": "tarball"}}}}}
+    },
+    {
+      "if": {"properties": {"tools": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]}}, "required": ["tools"]},
+      "then": {"properties": {"gateway": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]}}, "required": ["gateway"]}
+    },
+    {
+      "if": {"properties": {"gateway": {"properties": {"enabled": {"const": false}}, "required": ["enabled"]}}, "required": ["gateway"]},
+      "then": {"properties": {"engines": {"maxItems": 0}}}
+    },
+    {
+      "if": {"properties": {"gateway": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]}}, "required": ["gateway"]},
+      "then": {"properties": {"metrics": {"properties": {"podMonitor": {"properties": {"enabled": {"const": false}}}}}}}
+    },
+    {
+      "if": {"properties": {"gateway": {"properties": {"enabled": {"const": true}}}, "metrics": {"properties": {"gatewayPodMonitor": {"const": true}}}}, "required": ["gateway", "metrics"]},
+      "then": {"properties": {"metrics": {"properties": {"namespace": {"minLength": 1}}, "required": ["namespace"]}}, "required": ["metrics"]}
+    },
+    {
+      "if": {"properties": {"gateway": {"properties": {"enabled": {"const": true}}}, "metrics": {"properties": {"dashboard": {"const": true}}}}, "required": ["gateway", "metrics"]},
+      "then": {"properties": {"metrics": {"properties": {"namespace": {"minLength": 1}}, "required": ["namespace"]}}, "required": ["metrics"]}
+    },
+    {
+      "if": {"properties": {"service": {"properties": {"externalTrafficPolicy": {"minLength": 1}}, "required": ["externalTrafficPolicy"]}}, "required": ["service"]},
+      "then": {"properties": {"gateway": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]}}, "required": ["gateway"]}
+    },
+    {
+      "if": {"properties": {"service": {"properties": {"externalTrafficPolicy": {"minLength": 1}}, "required": ["externalTrafficPolicy"]}}, "required": ["service"]},
+      "then": {"properties": {"service": {"properties": {"type": {"enum": ["LoadBalancer", "NodePort"]}}, "required": ["type"]}}, "required": ["service"]}
     }
   ],
   "properties": {

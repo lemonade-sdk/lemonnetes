@@ -1,11 +1,3 @@
-{{- with .Values.service.externalTrafficPolicy }}
-{{- if not $.Values.gateway.enabled }}
-{{- fail "service.externalTrafficPolicy sets the gateway's Service: set gateway.enabled=true, or leave it empty" }}
-{{- end }}
-{{- if eq $.Values.service.type "ClusterIP" }}
-{{- fail "service.externalTrafficPolicy needs service.type LoadBalancer or NodePort, not ClusterIP" }}
-{{- end }}
-{{- end }}
 apiVersion: v1
 kind: Service
 metadata:

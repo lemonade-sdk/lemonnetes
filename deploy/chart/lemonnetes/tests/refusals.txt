@@ -1,6 +1,6 @@
 # Each line: what helm template must say, a tab, the values as JSON over refusals.base.yaml, and optionally a tab
 # and more helm template arguments. refusals.sh renders each.
-metrics.dashboard needs metrics.namespace	{"gateway": {"enabled": true}, "metrics": {"dashboard": true}}
+at '/metrics/namespace': minLength: got 0, want 1	{"gateway": {"enabled": true}, "metrics": {"dashboard": true}}
 at '/devices/amd.com~1gpu': minimum	{"devices": {"amd.com/gpu": -1}}
 Set deviceGroups to the host groups that may open the devices	{"deviceGroups": null}
 settings.port would move Lemonade off the port the pod serves	{"settings": {"port": 13310}}
@@ -52,8 +52,8 @@ model my-model needs weightsMiB, its files' size: the check against gpuMemoryMiB
 take 3758 MiB of GPU memory, more than its gpuMemoryMiB, 1000: rerank 2147 MiB, embed 1611 MiB,	{"node": "host-1", "gpuMemoryMiB": 1000, "models": ["bge-reranker-v2-m3-GGUF", "nomic-embed-text-v1-GGUF"], "engines": [{"name": "rerank", "model": "bge-reranker-v2-m3-GGUF", "tags": [], "ctxSize": 2048}, {"name": "embed", "model": "nomic-embed-text-v1-GGUF", "tags": [], "ctxSize": 2048}]}
 take 4485 MiB of GPU memory, more than its gpuMemoryMiB, 1: qwen 4485 MiB,	{"node": "host-1", "gpuMemoryMiB": 1, "models": ["Qwen3-4B-Instruct-2507-GGUF"], "engines": [{"name": "qwen", "model": "Qwen3-4B-Instruct-2507-GGUF", "tags": [], "ctxSize": 1000}]}
 set gateway.image	{"gateway": {"image": ""}, "models": [{"name": "Qwen3-0.6B", "recipe": "llamacpp", "weightsMiB": 365, "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 0, "checkpoints": {"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {"Qwen3-0.6B-Q4_0.gguf": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}]}
-service.externalTrafficPolicy needs service.type LoadBalancer or NodePort	{"service": {"type": "ClusterIP", "externalTrafficPolicy": "Local"}}
-service.externalTrafficPolicy sets the gateway's Service	{"gateway": {"enabled": false}, "service": {"externalTrafficPolicy": "Local"}}
+at '/service/type': value must be one of 'LoadBalancer', 'NodePort'	{"service": {"type": "ClusterIP", "externalTrafficPolicy": "Local"}}
+at '/gateway/enabled': value must be true	{"gateway": {"enabled": false}, "service": {"externalTrafficPolicy": "Local"}}
 at '/service/externalTrafficPolicy'	{"service": {"externalTrafficPolicy": "local"}}
 at '/metrics': missing property 'prometheusLabels'	{"metrics": {"namespace": "monitoring", "prometheusLabels": null}}
 gateway/apiServer/cidrs/0': '192.0.2.1' does not match pattern	{"gateway": {"apiServer": {"cidrs": ["192.0.2.1"]}}}
@@ -72,7 +72,7 @@ model Qwen3-0.6B sets llama-server's --slot-save-path, which shares one KV cache
 model Qwen3-0.6B sets llama-server's host-memory prompt cache, which the chart turns off	{"models": [{"name": "Qwen3-0.6B", "recipe": "llamacpp-hrx", "weightsMiB": 365, "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 0, "recipeOptions": {"hrx_args": "-fa on -cram=1024"}, "checkpoints": {"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {"Qwen3-0.6B-Q4_0.gguf": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}]}
 engine speech sets ctxSize, but its model's recipe, whispercpp, takes no context size	{"models": [{"name": "Whisper-Tiny", "recipe": "whispercpp", "weightsMiB": 75, "computeMiB": 333, "checkpoints": {"main": {"checkpoint": "ggerganov/whisper.cpp:ggml-tiny.bin", "files": {"ggml-tiny.bin": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}, {"name": "Qwen3-0.6B", "recipe": "llamacpp", "weightsMiB": 365, "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 0, "checkpoints": {"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {"Qwen3-0.6B-Q4_0.gguf": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}], "engines": [{"name": "speech", "model": "Whisper-Tiny", "tags": ["finance"], "ctxSize": 4096}, {"name": "chat", "model": "Qwen3-0.6B", "tags": ["finance"]}]}
 model Qwen3-0.6B sets llama-server's slots; set engineParallel instead	{"models": [{"name": "Qwen3-0.6B", "recipe": "llamacpp", "weightsMiB": 365, "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 0, "recipeOptions": {"llamacpp_args": "-np 2"}, "checkpoints": {"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {"Qwen3-0.6B-Q4_0.gguf": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}]}
-engines are what the gateway sends each key's requests to, so without the gateway, set engines: [] too	{"gateway": {"enabled": false}, "models": ["Qwen3-0.6B-GGUF"], "engines": [{"name": "finance", "model": "Qwen3-0.6B-GGUF", "tags": ["finance"]}]}
+at '/engines': maxItems: got 1, want 0	{"gateway": {"enabled": false}, "models": ["Qwen3-0.6B-GGUF"], "engines": [{"name": "finance", "model": "Qwen3-0.6B-GGUF", "tags": ["finance"]}]}
 set node to the Node Lemonade and its engines run on: the chart picks the cluster's only Node, but the cluster has more than one, or Helm can't read them here, as with helm template	{"node": "", "models": ["Qwen3-0.6B-GGUF"], "engines": [{"name": "finance", "model": "Qwen3-0.6B-GGUF", "tags": ["finance"]}]}
 engine other serves Missing, which models doesn't list	{"engines": [{"name": "other", "model": "Missing", "tags": [], "ctxSize": 4096}]}
 tls.source is cert-manager, but the cluster doesn't serve cert-manager.io/v1	{"tls": {"source": "cert-manager"}}
@@ -99,8 +99,8 @@ settings.llamacpp.vulkan_bin is latest, but with hostKinds each build's image is
 settings.whispercpp.cpu_bin is /opt/whisper.cpp/build/bin, but with hostKinds	{"settings": {"whispercpp": {"cpu_bin": "/opt/whisper.cpp/build/bin"}}}	-f tests/hosts-values.yaml
 settings.sdcpp.rocm_bin is latest, but with hostKinds	{"settings": {"sdcpp": {"rocm_bin": "latest"}}}	-f tests/hosts-values.yaml
 settings.rocm_channel is nightly, but a ROCm host's builds come from the stable channel	{"settings": {"rocm_channel": "nightly"}, "hostKinds": {"halo": {"backend": "rocm", "family": "gfx1151", "devices": {"amd.com/gpu": 1}, "deviceGroups": [44]}}}	-f tests/hosts-values.yaml
-with the gateway, set metrics.gatewayPodMonitor=true, which reads Lemonade's metrics through it with no key, and metrics.podMonitor.enabled=false	{"metrics": {"podMonitor": {"enabled": true}}}
-metrics.gatewayPodMonitor needs metrics.namespace	{"gateway": {"enabled": true}, "metrics": {"gatewayPodMonitor": true}}
+at '/metrics/podMonitor/enabled': value must be false	{"metrics": {"podMonitor": {"enabled": true}}}
+at '/metrics/namespace': minLength: got 0, want 1	{"gateway": {"enabled": true}, "metrics": {"gatewayPodMonitor": true}}
 metrics.gatewayPodMonitor needs the Prometheus Operator, whose PodMonitor and PrometheusRule (monitoring.coreos.com/v1) this cluster doesn't serve: install it as docs/playbooks/dashboards.md says	{"gateway": {"enabled": true}, "metrics": {"namespace": "monitoring", "gatewayPodMonitor": true}}	--api-versions v1/ServiceAccount
 models names Qwen3-5B, which isn't in the chart's catalog.yaml	{"models": ["Qwen3-5B"]}
 models lists Qwen3-0.6B twice	{"models": [{"name": "Qwen3-0.6B", "recipe": "llamacpp", "weightsMiB": 365, "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 0, "checkpoints": {"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {"Qwen3-0.6B-Q4_0.gguf": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}}}}, {"name": "Qwen3-0.6B", "recipe": "llamacpp", "weightsMiB": 610, "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 0, "checkpoints": {"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q8_0", "files": {"Qwen3-0.6B-Q8_0.gguf": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"}}}}]}
@@ -125,7 +125,7 @@ pin zot to the server by Node name: set zot.affinity's required nodeSelectorTerm
 at '/service/port': maximum	{"service": {"port": 70000}}
 set slimImage: a released chart pins it, and a chart from the repository needs one built from deploy/lemonade; or set slim=false to run image	{"slimImage": null}
 at '/storage/size': '100GB' does not match pattern	{"storage": {"size": "100GB"}}
-tools need the gateway	{"gateway": {"enabled": false}, "tools": {"enabled": true}}
+at '/gateway/enabled': value must be true	{"gateway": {"enabled": false}, "tools": {"enabled": true}}
 tools.sandboxNamespace can't be lemonade	{"tools": {"enabled": true, "sandboxNamespace": "lemonade"}}
 tools.sandboxNamespace can't be kube-system	{"tools": {"enabled": true, "sandboxNamespace": "kube-system"}}
 runSeconds	{"tools": {"codeRunner": {"runSeconds": 481}}}
