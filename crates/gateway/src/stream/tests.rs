@@ -32,11 +32,16 @@ async fn an_answer_is_whole_at_its_last_frame_though_nothing_polls_past_it() {
 }
 
 #[tokio::test]
-async fn an_empty_answer_is_not_whole() {
+async fn an_empty_answer_is_whole_only_if_it_isnt_an_event_stream() {
     let (mut body, ends) = tracked(Empty::<Bytes>::new());
     assert!(!http_body::Body::is_end_stream(&body));
     assert!(matches!(body.frame().await, Some(Err(_))));
     assert_eq!(*ends.lock().unwrap(), [false]);
+    // hyper never polls a body that says it's at its end, which would leave its end to its drop.
+    let (mut body, ends) = passed(Empty::<Bytes>::new(), false);
+    assert!(!http_body::Body::is_end_stream(&body));
+    assert!(body.frame().await.is_none());
+    assert_eq!(*ends.lock().unwrap(), [true]);
 }
 
 #[tokio::test]
