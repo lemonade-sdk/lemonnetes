@@ -13,7 +13,7 @@ use futures::StreamExt;
 use futures::channel::mpsc;
 use k8s_openapi::api::core::v1::Node;
 use k8s_openapi::api::discovery::v1::EndpointSlice;
-use kube::api::ListParams;
+use kube::api::{DynamicObject, ListParams, ObjectList};
 use kube::runtime::reflector::{ObjectRef, Store, store::Writer};
 use kube::runtime::{WatchStreamExt, watcher};
 use kube::{Api, Resource, ResourceExt};
@@ -180,12 +180,44 @@ pub(crate) async fn mirror<K>(
                         { l8s.kind = %K::kind(&()), error.r#type = watch_failure(error) },
                         "a watch failed"
                     );
+                    if matches!(
+                        error,
+                        watcher::Error::InitialListFailed(kube::Error::SerdeError(_))
+                    ) {
+                        unreadable(&api).await;
+                    }
                     break;
                 }
             }
         }
         if let Some(wait) = backoff.next() {
             tokio::time::sleep(wait).await;
+        }
+    }
+}
+
+/// Logs each object of `api` that doesn't read as this version defines its kind, which fails
+/// every list of the kind: one made before an upgrade that changed the kind's shape.
+async fn unreadable<K>(api: &Api<K>)
+where
+    K: Resource<DynamicType = ()> + Clone + DeserializeOwned + Debug + Send + Sync + 'static,
+{
+    let Ok(request) = kube::core::Request::new(api.resource_url()).list(&ListParams::default())
+    else {
+        return;
+    };
+    let client = api.clone().into_client();
+    let Ok(list) = client.request::<ObjectList<DynamicObject>>(request).await else {
+        return;
+    };
+    for object in list.items {
+        let uid = object.uid();
+        if let Err(error) = serde_json::to_value(object).and_then(serde_json::from_value::<K>) {
+            tracing::event!(
+                tracing::Level::ERROR,
+                { l8s.kind = %K::kind(&()), l8s.object.uid = uid, error.r#type = %error },
+                "an object doesn't read as this version of l8s defines its kind, so control can't start: apply it again in this version's shape, or delete it"
+            );
         }
     }
 }

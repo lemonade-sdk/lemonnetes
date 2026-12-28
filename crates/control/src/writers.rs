@@ -579,7 +579,7 @@ mod tests {
     };
     use crate::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User};
     use crate::facts::{
-        Control, PROBE_INTERVAL, PROBE_TIMEOUT, STALE_AFTER, Stores, api_failure, probe,
+        Control, PROBE_INTERVAL, PROBE_TIMEOUT, STALE_AFTER, Stores, api_failure, mirror, probe,
         watch_failure,
     };
 
@@ -794,6 +794,46 @@ mod tests {
             .unwrap();
             assert_eq!(requests.load(Ordering::SeqCst), 1);
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_tool_of_an_older_shape_is_logged_by_uid_with_the_fix() {
+        let list = r#"{"apiVersion":"l8s.lemonade-server.ai/v1alpha1","kind":"ToolList","metadata":{},"items":[{"metadata":{"name":"docs","namespace":"lemonade","uid":"uid-docs"},"spec":{"server":{"service":{"name":"docs"},"port":8080},"capabilities":{"internet":true},"approvedFor":[],"isolation":"perCall","tools":["fetch"]}}]}"#;
+        let (control, _, client, _) = stopping_api_server("200 OK", list).await;
+        let written = Written::default();
+        let writer = written.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .flatten_event(true)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _logging = tracing::subscriber::set_default(subscriber);
+        let mirroring = tokio::spawn(mirror(
+            Api::<Tool>::namespaced(client, "lemonade"),
+            watcher::Config::default(),
+            reflector::store().1,
+            control,
+            Vec::new(),
+        ));
+        let logged = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let lines = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+                if let Some(line) = lines.lines().find(|l| l.contains(r#""level":"ERROR""#)) {
+                    break serde_json::from_str::<serde_json::Value>(line).unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        mirroring.abort();
+        assert_eq!(logged["l8s.object.uid"], "uid-docs", "{logged}");
+        assert_eq!(logged["l8s.kind"], "Tool", "{logged}");
+        let message = logged["message"].as_str().unwrap();
+        assert!(
+            message.ends_with("apply it again in this version's shape, or delete it"),
+            "{logged}"
+        );
     }
 
     /// An API server that answers each list after `delay`, with no items, or never if `None`.
