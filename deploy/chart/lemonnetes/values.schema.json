@@ -74,6 +74,10 @@
     {
       "if": {"properties": {"tls": {"properties": {"existingSecret": {"minLength": 1}}, "required": ["existingSecret"]}}, "required": ["tls"]},
       "then": {"properties": {"tls": {"properties": {"source": {"enum": ["auto", "existing"]}}, "required": ["source"]}}, "required": ["tls"]}
+    },
+    {
+      "if": {"properties": {"hostKinds": {"type": "object", "not": {"additionalProperties": {"not": {"properties": {"backend": {"const": "rocm"}}}}}}}, "required": ["hostKinds"]},
+      "then": {"properties": {"settings": {"properties": {"rocm_install_method": {"const": "tarball"}}}}}
     }
   ],
   "properties": {

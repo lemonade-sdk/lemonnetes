@@ -761,6 +761,9 @@ changed engine is a new one, and Lemonade never reloads a name with other option
 {{- $batch = printf "-b %s -ub %s" $ubatch $ubatch }}
 {{- end }}
 {{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
+{{- if and $engine.thinking (ne ($model.thinking | default "") "optional") }}
+{{- fail (printf "engine %s sets thinking, but its model, %s, isn't marked thinking: optional, as a model whose chat template takes enable_thinking is" $engine.name $model.name) }}
+{{- end }}
 {{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" (list $model ($engine.thinking | default false))) $args $batch $flashAttention $cache $slots))) }}
 {{- end }}
 {{- $definition := dict "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
@@ -858,6 +861,9 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- end }}
 {{- end }}
 {{- $declaredEngines := .engines }}
+{{- if and $declaredEngines (hasKey ($root.Values.settings | default dict) "max_loaded_models") }}
+{{- fail "settings.max_loaded_models is the chart's with engines: Lemonade's pod sets it to the engines it holds, as they change" }}
+{{- end }}
 {{- $declared := include "l8s.models" $root | fromJsonArray }}
 {{- range $model := $declared }}
 {{- range $option := $eviction }}
@@ -1165,6 +1171,10 @@ Otherwise empty. */}}
 {{- $memory = add $memory (div (add (mul (required (printf "model %s needs kvCacheKiBPerToken: on the CPU, Lemonade's memory request holds engine %s's KV cache. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .kvCacheKiBPerToken) $engine.ctxSize $root.Values.engineParallel) 1023) 1024) }}
 {{- end }}
 {{- if has .recipe (list "llamacpp" "llamacpp-hrx") }}
+{{- $flags := include "l8s.llamaArgs" . | fromJson }}
+{{- if or (has (first (get $flags "-fa" | default (list)) | default "") (list "off" "disabled" "false" "0")) (has (first (get $flags "--flash-attn" | default (list)) | default "") (list "off" "disabled" "false" "0")) }}
+{{- fail (printf "model %s turns flash attention off, so its engine %s's compute buffer on the CPU is past what computeKiBPerToken counts; remove it, or set resources' memory" .name $engine.name) }}
+{{- end }}
 {{- $measure := "Name a model that l8s models catalog sizes under ON THE CPU, serve this one on a GPU, set resources.requests.memory yourself, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says" }}
 {{- $memory = add $memory (mul (required (printf "model %s needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine %s's fixed KV cache per slot. %s" .name $engine.name $measure) .kvCacheMiBPerSlot) $root.Values.engineParallel) }}
 {{- $ubatch := include "l8s.ubatch" (list . $engine $root.Values.engineParallel) | atoi }}
