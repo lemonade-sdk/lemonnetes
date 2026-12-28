@@ -152,3 +152,16 @@ fn a_typo_gets_the_command_or_flag_it_meant() {
         assert!(said.contains(tip), "{args:?}: {said}");
     }
 }
+
+#[test]
+fn uninstall_s_summary_says_what_it_removes_on_linux() {
+    let help = l8s(&["--help"]);
+    let line = help
+        .lines()
+        .find(|l| l.trim_start().starts_with("uninstall "))
+        .unwrap();
+    assert!(
+        line.contains("on Linux, also the K3s l8s set up, with its models, Users, and keys"),
+        "{line}"
+    );
+}

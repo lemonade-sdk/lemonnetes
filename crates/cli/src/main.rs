@@ -159,11 +159,12 @@ enum Command {
         #[arg(long, value_name = "DAYS", value_parser = clap::value_parser!(u32).range(1..=3650))]
         audit_days: Option<u32>,
     },
-    /// Uninstall Lemonnetes and the K3s l8s set up, keeping models, Users, and keys.
+    /// Uninstall Lemonnetes; on Linux, also the K3s l8s set up, with its models, Users, and keys.
     ///
-    /// Keeps the models, the Users and keys, and the gateway's certificate for a reinstall; and on
-    /// Linux, where l8s install or l8s join set up K3s, removes K3s, with all it stored, and the
-    /// files l8s wrote for it, with the kernel's settings as they were before.
+    /// On a cluster l8s didn't install, or with --keep-k3s, keeps the models, the Users and keys,
+    /// and the gateway's certificate for a reinstall. On Linux, where l8s install or l8s join set
+    /// up K3s, removes K3s, with all it stored, and the files l8s wrote for it, and puts the
+    /// kernel's settings back as they were.
     Uninstall(Uninstall),
     /// On the K3s server, add hosts, trust them for tags, or make join tokens for them.
     #[command(subcommand)]
