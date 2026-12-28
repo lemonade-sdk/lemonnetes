@@ -1,34 +1,14 @@
 """The filter CI runs Rancher Desktop's logs through before printing or uploading them."""
 
-import os
-import pathlib
-import shutil
 import subprocess
 
 import pytest
+from conftest import BASH, NEEDS_BASH, ROOT
 
-SCRIPT = (
-    pathlib.Path(__file__).parent.parent
-    / ".github"
-    / "scripts"
-    / "redact-credentials.sh"
-)
+SCRIPT = ROOT / ".github" / "scripts" / "redact-credentials.sh"
 SECRET = "PRIVATE_SUFFIX"
 REDACTED = "<a line naming a credential, redacted>"
-# Git's bash, as CI's steps run the script: on Windows, the bash.exe in System32 and WindowsApps is WSL's.
-BASH = shutil.which(
-    "bash",
-    path=os.pathsep.join(
-        entry
-        for entry in os.environ.get("PATH", "").split(os.pathsep)
-        if pathlib.PureWindowsPath(entry).name.lower()
-        not in {"system32", "windowsapps"}
-    ),
-)
-pytestmark = pytest.mark.skipif(
-    BASH is None,
-    reason="no bash but WSL's on PATH; CI's steps run the script with Git's",
-)
+pytestmark = NEEDS_BASH
 
 
 @pytest.mark.parametrize(

@@ -1,5 +1,6 @@
 """The download Job and updates: Lemonade takes turns with the Job only to change builds, reaches nothing itself, can't change its engine builds or models, keeps serving when the Job fails, and registers, drains, and replaces engines without a restart, dropping no request."""
 
+import base64
 import concurrent.futures
 import copy
 import datetime
@@ -9,6 +10,7 @@ import pathlib
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -17,11 +19,26 @@ import urllib.error
 import urllib.request
 
 import pytest
-from conftest import Lemonade, Load, ended_as_a_removal_allows, endings, kubectl
+from cluster import (
+    CHART,
+    Lemonade,
+    Load,
+    ended_as_a_removal_allows,
+    grants,
+    helm,
+    kubectl,
+    label,
+    lemonade_api,
+    release,
+    restricted,
+    roll_back,
+    server_sent,
+    upgrade,
+    values,
+)
 
 pytestmark = pytest.mark.upgrades
 
-CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 LEMONADE = "app.kubernetes.io/component=lemonade"
 ASIDE = "/var/lib/lemonade/l8s-moved-aside"
 # Flips the lowest bit of a file's last byte, so a second run restores it.
@@ -96,64 +113,11 @@ finally:
 """
 
 
-def helm(*args: str) -> subprocess.CompletedProcess:
-    """Runs helm on the install's release.
-
-    Args:
-        args: The command's arguments, after the namespace.
-
-    Returns:
-        The finished command, which may have failed.
-    """
-    return subprocess.run(
-        ["helm", "-n", "lemonade", *args], check=False, capture_output=True, text=True
-    )
-
-
-def upgrade_models(
-    tmp_path: pathlib.Path,
-    models: list[dict],
-    engines: list[dict] | None = None,
-    flags: tuple[str, ...] = (),
+def l8s_install(
+    tmp_path: pathlib.Path, values: dict, env: dict | None = None
 ) -> subprocess.CompletedProcess:
-    """Upgrades the install with these models, keeping its other values.
-
-    Args:
-        tmp_path: A directory for the values file.
-        models: The models to declare.
-        engines: The engines to declare instead of the install's, if given.
-        flags: More of Helm's flags for the upgrade, such as `--rollback-on-failure`.
-
-    Returns:
-        The finished upgrade, which may have failed.
-    """
-    values = tmp_path / "models.json"
-    chosen = {"models": models}
-    if engines is not None:
-        chosen["engines"] = engines
-    values.write_text(json.dumps(chosen))
-    return helm(
-        "upgrade",
-        "lemonade",
-        str(CHART),
-        "--reset-then-reuse-values",
-        "--timeout=10m",
-        "-f",
-        str(values),
-        *flags,
-    )
-
-
-def l8s_install(tmp_path: pathlib.Path, values: dict) -> subprocess.CompletedProcess:
-    """Upgrades the install with `l8s install --values`, as the playbooks do, from this chart.
-
-    Args:
-        tmp_path: A directory for the values file.
-        values: The values file's settings.
-
-    Returns:
-        The finished command, which may have failed.
-    """
+    """Upgrades the install with `l8s install --values`, as the playbooks do, from this chart; the command may have
+    failed."""
     path = tmp_path / "l8s-values.json"
     path.write_text(json.dumps(values))
     return subprocess.run(
@@ -161,12 +125,8 @@ def l8s_install(tmp_path: pathlib.Path, values: dict) -> subprocess.CompletedPro
         check=False,
         capture_output=True,
         text=True,
+        env=env,
     )
-
-
-def release() -> dict:
-    """The release, as helm status prints it."""
-    return json.loads(helm("status", "lemonade", "-o", "json").stdout)
 
 
 def serving() -> None:
@@ -207,53 +167,17 @@ def on_its_builds() -> None:
     )
 
 
-def roll_back(revision: int | None = None) -> None:
-    """Rolls the install back and waits for Lemonade.
-
-    Args:
-        revision: The revision to return to, or `None` for the one before the latest.
-    """
-    rolled = helm(
-        "rollback",
-        "lemonade",
-        *([] if revision is None else [str(revision)]),
-        "--timeout=10m",
-    )
-    assert rolled.returncode == 0, rolled.stderr
-    kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
-
-
 def downloaded(name: str) -> bool:
-    """Asks Lemonade whether it has a declared model's files.
-
-    Args:
-        name: The model's name in values, which Lemonade registers as `user.<name>`.
-
-    Returns:
-        Lemonade's `downloaded` for `user.<name>`, by that ID rather than the name
-        `lemonade list` shows, which drops `user.` unless another model has the name.
-    """
-    model = kubectl(
-        "exec",
-        "deploy/lemonade",
-        "-c",
-        "lemonade",
-        "--",
-        "sh",
-        "-c",
-        'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -sf -H @- '
-        f'"http://127.0.0.1:13305/v1/models/user.{name}"',
-    )
-    return json.loads(model)["downloaded"]
+    """Lemonade's `downloaded` for declared model `name`, by its ID `user.<name>` rather than the name `lemonade list`
+    shows, which drops `user.` unless another model has the name."""
+    status, model = lemonade_api(f"/v1/models/user.{name}")
+    assert status == 200, model
+    return model["downloaded"]
 
 
 def on_the_volume(program: str, *args: str) -> None:
-    """Runs a Python program in a pod that can write the models' volume, where Lemonade's pod mounts it.
-
-    Args:
-        program: The program's source, which reads `args` from `sys.argv[1:]`.
-        args: The program's arguments.
-    """
+    """Runs a Python `program`, with `args` as its `sys.argv[1:]`, in a pod that can write the models' volume, where
+    Lemonade's pod mounts it."""
     # The docs fetcher's image, which the cluster has, and which has Python, unlike the slim Lemonade image.
     image = kubectl(
         "get",
@@ -261,64 +185,46 @@ def on_the_volume(program: str, *args: str) -> None:
         "-o",
         "jsonpath={.spec.template.spec.containers[0].image}",
     )
-    flip = {
-        "apiVersion": "v1",
-        "kind": "Pod",
-        # A name of its own, so one left by a run cut short never stops the next.
-        "metadata": {"generateName": "lemonade-on-the-volume-"},
-        "spec": {
-            "restartPolicy": "Never",
-            "securityContext": {
-                "runAsNonRoot": True,
-                "runAsUser": 10001,
-                "seccompProfile": {"type": "RuntimeDefault"},
-            },
-            "containers": [
-                {
-                    "name": "on-the-volume",
-                    "image": image,
-                    "command": ["python3", "-I", "-c", program, *args],
-                    "securityContext": {
-                        "allowPrivilegeEscalation": False,
-                        "capabilities": {"drop": ["ALL"]},
-                    },
-                    "volumeMounts": [
-                        {"name": "data", "mountPath": "/var/lib/lemonade"}
-                    ],
-                }
-            ],
-            "volumes": [
-                {
-                    "name": "data",
-                    "persistentVolumeClaim": {"claimName": "lemonade-models"},
-                }
-            ],
+    # A name of its own, so one left by a run cut short never stops the next.
+    flip = restricted(
+        {"generateName": "lemonade-on-the-volume-"},
+        image,
+        ["python3", "-I", "-c", program, *args],
+        user=10001,
+        container={
+            "volumeMounts": [{"name": "data", "mountPath": "/var/lib/lemonade"}]
         },
-    }
-    pod = subprocess.run(
-        ["kubectl", "-n", "lemonade", "create", "-f", "-", "-o", "name"],
-        input=json.dumps(flip),
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
+        volumes=[
+            {"name": "data", "persistentVolumeClaim": {"claimName": "lemonade-models"}}
+        ],
+    )
+    pod = kubectl("create", "-f", "-", "-o", "name", stdin=json.dumps(flip)).strip()
     try:
-        deadline = time.monotonic() + 180
-        while (phase := kubectl("get", pod, "-o", "jsonpath={.status.phase}")) not in (
-            "Succeeded",
-            "Failed",
-        ):
-            assert time.monotonic() < deadline, f"{pod} is still {phase} after 3 min"
-            time.sleep(1)
-        assert phase == "Succeeded", kubectl("logs", pod)
+        terminated = "{.status.containerStatuses[0].state.terminated}"
+        kubectl("wait", pod, f"--for=jsonpath={terminated}", "--timeout=3m")
+        code = kubectl(
+            "get",
+            pod,
+            "-o",
+            "jsonpath={.status.containerStatuses[0].state.terminated.exitCode}",
+        )
+        assert code == "0", kubectl("logs", pod)
     finally:
         kubectl("delete", pod, "--ignore-not-found")
 
 
 @pytest.fixture
 def declared() -> list[dict]:
-    values = helm("get", "values", "lemonade", "-o", "json")
-    return json.loads(values.stdout)["models"]
+    return values()["models"]
+
+
+@pytest.fixture
+def wrong_pin(declared: list[dict]) -> list[dict]:
+    """The declared models, the first's main files pinned to a SHA-256 they don't have."""
+    wrong = copy.deepcopy(declared)
+    files = wrong[0]["checkpoints"]["main"]["files"]
+    wrong[0]["checkpoints"]["main"]["files"] = dict.fromkeys(files, "0" * 64)
+    return wrong
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -326,13 +232,7 @@ def settled() -> None:
     """Upgrades the install once with its own values, so a rollback returns to a revision Helm rendered after a
     download: the install's own revision stops Lemonade again at a rollback, since its hooks were rendered before any
     download had run."""
-    upgraded = helm(
-        "upgrade",
-        "lemonade",
-        str(CHART),
-        "--reset-then-reuse-values",
-        "--timeout=10m",
-    )
+    upgraded = upgrade()
     assert upgraded.returncode == 0, upgraded.stderr
 
 
@@ -364,11 +264,7 @@ def test_lemonade_reaches_nothing_outside_the_cluster():
 
 
 def lemonade_pod() -> dict:
-    """Lemonade's one pod, once it's ready.
-
-    Returns:
-        The pod.
-    """
+    """Lemonade's one pod, once it's ready."""
     kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
     # The rollout can end while the old pod still drains, for up to drainSeconds and the grace after.
     deadline = time.monotonic() + 180
@@ -389,13 +285,11 @@ def lemonade_pod() -> dict:
 
 @pytest.mark.download_upgrade
 def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollback_restores_it(
-    tmp_path, declared, gateway, finance_key, settled
+    declared, wrong_pin, gateway, keys
 ):
     revision = release()["version"]
     before = lemonade_pod()["metadata"]["uid"]
     pinned = declared[0]["checkpoints"]["main"]["files"]
-    wrong = copy.deepcopy(declared)
-    wrong[0]["checkpoints"]["main"]["files"] = {path: "0" * 64 for path in pinned}
     # The served files' own inodes, which the download Job's moves aside and back keep, and a deletion or a
     # replacement doesn't.
     served = [
@@ -410,21 +304,13 @@ def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollba
     ]
     inodes = kubectl(*served)
     assert inodes, "no served file"
-    # The wrong pin renames the model's Model object, which the failed revision never made; Helm 3
-    # and Helm 4 before 4.2.0 then fail a rollback with no revision named, as troubleshooting says.
-    version = helm("version", "--template", "{{.Version}}").stdout.strip()
-    numbers = tuple(
-        int(part) for part in version.lstrip("v").split("+")[0].split("-")[0].split(".")
-    )
-    plain = numbers >= (4, 2, 0)
-    rolled = None
     try:
         with Load(
-            gateway, finance_key, declared[0]["name"], threads=2, name="wrong-pin"
+            gateway, keys["finance"], declared[0]["name"], threads=2, name="wrong-pin"
         ) as load:
             time.sleep(5)
             started = time.monotonic()
-            upgraded = upgrade_models(tmp_path, wrong)
+            upgraded = upgrade(models=wrong_pin)
             ended = time.monotonic()
         assert upgraded.returncode != 0, upgraded.stdout
         assert "pre-upgrade hooks failed" in upgraded.stderr, upgraded.stderr
@@ -447,19 +333,18 @@ def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollba
         assert kubectl(*served) == inodes, (
             "the failed download didn't put back the served files"
         )
-        assert_whole(load.between(started, ended), declared[0]["name"])
+        load.whole(started, ended)
     finally:
-        # As the troubleshooting playbook's first rollback, with no revision named, where Helm can.
-        if plain:
-            rolled = helm("rollback", "lemonade", "--timeout=10m")
-        if rolled is None or rolled.returncode != 0:
+        # As the troubleshooting playbook's first rollback, with no revision named, which CI's Helm takes.
+        rolled = helm("rollback", "lemonade", "--timeout=10m")
+        if rolled.returncode != 0:
             roll_back(revision)
-    assert rolled is None or rolled.returncode == 0, rolled.stderr
+    assert rolled.returncode == 0, rolled.stderr
     kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
     previous = helm(
         "get", "values", "lemonade", "--revision", str(revision), "-o", "json"
     )
-    assert helm("get", "values", "lemonade", "-o", "json").stdout == previous.stdout
+    assert values() == json.loads(previous.stdout)
     on_its_builds()
     assert downloaded(declared[0]["name"])
     assert lemonade_pod()["metadata"]["uid"] == before
@@ -467,13 +352,11 @@ def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollba
 
 @pytest.mark.download_upgrade
 def test_l8s_install_says_why_a_wrong_pin_failed_and_rolls_back_to_the_last_good_revision(
-    tmp_path, declared
+    tmp_path, declared, wrong_pin
 ):
     revision = release()["version"]
     pinned = declared[0]["checkpoints"]["main"]["files"]
-    wrong = copy.deepcopy(declared)
-    wrong[0]["checkpoints"]["main"]["files"] = {path: "0" * 64 for path in pinned}
-    installed = l8s_install(tmp_path, {"models": wrong})
+    installed = l8s_install(tmp_path, {"models": wrong_pin})
     try:
         assert installed.returncode != 0, installed.stderr
         assert f"{next(iter(pinned))}: FAILED" in installed.stderr, installed.stderr
@@ -489,13 +372,10 @@ def test_l8s_install_says_why_a_wrong_pin_failed_and_rolls_back_to_the_last_good
 
 @pytest.mark.download_upgrade
 def test_helm_s_rollback_on_failure_after_a_wrong_pin_ends_deployed_with_lemonade_serving(
-    tmp_path, declared
+    wrong_pin,
 ):
     revision = release()["version"]
-    pinned = declared[0]["checkpoints"]["main"]["files"]
-    wrong = copy.deepcopy(declared)
-    wrong[0]["checkpoints"]["main"]["files"] = {path: "0" * 64 for path in pinned}
-    upgraded = upgrade_models(tmp_path, wrong, flags=("--rollback-on-failure",))
+    upgraded = upgrade("--rollback-on-failure", models=wrong_pin)
     try:
         assert upgraded.returncode != 0, upgraded.stdout
         assert "has been rolled back" in upgraded.stderr, upgraded.stderr
@@ -508,8 +388,7 @@ def test_helm_s_rollback_on_failure_after_a_wrong_pin_ends_deployed_with_lemonad
 
 @pytest.mark.download_upgrade
 def test_l8s_install_refuses_values_that_remove_an_engine_and_changes_nothing(tmp_path):
-    values = json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)
-    engines = values.get("engines") or []
+    engines = values().get("engines") or []
     if not engines:
         pytest.skip("the install declares no engines to leave out")
     revision = release()["version"]
@@ -738,7 +617,7 @@ exec {real} "$@"
     reason="l8s.exe runs helm.exe alone, and the helm in between needs a shell; the table test covers the decision there",
 )
 def test_l8s_rolls_nothing_back_when_another_operator_s_revision_follows_its_failed_one(
-    tmp_path, declared
+    tmp_path, wrong_pin
 ):
     # helm, as l8s finds it on PATH, has another operator roll the release back as l8s first reads its
     # history after its own upgrade failed, so a newer revision follows the failed one. l8s reads it
@@ -766,17 +645,10 @@ exec {real} "$@"
 """
     )
     shim.chmod(0o755)
-    pinned = declared[0]["checkpoints"]["main"]["files"]
-    wrong = copy.deepcopy(declared)
-    wrong[0]["checkpoints"]["main"]["files"] = {path: "0" * 64 for path in pinned}
-    path = tmp_path / "l8s-values.json"
-    path.write_text(json.dumps({"models": wrong}))
-    installed = subprocess.run(
-        ["l8s", "install", "--no-k3s", "--chart", str(CHART), "--values", str(path)],
-        check=False,
-        capture_output=True,
-        text=True,
-        env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
+    installed = l8s_install(
+        tmp_path,
+        {"models": wrong_pin},
+        {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
     )
     assert (tmp_path / "raced").exists(), installed.stderr
     assert installed.returncode != 0, installed.stderr
@@ -866,83 +738,64 @@ def test_lemonade_can_change_nothing_on_its_volume():
     assert any("/.config/probe" in line for line in refusals), evidence
 
 
-def readiness() -> dict[str, tuple[str, str]]:
-    """Each engine's `Ready` condition, as control writes it.
-
-    Returns:
-        By the engine's name in values, its status and reason.
-    """
-    found = {}
-    for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))["items"]:
-        engine = item["metadata"]["name"].removeprefix("lemonade-").rsplit("-", 1)[0]
-        (ready,) = [
-            c
-            for c in item.get("status", {}).get("conditions", [])
-            if c["type"] == "Ready"
-        ] or [{"status": "Unknown", "reason": ""}]
-        found[engine] = (ready["status"], ready["reason"])
-    return found
-
-
-def until_ready(want: dict[str, tuple[str, str]], seconds: float = 300) -> None:
-    """Waits until each named engine's `Ready` condition is as given.
-
-    Args:
-        want: By engine, its status and reason.
-        seconds: How long to wait.
-    """
+def until_ready(
+    engines: list[str], reason: str = "EngineReady", seconds: float = 300
+) -> None:
+    """Waits up to `seconds` until each of `engines` in values has a ModelDeployment, and those not being deleted, as a
+    changed engine's old one is while it drains, are Ready for `reason`, as control writes it."""
     deadline = time.monotonic() + seconds
+    selector = f"l8s.lemonade-server.ai/engine in ({','.join(engines)})"
     while True:
-        found = readiness()
-        if all(found.get(engine) == ready for engine, ready in want.items()):
-            return
-        assert time.monotonic() < deadline, (want, found)
+        items = json.loads(
+            kubectl("get", "modeldeployments", "-l", selector, "-o", "json")
+        )["items"]
+        staying = {
+            item["metadata"]["name"]: item["metadata"]["labels"][
+                "l8s.lemonade-server.ai/engine"
+            ]
+            for item in items
+            if "deletionTimestamp" not in item["metadata"]
+        }
+        missing = set(engines) - set(staying.values())
+        if not missing:
+            break
+        assert time.monotonic() < deadline, (
+            f"no ModelDeployment of {sorted(missing)} in {seconds:.0f} s"
+        )
         time.sleep(2)
+    ready = '{.status.conditions[?(@.type=="Ready")].reason}'
+    left = max(1, round(deadline - time.monotonic()))
+    kubectl(
+        "wait",
+        *(f"modeldeployment/{name}" for name in staying),
+        f"--for=jsonpath={ready}={reason}",
+        f"--timeout={left}s",
+    )
 
 
 @pytest.mark.download_files
-def test_a_changed_file_keeps_only_its_engines_unregistered(tmp_path, declared):
+def test_a_changed_file_keeps_only_its_engines_unregistered(declared):
     name = declared[0]["name"]
     pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
-    listed = kubectl(
-        "exec",
-        "deploy/lemonade",
-        "-c",
-        "lemonade",
-        "--",
-        "sh",
-        "-c",
-        'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" '
-        f'"http://127.0.0.1:13305/v1/models/user.{name}/files?include_paths=true"',
-    )
-    (path,) = [
-        file["path"]
-        for file in json.loads(listed)["files"]
-        if file["path"].endswith(f"/{pinned}")
-    ]
-    engines = json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)[
-        "engines"
-    ]
+    path = pinned_path(declared[0])
+    engines = values()["engines"]
     of_model = [e["name"] for e in engines if e["model"] == name]
     others = [e["name"] for e in engines if e["model"] != name]
     assert of_model and others, engines
-    ready = ("True", "EngineReady")
     # Lemonade's pod can't write the file, so it changes as damaged storage could change it.
     on_the_volume(FLIP, path)
     try:
         kubectl("delete", "pods", "-l", LEMONADE)
-        until_ready(
-            {e: ("False", "NotRegistered") for e in of_model}
-            | {e: ready for e in others}
-        )
+        until_ready(of_model, "NotRegistered")
+        until_ready(others)
         log = kubectl("logs", "deploy/lemonade", "-c", "register")
         assert f"{pinned}: FAILED" in log, log
         assert f"l8s: user.{name} differs from its pins" in log, log
     finally:
         # The download Job deletes the file that differs, and downloads it again.
-        upgraded = upgrade_models(tmp_path, declared)
+        upgraded = upgrade(models=declared)
         assert upgraded.returncode == 0, upgraded.stderr
-    until_ready({e: ready for e in of_model + others})
+    until_ready(of_model + others)
     checked = kubectl(
         "exec", "deploy/lemonade", "-c", "lemonade", "--", "sha256sum", path
     )
@@ -953,37 +806,20 @@ def test_a_changed_file_keeps_only_its_engines_unregistered(tmp_path, declared):
 
 @pytest.mark.download_change
 def test_a_revision_pin_downloads_its_snapshot_over_another_commit_s_with_the_same_files(
-    tmp_path, declared
+    declared,
 ):
     files = declared[0]["checkpoints"]["main"]["files"]
     pinned = next(iter(files))
-    listed = kubectl(
-        "exec",
-        "deploy/lemonade",
-        "-c",
-        "lemonade",
-        "--",
-        "sh",
-        "-c",
-        'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -sf -H @- '
-        f'"http://127.0.0.1:13305/v1/models/user.{declared[0]["name"]}/files?include_paths=true"',
-    )
-    (path,) = [
-        file["path"]
-        for file in json.loads(listed)["files"]
-        if file["path"].endswith(f"/{pinned}")
-    ]
+    path = pinned_path(declared[0])
     repository, revision = path.removesuffix(f"/{pinned}").split("/snapshots/")
     older = "1" * 40
     # The same files under an older commit, as the volume holds them once Hugging Face's main moves by a file no pin names.
     on_the_volume(REPIN, repository, revision, older)
     pinning = copy.deepcopy(declared)
     pinning[0]["checkpoints"]["main"]["revision"] = revision
-    engines = json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)[
-        "engines"
-    ]
+    engines = values()["engines"]
     try:
-        upgraded = upgrade_models(tmp_path, pinning)
+        upgraded = upgrade(models=pinning)
         assert upgraded.returncode == 0, upgraded.stderr
         checked = kubectl(
             "exec", "deploy/lemonade", "-c", "lemonade", "--", "sha256sum", path
@@ -991,44 +827,18 @@ def test_a_revision_pin_downloads_its_snapshot_over_another_commit_s_with_the_sa
         assert checked.split()[0] == files[pinned], checked
     finally:
         roll_back()
-    until_ready({e["name"]: ("True", "EngineReady") for e in engines})
-
-
-def lemonade_ready() -> bool:
-    """Whether Lemonade's pod is ready, as its Service's endpoints follow it."""
-    (pod,) = json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))["items"]
-    return any(
-        c["type"] == "Ready" and c["status"] == "True"
-        for c in pod["status"].get("conditions", [])
-    )
+    until_ready([e["name"] for e in engines])
 
 
 def pinned_path(model: dict) -> str:
-    """The path Lemonade resolves a declared model's first pinned main file to.
-
-    Args:
-        model: The model, as values declare it.
-
-    Returns:
-        The file's path in Lemonade's pod.
-    """
-    name = model["name"]
+    """The path in Lemonade's pod that a declared model's first pinned main file resolves to."""
     pinned = next(iter(model["checkpoints"]["main"]["files"]))
-    listed = kubectl(
-        "exec",
-        "deploy/lemonade",
-        "-c",
-        "lemonade",
-        "--",
-        "sh",
-        "-c",
-        'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -sf -H @- '
-        f'"http://127.0.0.1:13305/v1/models/user.{name}/files?include_paths=true"',
+    status, listed = lemonade_api(
+        f"/v1/models/user.{model['name']}/files?include_paths=true"
     )
+    assert status == 200, listed
     (path,) = [
-        file["path"]
-        for file in json.loads(listed)["files"]
-        if file["path"].endswith(f"/{pinned}")
+        file["path"] for file in listed["files"] if file["path"].endswith(f"/{pinned}")
     ]
     return path
 
@@ -1041,15 +851,13 @@ def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_
     path = pinned_path(declared[0])
     before = lemonade_pod()["metadata"]["uid"]
     # Checked once already: Lemonade serves the model's engines.
-    assert lemonade_ready()
+    kubectl("wait", "pod", "-l", LEMONADE, "--for=condition=Ready", "--timeout=0s")
     on_the_volume(FLIP, path)
     try:
-        deadline = time.monotonic() + 120
-        while lemonade_ready():
-            assert time.monotonic() < deadline, (
-                "Lemonade stayed in rotation with a file that differs from its pin"
-            )
-            time.sleep(1)
+        # Out of rotation, as its Service's endpoints follow its readiness.
+        kubectl(
+            "wait", "pod", "-l", LEMONADE, "--for=condition=Ready=false", "--timeout=2m"
+        )
         # The pod goes unready as the registrar starts to unload the engines, and it logs this once they have.
         said = f"l8s: user.{name}'s files changed since their check"
         deadline = time.monotonic() + 60
@@ -1059,46 +867,33 @@ def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_
     finally:
         # A second flip restores the file, and its check passes again.
         on_the_volume(FLIP, path)
-    deadline = time.monotonic() + 120
-    while not lemonade_ready():
-        assert time.monotonic() < deadline, "Lemonade never came back into rotation"
-        time.sleep(1)
+    kubectl("wait", "pod", "-l", LEMONADE, "--for=condition=Ready", "--timeout=2m")
     pod = json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))["items"][0]
     assert pod["metadata"]["uid"] == before, "Lemonade restarted"
 
 
 def serving_loaded(name: str) -> None:
-    """Waits until Lemonade serves a declared model's engines, then loads each of them.
-
-    Args:
-        name: The model's name in values.
-    """
+    """Waits until Lemonade serves declared model `name`'s engines, then loads each of them."""
     serving()
-    until_ready(
-        {
-            e["name"]: ("True", "EngineReady")
-            for e in values()["engines"]
-            if e["model"] == name
-        }
-    )
+    until_ready([e["name"] for e in values()["engines"] if e["model"] == name])
     # A load that fails while a file is gone can evict every engine Lemonade holds, so each starts loaded.
-    kubectl(
+    for engine in kubectl(
         "exec",
         "deploy/lemonade",
         "-c",
         "lemonade",
         "--",
-        "sh",
-        "-c",
-        f"awk '$3 == \"user.{name}\" {{ print $1 }}' /etc/lemonade/engines.txt | while read -r engine; do "
-        'curl -sf -o /dev/null -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
-        '-d "{\\"model_name\\": \\"$engine\\"}" http://127.0.0.1:13305/api/v1/load || exit 1; done',
-    )
+        "awk",
+        f'$3 == "user.{name}" {{ print $1 }}',
+        "/etc/lemonade/engines.txt",
+    ).split():
+        status, answer = lemonade_api("/api/v1/load", {"model_name": engine})
+        assert status == 200, answer
 
 
 @pytest.mark.download_files
 def test_a_served_repository_moved_aside_whole_keeps_its_engines_serving(
-    declared, gateway, finance_key
+    declared, gateway, keys
 ):
     name = declared[0]["name"]
     serving_loaded(name)
@@ -1107,20 +902,22 @@ def test_a_served_repository_moved_aside_whole_keeps_its_engines_serving(
     missing = f"l8s: user.{name}'s main files are missing from {snapshot}"
     unloaded = f"l8s: user.{name}'s files changed since their check"
     log = kubectl("logs", "deploy/lemonade", "-c", "register")
-    with Load(gateway, finance_key, name, threads=2, name="repository-aside") as load:
+    with Load(
+        gateway, keys["finance"], name, threads=2, name="repository-aside"
+    ) as load:
         started = time.monotonic()
         on_the_volume(MOVE_REPOSITORY, snapshot.split("/snapshots/")[0], ASIDE)
         ended = time.monotonic()
     after = kubectl("logs", "deploy/lemonade", "-c", "register")
     assert after.count(missing) > log.count(missing), after
     assert after.count(unloaded) == log.count(unloaded), after
-    assert_whole(load.between(started, ended), name)
+    load.whole(started, ended)
     assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
 
 
 @pytest.mark.download_files
 def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines_serving(
-    declared, gateway, finance_key
+    declared, gateway, keys
 ):
     name = declared[0]["name"]
     pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
@@ -1132,14 +929,14 @@ def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines
     log = kubectl("logs", "deploy/lemonade", "-c", "register")
     # Moved aside while the registrar hashes it in its check of the snapshot, the file is gone by its check of the
     # files Lemonade resolves, as when the download Job moves it aside between the two.
-    with Load(gateway, finance_key, name, threads=2, name="moved-aside") as load:
+    with Load(gateway, keys["finance"], name, threads=2, name="moved-aside") as load:
         started = time.monotonic()
         on_the_volume(MOVE_WHILE_HASHED, path, ASIDE)
         ended = time.monotonic()
     after = kubectl("logs", "deploy/lemonade", "-c", "register")
     assert after.count(gone) > log.count(gone), after
     assert after.count(unloaded) == log.count(unloaded), after
-    assert_whole(load.between(started, ended), name)
+    load.whole(started, ended)
     assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
 
 
@@ -1147,11 +944,7 @@ def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines
 def test_the_registrar_asks_lemonade_again_when_a_call_goes_unanswered(declared):
     serving()
     until_ready(
-        {
-            e["name"]: ("True", "EngineReady")
-            for e in values()["engines"]
-            if e["model"] == declared[0]["name"]
-        }
+        [e["name"] for e in values()["engines"] if e["model"] == declared[0]["name"]]
     )
     path = pinned_path(declared[0])
     said = "l8s: Lemonade didn't answer in 30 s, so the next pass asks again"
@@ -1161,96 +954,35 @@ def test_the_registrar_asks_lemonade_again_when_a_call_goes_unanswered(declared)
     on_the_volume(HOLD_WITH_A_PIPE, path, ASIDE)
     after = kubectl("logs", "deploy/lemonade", "-c", "register")
     assert after.count(said) > log.count(said), after
-    deadline = time.monotonic() + 120
-    while not lemonade_ready():
-        assert time.monotonic() < deadline, "Lemonade didn't come back into rotation"
-        time.sleep(1)
+    kubectl("wait", "pod", "-l", LEMONADE, "--for=condition=Ready", "--timeout=2m")
 
 
 def registered(name: str) -> bool:
-    """Asks Lemonade whether it has registered a declared model.
-
-    Args:
-        name: The model's name in values.
-
-    Returns:
-        Whether `GET /v1/models/user.<name>` finds it.
-    """
-    asked = kubectl(
-        "exec",
-        "deploy/lemonade",
-        "-c",
-        "lemonade",
-        "--",
-        "sh",
-        "-c",
-        'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -s -o /dev/null -w "%{http_code}" -H @- '
-        f'"http://127.0.0.1:13305/v1/models/user.{name}"',
-    )
-    return asked == "200"
+    """Whether Lemonade has registered declared model `name`, as `GET /v1/models/user.<name>` finds it."""
+    return lemonade_api(f"/v1/models/user.{name}")[0] == 200
 
 
 def until_registered_as(name: str, checkpoint: str, seconds: float = 300) -> None:
-    """Waits until Lemonade's registration of a declared model names a checkpoint and has its files.
+    """Waits up to `seconds` until Lemonade's registration of declared model `name` names `checkpoint` and has its
+    files.
 
     The registrar replaces a registration whose checkpoint changed by deleting it and importing it again, once the
-    ConfigMap's change reaches its pod, so until then the old checkpoint shows, and between the two, none.
-
-    Args:
-        name: The model's name in values.
-        checkpoint: The checkpoint the registration must name.
-        seconds: How long to wait.
-    """
+    ConfigMap's change reaches its pod, so until then the old checkpoint shows, and between the two, none."""
     deadline = time.monotonic() + seconds
     while True:
-        answer = kubectl(
-            "exec",
-            "deploy/lemonade",
-            "-c",
-            "lemonade",
-            "--",
-            "sh",
-            "-c",
-            'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -s -w "\\n%{http_code}" -H @- '
-            f'"http://127.0.0.1:13305/v1/models/user.{name}"',
-        )
-        body, _, status = answer.rpartition("\n")
-        model = json.loads(body) if status == "200" else {}
+        status, model = lemonade_api(f"/v1/models/user.{name}")
         if (
             model.get("checkpoints", {}).get("main") == checkpoint
             and model["downloaded"]
         ):
             return
-        assert time.monotonic() < deadline, (checkpoint, status, body)
+        assert time.monotonic() < deadline, (checkpoint, status, model)
         time.sleep(1)
 
 
 @pytest.mark.download_change
-def test_adding_a_model_downloads_it_and_lemonade_registers_it_without_restarting(
-    tmp_path, declared, settled
-):
-    before = lemonade_pod()["metadata"]["uid"]
-    again = {**declared[0], "name": f"{declared[0]['name']}-Again"}
-    upgraded = upgrade_models(tmp_path, [*declared, again])
-    try:
-        assert upgraded.returncode == 0, upgraded.stderr
-        deadline = time.monotonic() + 180
-        while not registered(again["name"]):
-            assert time.monotonic() < deadline, (
-                "Lemonade's pod never registered the model"
-            )
-            time.sleep(2)
-        assert downloaded(again["name"])
-        assert lemonade_pod()["metadata"]["uid"] == before
-    finally:
-        roll_back()
-    assert lemonade_pod()["metadata"]["uid"] == before
-    assert downloaded(declared[0]["name"])
-
-
-@pytest.mark.download_change
 def test_an_offline_an_older_lemonade_saved_on_the_volume_doesnt_stop_the_download(
-    tmp_path, declared, settled
+    declared,
 ):
     # Where an older chart's Lemonade saved its settings, and the download Job's Lemonade would load them over its own.
     saved = "/var/lib/lemonade/.config/lemonade/config.json"
@@ -1278,7 +1010,7 @@ def test_an_offline_an_older_lemonade_saved_on_the_volume_doesnt_stop_the_downlo
             }
         },
     }
-    upgraded = upgrade_models(tmp_path, [*declared, uncached])
+    upgraded = upgrade(models=[*declared, uncached])
     try:
         assert upgraded.returncode == 0, upgraded.stderr
         deadline = time.monotonic() + 180
@@ -1300,7 +1032,7 @@ def test_an_offline_an_older_lemonade_saved_on_the_volume_doesnt_stop_the_downlo
 
 @pytest.mark.download_change
 def test_a_changed_checkpoint_under_a_declared_name_registers_again_without_a_restart_and_back_at_the_rollback(
-    tmp_path, declared, settled
+    declared,
 ):
     # The same file, named in full, as a catalog entry's checkpoint may change between Lemonade releases.
     repo, variant = declared[0]["checkpoints"]["main"]["checkpoint"].split(":")
@@ -1310,24 +1042,19 @@ def test_a_changed_checkpoint_under_a_declared_name_registers_again_without_a_re
     changed[0]["checkpoints"]["main"]["checkpoint"] = f"{repo}:{path}"
     before = lemonade_pod()["metadata"]["uid"]
     engines = [
-        e["name"]
-        for e in json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)[
-            "engines"
-        ]
-        if e["model"] == declared[0]["name"]
+        e["name"] for e in values()["engines"] if e["model"] == declared[0]["name"]
     ]
-    ready = {e: ("True", "EngineReady") for e in engines}
-    upgraded = upgrade_models(tmp_path, changed)
+    upgraded = upgrade(models=changed)
     try:
         assert upgraded.returncode == 0, upgraded.stderr
-        until_ready(ready)
+        until_ready(engines)
         until_registered_as(declared[0]["name"], f"{repo}:{path}")
         log = kubectl("logs", "job/lemonade-download")
         assert f"Deleting model: user.{declared[0]['name']}" in log, log
         assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
     finally:
         roll_back()
-    until_ready(ready)
+    until_ready(engines)
     until_registered_as(declared[0]["name"], f"{repo}:{variant}")
     assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
 
@@ -1343,31 +1070,8 @@ def gateway(pytestconfig: pytest.Config) -> Lemonade:
     return Lemonade(url, "", ca)
 
 
-@pytest.fixture(scope="module")
-def finance_key() -> str:
-    key = os.environ.get("KEY_FINANCE")
-    if not key:
-        raise pytest.UsageError("set KEY_FINANCE to a key of label finance")
-    return key
-
-
-@pytest.fixture(scope="module")
-def legal_key() -> str:
-    key = os.environ.get("KEY_LEGAL")
-    if not key:
-        raise pytest.UsageError("set KEY_LEGAL to a key of label legal")
-    return key
-
-
 def stopped_since(when: datetime.datetime) -> list[str]:
-    """Events of the stop Job, which Helm deletes once it succeeds, since `when`.
-
-    Args:
-        when: An aware time.
-
-    Returns:
-        Each event's reason and message.
-    """
+    """The reasons and messages of the stop Job's events since aware time `when`; Helm deletes the Job once it succeeds."""
     events = json.loads(
         kubectl(
             "get",
@@ -1390,23 +1094,9 @@ def stopped_since(when: datetime.datetime) -> list[str]:
     ]
 
 
-def values() -> dict:
-    """The install's values, as Helm keeps them."""
-    return json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)
-
-
 def asked(gateway: Lemonade, key: str, model: str, *, seconds: float = 300) -> float:
-    """Asks `model` once through the gateway, as an app would, and waits for its answer.
-
-    Args:
-        gateway: The gateway.
-        key: The key to ask with.
-        model: The model to ask.
-        seconds: The longest the gateway may hold the request, and Lemonade answer it.
-
-    Returns:
-        How long the answer took, in seconds.
-    """
+    """Asks `model` once through the gateway, as an app would, and returns how many seconds its answer took; the gateway
+    may hold it, and Lemonade answer it, for `seconds`."""
     started = time.monotonic()
     status, answer, _ = gateway.call(
         "/v1/chat/completions",
@@ -1434,64 +1124,125 @@ def asked(gateway: Lemonade, key: str, model: str, *, seconds: float = 300) -> f
     return time.monotonic() - started
 
 
-def assert_whole(answered: list, model: str) -> None:
-    """Checks that every request to `model` in a window was whole.
-
-    Args:
-        answered: From `Load.between`.
-        model: The model the requests asked.
-    """
-    counted = endings(answered)
-    assert answered and counted == {"whole": len(answered)}, (
-        model,
-        counted,
-        [a for a in answered if a.ending != "whole"][:5],
-    )
-
-
 @pytest.mark.download_change
-def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
-    tmp_path, gateway, finance_key, legal_key, settled
+@pytest.mark.parametrize(
+    ("change", "restarts"),
+    [
+        ("a model and its engine", False),
+        ("an engine of a model", False),
+        ("an engine", False),
+    ]
+    + [("settings", True), ("builds", True)],
+)
+def test_a_change_drops_no_request_and_restarts_lemonade_only_for_settings_and_builds(
+    gateway, keys, change, restarts
 ):
     installed = values()
-    revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
+    revision = release()["version"]
     model = installed["models"][0]
-    before = lemonade_pod()["metadata"]["uid"]
+    settings = installed.get("settings", {})
     again = {**model, "name": f"{model['name']}-Again"}
-    e2 = {"name": "e2", "model": again["name"], "tags": ["finance"], "ctxSize": 2048}
-    e3 = {"name": "e3", "model": model["name"], "tags": ["legal"], "ctxSize": 2048}
+    asking = None
+    if change == "a model and its engine":
+        e2 = {
+            "name": "e2",
+            "model": again["name"],
+            "tags": ["finance"],
+            "ctxSize": 2048,
+        }
+        changed = {
+            "models": [*installed["models"], again],
+            "engines": [*installed["engines"], e2],
+        }
+        asking = (keys["finance"], again["name"])
+    elif change == "an engine of a model":
+        e3 = {"name": "e3", "model": model["name"], "tags": ["legal"], "ctxSize": 2048}
+        changed = {"engines": [*installed["engines"], e3]}
+        asking = (keys["legal"], model["name"])
+    elif change == "an engine":
+        changed = {
+            "engines": [
+                {**e, "ctxSize": e["ctxSize"] // 2}
+                if e["tags"] == ["finance"] and e["model"] == model["name"]
+                else e
+                for e in installed["engines"]
+            ]
+        }
+    elif change == "settings":
+        changed = {
+            "settings": {**settings, "ctx_size": settings.get("ctx_size", 4096) // 2}
+        }
+    else:
+        if installed.get("backend") not in ("cpu", "vulkan"):
+            raise pytest.UsageError(
+                "run on an install with backend cpu or vulkan, whose builds install without its devices"
+            )
+        # The llama.cpp release before the image's own, which publishes the same builds.
+        changed = {
+            "settings.llamacpp": {
+                **settings.get("llamacpp", {}),
+                f"{installed['backend']}_bin": "b12972",
+            }
+        }
+    before = lemonade_pod()
     since = datetime.datetime.now(datetime.UTC)
     try:
-        with Load(gateway, finance_key, model["name"], threads=4, name="add") as load:
+        with (
+            Load(
+                gateway,
+                keys["finance"],
+                model["name"],
+                threads=3,
+                name=f"{change}, streamed",
+            ) as streamed,
+            Load(
+                gateway,
+                keys["finance"],
+                model["name"],
+                threads=2,
+                name=change,
+                stream=False,
+            ) as unstreamed,
+        ):
             time.sleep(5)
             started = time.monotonic()
-            added = upgrade_models(
-                tmp_path, [*installed["models"], again], [*installed["engines"], e2]
-            )
-            assert added.returncode == 0, added.stderr
-            first = time.monotonic() - started
-            print(f"adding a model and an engine took {first:.1f} s")
-            print(
-                f"e2 answered {asked(gateway, finance_key, again['name']):.1f} s later"
-            )
-            started_second = time.monotonic()
-            added = upgrade_models(
-                tmp_path,
-                [*installed["models"], again],
-                [*installed["engines"], e2, e3],
-            )
-            assert added.returncode == 0, added.stderr
-            print(f"adding an engine took {time.monotonic() - started_second:.1f} s")
-            print(f"e3 answered {asked(gateway, legal_key, model['name']):.1f} s later")
+            upgraded = upgrade(**changed)
+            assert upgraded.returncode == 0, upgraded.stderr
+            print(f"the upgrade took {time.monotonic() - started:.1f} s")
+            if asking:
+                print(f"the new engine answered {asked(gateway, *asking):.1f} s later")
+            until_ready([e["name"] for e in values()["engines"]])
+            time.sleep(10)
             ended = time.monotonic()
-        window = load.between(started, ended)
-        assert_whole(window, model["name"])
-        longest = max(a.first_event - a.started for a in window)
-        print(f"the longest wait to a first event was {longest:.1f} s")
-        assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
-        assert not stopped_since(since), "a stop Job ran"
+        window = streamed.whole(started, ended) + unstreamed.whole(started, ended)
+        print(
+            f"the longest wait to a first event was {max(a.first_event - a.started for a in window):.1f} s"
+        )
+        after = lemonade_pod()
+        assert (after["metadata"]["uid"] != before["metadata"]["uid"]) == restarts, (
+            "Lemonade restarted, or didn't"
+        )
+        if change != "settings":
+            assert not stopped_since(since), "a stop Job ran"
+        if change == "builds":
+            key = after["metadata"]["annotations"]["checksum/builds"]
+            assert key != before["metadata"]["annotations"]["checksum/builds"]
+            version = kubectl(
+                "exec",
+                "deploy/lemonade",
+                "-c",
+                "lemonade",
+                "--",
+                "cat",
+                f"/var/lib/lemonade/builds/{key}/bin/llamacpp/{installed['backend']}/version.txt",
+            )
+            assert version.strip() == "b12972", version
     finally:
         roll_back(revision)
+    if not restarts:
+        assert lemonade_pod()["metadata"]["uid"] == before["metadata"]["uid"], (
+            "the rollback restarted Lemonade"
+        )
 
 
 # An answer not streamed gets 600 s, from Lemonade's global_timeout and the gateway's headers timeout. llama.cpp's
@@ -1509,20 +1260,12 @@ def long_answer(
     stream: bool,
     tokens: int = 3000,
     times: list[float] | None = None,
+    until: float = float("inf"),
 ) -> dict:
-    """Asks for a long answer, as an open answer during an upgrade.
-
-    Args:
-        gateway: The gateway.
-        key: The key to ask with.
-        model: The model to ask.
-        stream: Whether to stream it.
-        tokens: How many tokens it is, or, not streamed, at most, by `UNSTREAMED_MS`.
-        times: For a stream, gets when each of its events arrived, as they arrive.
-
-    Returns:
-        The status, the error code if any, and for a stream, whether it ended whole and when.
-    """
+    """Asks for a long answer, as an open answer during an upgrade: `tokens` long, or not streamed, at most that, by
+    `UNSTREAMED_MS`. `times` gets when each streamed event arrives, and a stream stops reading past monotonic `until`
+    and closes, not whole. Returns the status, the error code if any, and for a stream, whether it ended whole and
+    when."""
     body = {
         "model": model,
         "messages": [{"role": "user", "content": "Write a long story."}],
@@ -1557,18 +1300,13 @@ def long_answer(
             "ended": time.monotonic(),
         }
     with opened as answer:
-        for line in answer:
-            event = line.removeprefix(b"data: ").strip()
-            if not line.startswith(b"data: "):
-                continue
-            if event == b"[DONE]":
+        for at, event in server_sent(answer, until):
+            if event == "[DONE]":
                 done = True
                 continue
             if times is not None:
-                times.append(time.monotonic())
-            finished |= any(
-                c.get("finish_reason") for c in json.loads(event).get("choices", [])
-            )
+                times.append(at)
+            finished |= any(c.get("finish_reason") for c in event.get("choices", []))
         return {
             "status": answer.status,
             "code": None,
@@ -1585,18 +1323,8 @@ HOLD_SECONDS = 120
 def held_tokens(
     gateway: Lemonade, key: str, model: str, answers: int
 ) -> tuple[float, int]:
-    """Measures an engine's rate on a short stream, and sizes each of `answers` long answers, which share the engine, to
-    hold its connection for `HOLD_SECONDS`.
-
-    Args:
-        gateway: The gateway.
-        key: The key to ask with.
-        model: The model to ask.
-        answers: How many long answers the engine serves at once.
-
-    Returns:
-        The rate in tokens a second, and the tokens each long answer takes at its share of it, at most 1,500.
-    """
+    """Measures an engine's rate on a short stream, and returns it, with the tokens each of `answers` long answers
+    sharing the engine takes to hold its connection for `HOLD_SECONDS`, at most 1,500."""
     times = []
     long_answer(gateway, key, model, True, 64, times)
     rate = (len(times) - 1) / (times[-1] - times[0])
@@ -1607,18 +1335,7 @@ def chained(
     gateway: Lemonade, key: str, model: str, stream: bool, until: threading.Event
 ) -> list[dict]:
     """Asks for one answer after another, each `LINK_TOKENS` long, until `until` is set, so one is open whenever a
-    change comes.
-
-    Args:
-        gateway: The gateway.
-        key: The key to ask with.
-        model: The model to ask.
-        stream: Whether to stream them.
-        until: Set once the change has happened.
-
-    Returns:
-        Each answer, as `long_answer` gives it, with when it was asked.
-    """
+    change comes, and returns each as `long_answer` gives it, with when it was asked."""
     answered = []
     while not until.is_set():
         started = time.monotonic()
@@ -1629,39 +1346,27 @@ def chained(
 
 def loaded(model_name: str) -> bool:
     """Whether Lemonade has an engine loaded, by its registration's name."""
-    health = kubectl(
-        "exec",
-        "deploy/lemonade",
-        "-c",
-        "lemonade",
-        "--",
-        "sh",
-        "-c",
-        'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" http://127.0.0.1:13305/api/v1/health',
-    )
+    status, health = lemonade_api("/api/v1/health")
+    assert status == 200, health
     return any(
         m["model_name"].removeprefix("user.") == model_name
-        for m in json.loads(health)["all_models_loaded"]
+        for m in health["all_models_loaded"]
     )
 
 
 @pytest.mark.download_removal
 # Past the long answers' own 900 s timeout.
 @pytest.mark.timeout(960, method="thread")
-def test_removing_an_engine_waits_for_its_answers(
-    tmp_path, gateway, finance_key, legal_key, settled
-):
+def test_removing_an_engine_waits_for_its_answers(gateway, keys):
     installed = values()
-    revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
+    revision = release()["version"]
     model = installed["models"][0]["name"]
     before = lemonade_pod()["metadata"]["uid"]
     e3 = {"name": "e3", "model": model, "tags": ["legal"], "ctxSize": 4096}
     try:
-        added = upgrade_models(
-            tmp_path, installed["models"], [*installed["engines"], e3]
-        )
+        added = upgrade(engines=[*installed["engines"], e3])
         assert added.returncode == 0, added.stderr
-        asked(gateway, legal_key, model)
+        asked(gateway, keys["legal"], model)
         (removed,) = [
             item["metadata"]["name"]
             for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
@@ -1671,7 +1376,7 @@ def test_removing_an_engine_waits_for_its_answers(
         ]
         removing = threading.Event()
         with (
-            Load(gateway, finance_key, model, threads=4, name="remove") as load,
+            Load(gateway, keys["finance"], model, threads=4, name="remove") as load,
             concurrent.futures.ThreadPoolExecutor(5) as pool,
         ):
             try:
@@ -1681,14 +1386,12 @@ def test_removing_an_engine_waits_for_its_answers(
                     for stream, futures in chains.items():
                         futures.append(
                             pool.submit(
-                                chained, gateway, legal_key, model, stream, removing
+                                chained, gateway, keys["legal"], model, stream, removing
                             )
                         )
                     time.sleep(2)
                 started = present = time.monotonic()
-                upgrading = pool.submit(
-                    upgrade_models, tmp_path, installed["models"], installed["engines"]
-                )
+                upgrading = pool.submit(upgrade, engines=installed["engines"])
                 while True:
                     looked = time.monotonic()
                     if not kubectl(
@@ -1735,55 +1438,17 @@ def test_removing_an_engine_waits_for_its_answers(
                 )
                 time.sleep(1)
             ended = time.monotonic()
-        assert_whole(load.between(started, ended), model)
-        assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
-    finally:
-        roll_back(revision)
-
-
-@pytest.mark.download_change
-def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key, settled):
-    installed = values()
-    revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
-    model = installed["models"][0]["name"]
-    before = lemonade_pod()["metadata"]["uid"]
-    changed = [
-        {**e, "ctxSize": e["ctxSize"] // 2}
-        if e["tags"] == ["finance"] and e["model"] == model
-        else e
-        for e in installed["engines"]
-    ]
-    assert changed != installed["engines"], installed["engines"]
-    try:
-        with (
-            Load(
-                gateway, finance_key, model, threads=3, name="change-streamed"
-            ) as streamed,
-            Load(
-                gateway, finance_key, model, threads=2, name="change", stream=False
-            ) as unstreamed,
-        ):
-            time.sleep(5)
-            started = time.monotonic()
-            upgraded = upgrade_models(tmp_path, installed["models"], changed)
-            assert upgraded.returncode == 0, upgraded.stderr
-            until_ready({e["name"]: ("True", "EngineReady") for e in changed})
-            time.sleep(10)
-            ended = time.monotonic()
-        window = streamed.between(started, ended) + unstreamed.between(started, ended)
-        assert_whole(window, model)
-        held = max(a.first_event - a.started for a in window)
-        print(f"the longest wait to a first event was {held:.1f} s")
+        load.whole(started, ended)
         assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
     finally:
         roll_back(revision)
 
 
 @pytest.mark.download_rollback
-# Past the setup and the 600 s the changed engines get to unload, so a slow answer fails that assertion.
+# Past the setup and the 900 s the answers and the changed engines' unload get, so a slow answer fails that assertion.
 @pytest.mark.timeout(1200, method="thread")
 def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_once_those_unload(
-    tmp_path, gateway, finance_key, settled
+    gateway, keys
 ):
     installed = values()
     revision = release()["version"]
@@ -1799,9 +1464,9 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
         {**e, "ctxSize": e["ctxSize"] // 2} if e["model"] == model else e
         for e in installed["engines"]
     ]
-    upgraded = upgrade_models(tmp_path, installed["models"], changed)
+    upgraded = upgrade(engines=changed)
     assert upgraded.returncode == 0, upgraded.stderr
-    until_ready({e["name"]: ("True", "EngineReady") for e in changed})
+    until_ready([e["name"] for e in changed])
     now = {
         item["metadata"]["name"]
         for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
@@ -1813,11 +1478,21 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
     assert new and retired, (old, new)
     try:
         streams = 2
-        rate, tokens = held_tokens(gateway, finance_key, model, streams)
+        rate, tokens = held_tokens(gateway, keys["finance"], model, streams)
+        # The changed engines must unload by then, and the answers stop reading then, so no stream outlives the test.
+        ends = time.monotonic() + 900
         pool = concurrent.futures.ThreadPoolExecutor(streams)
         try:
             answers = [
-                pool.submit(long_answer, gateway, finance_key, model, True, tokens)
+                pool.submit(
+                    long_answer,
+                    gateway,
+                    keys["finance"],
+                    model,
+                    True,
+                    tokens,
+                    until=ends,
+                )
                 for _ in range(streams)
             ]
             deadline = time.monotonic() + 120
@@ -1826,18 +1501,19 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
                 time.sleep(1)
             # Lemonade kept the old engines' registrations, so the rollback lists them again while the
             # changed ones still answer.
+            # Without --wait, so the answers outlast it on a fast host: the old engines' readiness follows below.
             started = time.monotonic()
-            roll_back(revision)
+            rolled = helm("rollback", "lemonade", str(revision), "--timeout=10m")
+            assert rolled.returncode == 0, rolled.stderr
             assert not any(answer.done() for answer in answers), (
                 f"an answer ended before the rollback did: {rate:.1f} tokens/s on a short stream, {tokens} tokens "
                 f"each, the rollback {time.monotonic() - started:.0f} s"
             )
-            deadline = time.monotonic() + 600
             while any(loaded(name) for name in new):
                 assert not any(loaded(name) for name in retired), (
                     "an old engine loaded beside a changed one still answering"
                 )
-                assert time.monotonic() < deadline, (
+                assert time.monotonic() < ends, (
                     f"a changed engine never unloaded: {rate:.1f} tokens/s on a short stream, {tokens} tokens each"
                 )
                 time.sleep(1)
@@ -1845,10 +1521,10 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
                 streamed = answer.result()
                 assert streamed["status"] == 200 and streamed["whole"], streamed
         finally:
-            # Not waiting for the streams, which no timeout bounds while tokens come, so a failure reports at once.
+            # Not waiting for the streams, which stop at `ends`, so a failure reports at once.
             pool.shutdown(wait=False)
-        until_ready({e["name"]: ("True", "EngineReady") for e in installed["engines"]})
-        asked(gateway, finance_key, model)
+        until_ready([e["name"] for e in installed["engines"]])
+        asked(gateway, keys["finance"], model)
         assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
     finally:
         if release()["version"] == revision + 1:
@@ -1856,113 +1532,9 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
 
 
 @pytest.mark.download_change
-def test_a_settings_change_drains_and_drops_no_request(tmp_path, gateway, finance_key):
-    installed = values()
-    revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
-    model = installed["models"][0]["name"]
-    before = lemonade_pod()["metadata"]["uid"]
-    settings = installed.get("settings", {})
-    try:
-        with Load(gateway, finance_key, model, threads=4, name="settings") as load:
-            time.sleep(5)
-            started = time.monotonic()
-            changed = tmp_path / "settings.json"
-            changed.write_text(
-                json.dumps(
-                    {
-                        "settings": {
-                            **settings,
-                            "ctx_size": settings.get("ctx_size", 4096) // 2,
-                        }
-                    }
-                )
-            )
-            upgraded = helm(
-                "upgrade",
-                "lemonade",
-                str(CHART),
-                "--reset-then-reuse-values",
-                "--timeout=10m",
-                "-f",
-                str(changed),
-            )
-            assert upgraded.returncode == 0, upgraded.stderr
-            after = lemonade_pod()["metadata"]["uid"]
-            until_ready(
-                {e["name"]: ("True", "EngineReady") for e in installed["engines"]}
-            )
-            time.sleep(10)
-            ended = time.monotonic()
-        window = load.between(started, ended)
-        assert_whole(window, model)
-        gap = max(a.first_event - a.started for a in window)
-        print(f"the restart's longest wait to a first event was {gap:.1f} s")
-        assert after != before, "a settings change didn't restart Lemonade"
-    finally:
-        roll_back(revision)
-
-
-@pytest.mark.download_change
-def test_a_build_change_restarts_lemonade_once_onto_its_new_builds_with_no_stop(
-    tmp_path, gateway, finance_key, settled
-):
-    installed = values()
-    if installed.get("backend") not in ("cpu", "vulkan"):
-        raise pytest.UsageError(
-            "run on an install with backend cpu or vulkan, whose builds install without its devices"
-        )
-    revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
-    model = installed["models"][0]["name"]
-    before = lemonade_pod()
-    since = datetime.datetime.now(datetime.UTC)
-    settings = installed.get("settings", {})
-    # The llama.cpp release before the image's own, which publishes the same builds.
-    llamacpp = {**settings.get("llamacpp", {}), f"{installed['backend']}_bin": "b12972"}
-    try:
-        with Load(gateway, finance_key, model, threads=4, name="builds") as load:
-            time.sleep(5)
-            started = time.monotonic()
-            upgraded = helm(
-                "upgrade",
-                "lemonade",
-                str(CHART),
-                "--reset-then-reuse-values",
-                "--timeout=10m",
-                "--set-json",
-                f"settings.llamacpp={json.dumps(llamacpp)}",
-            )
-            assert upgraded.returncode == 0, upgraded.stderr
-            until_ready(
-                {e["name"]: ("True", "EngineReady") for e in installed["engines"]}
-            )
-            time.sleep(10)
-            ended = time.monotonic()
-        assert_whole(load.between(started, ended), model)
-        after = lemonade_pod()
-        assert after["metadata"]["uid"] != before["metadata"]["uid"], (
-            "new builds didn't restart Lemonade"
-        )
-        assert not stopped_since(since), "a stop Job ran"
-        key = after["metadata"]["annotations"]["checksum/builds"]
-        assert key != before["metadata"]["annotations"]["checksum/builds"]
-        version = kubectl(
-            "exec",
-            "deploy/lemonade",
-            "-c",
-            "lemonade",
-            "--",
-            "cat",
-            f"/var/lib/lemonade/builds/{key}/bin/llamacpp/{installed['backend']}/version.txt",
-        )
-        assert version.strip() == "b12972", version
-    finally:
-        roll_back(revision)
-
-
-@pytest.mark.download_change
 @pytest.mark.parametrize("through", ["gateway", "loopback"])
 def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
-    through, gateway, finance_key
+    through, gateway, keys
 ):
     installed = values()
     model = installed["models"][0]["name"]
@@ -1978,7 +1550,7 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
     ]
     # A Lemonade the test before restarted takes work once the gateway reads its registrations; until
     # then an answer waits in the gateway, not on a load.
-    until_ready({e["name"]: ("True", "EngineReady") for e in installed["engines"]})
+    until_ready([e["name"] for e in installed["engines"]])
     # The gateway then loads each engine ahead, once per Lemonade, and logs how each load went; Lemonade runs the
     # loads one at a time, seconds each on a slow runner. Once all have ended, an engine unloaded stays unloaded.
     deadline = time.monotonic() + 300
@@ -2004,17 +1576,7 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
         )
         time.sleep(2)
     for engine in engines:
-        kubectl(
-            "exec",
-            name,
-            "-c",
-            "lemonade",
-            "--",
-            "sh",
-            "-c",
-            'curl -s -o /dev/null -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
-            f'-d \'{{"model_name": "user.{engine}"}}\' http://127.0.0.1:13305/api/v1/unload',
-        )
+        lemonade_api("/api/v1/unload", {"model_name": f"user.{engine}"}, name)
     assert not any(loaded(engine) for engine in engines), engines
     shell, flag, script = container["lifecycle"]["preStop"]["exec"]["command"]
     assert script.startswith("sleep 2\n"), script
@@ -2029,33 +1591,20 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
         "-c",
         f"awk '$3 == \"user.{model}\" {{ print $1 }}' /etc/lemonade/engines.txt",
     ).split()
-    body = json.dumps(
-        {
-            "model": engine,
-            "messages": [{"role": "user", "content": "Say yes."}],
-            "max_tokens": 8,
-        }
-    )
+    body = {
+        "model": engine,
+        "messages": [{"role": "user", "content": "Say yes."}],
+        "max_tokens": 8,
+    }
     since = kubectl(
         "exec", name, "-c", "lemonade", "--", "date", "-u", "+%Y-%m-%dT%H:%M:%S.%NZ"
     ).strip()
     ended = []
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         if through == "gateway":
-            answer = pool.submit(asked, gateway, finance_key, model)
+            answer = pool.submit(asked, gateway, keys["finance"], model)
         else:
-            answer = pool.submit(
-                kubectl,
-                "exec",
-                name,
-                "-c",
-                "lemonade",
-                "--",
-                "sh",
-                "-c",
-                'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" -H "Content-Type: application/json" '
-                f"-d '{body}' http://127.0.0.1:13305/api/v1/chat/completions",
-            )
+            answer = pool.submit(lemonade_api, "/api/v1/chat/completions", body, name)
         answer.add_done_callback(ended.append)
         # On its way through the gateway, the answer can take seconds to reach Lemonade, as on Windows; the drain
         # can only see it once Lemonade has it.
@@ -2071,19 +1620,9 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
                 "the answer didn't start its engine's load"
             )
             time.sleep(0.2)
-        health = kubectl(
-            "exec",
-            name,
-            "-c",
-            "lemonade",
-            "--",
-            "sh",
-            "-c",
-            'curl -sf -H "Authorization: Bearer $LEMONADE_API_KEY" http://127.0.0.1:13305/api/v1/health',
-        )
+        _, health = lemonade_api("/api/v1/health", target=name)
         held = {
-            m["model_name"].removeprefix("user.")
-            for m in json.loads(health)["all_models_loaded"]
+            m["model_name"].removeprefix("user.") for m in health["all_models_loaded"]
         }
         assert not answer.done() and not held & set(engines), (
             "the answer didn't wait for its engine's load"
@@ -2106,4 +1645,129 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
         drain.result()
     assert ended == [answer, drain], "the drain ended while an answer waited for a load"
     if through == "loopback":
-        assert json.loads(answered)["choices"], answered
+        assert answered[0] == 200 and answered[1]["choices"], answered
+
+
+# A short request, as the gateway's tests ask the chat route.
+SAY_YES = {
+    "messages": [{"role": "user", "content": "Say yes."}],
+    "max_tokens": 8,
+    "enable_thinking": False,
+}
+
+
+@pytest.mark.slow
+@pytest.mark.gateway_upgrade
+@pytest.mark.timeout(2400, method="thread")
+def test_stable_diffusion_draws_an_image_of_the_requested_size(gateway, keys):
+    images = {
+        "name": "SD-Turbo-GGUF",
+        "recipe": "sd-cpp",
+        "weightsMiB": 1930,
+        "computeMiB": 7509,
+        "recipeOptions": {"sd-cpp_backend": "cpu"},
+        "checkpoints": {
+            "main": {
+                "checkpoint": "Green-Sky/SD-Turbo-GGUF:sd_turbo-f16-q8_0.gguf",
+                "files": {
+                    "sd_turbo-f16-q8_0.gguf": "d50be7655f0a554cf8041c145d88b210bd5f3c545423119dee62ae08cae51580"
+                },
+            }
+        },
+    }
+    # Served alone until the rollback, as a 1024x1024 image's memory beside CI's other engines is past the runner's.
+    upgraded = upgrade(
+        models=[images],
+        engines=[{"name": "images", "model": images["name"], "tags": ["finance"]}],
+    )
+    try:
+        assert upgraded.returncode == 0, upgraded.stderr
+        status, body, headers = gateway.retried(
+            "/v1/images/generations",
+            {
+                "model": images["name"],
+                "prompt": "a red apple on a white table",
+                "size": "256x256",
+                "steps": 1,
+                "response_format": "b64_json",
+            },
+            key=keys["finance"],
+            seconds=300,
+            timeout=1800,
+        )
+        assert status == 200, body
+        assert label(headers)["confidentiality"] == ["finance"]
+        png = base64.b64decode(body["data"][0]["b64_json"])
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
+        assert struct.unpack(">II", png[16:24]) == (256, 256)
+    finally:
+        roll_back()
+
+
+@pytest.mark.gateway_upgrade
+def test_an_upgrade_that_changes_an_engines_tags_replaces_it_and_routing_follows(
+    gateway, model, keys
+):
+    engines = [
+        {**engine, "tags": ["legal"]}
+        if sorted(engine["tags"]) == ["finance", "legal"]
+        else engine
+        for engine in values()["engines"]
+    ]
+    before = {
+        item["metadata"]["name"]: item["spec"]["trustedFor"]
+        for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
+            "items"
+        ]
+    }
+    upgraded = upgrade(engines=engines)
+    try:
+        assert upgraded.returncode == 0, upgraded.stderr
+        after = {
+            item["metadata"]["name"]: item["spec"]["trustedFor"]
+            for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
+                "items"
+            ]
+        }
+        assert {n: t for n, t in after.items() if t != ["legal"]} == {
+            n: t for n, t in before.items() if t != ["finance", "legal"]
+        }, (before, after)
+        (replaced,) = [n for n, t in after.items() if t == ["legal"]]
+        assert replaced not in before, (before, after)
+        status, chat, headers = gateway.retried(
+            "/v1/chat/completions",
+            {"model": model, **SAY_YES},
+            key=keys["legal"],
+            seconds=300,
+        )
+        assert status == 200, chat
+        assert label(headers)["confidentiality"] == ["legal"]
+        assert grants(label="legal")[-1]["l8s.deployment"] == replaced
+        status, refused, _ = gateway.call(
+            "/v1/chat/completions",
+            {"model": model, **SAY_YES},
+            key=keys["finance_legal"],
+        )
+        assert status == 403, refused
+        assert refused["error"]["code"] == "no_deployment_for_label", refused
+    finally:
+        roll_back()
+
+
+@pytest.mark.gateway_upgrade
+@pytest.mark.load_balancer
+def test_a_gateway_rollout_drops_nothing(gateway, model, keys):
+    with Load(
+        gateway, keys["finance"], model, threads=8, name="gateway-rollout"
+    ) as load:
+        time.sleep(10)
+        old = kubectl(
+            "get", "pods", "-l", "app.kubernetes.io/component=gateway", "-o", "name"
+        ).split()
+        started = time.monotonic()
+        kubectl("rollout", "restart", "deploy/lemonade-gateway")
+        kubectl("rollout", "status", "deploy/lemonade-gateway", "--timeout=10m")
+        kubectl("wait", "--for=delete", *old, "--timeout=700s")
+        ended = time.monotonic()
+        time.sleep(10)
+    load.whole(started, ended)

@@ -44,7 +44,7 @@ On Windows, in PowerShell, `nerdctl` builds the images where Rancher Desktop's K
 ```powershell
 git clone https://github.com/lemonade-sdk/lemonnetes
 cd lemonnetes
-nerdctl build --target cli-windows --output type=local,dest=. crates
+nerdctl build --target cli --platform windows/amd64 --output type=local,dest=. crates
 nerdctl --namespace k8s.io build -t l8s-gateway:dev crates
 nerdctl --namespace k8s.io build -t l8s-lemonade:dev deploy/lemonade
 $env:Path = "$PWD;$env:Path"
@@ -75,7 +75,7 @@ CI runs every check, but run the ones that cover your change first. You need Doc
 ### Spelling, Python, the docs' blocks, Markdown, and links
 
 ```bash
-pin() { grep -om1 -- "$1[^ \"']*" "${2:-.github/pins/Dockerfile}"; }
+pin() { grep -om1 -- "$1[^ ]*" .github/pins/Dockerfile; }
 python3 -m venv .venv
 .venv/bin/pip install --require-hashes -r tests/requirements.txt
 ruff=$(sed -n 's/^  RUFF_VERSION: //p' .github/workflows/check.yml)
@@ -84,6 +84,7 @@ typos=$(sed -n 's|.*crate-ci/typos/releases/download/v\([0-9.]*\)/.*|\1|p' deplo
 .venv/bin/typos --config .github/typos.toml
 .venv/bin/ruff check
 .venv/bin/ruff format --check
+.venv/bin/pytest tests/unit
 python3 .github/scripts/docs-blocks.py check
 markdownlint=docker.io/davidanson/markdownlint-cli2:v0.24.2
 lychee=docker.io/lycheeverse/lychee:0.24.2
@@ -112,11 +113,8 @@ helm lint --strict deploy/chart/lemonnetes --set gateway.enabled=false --set sli
   helm template lemonade deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
 } > "$out/chart.yaml"
 helm template lemonade deploy/chart/lemonnetes -f "$every" | diff "$out/every.yaml" -
-crds=$(pin https://raw.githubusercontent.com/datreeio/ .github/workflows/check.yml)
-kubeconform=$(pin ghcr.io/yannh/kubeconform:)
-skip=Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool
 for kubernetes in 1.36.0 "${k3s#v}"; do
-  docker run --rm -i "$kubeconform" -strict -summary -kubernetes-version "$kubernetes" -schema-location default -schema-location "$crds" -skip "$skip" - < "$out/chart.yaml"
+  bash .github/scripts/kubeconform.sh "$kubernetes" Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool < "$out/chart.yaml"
 done
 docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart l8s-workspace-tools helm unittest lemonnetes
@@ -125,10 +123,7 @@ docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/
 ### The workflows and scripts
 
 ```bash
-actionlint=$(pin docker.io/rhysd/actionlint:)
-docker run --rm -v "$PWD:/repo" -w /repo "$actionlint" -color
-docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck "$actionlint" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh tests/e2e/workspace/*.sh
-docker run --rm -v "$PWD:/repo:ro" -w /repo "$(pin ghcr.io/zizmorcore/zizmor:)" --offline .
+bash .github/scripts/workflows-check.sh
 ```
 
 ### The Rust crates
@@ -213,40 +208,22 @@ curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://local
 export OPENAI_BASE_URL=http://localhost:13308/v1
 OPENAI_API_KEY=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
 export OPENAI_API_KEY
-.venv/bin/pytest tests --backend cpu --model Qwen3-0.6B
+.venv/bin/pytest tests/e2e/test_lemonade.py --backend cpu --model Qwen3-0.6B
 kill "$forward"
 ```
 
-Then issue the tests' keys as a member of `l8s:operators`, and run the gateway's and the download Job's tests. They upgrade the install, so they need `--upgrades`. `-m "not slow"` skips tests that download more than 1 GB:
+Then issue the tests' keys as a member of `l8s:operators`, and run the gateway's tests and the updates'. The updates' upgrade the install, so they need `--upgrades`, and `-m "not slow"` skips one that downloads more than 1 GB:
 
 ```bash
 export PATH=/tmp/l8s-bin:$PATH
-l8s user add alice --clearance finance,legal
-l8s user add bob --clearance legal
-for n in $(seq 4); do l8s user add "person-$n" --clearance finance; done
-export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
-KEY_PUBLIC=$(l8s key create --user alice --expires 1h --print)
-KEY_FINANCE=$(l8s key create --user alice --label finance --expires 1h --print)
-KEY_FINANCE_LEGAL=$(l8s key create --user alice --label finance,legal --expires 1h --print)
-KEY_LEGAL=$(l8s key create --user bob --label legal --expires 1h --print)
-KEY_CLOSED=$(l8s key create --user bob --label legal --expires 1h --print)
-printf '%s' "$KEY_CLOSED" | l8s key close
-KEYS_PEOPLE=$(for n in $(seq 4); do l8s key create --user "person-$n" --label finance --expires 1h --print; done)
-KEY_EXPIRED=l8s-$(openssl rand -hex 32)
-expired=$(printf '%s' "$KEY_EXPIRED" | sha256sum | cut -d' ' -f1)
-uid=$(kubectl -n lemonade get user bob -o jsonpath='{.metadata.uid}')
-kubectl -n lemonade create --as ci-operator --as-group l8s:operators -f - <<EOF
-{apiVersion: l8s.lemonade-server.ai/v1alpha1, kind: Session, spec: {label: [legal], expiresAt: "2026-01-01T00:00:00Z"},
- metadata: {name: $expired, ownerReferences: [{apiVersion: l8s.lemonade-server.ai/v1alpha1, kind: User, name: bob, uid: $uid}]}}
-EOF
-export KEY_PUBLIC KEY_FINANCE KEY_FINANCE_LEGAL KEY_LEGAL KEY_CLOSED KEY_EXPIRED KEYS_PEOPLE
+source .github/scripts/e2e-keys.sh
 l8s forward >/tmp/l8s-e2e/port-forward-gateway.log 2>&1 &
 eval "$(l8s env --shell sh --gateway-url https://localhost:13308/v1)"
 export GATEWAY_CA=$L8S_CA
 curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null https://localhost:13308/readyz
 kubectl -n lemonade wait --for=delete "session/$expired" --timeout=2m
-.venv/bin/pytest tests/e2e/test_gateway.py --backend cpu --model Qwen3-0.6B --gateway https://localhost:13308 --upgrades -m "not slow"
-.venv/bin/pytest tests/e2e/test_download.py --upgrades --gateway https://localhost:13308
+.venv/bin/pytest tests/e2e/test_gateway.py --backend cpu --model Qwen3-0.6B --gateway https://localhost:13308
+.venv/bin/pytest tests/e2e/test_updates.py --upgrades --gateway https://localhost:13308 -m "not slow"
 ```
 
 When you're done, end the port-forward, then run `kind delete cluster --name l8s` and `docker network rm l8s-kind`.
@@ -254,7 +231,7 @@ When you're done, end the port-forward, then run `kind delete cluster --name l8s
 To test the Quickstart's install on a GPU, port-forward to Lemonade's pod as above, passing the backend and model:
 
 ```bash
-.venv/bin/pytest tests --backend vulkan --model Qwen3-4B-Instruct-2507-GGUF
+.venv/bin/pytest tests/e2e/test_lemonade.py --backend vulkan --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
 CI runs the end-to-end tests only on the CPU. When you change the chart, state the GPU backends and hardware the tests passed on, installed with `--set backend=<name>` and run with `--backend <name>`. Without a GPU, say so, and a maintainer will run them.
@@ -263,7 +240,7 @@ To try an upgrade, use a test cluster with a namespace `lemonade` labeled `pod-s
 
 ```bash
 base=$(mktemp -d)
-latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
+latest=$(git ls-remote --tags --refs origin 'refs/tags/v*' | bash .github/scripts/release-version.sh latest)
 helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "$latest" --untar -d "$base"
 helm install lemonade "$base/lemonnetes" --namespace lemonade --set devices=null --set backend=cpu --set settings.ctx_size=8192 --set gateway.enabled=false
 kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
@@ -312,7 +289,7 @@ You may use AI tools under the same rules, and under [Lemonade's AI content poli
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/ci-map.dark.svg">
-  <img alt="A pull request runs lint, the build, Helm 3's chart check, and the comment check; the install jobs wait for them. On the CPU: 8 jobs on K3s (read, upgrade, five download jobs, and apps); 10 on Windows, in K3s in WSL2, the same with apps split in three; 3 on several hosts in k3d (tests, upgrade, and apps); and 1 smoke job each on kind, k0s, minikube, RKE2, and kubeadm. Beside them: the release's dry run, and more checks, such as cargo-mutants in 8 shards, a minute of fuzzing per target, arm64, and the playbooks as written. A pull request merges once Checks and the dry run pass. Nightly, on main: every job on every cluster, the full 8 each, cargo-mutants in 8 shards, half an hour of fuzzing per target, and the other blueprints; a failure opens an issue labeled nightly, or comments on the open one." src="../docs/assets/ci-map.light.svg" width="720">
+  <img alt="A pull request runs lint, the build, Helm 3's chart check, and the comment check; the install jobs wait for the build. On the CPU: 8 jobs on K3s (read, upgrade, five download jobs, and apps); 10 on Windows, in K3s in WSL2, the same with apps split in three; 3 on several hosts in k3d (tests, upgrade, and apps); and 1 smoke job each on kind, k0s, minikube, RKE2, and kubeadm. Beside them: the release's dry run, and more checks, such as cargo-mutants in 8 shards, a minute of fuzzing per target, arm64, and the playbooks as written. A pull request merges once Checks and the dry run pass. Nightly, on main: every job on every cluster, the full 8 each, cargo-mutants in 8 shards, half an hour of fuzzing per target, and the other blueprints; a failure opens an issue labeled nightly, or comments on the open one." src="../docs/assets/ci-map.light.svg" width="720">
 </picture>
 
 A pull request merges once **Checks** and [the release's dry run](#the-releases-dry-run), **Package the chart, and check the release's files**, pass.
@@ -370,11 +347,11 @@ These jobs run steps as written, with the pull request's chart and CLI, checking
 
 ### The build, and its cache
 
-One job builds the images and the CLI for Linux and Windows. The gateway's [Dockerfile](../crates/Dockerfile) compiles the crates' dependencies in a layer of their own, cached from main's last build. Pull requests only read that cache, a run started by hand on a branch keeps its own, and releases use none. Install jobs, but the Quickstart's Linux one, wait for the build, lint, Helm 3's chart check, and the comment check.
+One job builds the images and the CLI for Linux and Windows. The gateway's [Dockerfile](../crates/Dockerfile) compiles the crates' dependencies in a layer of their own, cached from main's last build. Pull requests only read that cache, a run started by hand on a branch keeps its own, and releases use none. Install jobs, but the Quickstart's Linux one, wait for the build alone.
 
 ### The release's dry run
 
-Each pull request runs the [Release](workflows/release.yml) workflow's dry run, which publishes nothing. It builds the gateway's and the docs fetcher's images, for amd64 and arm64, the CLI for Linux, macOS, and Windows, and the third-party notices twice, on different runners, and they must match byte for byte. Then it runs each CLI on its platform.
+Each pull request runs the [Release](workflows/release.yml) workflow's dry run, which publishes nothing. It builds the gateway's, the docs fetcher's, and the slim Lemonade images, for amd64 and arm64, the CLI for Linux, macOS, and Windows, and the third-party notices twice, on different runners, and they must match byte for byte. Then it runs each CLI on its platform.
 
 ### Every day, and every week
 
@@ -390,18 +367,18 @@ Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) 
 - **Dependabot, then by hand:** zot's chart, in [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml): run `helm dependency update deploy/chart/lemonnetes`, and update [about.hbs](../crates/about.hbs). Coder's image, in the pins file: copy its tag and digest to [deploy/coder/values.yaml](../deploy/coder/values.yaml), and its chart's version to [demo.sh](../deploy/coder/demo.sh). The blueprints' base images: a bump changes the blueprint's image digest, so Blueprint images fails, with an annotation naming the new digest; set it in both of the playbook's build steps, bash and PowerShell, and push to Dependabot's branch.
 - **By hand:**
   - **In [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml):** every version and commit but the actions', such as Helm, ruff, cargo-deny, and the schema catalog's.
-  - **In [release.yml](workflows/release.yml):** Helm, Xcode, cargo-deny, nfpm, cosign, Artifact Hub's ah, and krew and Scoop's installer.
+  - **In [release.yml](workflows/release.yml):** Helm, Xcode, cargo-deny, and Scoop's installer.
   - **In [check.yml](workflows/check.yml):** `HELM3_MINIMUM`, the oldest Helm the chart takes, with [the playbook's requirements](../docs/playbooks/lemonade-on-kubernetes.md#requirements); and `HELM_VERSION` with [helm.rs](../crates/cli/src/cluster/helm.rs)'s pinned archives, which l8s fetches.
   - **In the gateway's [Dockerfile](../crates/Dockerfile):** Rust's version, with each bump of rust-toolchain.toml; zig, cargo-zigbuild, cargo-auditable, and cargo-about.
   - **In the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile):** Helm, typos, Claude Code, and the Debian snapshot, which the [test workspace's](../tests/e2e/workspace/Dockerfile) matches.
   - **In the slim Lemonade image's [Dockerfile](../deploy/lemonade/Dockerfile):** `SNAPSHOT`, Debian's archive date, once Debian fixes a HIGH or CRITICAL vulnerability; the Mesa source RADV is built from; and [its sources.txt](../deploy/lemonade/sources.txt). Dependabot moves its `FROM` images.
   - **In each blueprint's image folder, under [deploy/blueprints](../deploy/blueprints):** the base images' tags; the Debian snapshot, once Debian fixes a HIGH or CRITICAL vulnerability; and the Python requirements and npm lockfiles, made as each Dockerfile's comment says. Dependabot moves the base images' digests.
   - **In [sources.txt](../deploy/docs-fetch/sources.txt):** the sources of the docs fetcher's copyleft code, with each change of its lxml or base image.
-  - **Elsewhere:** the versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), [install.rs](../crates/cli/src/cmd/install.rs) and [k3s.rs](../crates/cli/src/host/k3s.rs), the README, and the playbooks, and the images in [deploy/monitoring](../deploy/monitoring) and [deploy/blueprints](../deploy/blueprints).
+  - **Elsewhere:** the versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), [install.rs](../crates/cli/src/cmd/install.rs) and [k3s.rs](../crates/cli/src/host/k3s.rs), the README, and the playbooks; the images in [deploy/monitoring](../deploy/monitoring) and the blueprints' manifests and chart values; and the schemas' commits in [kubeconform.sh](scripts/kubeconform.sh), which must hold each Kubernetes the schema check runs.
 
-A pin by hand changes with its checksum or digest. A new Rust, zig, MinGW-w64, or GCC also updates [about.hbs](../crates/about.hbs). Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
+A pin by hand changes with its checksum or digest. A new Rust or zig also updates [about.hbs](../crates/about.hbs). Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
 
-Admins release from the browser, as [RELEASING.md](RELEASING.md) describes. Every pull request checks that the chart's version is a release's, `0.MINOR.PATCH-alpha.N` with N rising from 1, or `0.MINOR.PATCH` after the alphas, no earlier than the latest release, and that the README and the playbooks use it everywhere.
+Admins release from the browser, as [RELEASING.md](RELEASING.md) describes.
 
 ### The catalog's push
 
