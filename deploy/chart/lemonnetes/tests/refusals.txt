@@ -171,3 +171,8 @@ at '/models/0/thinkingSampling/top_k'	{"models": [{"name": "m", "recipe": "llama
 at '/resources/limits/memory': 'anyOf' failed	{"resources": {"limits": {"memory": "1e1.5"}}}
 at '/resources/limits/memory': 'anyOf' failed	{"resources": {"limits": {"memory": "1e.5"}}}
 at '/gateway': missing property 'enabled'	{"gateway": {"enabled": null}, "models": ["Qwen3-0.6B-GGUF"], "engines": [{"name": "q", "model": "Qwen3-0.6B-GGUF", "tags": []}]}
+at '/resources/requests/memory': 'anyOf' failed	{"resources": {"requests": {"memory": "-1Gi"}}}
+at '/resources/limits/cpu': 'anyOf' failed	{"resources": {"limits": {"cpu": "-.5"}}}
+at '/storage/size'	{"storage": {"size": "-1Gi"}}
+at '/storage/size'	{"storage": {"size": "1e1.5"}}
+at '/resources/requests/memory': 'anyOf' failed	{"resources": {"requests": {"memory": "-0.1"}}}
