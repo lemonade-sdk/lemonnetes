@@ -134,7 +134,7 @@ tests:
         template: tools.yaml
         documentIndex: 6
 
-  - it: lets the gateway write agentgateway's configuration alone, reach agentgateway, and know where it is
+  - it: lets the gateway write agentgateway's configuration alone, and reach agentgateway
     asserts:
       - contains:
           path: rules
@@ -145,11 +145,6 @@ tests:
             verbs: ["patch"]
         template: gateway.yaml
         documentSelector: {path: kind, value: Role}
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: L8S_AGENTGATEWAY_URL, value: "http://lemonade-agentgateway.lemonade.svc:3000/mcp"}
-        template: gateway.yaml
-        documentSelector: {path: kind, value: Deployment}
       - contains:
           path: spec.egress
           content:

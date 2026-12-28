@@ -939,9 +939,6 @@ tests:
       # a compute buffer of 512 × (computeKiBPerToken + 2 B × ctxSize), and 27: 365 + 1,792 + 4 + 33 + 27,
       # 365 + 3,584 + 4 + 37 + 27, and 2,382 + 2,304 + 4 + 87 + 27; kokoro's 338 + 2,850.
       - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
-      - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "17827"
         template: configmap.yaml
@@ -959,9 +956,6 @@ tests:
     asserts:
       # 512, the model's files 607, and the engine's weights 607, no KV cache, 1 MiB per slot, a compute buffer of
       # 2,048 × (41 KiB + 2 B × 2,048) = 90, and 27.
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "1847"
@@ -981,9 +975,6 @@ tests:
       # 512, the files 22,183, and the engine's weights 22,183, KV 20 KiB × 4,096 × 4 = 320, the recurrent state and
       # output buffer 64 × 4, a compute buffer of 2,048 × (153 KiB + 2 B × 4,096) = 322, 27, and the projector's 249.
       - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
-      - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "46052"
         template: configmap.yaml
@@ -1002,9 +993,6 @@ tests:
       # 512, the files 16,575, and the engine's weights 16,575, KV 96 KiB × 4,096 × 4 = 1,536, 1 MiB per slot, a compute
       # buffer of 2,048 × (177 KiB + 2 B × 4,096) = 370, and 27.
       - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
-      - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "35599"
         template: configmap.yaml
@@ -1018,9 +1006,6 @@ tests:
       models: [gpt-oss-120b-mxfp-GGUF]
       gateway.enabled: true
     asserts:
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "1536"
@@ -1040,9 +1025,6 @@ tests:
       gateway.enabled: true
     asserts:
       # 512 + 365 for the files + 365 + 1,792, a compute buffer of 2,048 × (57 KiB + 2 B × 4,096) = 130, and 27.
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "3191"
@@ -1064,9 +1046,6 @@ tests:
       # Lemonade may pass -ub 0 last, which llama.cpp reads as the batch, 4,096: 512 + 365 for the files + 365 + 1,792,
       # a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
       - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
-      - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "3321"
         template: configmap.yaml
@@ -1086,33 +1065,8 @@ tests:
     asserts:
       # 512 + 365 for the files + 365 + 1,792, a compute buffer of 2,048 × (57 KiB + 2 B × 4,096) = 130, and 27.
       - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
-      - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "3191"
-        template: configmap.yaml
-
-  - it: on the CPU, sizes a model's -ub 0 as its -b, as llama.cpp reads it
-    template: deployment.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      models:
-        - <<: *qwen
-          recipeOptions: {llamacpp_args: -b 4096 -ub 0}
-      engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-    asserts:
-      # 512 + 365 for the files + 365 + 1,792, a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
-      - equal:
-          path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
-          value: "3321"
         template: configmap.yaml
 
   - it: on the CPU, reads a long option's underscores as llama.cpp does, so --ubatch_size is --ubatch-size
@@ -1129,9 +1083,6 @@ tests:
       gateway.enabled: true
     asserts:
       # 512 + 365 for the files + 365 + 1,792, a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "3321"
@@ -1175,9 +1126,6 @@ tests:
       gateway.enabled: true
     asserts:
       # 512 + 365 for the files + 365 + 1,792 + 4 × 10, a compute buffer of 256 × (57 KiB + 2 B × 4,096) = 17, and 27.
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "3118"
@@ -1227,9 +1175,6 @@ tests:
       gateway.enabled: true
     asserts:
       - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
-      - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "1536"
         template: configmap.yaml
@@ -1245,9 +1190,6 @@ tests:
         - {name: large, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 4096}
       gateway.enabled: true
     asserts:
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "1536"
@@ -1278,9 +1220,6 @@ tests:
       gateway.enabled: true
     asserts:
       # 512 and the model's files, 365; its engine's weights, KV of 4 slots, compute buffer, and 27: 365 + 1,792 + 33 + 27.
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "3094"

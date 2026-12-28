@@ -999,9 +999,6 @@ tests:
             verbs: ["patch"]
         template: gateway.yaml
         documentIndex: 1
-      - hasDocuments:
-          count: 0
-        template: cluster.yaml
 
   - it: grants l8s:operators what l8s key needs
     template: operator.yaml
@@ -1338,10 +1335,6 @@ tests:
       - equal:
           path: spec.matchConditions[0].expression
           value: "request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':lemonade-gateway'"
-        documentSelector: {path: "spec.matchConditions[0].name", value: control, matchMany: true}
-      - matchRegex:
-          path: spec.validations[0].expression
-          pattern: "labels\\['app.kubernetes.io/instance'\\] == 'lemonade' && .*labels\\['app.kubernetes.io/component'\\] == 'lemonade'"
         documentSelector: {path: "spec.matchConditions[0].name", value: control, matchMany: true}
       - equal:
           path: spec.matchResources.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]

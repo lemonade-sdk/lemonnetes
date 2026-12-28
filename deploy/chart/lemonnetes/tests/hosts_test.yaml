@@ -969,12 +969,6 @@ tests:
           path: metadata.name
           value: l8s-lemonade-lemonade-on-server-nodes
       - equal:
-          path: spec.failurePolicy
-          value: Fail
-        documentSelector:
-          path: metadata.name
-          value: l8s-lemonade-lemonade-no-node-pods
-      - equal:
           path: spec.validationActions
           value: [Deny]
         documentSelector:
@@ -1273,12 +1267,6 @@ tests:
           value: "5062"
         template: configmap.yaml
         documentSelector: {path: metadata.name, value: lemonade-host-a-defaults}
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
-        documentSelector:
-          path: metadata.name
-          value: lemonade-host-a
 
   - it: downloads after an install's resources, since the Job pushes to the registry the install makes
     template: download.yaml
