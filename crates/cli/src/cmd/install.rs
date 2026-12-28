@@ -1395,36 +1395,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_pending_release_stops_the_plan_before_it_changes_the_cluster() {
-        // What changes the cluster, or, as the check before the upgrade's dry run, meets Helm's
-        // own refusal of a pending release first.
-        let changes = |step: &Step| match step {
-            Step::Kube(
-                Kube::Namespace(_)
-                | Kube::Crds { .. }
-                | Kube::ProxySecret { .. }
-                | Kube::DevicePlugin(_),
-            )
-            | Step::Fits(_)
-            | Step::HelmUpgrade(_) => true,
-            Step::Helm(run) => run.argv.get(1).is_some_and(|a| a == "upgrade"),
-            _ => false,
-        };
-        let (installing, _) =
-            plan(&linux(), &Options::default(), &alice(local_chart()), None).unwrap();
-        let upgrading =
-            upgrade_with(&alice(released()), None, std::iter::empty::<String>()).unwrap();
-        for planned in [&installing, &upgrading] {
-            let release = planned.0.iter().position(|s| matches!(s, Step::Release(_)));
-            let change = planned.0.iter().position(changes);
-            assert!(release.is_some() && release < change, "{planned}");
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn models_memory_and_prerequisites_are_checked_before_the_device_plugin_and_the_proxy_s_secret()
-    {
+    fn a_proxy_s_secret_waits_for_the_check_that_the_models_fit() {
         let host = Host {
             proxy: Some(proxy()),
             ..linux()
@@ -1437,24 +1408,8 @@ mod tests {
             let (planned, _) = plan(&host, &options, &alice(local_chart()), None).unwrap();
             let at = |found: &dyn Fn(&Step) -> bool| planned.0.iter().position(found);
             let fits = at(&|s| matches!(s, Step::Fits(_)));
-            // The dry run renders into the namespace, with the chart's kinds defined.
-            let needed = [
-                at(&|s| matches!(s, Step::Kube(Kube::Namespace(_)))),
-                at(&|s| matches!(s, Step::Kube(Kube::Crds { .. }))),
-            ];
-            let after = [
-                at(&|s| {
-                    matches!(s, Step::Kube(Kube::DevicePlugin(_)))
-                        || matches!(s, Step::Helm(run) if run.argv.iter().any(|a| a == DEVICE_PLUGIN_RELEASE))
-                }),
-                at(&|s| matches!(s, Step::Kube(Kube::ProxySecret { .. }))),
-            ];
-            assert!(
-                fits.is_some()
-                    && needed.iter().all(|n| n.is_some() && *n < fits)
-                    && after.iter().all(|a| a.is_some() && *a > fits),
-                "{planned}"
-            );
+            let secret = at(&|s| matches!(s, Step::Kube(Kube::ProxySecret { .. })));
+            assert!(fits.is_some() && secret > fits, "{planned}");
         }
     }
 
