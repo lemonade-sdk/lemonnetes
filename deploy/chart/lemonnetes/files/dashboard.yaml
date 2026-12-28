@@ -1216,7 +1216,7 @@ spec:
       spec:
         display:
           name: Generation speed by engine
-          description: "Lemonade's report: tokens per second each engine generated in its latest answer within a day, held through a restart of Lemonade; empty after a day without answers."
+          description: "Lemonade's report, for llama.cpp engines: the tokens per second each engine generated, on average over 5 minutes and over 24 hours, from llama.cpp's counters. A quiet stretch leaves a gap in the 5-minute line; empty only after a day without answers, and for other recipes."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -1227,20 +1227,30 @@ spec:
               format:
                 unit: decimal
               min: 0
+            querySettings:
+              - queryIndex: 1
+                lineStyle: dotted
         queries:
           - kind: TimeSeriesQuery
             spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "max by (model_name) (lemonade_model_tokens_per_second) or max by (model_name) (last_over_time((max by (model_name) (lemonade_model_tokens_per_second))[24h:5m]))"
+                  query: "sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_total[5m])) / sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_seconds_total[5m])) >= 0"
                   seriesNameFormat: "{{model_name}}"
-    model-first-token:
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_total[24h])) / sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_seconds_total[24h])) >= 0"
+                  seriesNameFormat: "{{model_name}} over 24 h"
+    model-prompt-speed:
       kind: Panel
       spec:
         display:
-          name: First token by engine
-          description: "Lemonade's report: time to first token of each engine's latest answer within a day, from the request's arrival at Lemonade, held through a restart of Lemonade; empty after a day without answers."
+          name: Prompt speed by engine
+          description: "Lemonade's report, for llama.cpp engines: the prompt tokens per second each engine read outside its prompt cache, on average over 5 minutes and over 24 hours, from llama.cpp's counters; a long prompt waits that long for its first token. A quiet stretch leaves a gap in the 5-minute line; empty only after a day without answers, and for other recipes."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -1249,16 +1259,26 @@ spec:
               position: bottom
             yAxis:
               format:
-                unit: seconds
+                unit: decimal
               min: 0
+            querySettings:
+              - queryIndex: 1
+                lineStyle: dotted
         queries:
           - kind: TimeSeriesQuery
             spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "max by (model_name) (lemonade_model_time_to_first_token_seconds) or max by (model_name) (last_over_time((max by (model_name) (lemonade_model_time_to_first_token_seconds))[24h:5m]))"
+                  query: "sum by (model_name) (rate(lemonade_llamacpp_prompt_tokens_total[5m])) / sum by (model_name) (rate(lemonade_llamacpp_prompt_seconds_total[5m])) >= 0"
                   seriesNameFormat: "{{model_name}}"
+          - kind: TimeSeriesQuery
+            spec:
+              plugin:
+                kind: PrometheusTimeSeriesQuery
+                spec:
+                  query: "sum by (model_name) (rate(lemonade_llamacpp_prompt_tokens_total[24h])) / sum by (model_name) (rate(lemonade_llamacpp_prompt_seconds_total[24h])) >= 0"
+                  seriesNameFormat: "{{model_name}} over 24 h"
     slots:
       kind: Panel
       spec:
@@ -1462,7 +1482,7 @@ spec:
             width: 12
             height: 8
             content:
-              "$ref": "#/spec/panels/model-first-token"
+              "$ref": "#/spec/panels/model-prompt-speed"
           - x: 0
             "y": 16
             width: 12
