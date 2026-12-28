@@ -83,8 +83,13 @@ fn the_manual_page_names_each_subcommand() {
     let page = l8s(&["man"]);
     assert!(page.contains(".TH l8s 1"), "{page}");
     for subcommand in ["install", "join", "models", "key", "completions"] {
-        assert!(page.contains(subcommand), "the page lacks {subcommand}");
+        assert!(
+            page.contains(&format!("\\fBl8s {subcommand}\\fR")),
+            "the page lacks {subcommand}"
+        );
     }
+    // Only l8s(1) is installed, so the page names no other.
+    assert!(!page.contains("(1)"), "{page}");
 }
 
 #[test]

@@ -348,9 +348,22 @@ impl Text {
             Text::Completions { shell } => {
                 clap_complete::generate(shell, &mut command(), "l8s", &mut text);
             }
-            Text::Man => clap_mangen::Man::new(command())
-                .render(&mut text)
-                .map_err(|e| format!("writing the manual page: {e}"))?,
+            Text::Man => {
+                let mut page = Vec::new();
+                clap_mangen::Man::new(command())
+                    .render(&mut page)
+                    .map_err(|e| format!("writing the manual page: {e}"))?;
+                // Each command is in l8s(1) and its --help; no page of its own is installed.
+                for line in String::from_utf8_lossy(&page).lines() {
+                    let named = line
+                        .strip_prefix("l8s\\-")
+                        .and_then(|rest| rest.strip_suffix("(1)"));
+                    let line =
+                        named.map_or_else(|| line.to_owned(), |name| format!("\\fBl8s {name}\\fR"));
+                    text.extend_from_slice(line.as_bytes());
+                    text.push(b'\n');
+                }
+            }
         }
         write_out(format_args!("{}", String::from_utf8_lossy(&text)))
     }
