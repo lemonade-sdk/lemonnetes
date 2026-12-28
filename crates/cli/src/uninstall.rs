@@ -94,12 +94,10 @@ pub enum K3s {
     /// K3s's server, which l8s install, or the several-hosts playbook, installed here, as the
     /// kubeconfig, l8s's copy of K3s's, says; `present` while its uninstall script is here.
     Server { present: bool },
-    /// K3s's agent, which l8s join joined to a server's cluster, as its token shows; `present`
-    /// while its uninstall script is here.
+    /// K3s's agent, which l8s join joined to a server's cluster, as its token shows, or neither
+    /// K3s, though files only l8s install or join write are here, as after one stopped before K3s
+    /// started; `present` while the agent's uninstall script is here.
     Agent { present: bool },
-    /// Neither K3s, though files only l8s install or join write are here, as after one stopped
-    /// before K3s started.
-    Left,
 }
 
 /// What `l8s uninstall` finds on this host.
@@ -177,7 +175,7 @@ impl ThisHost {
             && !server
             && !agent
         {
-            K3s::Left
+            K3s::Agent { present: false }
         } else {
             K3s::Elsewhere
         };
@@ -228,7 +226,7 @@ impl ThisHost {
         match self.k3s {
             K3s::Elsewhere => true,
             K3s::Server { present } => present && keep_k3s,
-            K3s::Agent { .. } | K3s::Left => false,
+            K3s::Agent { .. } => false,
         }
     }
 }
@@ -246,14 +244,12 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Result<Pl
         here.k3s,
         K3s::Server { present: true } | K3s::Agent { present: true }
     );
-    let registries = Step::Run(Run::root(["rm", "-f", REGISTRIES, REGISTRY_CA]));
-    let archive = Step::Run(Run::root(["rm", "-f", GATEWAY_ARCHIVE]));
     if options.keep_k3s {
         if here.gateway_archive && here.k3s == (K3s::Server { present: true }) {
-            steps.push(archive.clone());
+            steps.push(Step::Run(Run::root(["rm", "-f", GATEWAY_ARCHIVE])));
         }
         if present && here.registries {
-            steps.push(registries);
+            steps.push(Step::Run(Run::root(["rm", "-f", REGISTRIES, REGISTRY_CA])));
         }
         // The K3s server here stays, and other releases' pods on it may still want its GPUs isolated.
         if here.k3s == (K3s::Server { present: true }) && here.gpu_isolation_rule == GpuRule::Ours {
@@ -261,51 +257,38 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Result<Pl
         }
         return Ok(Plan(steps));
     }
-    let (k3s, joined) = match here.k3s {
+    let (script, joined) = match here.k3s {
         K3s::Elsewhere => return Ok(Plan(steps)),
-        K3s::Server { present: true } => (Run::root([K3S_UNINSTALL]), false),
-        K3s::Server { present: false } => (
-            Run::root([
-                "rm",
-                "-f",
-                K3S_PROXY_ENV,
-                K3S_AUDIT_POLICY,
-                K3S_ADMISSION,
-                K3S_NODE_PASSWORD,
-            ]),
-            false,
-        ),
-        K3s::Agent { present: true } => (Run::root([K3S_AGENT_UNINSTALL]), true),
-        K3s::Agent { present: false } => (Run::root(["rm", "-f", TOKEN_FILE, K3S_PROXY_ENV]), true),
-        // An install or join that stopped before K3s started: the server's files too, as an
-        // install writes them before K3s's installer runs.
-        K3s::Left => (
-            Run::root([
-                "rm",
-                "-f",
-                TOKEN_FILE,
-                K3S_PROXY_ENV,
-                K3S_AUDIT_POLICY,
-                K3S_ADMISSION,
-            ]),
-            true,
-        ),
+        K3s::Server { .. } => (K3S_UNINSTALL, false),
+        K3s::Agent { .. } => (K3S_AGENT_UNINSTALL, true),
     };
-    steps.push(Step::Run(k3s));
-    // K3s's own uninstall deletes it with the rest of /etc/rancher/k3s.
-    if !present {
-        steps.push(Step::Run(Run::root(["rm", "-rf", K3S_CURL_HOME])));
+    if present {
+        steps.push(Step::Run(Run::root([script])));
     }
-    if here.k3s == (K3s::Server { present: true }) {
-        steps.push(Step::Run(Run::root(["rm", "-f", K3S_NODE_PASSWORD])));
+    // What K3s's uninstall leaves, or all l8s wrote for K3s where it never started or is gone: an
+    // install writes the server's before K3s's installer runs. The node password stays on an
+    // agent, so it can join again while its Node stays on the server.
+    let mut files = vec![
+        "rm",
+        "-f",
+        TOKEN_FILE,
+        K3S_PROXY_ENV,
+        K3S_AUDIT_POLICY,
+        K3S_ADMISSION,
+    ];
+    if !joined {
+        files.push(K3S_NODE_PASSWORD);
     }
-    // K3s's own uninstall deletes its images directory with the rest.
-    if here.gateway_archive && !present {
-        steps.push(archive);
+    if here.gateway_archive {
+        files.push(GATEWAY_ARCHIVE);
     }
-    if !present && here.registries {
-        steps.push(registries);
+    if here.registries {
+        files.extend([REGISTRIES, REGISTRY_CA]);
     }
+    steps.extend([
+        Step::Run(Run::root(files)),
+        Step::Run(Run::root(["rm", "-rf", K3S_CURL_HOME])),
+    ]);
     if here.panic_unit {
         steps.extend([
             Step::Run(Run::root([
@@ -330,11 +313,11 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Result<Pl
     Ok(Plan(steps))
 }
 
-/// The files `l8s uninstall` removes from l8s's config directory on `here`: the registry's CA, but
-/// on a joined host, and once K3s's server goes, config.json's record of it.
+/// The files `l8s uninstall` removes from l8s's config directory on `here`: the registry's CA, and
+/// once K3s's server goes, config.json's record of it.
 fn config_steps(here: &ThisHost, settings: &Settings) -> Vec<Step> {
     let mut steps = Vec::new();
-    if here.registry_ca && !matches!(here.k3s, K3s::Agent { .. }) {
+    if here.registry_ca {
         steps.push(Step::Run(Run::new(
             ["rm".to_owned(), "-f".to_owned()].into_iter().chain(
                 REGISTRY_CA_FILES
@@ -509,7 +492,7 @@ pub fn kept(here: &ThisHost, options: Options, settings: &Settings, sandbox: boo
         String::new()
     };
     match here.k3s {
-        K3s::Agent { .. } | K3s::Left if options.keep_k3s => {
+        K3s::Agent { .. } if options.keep_k3s => {
             return format!(
                 "l8s: --keep-k3s keeps K3s, and the files l8s wrote for it, on this host; on the cluster's server, l8s uninstall removes Lemonnetes.{registries}"
             );
@@ -518,9 +501,6 @@ pub fn kept(here: &ThisHost, options: Options, settings: &Settings, sandbox: boo
             return "l8s: removed K3s's agent from this host, with the files and firewall rules l8s join added. Its Node stays on the server, NotReady: kubectl delete node <name> there removes it.".to_owned();
         }
         K3s::Agent { present: false } => {
-            return "l8s: K3s's agent was gone from this host already; removed the files and firewall rules l8s join left.".to_owned();
-        }
-        K3s::Left => {
             return format!(
                 "l8s: K3s isn't on this host; removed the files and firewall rules l8s install or join left{ca}."
             );
@@ -1012,13 +992,13 @@ mod tests {
                 "failed-install",
                 &[KERNEL_BEFORE][..],
                 &elsewhere,
-                K3s::Left,
+                K3s::Agent { present: false },
             ),
             (
                 "unit-left",
                 &[NO_PANIC_REBOOT_UNIT][..],
                 &elsewhere,
-                K3s::Left,
+                K3s::Agent { present: false },
             ),
             (
                 "server",
@@ -1290,13 +1270,15 @@ mod tests {
             ..Options::default()
         };
         assert!(removes(&staged(SERVER), kept));
-        assert!(removes(&staged(K3s::Left), Options::default()));
+        assert!(removes(
+            &staged(K3s::Agent { present: false }),
+            Options::default()
+        ));
         assert!(removes(
             &staged(K3s::Server { present: false }),
             Options::default()
         ));
-        // K3s's own uninstall deletes its images directory with the rest.
-        assert!(!removes(&staged(SERVER), Options::default()));
+        assert!(removes(&staged(SERVER), Options::default()));
         assert!(!removes(&host(SERVER, false), kept));
     }
 
@@ -1427,7 +1409,7 @@ mod tests {
         golden(
             "uninstall-left",
             &plan(
-                &host(K3s::Left, false),
+                &host(K3s::Agent { present: false }, false),
                 Options::default(),
                 &settings(None, None),
             ),
@@ -1468,7 +1450,7 @@ mod tests {
         fs::create_dir_all(rule.parent().unwrap()).unwrap();
         fs::write(&rule, GPU_ISOLATION_UDEV).unwrap();
         let k3s = |settings: &Settings| ThisHost::this(settings, None, &root).k3s;
-        assert_eq!(k3s(&settings(None, None)), K3s::Left);
+        assert_eq!(k3s(&settings(None, None)), K3s::Agent { present: false });
         // A release on another cluster, as --context names, is that cluster's to uninstall.
         assert_eq!(k3s(&settings(None, Some("remote"))), K3s::Elsewhere);
         // An admin's rule there is no sign of l8s's.
@@ -1717,11 +1699,7 @@ mod tests {
                 K3s::Agent { present: true },
                 "removed K3s's agent from this host",
             ),
-            (
-                K3s::Agent { present: false },
-                "K3s's agent was gone from this host already",
-            ),
-            (K3s::Left, "K3s isn't on this host"),
+            (K3s::Agent { present: false }, "K3s isn't on this host"),
             (
                 K3s::Server { present: false },
                 "K3s was gone from this host already",
