@@ -6365,9 +6365,11 @@ data: {"type":"message_start","message":{"content":[]}}
     ) {
         let fixtures =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cli/tests/fixtures");
-        let certificate =
-            crate::tls::Reloading::new(fixtures.join("gateway.pem"), fixtures.join("gateway.key"))
-                .unwrap();
+        let certificate = crate::transport::Reloading::new(
+            fixtures.join("gateway.pem"),
+            fixtures.join("gateway.key"),
+        )
+        .unwrap();
         let acceptor = tokio_rustls::TlsAcceptor::from(certificate.server_config().unwrap());
         let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = front.local_addr().unwrap();
@@ -6376,7 +6378,7 @@ data: {"type":"message_start","message":{"content":[]}}
         let serving = Arc::clone(gateway);
         tokio::spawn(async move {
             let (stream, _) = front.accept().await.unwrap();
-            crate::serve_tls(stream, stall, &acceptor, serving, watcher).await;
+            crate::transport::serve_tls(stream, stall, &acceptor, serving, watcher).await;
         });
         let mut roots = rustls::RootCertStore::empty();
         roots

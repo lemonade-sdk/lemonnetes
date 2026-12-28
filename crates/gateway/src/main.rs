@@ -34,10 +34,9 @@ use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 use tracing_appender::non_blocking::NonBlockingBuilder;
 
+use gateway::run_to_end;
 use gateway::server::{self, Gateway};
-use gateway::sources::Sources;
-use gateway::tls;
-use gateway::{HEADER_TIMEOUT, run_to_end, serve_tls};
+use gateway::transport::{self, HEADER_TIMEOUT, Sources, serve_tls};
 
 const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13308);
 /// Kubelet's liveness probe, in plain HTTP, apart from the TLS port's connections.
@@ -149,7 +148,7 @@ fn agentgateway() -> Result<Option<Agentgateway>, String> {
 
 async fn run() -> Result<(), String> {
     let settings = Settings::from_env()?;
-    let certificate = tls::Reloading::new(PathBuf::from(CERTIFICATE), PathBuf::from(KEY))?;
+    let certificate = transport::Reloading::new(PathBuf::from(CERTIFICATE), PathBuf::from(KEY))?;
     let acceptor = TlsAcceptor::from(certificate.server_config().map_err(|e| e.to_string())?);
     let kube_config = kube::Config::infer().await.map_err(|e| e.to_string())?;
     let namespace = kube_config.default_namespace.clone();
