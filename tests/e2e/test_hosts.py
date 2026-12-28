@@ -17,6 +17,7 @@ from conftest import (
     Lemonade,
     Load,
     engine_cache,
+    grants,
     kubectl,
     lemonade_api,
     pinned,
@@ -61,28 +62,6 @@ def keys() -> tuple[str, str]:
     return os.environ["KEY_PUBLIC"], os.environ["KEY_PUBLIC_OTHER"]
 
 
-def grants(since: datetime.datetime, label: str = "") -> list[dict]:
-    """The gateway's grants for `label`, by default the public one, from `since` on, oldest first,
-    from control's audit. kubectl logs --since-time takes whole seconds, so each line's own
-    timestamp, to the microsecond, drops the grants earlier in `since`'s second."""
-    found = []
-    for line in kubectl(
-        "logs", "deploy/lemonade-gateway", f"--since-time={since.isoformat()}"
-    ).splitlines():
-        try:
-            entry = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        fields = entry.get("fields", {})
-        if (
-            fields.get("l8s.action") == "granted"
-            and fields.get("l8s.label") == label
-            and datetime.datetime.fromisoformat(entry["timestamp"]) >= since
-        ):
-            found.append(fields)
-    return found
-
-
 def ask(gateway: Lemonade, key: str, content: str) -> tuple[dict, str]:
     """Asks the public label's model once, and returns the answer and the node granted."""
     since = datetime.datetime.now(datetime.UTC)
@@ -98,7 +77,7 @@ def ask(gateway: Lemonade, key: str, content: str) -> tuple[dict, str]:
         timeout=300,
     )
     assert status == 200, answer
-    granted = grants(since)
+    granted = grants(since, "")
     assert len(granted) == 1, granted
     return answer, granted[0]["k8s.node.name"]
 
@@ -439,7 +418,7 @@ def test_a_label_on_two_hosts_takes_the_idler_host_and_each_session_keeps_its_ow
     since = datetime.datetime.now(datetime.UTC)
     with urllib.request.urlopen(holding, timeout=300, context=gateway.context) as held:
         held.readline()
-        held_on = grants(since)[0]["k8s.node.name"]
+        held_on = grants(since, "")[0]["k8s.node.name"]
         _, other_on = ask(gateway, second, "Say yes.")
         assert other_on != held_on, "the other session takes the idle host"
     # Both hosts idle again: each session goes back to its own engine.
@@ -456,7 +435,7 @@ def test_a_session_reads_its_prompt_cache_on_its_own_host(gateway, keys):
     since = datetime.datetime.now(datetime.UTC)
     _, again_on = ask(gateway, second, prompt)
     assert again_on == on
-    prompt_tokens, cached = engine_cache(grants(since)[0]["l8s.deployment"])
+    prompt_tokens, cached = engine_cache(grants(since, "")[0]["l8s.deployment"])
     # llama.cpp evaluates a repeated prompt's last token again, to sample from it.
     assert cached == prompt_tokens - 1, (prompt_tokens, cached)
 

@@ -26,6 +26,7 @@ from conftest import (
     Load,
     engine_cache,
     gateway_metrics,
+    grants,
     kubectl,
     masked,
     values,
@@ -120,20 +121,6 @@ def gateway_setting(name: str) -> str:
         "jsonpath={.spec.template.spec.containers[0].env"
         f'[?(@.name=="{name}")].value}}',
     )
-
-
-def granted_deployment(label: str) -> str:
-    """The deployment of the gateway's latest grant to a session at `label`, from control's audit."""
-    grants = []
-    for line in kubectl("logs", "deploy/lemonade-gateway", "--tail=500").splitlines():
-        try:
-            fields = json.loads(line).get("fields", {})
-        except json.JSONDecodeError:
-            continue
-        if fields.get("l8s.action") == "granted" and fields.get("l8s.label") == label:
-            grants.append(fields.get("l8s.deployment"))
-    assert grants, f"no grant at label {label} in the gateway's audit"
-    return grants[-1]
 
 
 def label(headers: dict | email.message.Message) -> dict:
@@ -722,41 +709,13 @@ def test_each_label_goes_to_an_engine_of_exactly_its_tags(gateway, model, keys):
             "/v1/chat/completions", {"model": model, **ANSWER}, key=keys[key]
         )
         assert status == 200, chat
-        deployment = granted_deployment(",".join(tags))
+        deployment = grants(label=",".join(tags))[-1]["l8s.deployment"]
         trusted = kubectl(
             "get", "modeldeployment", deployment, "-o", "jsonpath={.spec.trustedFor}"
         )
         assert sorted(json.loads(trusted)) == tags, (deployment, trusted)
         granted.add(deployment)
     assert len(granted) == 2, granted
-
-
-def last_grant() -> dict:
-    """The gateway's latest grant, from control's audit."""
-    granted = {}
-    for line in kubectl("logs", "deploy/lemonade-gateway", "--tail=5000").splitlines():
-        try:
-            fields = json.loads(line).get("fields", {})
-        except json.JSONDecodeError:
-            continue
-        if fields.get("l8s.action") == "granted":
-            granted = fields
-    assert granted, "the gateway's log holds no grant"
-    return granted
-
-
-def grants_at(label: str) -> int:
-    """How many grants to a session at `label` the gateway's whole log holds."""
-    count = 0
-    for line in kubectl("logs", "deploy/lemonade-gateway").splitlines():
-        try:
-            fields = json.loads(line).get("fields", {})
-        except json.JSONDecodeError:
-            continue
-        count += (
-            fields.get("l8s.action") == "granted" and fields.get("l8s.label") == label
-        )
-    return count
 
 
 def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
@@ -772,7 +731,7 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
         "max_tokens": 64,
         "enable_thinking": False,
     }
-    granted = grants_at("finance")
+    granted = len(grants(label="finance"))
     for path, body in [
         ("/v1/chat/completions", chat),
         (
@@ -949,7 +908,7 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
         kubectl("get", "events", "--all-namespaces", "-o", "json"), hidden
     )
     assert not leaked, leaked
-    assert grants_at("finance") >= granted + 4, (
+    assert len(grants(label="finance")) >= granted + 4, (
         "no grants at finance from these requests"
     )
     metrics = gateway_metrics()
@@ -1087,7 +1046,7 @@ def test_a_label_shares_its_prompt_cache_and_no_other_label_reads_it(
     for key in ["finance", "finance", "finance_legal"]:
         status, chat, _ = gateway.call("/v1/chat/completions", prompt, key=keys[key])
         assert status == 200, chat
-        answers.append(engine_cache(last_grant()["l8s.deployment"]))
+        answers.append(engine_cache(grants()[-1]["l8s.deployment"]))
     _, (prompt_tokens, cached), (_, other_label) = answers
     # llama.cpp evaluates a repeated prompt's last token again, to sample from it.
     assert cached == prompt_tokens - 1, answers
@@ -1145,7 +1104,7 @@ def test_no_answer_tells_how_much_of_its_prompt_was_cached(
         counts = re.findall(r'"(?:prompt|input)_tokens":\s*(\d+)', text)
         assert counts, text[-800:]
         counted.append(max(map(int, counts)))
-    _, cached = engine_cache(last_grant()["l8s.deployment"])
+    _, cached = engine_cache(grants()[-1]["l8s.deployment"])
     # The second read the prompt from the cache, yet counts as the first did.
     assert cached > 0, cached
     assert counted[0] == counted[1], counted
@@ -1202,7 +1161,10 @@ def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
     assert not leaks, "\n".join(leaks)
     # A leak shows only in an answer that repeats a secret, so no route may fall silent.
     assert own * 10 >= len(secrets) * 9, (own, [text for _, text in answers])
-    assert granted_deployment("finance") != granted_deployment("finance,legal")
+    assert (
+        grants(label="finance")[-1]["l8s.deployment"]
+        != grants(label="finance,legal")[-1]["l8s.deployment"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -1666,7 +1628,7 @@ def test_an_upgrade_that_changes_an_engines_tags_replaces_it_and_routing_follows
             time.sleep(2)
         assert status == 200, chat
         assert label(headers)["confidentiality"] == ["legal"]
-        assert granted_deployment("legal") == replaced
+        assert grants(label="legal")[-1]["l8s.deployment"] == replaced
         status, refused, _ = gateway.call(
             "/v1/chat/completions",
             {"model": model, **ANSWER},

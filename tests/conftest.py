@@ -3,6 +3,7 @@
 import collections
 import contextlib
 import dataclasses
+import datetime
 import email.message
 import http.client
 import json
@@ -621,6 +622,31 @@ def stop_tree(process: subprocess.Popen) -> None:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGTERM)
     process.wait(timeout=10)
+
+
+def grants(
+    since: datetime.datetime | None = None, label: str | None = None
+) -> list[dict]:
+    """The gateway's grants in control's audit, oldest first, from `since` on and at `label` if given. kubectl logs
+    --since-time takes whole seconds, so each line's own timestamp drops the grants earlier in `since`'s second."""
+    window = [f"--since-time={since.isoformat()}"] if since else []
+    found = []
+    for line in kubectl("logs", "deploy/lemonade-gateway", *window).splitlines():
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        fields = entry.get("fields", {})
+        if (
+            fields.get("l8s.action") == "granted"
+            and label in (None, fields.get("l8s.label"))
+            and (
+                since is None
+                or datetime.datetime.fromisoformat(entry["timestamp"]) >= since
+            )
+        ):
+            found.append(fields)
+    return found
 
 
 def engine_cache(deployment: str) -> tuple[int, int]:
