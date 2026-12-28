@@ -42,9 +42,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      images: ${{ steps.rendered.outputs.images }}
-      release: ${{ steps.rendered.outputs.release }}
-      latest: ${{ steps.rendered.outputs.latest }}
+      scans: ${{ steps.rendered.outputs.scans }}
       changed: ${{ steps.rendered.outputs.changed }}
       main: ${{ steps.rendered.outputs.main }}
     steps:
@@ -122,12 +120,20 @@ jobs:
             images=$(printf '%s\n%s\n%s\n' "$images" "$released" "$pinned" | sort -u)
           fi
           echo "$images"
-          echo "images=$(jq -Rnc '[inputs]' <<< "$images")" >> "$GITHUB_OUTPUT"
           # The latest release's images that main no longer runs, which the Security tab keeps apart from main's.
           release=$(comm -13 <(printf '%s\n' "$main") <(printf '%s\n' "$images"))
-          echo "release=$(jq -Rnc '[inputs | select(length > 0)]' <<< "$release")" >> "$GITHUB_OUTPUT"
-          # Every image the latest release runs, main's among them.
-          echo "latest=$(printf '%s\n%s\n' "$released" "$pinned" | jq -Rnc '[inputs | select(length > 0)] | unique')" >> "$GITHUB_OUTPUT"
+          # One category per repository, and another for an older one of it that only the latest release runs, so main's
+          # and the release's images each replace only their own results, and a bump replaces its image's. An image main
+          # and the release both run replaces the release's category too, which nothing else would upload again once the
+          # release catches up with main, leaving its alerts open.
+          scans=$(jq -nc --rawfile images <(echo "$images") --rawfile release <(echo "$release") \
+            --rawfile latest <(printf '%s\n%s\n' "$released" "$pinned") '
+            def lines: split("\n") | map(select(length > 0));
+            ($release | lines) as $release | ($latest | lines) as $latest |
+            [$images | lines[] | . as $image | (split(":")[0] | split("/") | last) as $name | ($release | index([$image])) as $old |
+              {image: ., category: ((if $old then "release-image-" else "image-" end) + $name),
+              "release-category": (if ($latest | index([$image])) and ($old | not) then "release-image-" + $name else "" end)}]')
+          echo "scans=$scans" | tee -a "$GITHUB_OUTPUT"
 
   scan:
     name: Scan ${{ matrix.image }}
@@ -140,43 +146,88 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ${{ fromJSON(needs.images.outputs.images) }}
+        include: ${{ fromJSON(needs.images.outputs.scans) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: HIGH and CRITICAL vulnerabilities with a fix, by Trivy
-        id: trivy
         env:
           IMAGE: ${{ matrix.image }}
-          RELEASE_ONLY: ${{ contains(fromJSON(needs.images.outputs.release), matrix.image) }}
-          IN_LATEST: ${{ contains(fromJSON(needs.images.outputs.latest), matrix.image) }}
         run: |
           docker run --rm -v "$RUNNER_TEMP:/out" "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
             image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format sarif --output /out/trivy.sarif "$IMAGE"
-          # One category per repository, and another for an older one of it that only the latest release runs, so main's
-          # and the release's images each replace only their own results, and a bump replaces its image's.
-          repository=${IMAGE%%:*}
-          prefix=image
-          [ "$RELEASE_ONLY" != true ] || prefix=release-image
-          echo "category=$prefix-${repository##*/}" >> "$GITHUB_OUTPUT"
-          # An image main and the release both run replaces the release's category too, which nothing else would
-          # upload again once the release catches up with main, leaving its alerts open.
-          if [ "$IN_LATEST" = true ] && [ "$RELEASE_ONLY" != true ]; then
-            echo "release-category=release-image-${repository##*/}" >> "$GITHUB_OUTPUT"
-          fi
 
       - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: ${{ runner.temp }}/trivy.sarif
-          category: ${{ steps.trivy.outputs.category }}
+          category: ${{ matrix.category }}
 
       - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
-        if: steps.trivy.outputs.release-category != ''
+        if: matrix.release-category != ''
         with:
           sarif_file: ${{ runner.temp }}/trivy.sarif
-          category: ${{ steps.trivy.outputs.release-category }}
+          category: ${{ matrix.release-category }}
+
+  # GitHub closes a category's alerts only when that category's next upload leaves them out, so an image that left the
+  # chart, or the release, would keep its alerts open forever.
+  stale:
+    name: The categories with Trivy results that this run doesn't scan
+    needs: images
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      security-events: read # to list the code scanning analyses
+    outputs:
+      categories: ${{ steps.stale.outputs.categories }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: stale
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SCANS: ${{ needs.images.outputs.scans }}
+        run: |
+          analyses=$(bash .github/scripts/retry.sh gh api --paginate \
+            "repos/$GH_REPO/code-scanning/analyses?tool_name=Trivy&ref=refs/heads/main&per_page=100" --jq '.[]')
+          # Each category whose newest analysis on main has results, and that this run doesn't scan. upload-sarif ends
+          # a category with a slash.
+          categories=$(jq -sc --argjson scans "$SCANS" '[$scans[] | .category, ."release-category"] as $scanned |
+            map(.category |= rtrimstr("/")) | group_by(.category) | map(max_by(.created_at) | select(.results_count > 0)
+            | .category) - $scanned' <<< "$analyses")
+          echo "categories=$categories" | tee -a "$GITHUB_OUTPUT"
+
+  clear:
+    name: Close the open Trivy alerts of ${{ matrix.category }}, which this run doesn't scan
+    needs: stale
+    if: needs.stale.outputs.categories != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      security-events: write # to upload the results to the Security tab
+    strategy:
+      fail-fast: false
+      matrix:
+        category: ${{ fromJSON(needs.stale.outputs.categories) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: A Trivy result with no findings
+        run: |
+          jq -n '{"$schema": "https://json.schemastore.org/sarif-2.1.0.json", version: "2.1.0",
+            runs: [{tool: {driver: {name: "Trivy"}}, results: []}]}' > "$RUNNER_TEMP/empty.sarif"
+
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ runner.temp }}/empty.sarif
+          category: ${{ matrix.category }}
 
   gate:
     name: No HIGH or CRITICAL vulnerability with a fix added in ${{ matrix.image }}

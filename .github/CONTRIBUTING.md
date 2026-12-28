@@ -378,7 +378,7 @@ Each pull request runs the [Release](workflows/release.yml) workflow's dry run, 
 
 ### Every day, and every week
 
-Daily, and when `main`'s values.yaml or the chart's test values change, [a scan](workflows/scan.yml) runs Trivy on every image the chart runs, and the latest release's. It lists fixable HIGH and CRITICAL vulnerabilities on the **Security** tab, and those [trivyignore.yaml](trivyignore.yaml) doesn't list in an issue labeled `image-scan`. Within a week, bump the image, or add a trivyignore.yaml entry with a statement and an `expired_at` about 30 days out. Past that, the scan fails.
+Daily, and when `main`'s values.yaml or the chart's test values change, [a scan](workflows/scan.yml) runs Trivy on every image the chart runs, and the latest release's. It lists fixable HIGH and CRITICAL vulnerabilities on the **Security** tab, where it closes an image's alerts once it no longer scans that image, and those [trivyignore.yaml](trivyignore.yaml) doesn't list in an issue labeled `image-scan`. Within a week, bump the image, or add a trivyignore.yaml entry with a statement and an `expired_at` about 30 days out. Past that, the scan fails.
 
 A pull request fails only on what it adds, compared with `main`'s images. Main's pushes and the nightly run fail on any in the images CI builds, and a release on every finding, with no trivyignore.yaml.
 
