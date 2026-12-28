@@ -41,6 +41,7 @@ SNAPSHOTS = "*/models--unsloth--Qwen3-0.6B-GGUF/snapshots/*"
 UPGRADE_TIMEOUT = 25 * 60 + 60
 BUSYBOX = pinned("docker.io/library/busybox")
 SLEEP = ["sleep", "600"]
+READY = '{.status.conditions[?(@.type=="Ready")].reason}'
 YES = {
     "model": "Qwen3-0.6B",
     "messages": [{"role": "user", "content": "Say yes."}],
@@ -68,12 +69,19 @@ def ask(gateway: Lemonade, key: str, content: str) -> tuple[dict, str]:
     return answer, granted[0]["k8s.node.name"]
 
 
+def placements() -> list[tuple[str, str]]:
+    """Each ModelDeployment's name, and the node it places its engine on."""
+    items = json.loads(kubectl("get", "modeldeployments", "-o", "json"))["items"]
+    return [(item["metadata"]["name"], item["spec"]["node"]) for item in items]
+
+
 def placed() -> dict[str, set[str]]:
     """The nodes each engine's ModelDeployments place it on, by the engine's name."""
     found: dict[str, set[str]] = {}
-    for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))["items"]:
-        engine = item["metadata"]["name"].removeprefix("lemonade-").rsplit("-", 1)[0]
-        found.setdefault(engine, set()).add(item["spec"]["node"])
+    for name, node in placements():
+        found.setdefault(name.removeprefix("lemonade-").rsplit("-", 1)[0], set()).add(
+            node
+        )
     return found
 
 
@@ -472,23 +480,10 @@ def test_a_host_whose_model_differs_from_its_pins_registers_none_of_its_engines_
                 text=True,
             ).stdout
         assert "differs from its pins" in log, log
-        deadline = time.monotonic() + 60
-        while True:
-            reasons = [
-                [
-                    c["reason"]
-                    for c in item.get("status", {}).get("conditions", [])
-                    if c["type"] == "Ready"
-                ]
-                for item in json.loads(
-                    kubectl("get", "modeldeployments", "-o", "json")
-                )["items"]
-                if item["spec"]["node"] == node
-            ]
-            if reasons and all(r == ["NotRegistered"] for r in reasons):
-                break
-            assert time.monotonic() < deadline, reasons
-            time.sleep(2)
+        on_node = [f"modeldeployment/{name}" for name, on in placements() if on == node]
+        kubectl(
+            "wait", *on_node, f"--for=jsonpath={READY}=NotRegistered", "--timeout=1m"
+        )
     finally:
         scale(node, 0)
         subprocess.run(
@@ -1037,24 +1032,17 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
         assert status == 200, answer
         # Removing the label stops requests to the host at once, before the upgrade that removes its engine.
         kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}legal-")
-        deadline = time.monotonic() + 30
-        while True:
-            ready = [
-                condition
-                for item in json.loads(
-                    kubectl("get", "modeldeployments", "-o", "json")
-                )["items"]
-                if item["spec"]["node"] == UNTRUSTED
-                and item["metadata"]["name"].startswith("lemonade-legal-")
-                for condition in item.get("status", {}).get("conditions", [])
-                if condition["type"] == "Ready"
-            ]
-            if [(c["status"], c["reason"]) for c in ready] == [
-                ("False", "NodeNotTrusted")
-            ]:
-                break
-            assert time.monotonic() < deadline, ready
-            time.sleep(1)
+        (untrusted,) = [
+            name
+            for name, on in placements()
+            if on == UNTRUSTED and name.startswith("lemonade-legal-")
+        ]
+        kubectl(
+            "wait",
+            f"modeldeployment/{untrusted}",
+            f"--for=jsonpath={READY}=NodeNotTrusted",
+            "--timeout=30s",
+        )
         since = datetime.datetime.now(datetime.UTC)
         for _ in range(4):
             status, answer, _ = gateway.call(
