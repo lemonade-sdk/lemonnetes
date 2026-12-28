@@ -30,7 +30,8 @@ findings() {
 found=$(findings "$image")
 known='[]'
 [ -z "$base" ] || known=$(findings "$base" --skip-db-update)
-new=$(jq -c --argjson known "$known" '[.[] | select([.id, .package] as $key | all($known[]; [.id, .package] != $key))]' <<< "$found")
+# A file, since an image with hundreds of findings is past the 128 KiB a command's argument can be.
+new=$(jq -c --slurpfile known <(printf '%s' "$known") '[.[] | select([.id, .package] as $key | all($known[0][]; [.id, .package] != $key))]' <<< "$found")
 [ -z "${FINDINGS:-}" ] || printf '%s\n' "$new" > "$FINDINGS"
 jq -r '.[] | "::error title=\(.id) in \(.package) \(.installed)::\(.image): \(.target), fixed in \(.fixed). \(.title)"' <<< "$new"
 echo "$image: $(jq length <<< "$found") HIGH or CRITICAL with a fix outside trivyignore.yaml, $(jq length <<< "$new") of them${base:+ not in $base}"

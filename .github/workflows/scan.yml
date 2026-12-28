@@ -287,29 +287,37 @@ jobs:
           [ "$(find "$RUNNER_TEMP/findings" -name '*.json' | wc -l)" = "$(jq length <<< "$IMAGES")" ]
           today=$(date -u +%F)
           issue=$(bash .github/scripts/retry.sh gh issue list --label image-scan --state open --json number,body --jq '.[0] // {}')
-          previous=$(jq -r '.body // ""' <<< "$issue" | tr -d '\r' | sed -n 's/^<!-- findings: \(.*\) -->$/\1/p')
-          # A finding is its image's repository, its ID, and its package, so a bump that keeps it keeps its listed date.
-          key='def key: [(.image | sub("@sha256:[0-9a-f]{64}$"; "") | sub(":[^:/]+$"; "")), .id, .package];'
-          findings=$(jq -cs --argjson previous "${previous:-[]}" --arg today "$today" "$key"' add | map(. as $f | . + {listed:
-            ([$previous[] | select(key == ($f | key)) | .listed] + [$today] | min)})
-            | map(. + {due: (.listed + "T00:00:00Z" | fromdateiso8601 + 7 * 86400 | strftime("%Y-%m-%d"))})' "$RUNNER_TEMP"/findings/*.json)
+          # Each finding's listed date, by its image's repository and then by date, as its ID and package: a finding is
+          # its image's repository, its ID, and its package, so a bump that keeps it keeps its listed date. A file, since
+          # an image with hundreds of findings is past the 128 KiB a command's argument can be.
+          jq -r '.body // ""' <<< "$issue" | tr -d '\r' | sed -n 's/^<!-- listed: \(.*\) -->$/\1/p' > "$RUNNER_TEMP/listed.json"
+          findings=$(jq -cs --slurpfile listed "$RUNNER_TEMP/listed.json" --arg today "$today" '
+            ([$listed[0] // {} | to_entries[] | .key as $repository | .value | to_entries[] | .key as $date | .value[]
+              | {key: "\($repository) \(.)", value: $date}] | from_entries) as $listed |
+            add | map((.image | sub("@sha256:[0-9a-f]{64}$"; "") | sub(":[^:/]+$"; "")) as $repository
+              | $listed["\($repository) \(.id) \(.package)"] as $date | . + {repository: $repository, new: ($date == null),
+                listed: ($date // $today)} | . + {due: (.listed + "T00:00:00Z" | fromdateiso8601 + 7 * 86400 | strftime("%Y-%m-%d"))})
+          ' "$RUNNER_TEMP"/findings/*.json)
           number=$(jq -r '.number // empty' <<< "$issue")
           if [ "$findings" = '[]' ]; then
             [ -z "$number" ] || gh issue close "$number" --comment "Trivy finds none left in main's images: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
             exit 0
           fi
           body=$RUNNER_TEMP/issue.md
+          # One line an image, since an issue's body takes at most 65,536 characters.
           {
-            echo "Trivy finds these HIGH or CRITICAL vulnerabilities with a fix in the images main's chart runs, and" \
-              "[trivyignore.yaml]($GITHUB_SERVER_URL/$GH_REPO/blob/main/.github/trivyignore.yaml) doesn't list them. By each one's due date, bump its" \
-              "image, or list it in trivyignore.yaml with a statement and an expiry. The daily scan updates this issue, and" \
-              "closes it when none is left. Last run: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
+            echo "Trivy finds HIGH or CRITICAL vulnerabilities with a fix in these images that main's chart runs, outside" \
+              "[trivyignore.yaml]($GITHUB_SERVER_URL/$GH_REPO/blob/main/.github/trivyignore.yaml). By each image's due date, bump it," \
+              "or list its findings in trivyignore.yaml with a statement and an expiry. The last run's log, and the" \
+              "[Security tab]($GITHUB_SERVER_URL/$GH_REPO/security/code-scanning?query=is%3Aopen+branch%3Amain+tool%3ATrivy)," \
+              "list each finding with its fixed version. The daily scan updates this issue, and closes it when none is left." \
+              "Last run: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$GITHUB_RUN_ID"
             echo
-            echo "| Image | Vulnerability | Package | Installed | Fixed | Listed | Due | Action |"
-            echo "| --- | --- | --- | --- | --- | --- | --- | --- |"
-            jq -r '.[] | "| `\(.image)` | \(.id) | \(.package) | \(.installed) | \(.fixed) | \(.listed) | \(.due) | \(
-              if .image | startswith("ghcr.io/lemonade-sdk/l8s-") then "Fix its Dockerfile, or bump its base image"
-              else "Bump the pin to a release with \(.package) \(.fixed)" end) |"' <<< "$findings"
+            echo "| Image | Findings | Due | Action |"
+            echo "| --- | --- | --- | --- |"
+            jq -r 'group_by(.image)[] | "| `\(.[0].image)` | \(length) | \(map(.due) | min) | \(
+              if .[0].image | startswith("ghcr.io/lemonade-sdk/l8s-") then "Fix its Dockerfile, or bump its base image"
+              else "Bump the pin to a release with the fixed versions" end) |"' <<< "$findings"
             echo
             echo "Accepted in trivyignore.yaml until each expires:"
             echo
@@ -318,17 +326,19 @@ jobs:
             docker run --rm -i "$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)" -o=json -I=0 < .github/trivyignore.yaml |
               jq -r '.[][] | "| \(.id) | \(.purls // [] | join(", ")) | \(.expired_at) | \(.statement | gsub("\\s+"; " ") | gsub("\\|"; "\\|")) |"'
             echo
-            echo "<!-- findings: $findings -->"
+            jq -r '"<!-- listed: \(group_by(.repository) | map({(.[0].repository): (group_by(.listed)
+              | map({(.[0].listed): map("\(.id) \(.package)") | unique}) | add)}) | add | tojson) -->"' <<< "$findings"
           } > "$body"
           cat "$body"
-          added=$(jq -r --argjson previous "${previous:-[]}" "$key"' .[] | select(. as $f | all($previous[]; key != ($f | key)))
-            | "- \(.id) in \(.package), `\(.image)`"' <<< "$findings")
           gh label create image-scan --color B60205 --description "Fixable vulnerabilities in main's images" 2>/dev/null || true
           if [ -z "$number" ]; then
             gh issue create --title "Fixable vulnerabilities in main's images" --label image-scan --body-file "$body"
           else
             gh issue edit "$number" --body-file "$body"
-            [ -z "$added" ] || gh issue comment "$number" --body "Newly listed, due in a week:"$'\n'"$added"
+            jq -r '[.[] | select(.new)] | if . == [] then empty else "Newly listed, due in a week:",
+              (group_by(.image)[] | "- `\(.[0].image)`: \(length)") end' <<< "$findings" > "$RUNNER_TEMP/added.md"
+            [ ! -s "$RUNNER_TEMP/added.md" ] || gh issue comment "$number" --body-file "$RUNNER_TEMP/added.md"
           fi
-          overdue=$(jq -r --arg today "$today" '.[] | select(.due < $today) | "\(.id) in \(.package), \(.image), due \(.due)"' <<< "$findings")
-          [ -z "$overdue" ] || { echo "::error::Past its due date: $overdue"; exit 1; }
+          overdue=$(jq -r --arg today "$today" '[.[] | select(.due < $today)] | group_by(.image)
+            | map("\(length) in \(.[0].image), due \(map(.due) | min)") | join("; ")' <<< "$findings")
+          [ -z "$overdue" ] || { echo "::error::Past their due date: $overdue"; exit 1; }
