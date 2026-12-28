@@ -128,6 +128,8 @@ pub struct Row {
     /// Why its engine was refused it, once it had opened.
     denied: Option<String>,
     ended: Option<(Timestamp, Outcome)>,
+    /// Whether a refresh has counted it among its host's ended requests.
+    sampled: bool,
 }
 
 impl Row {
@@ -144,6 +146,7 @@ impl Row {
             host: fields.host.clone(),
             denied: None,
             ended: None,
+            sampled: false,
         }
     }
 
@@ -797,7 +800,7 @@ pub async fn watch(client: Client, settings: &Settings, look: Look) -> Result<()
         following: BTreeSet::new(),
         started,
         plain: look == Look::Plain || !std::io::stdout().is_terminal(),
-        app: screen::App::new(first, zone.clone(), started),
+        app: screen::App::new(first, zone.clone()),
         zone,
     };
     watcher.app.compact = look == Look::Compact;
@@ -1037,7 +1040,7 @@ mod tests {
             started,
             plain: false,
             zone: TimeZone::UTC,
-            app: screen::App::new(first, TimeZone::UTC, started),
+            app: screen::App::new(first, TimeZone::UTC),
         };
         for line in LOG.lines().take(9) {
             let line = Message::Line {
@@ -1078,7 +1081,7 @@ mod tests {
             started,
             plain: false,
             zone: TimeZone::UTC,
-            app: screen::App::new(listed(&[pod]), TimeZone::UTC, started),
+            app: screen::App::new(listed(&[pod]), TimeZone::UTC),
         };
         let line = |text: &str| Message::Line {
             pod: pod.to_owned(),
@@ -1134,7 +1137,7 @@ mod tests {
             started,
             plain: false,
             zone: TimeZone::UTC,
-            app: screen::App::new(snapshot, TimeZone::UTC, started),
+            app: screen::App::new(snapshot, TimeZone::UTC),
         };
         let serving = r#"{"timestamp":"2026-12-19T03:50:00.000000Z","level":"INFO","fields":{"message":"serving","listen":"0.0.0.0:13308","health":"0.0.0.0:13309","metrics":"0.0.0.0:13310"},"target":"l8s_gateway"}"#;
         let restarted = LOG
@@ -1186,7 +1189,7 @@ mod tests {
             started,
             plain: false,
             zone: TimeZone::UTC,
-            app: screen::App::new(listed(), TimeZone::UTC, started),
+            app: screen::App::new(listed(), TimeZone::UTC),
         };
         let audit = |at: &str, session: &str, action: &str, reason: Option<&str>| {
             let mut fields = serde_json::json!({

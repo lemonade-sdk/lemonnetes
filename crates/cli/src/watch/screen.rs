@@ -36,9 +36,8 @@ pub struct App {
     pub compact: bool,
     zone: TimeZone,
     /// Each host's samples, oldest first: its GPU use in percent, or its GPU memory in use, in
-    /// bytes, or with no GPU, the requests that ended there since the refresh before.
+    /// bytes, or with no GPU, the requests there whose ends were read since the refresh before.
     history: BTreeMap<String, VecDeque<u64>>,
-    refreshed: Timestamp,
     filter: Filter,
     /// The screen as it was when paused, drawn until unpaused.
     paused: Option<Box<(App, Timestamp)>>,
@@ -46,7 +45,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(snapshot: Snapshot, zone: TimeZone, now: Timestamp) -> Self {
+    pub fn new(snapshot: Snapshot, zone: TimeZone) -> Self {
         let mut app = Self {
             snapshot: snapshot.clone(),
             trace: Trace::default(),
@@ -54,26 +53,21 @@ impl App {
             compact: false,
             zone,
             history: BTreeMap::new(),
-            refreshed: now,
             filter: Filter::default(),
             paused: None,
             notes: VecDeque::new(),
         };
-        app.refresh_at(snapshot, now);
+        app.refresh(snapshot);
         app
     }
 
-    pub fn refresh(&mut self, snapshot: Snapshot) {
-        self.refresh_at(snapshot, Timestamp::now());
-    }
-
-    /// Takes a new `snapshot`, read at `now`, and samples each host's sparkline.
+    /// Takes a new `snapshot`, and samples each host's sparkline.
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "Lemonade's GPU use is a percent, from 0 to 100"
     )]
-    fn refresh_at(&mut self, snapshot: Snapshot, now: Timestamp) {
+    pub fn refresh(&mut self, snapshot: Snapshot) {
         for host in &snapshot.hosts {
             let sample = match (&host.cards, host.busy) {
                 (Ok(cards), Some(busy)) if !cards.is_empty() => busy.round() as u64,
@@ -82,8 +76,7 @@ impl App {
                     .trace
                     .rows()
                     .filter(|row| row.host.as_deref() == Some(host.name.as_str()))
-                    .filter_map(|row| row.ended.as_ref())
-                    .filter(|(at, _)| *at > self.refreshed && *at <= now)
+                    .filter(|row| row.ended.is_some() && !row.sampled)
                     .count() as u64,
             };
             let samples = self.history.entry(host.name.clone()).or_default();
@@ -92,7 +85,9 @@ impl App {
             }
             samples.push_back(sample);
         }
-        self.refreshed = now;
+        for row in &mut self.trace.rows {
+            row.sampled |= row.ended.is_some();
+        }
         self.snapshot = snapshot;
     }
 
@@ -757,12 +752,12 @@ mod tests {
 
     #[test]
     fn requests_in_flight_move_along_their_wire_and_settle_with_their_outcome() {
-        let mut app = App::new(snapshot(0), TimeZone::UTC, at("03:47:18"));
+        let mut app = App::new(snapshot(0), TimeZone::UTC);
         let lines: Vec<&str> = LOG.lines().collect();
         for line in &lines[..9] {
             app.trace.take(POD, line);
         }
-        app.refresh_at(snapshot(3), at("03:47:20.35"));
+        app.refresh(snapshot(3));
         app.frame = 2;
         crate::plan::golden("watch-in-flight", &shown(&app, at("03:47:20.4")));
         assert!(!shown_at(&app, at("03:47:20.4"), (99, 32)).contains('┌'));
@@ -771,18 +766,18 @@ mod tests {
         for line in &lines[9..] {
             app.trace.take(POD, line);
         }
-        app.refresh_at(snapshot(0), at("03:47:22"));
-        app.refresh_at(snapshot(0), at("03:47:24"));
+        app.refresh(snapshot(0));
+        app.refresh(snapshot(0));
         crate::plan::golden("watch-settled", &shown(&app, at("03:47:24")));
     }
 
     #[test]
     fn a_small_terminal_or_compact_gets_the_requests_first_with_short_lines() {
-        let mut app = App::new(snapshot(0), TimeZone::UTC, at("03:47:18"));
+        let mut app = App::new(snapshot(0), TimeZone::UTC);
         for line in LOG.lines().take(17) {
             app.trace.take(POD, line);
         }
-        app.refresh_at(snapshot(1), at("03:47:22"));
+        app.refresh(snapshot(1));
         app.frame = 1;
         let small = shown_at(&app, at("03:47:22.5"), (60, 18));
         crate::plan::golden("watch-compact", &small);
@@ -798,8 +793,37 @@ mod tests {
     }
 
     #[test]
+    fn a_request_read_after_the_refresh_it_ended_before_counts_once_at_the_next() {
+        let host = |app: &App| {
+            shown(app, at("03:47:40"))
+                .lines()
+                .find(|line| line.contains("no GPU"))
+                .unwrap()
+                .trim_end_matches(['│', ' '])
+                .to_owned()
+        };
+        let mut app = App::new(snapshot(0), TimeZone::UTC);
+        app.refresh(snapshot(0));
+        for line in LOG.lines().take(3) {
+            app.trace.take(POD, line);
+        }
+        app.refresh(snapshot(0));
+        assert!(
+            host(&app).ends_with("no GPU; 1 request ended in 2 s"),
+            "{}",
+            host(&app)
+        );
+        app.refresh(snapshot(0));
+        assert!(
+            host(&app).ends_with("no GPU; 0 requests ended in 2 s"),
+            "{}",
+            host(&app)
+        );
+    }
+
+    #[test]
     fn keys_show_one_person_s_requests_pause_the_screen_and_quit() {
-        let mut app = App::new(snapshot(0), TimeZone::UTC, at("03:47:18"));
+        let mut app = App::new(snapshot(0), TimeZone::UTC);
         for line in LOG.lines() {
             app.trace.take(POD, line);
         }
@@ -815,7 +839,7 @@ mod tests {
         assert!(!app.press(key('p')));
         let paused = shown(&app, at("03:47:24"));
         assert!(paused.contains(" paused "), "{paused}");
-        let mut later = App::new(snapshot(0), TimeZone::UTC, at("03:47:18"));
+        let mut later = App::new(snapshot(0), TimeZone::UTC);
         later.trace.take(POD, LOG.lines().next().unwrap());
         app.trace = later.trace;
         assert_eq!(shown(&app, at("03:50:00")), paused);
