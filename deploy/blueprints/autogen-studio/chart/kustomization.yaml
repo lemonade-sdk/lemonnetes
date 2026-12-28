@@ -1,9 +1,8 @@
 helmGlobals:
-  chartHome: charts
+  chartHome: .
 helmCharts:
   - name: aimsb-autogenstudio
     releaseName: ag
-    namespace: bp-studio
     valuesFile: values.yaml
 images:
   - name: python

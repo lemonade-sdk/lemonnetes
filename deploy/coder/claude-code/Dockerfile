@@ -4,17 +4,17 @@ FROM docker.io/helmunittest/helm-unittest:4.3.2-1.3.0@sha256:417b0cd795f7448a048
 
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS tools
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
-# Packages come from a Debian snapshot, so a rebuild installs the same versions: this one, with the security updates
-# since the base image's, or the base image's, whichever is later. Bump the date for later updates. That's HTTP, at the
-# address the base's sources name in a comment, since the image has no CA certificates yet, and apt checks the
-# snapshot's signature.
-RUN snapshot=$(printf '%s\n' 20261216T000000Z "$(sed -n 's|^# http://snapshot.debian.org/archive/debian/||p' /etc/apt/sources.list.d/debian.sources)" | sort | tail -n 1) \
-  && sed -i -E "/^# http:\/\/snapshot/{s/^# /URIs: /;s|/[0-9]{8}T[0-9]{6}Z\$|/$snapshot|;n;d}" /etc/apt/sources.list.d/debian.sources \
+# Packages come from one moment of Debian's snapshot archive, its security updates included, so a rebuild installs the
+# same versions. That's HTTP, since the image has no CA certificates yet, and apt checks the snapshot's signature.
+RUN sed -i -E 's|^URIs: http://deb.debian.org/(debian(-security)?)$|URIs: http://snapshot.debian.org/archive/\1/20261216T000000Z|' \
+      /etc/apt/sources.list.d/debian.sources \
   && echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot
-RUN apt-get update \
+# apt's lists in a cache, and the logs and ldconfig cache an install writes in tmpfs, so a rebuild matches byte for byte.
+RUN --mount=type=cache,target=/var/lib/apt/lists,sharing=locked --mount=type=tmpfs,target=/var/log \
+    --mount=type=tmpfs,target=/var/cache/ldconfig \
+    apt-get update \
   && apt-get upgrade -y \
-  && apt-get install -y --no-install-recommends ca-certificates curl git procps python3 python3-pytest \
-  && rm -rf /var/lib/apt/lists/*
+  && apt-get install -y --no-install-recommends ca-certificates curl git procps python3 python3-pytest
 RUN curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o /tmp/helm.tgz https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz \
   && echo "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656  /tmp/helm.tgz" | sha256sum -c - \
   && tar -xzf /tmp/helm.tgz -C /usr/local/bin --strip-components=1 linux-amd64/helm \

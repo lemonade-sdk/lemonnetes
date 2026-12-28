@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
+#[cfg(not(all(test, feature = "shuttle")))]
+use parking_lot::Mutex;
 use prometheus_client::encoding::EncodeLabelSet;
 use prometheus_client::encoding::text::encode;
 use prometheus_client::metrics::counter::Counter;
@@ -13,6 +15,8 @@ use prometheus_client::metrics::family::Family;
 use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::metrics::histogram::Histogram;
 use prometheus_client::registry::{Registry, Unit};
+#[cfg(all(test, feature = "shuttle"))]
+use shuttle_parking_lot::Mutex;
 
 use crate::fields::{Route, Usage};
 
@@ -89,11 +93,13 @@ struct RouteName {
     route: &'static str,
 }
 
-/// An engine at a scrape: the tags of the keys it serves, once control reports it, its requests
-/// running and waiting, and its longest wait for a slot, now or lately.
+/// An engine at a scrape: the tags of the keys it serves, once control reports it, its slots, but
+/// none once control no longer serves it and it holds no request, its requests running and waiting,
+/// and its longest wait for a slot, now or lately.
 pub struct EngineLoad<'a> {
     pub name: &'a str,
     pub tags: Option<&'a str>,
+    pub slots: Option<usize>,
     pub running: usize,
     pub waiting: usize,
     pub longest_wait: Duration,
@@ -102,6 +108,9 @@ pub struct EngineLoad<'a> {
 /// What a scrape reads from the gateway's state.
 pub struct Scrape<'a> {
     pub engines: &'a [EngineLoad<'a>],
+    /// Whether `engines` holds every engine control serves, so one no longer among those with slots
+    /// is gone; not while control can't decide.
+    pub engines_known: bool,
     /// Control's counts, `None` while it can't decide.
     pub users: Option<usize>,
     pub sessions: Option<usize>,
@@ -118,6 +127,9 @@ pub struct Metrics {
     tokens: Family<Tokens, Counter>,
     first_token: Family<Client, Histogram, fn() -> Histogram>,
     engine_requests: Family<Engine, Gauge>,
+    engine_slots: Family<EngineName, Gauge>,
+    /// The engines `engine_slots` reports.
+    slotted: Mutex<BTreeSet<String>>,
     engine_wait: Family<EngineName, Histogram, fn() -> Histogram>,
     longest_wait: Family<EngineName, Gauge<f64, AtomicU64>>,
     duration: Family<RouteName, Histogram, fn() -> Histogram>,
@@ -145,6 +157,8 @@ impl Default for Metrics {
             tokens: Family::default(),
             first_token,
             engine_requests: Family::default(),
+            engine_slots: Family::default(),
+            slotted: Mutex::default(),
             engine_wait: Family::new_with_constructor(|| Histogram::new(ENGINE_WAIT_BUCKETS)),
             longest_wait: Family::default(),
             duration: Family::new_with_constructor(|| Histogram::new(DURATION_BUCKETS)),
@@ -191,6 +205,11 @@ impl Metrics {
             "engine_requests",
             "Requests each engine is running, and those waiting for it",
             self.engine_requests.clone(),
+        );
+        registry.register(
+            "engine_slots",
+            "Slots each engine has: the requests the gateway runs on it at once",
+            self.engine_slots.clone(),
         );
         registry.register_with_unit(
             "engine_wait",
@@ -299,11 +318,39 @@ impl Metrics {
             .observe(after.as_secs_f64());
     }
 
+    /// Sets the slots of each of `engines` that has them, and once `engines_known`, stops reporting
+    /// those of an engine gone.
+    fn report_slots(&self, engines: &[EngineLoad], engines_known: bool) {
+        let mut slotted = self.slotted.lock();
+        let mut reported = BTreeSet::new();
+        for engine in engines {
+            if let Some(slots) = engine.slots {
+                self.engine_slots
+                    .get_or_create(&EngineName {
+                        engine: engine.name.to_owned(),
+                    })
+                    .set(i64::try_from(slots).unwrap_or(i64::MAX));
+                reported.insert(engine.name.to_owned());
+            }
+        }
+        if engines_known {
+            for gone in slotted.difference(&reported) {
+                self.engine_slots.remove(&EngineName {
+                    engine: gone.clone(),
+                });
+            }
+            *slotted = reported;
+        } else {
+            slotted.extend(reported);
+        }
+    }
+
     /// The metrics as Prometheus reads them, with what `scrape` read. An engine's series start at
     /// zero, so a rate counts its first requests too.
     pub fn encode(&self, scrape: &Scrape) -> String {
         let Scrape {
             engines,
+            engines_known,
             users,
             sessions,
             control_current,
@@ -341,6 +388,7 @@ impl Metrics {
                 family.clear();
             }
         }
+        self.report_slots(engines, engines_known);
         for engine in engines {
             for (state, count) in [("running", engine.running), ("waiting", engine.waiting)] {
                 self.engine_requests

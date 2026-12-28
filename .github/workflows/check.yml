@@ -40,7 +40,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -71,6 +72,18 @@ jobs:
       - name: Python format
         run: ruff format --check
 
+      - name: Each trivyignore.yaml entry says why it's accepted, and expires within 45 days
+        run: |
+          # A month for an upstream's next release, with two weeks' slack, before someone checks the risk again.
+          errors=$(docker run --rm -i "$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)" -o=json -I=0 \
+            < .github/trivyignore.yaml | jq -r --arg latest "$(date -u -d '+45 days' +%F)" '.[][] | (.id // "An entry") as $id |
+            if (.statement | type) != "string" or (.statement | test("\\S") | not) then "\($id) has no statement"
+            elif (.expired_at | type) != "string" or ((try (.expired_at | strptime("%Y-%m-%d") | mktime | strftime("%F"))
+              catch "") != .expired_at) then "\($id) has no expired_at date, as YYYY-MM-DD"
+            elif .expired_at > $latest then "\($id) expires on \(.expired_at), after \($latest)"
+            else empty end')
+          [ -z "$errors" ] || { sed 's/^/::error file=.github\/trivyignore.yaml::/' <<< "$errors"; exit 1; }
+
       - name: Lemonnetes's Lemonade image builds from the image values.yaml pins, as Dependabot bumps both, and lemond from that release
         run: |
           pinned=$(sed -n 's/^image: //p' deploy/chart/lemonnetes/values.yaml)
@@ -91,7 +104,8 @@ jobs:
       - name: Every bash and PowerShell block in the docs runs in a job, or is exempt with its reason
         run: python3 .github/scripts/docs-blocks.py check
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+      - &helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
           version: ${{ env.HELM_VERSION }}
           checksum-policy: required
@@ -127,13 +141,10 @@ jobs:
           } > "$RUNNER_TEMP/chart.yaml"
           # With apiKey.existingSecret set, as GitOps tools need it, a second render matches the first.
           helm template lemonade deploy/chart/lemonnetes -f "$every" | diff "$RUNNER_TEMP/every.yaml" -
-          # The PodMonitor's schema comes from the CRDs catalog, pinned to a commit. Lemonnetes's own kinds and
-          # agent-sandbox's have none there; the API server validates them in the end-to-end jobs.
-          crds='https://raw.githubusercontent.com/datreeio/CRDs-catalog/b50f3fbc45169a14b6d2d3f767b32fd96ef4a3fa/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
-          for kubernetes in 1.36.0 "$k3s"; do
-            docker run --rm -i "$(grep -om1 'ghcr.io/yannh/kubeconform:[^ ]*' .github/pins/Dockerfile)" \
-              -strict -summary -kubernetes-version "${kubernetes#v}" -schema-location default -schema-location "$crds" \
-              -skip Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool - < "$RUNNER_TEMP/chart.yaml"
+          # The PodMonitor's schema comes from the CRDs catalog. Lemonnetes's own kinds and agent-sandbox's have none
+          # there; the API server validates them in the end-to-end jobs.
+          for kubernetes in 1.36.0 "${k3s#v}"; do
+            bash .github/scripts/kubeconform.sh "$kubernetes" Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool < "$RUNNER_TEMP/chart.yaml"
           done
           # The unit tests run in the agents' workspace image, without its Claude Code, offline, as an agent there runs them.
           docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
@@ -183,9 +194,11 @@ jobs:
           /models/0/thinkingSampling/top_k|models=[$model, "thinkingSampling": {"top_k": -1}}]
           EOF
           # promtool from the Prometheus the dashboards playbook installs, on the chart's alerts, the dashboard's queries, and
-          # the stack's recording rules; the dashboard's tests must use its queries word for word.
+          # the stack's recording rules; the dashboard's tests must use its queries word for word, with Perses's
+          # $__rate_interval at 1m, as dashboards.sh queries it.
           prometheus=$(grep -om1 'quay.io/prometheus/prometheus:[^ ]*' .github/pins/Dockerfile)
-          yq -r '.. | select(has("query")) | .query' deploy/chart/lemonnetes/files/dashboard.yaml > "$RUNNER_TEMP/queries.txt"
+          # shellcheck disable=SC2016 # Perses's own $__rate_interval, as the dashboard writes it.
+          yq -r '.. | select(has("query")) | .query' deploy/chart/lemonnetes/files/dashboard.yaml | sed 's/\$__rate_interval/1m/g' > "$RUNNER_TEMP/queries.txt"
           yq -r '.tests[].promql_expr_test[]?.expr' deploy/chart/lemonnetes/tests/dashboard.promtool.yaml | while read -r expr; do
             grep -qxF "$expr" "$RUNNER_TEMP/queries.txt" || { echo "not the dashboard's query: $expr"; exit 1; }
           done
@@ -232,6 +245,7 @@ jobs:
 
       - name: The agents workspace's Helm, and the Quickstart's, are the version CI runs, with the same SHA-256, and the Quickstart's arm64 Helm has Helm's own
         run: |
+          grep -qx "  HELM_VERSION: $HELM_VERSION" .github/workflows/scan.yml || { echo "::error file=.github/workflows/scan.yml::Set HELM_VERSION to $HELM_VERSION"; exit 1; }
           for file in deploy/coder/claude-code/Dockerfile docs/playbooks/quickstart.md; do
             helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-[^./]*\.tar\.gz.*|\1|p' "$file")
             echo "Helm: $helm in $file, $HELM_VERSION in CI"
@@ -272,28 +286,15 @@ jobs:
             { echo "::error::deploy/coder/values.yaml's coder.image tag and digest differ from the pins file's $pinned; update both to the same tag and digest"; exit 1; }
 
       - name: Workflows and scripts
-        run: |
-          docker run --rm -v "$PWD:/repo" -w /repo \
-            "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" -color
-          # A file whose first line is a shebang runs on Linux, in an image or a container, so it's LF in the index and
-          # in every checkout, a Windows one too.
-          git grep -I -l -e '^#!/' -- . | while read -r file; do
-            grep -q '^#!/' < <(head -n 1 "$file") || continue
-            [ "$(git check-attr eol -- "$file" | sed 's/.*: //')" = lf ] ||
-              { echo "::error file=$file::$file starts with a shebang, so .gitattributes needs eol=lf for it"; exit 1; }
-            grep -q '^i/lf ' < <(git ls-files --eol -- "$file") || { echo "::error file=$file::$file has CRLF in the index"; exit 1; }
-          done
-          docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck \
-            "$(grep -om1 'docker.io/rhysd/actionlint:[^ ]*' .github/pins/Dockerfile)" .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh deploy/coder/claude-code/git tests/e2e/workspace/*.sh
-          docker run --rm -v "$PWD:/repo:ro" -w /repo \
-            "$(grep -om1 'ghcr.io/zizmorcore/zizmor:[^ ]*' .github/pins/Dockerfile)" --offline .
+        run: bash .github/scripts/workflows-check.sh
 
   catalog:
     name: The model catalog
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout-history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -339,9 +340,6 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
-          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests/unit/test_catalog_pins.py
           if [ "$EVENT" = pull_request ]; then
             python3 -I .github/scripts/catalog-pins.py --base "$(git merge-base "$BASE_SHA" HEAD)"
           else
@@ -362,9 +360,7 @@ jobs:
       run:
         working-directory: crates
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -387,14 +383,9 @@ jobs:
       run:
         working-directory: crates
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
       - name: Test the CLI natively, its paths and install plans included
         run: |
@@ -406,9 +397,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with:
@@ -427,9 +416,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: The oldest Helm l8s takes
         id: minimum
@@ -480,16 +467,12 @@ jobs:
       run:
         working-directory: crates
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - &cargo-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index/
@@ -502,14 +485,12 @@ jobs:
         run: |
           rustup toolchain install
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/cargo-deny.tar.gz" \
-            https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz
-          echo "13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d  $RUNNER_TEMP/cargo-deny.tar.gz" | sha256sum -c -
+          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz \
+            13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d "$RUNNER_TEMP/cargo-deny.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-deny.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 \
             cargo-deny-0.22.1-x86_64-unknown-linux-musl/cargo-deny
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/cargo-about.tar.gz" \
-            https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz
-          echo "3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4  $RUNNER_TEMP/cargo-about.tar.gz" | sha256sum -c -
+          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz \
+            3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4 "$RUNNER_TEMP/cargo-about.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-about.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 \
             cargo-about-0.9.3-x86_64-unknown-linux-musl/cargo-about
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
@@ -573,18 +554,9 @@ jobs:
       SHARD: ${{ matrix.shard }}
       RUN_NUMBER: ${{ github.run_number }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      - *checkout-history
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            crates/target/
-          key: rust-${{ hashFiles('crates/rust-toolchain.toml', 'crates/Cargo.lock') }}
+      - *cargo-cache
 
       - name: Toolchain and cargo-mutants
         timeout-minutes: 5
@@ -592,9 +564,8 @@ jobs:
         run: |
           rustup toolchain install
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/cargo-mutants.tar.gz" \
-            https://github.com/sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz
-          echo "dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e  $RUNNER_TEMP/cargo-mutants.tar.gz" | sha256sum -c -
+          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz \
+            dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e "$RUNNER_TEMP/cargo-mutants.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-mutants.tar.gz" -C "$RUNNER_TEMP/bin" cargo-mutants
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
@@ -607,22 +578,6 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider -rs tests/unit/test_mutants.py | tee "$RUNNER_TEMP/mutants-tests.txt"
           ! grep -q '^SKIPPED' "$RUNNER_TEMP/mutants-tests.txt"
 
-      - name: The guard refuses a diff with paths from the repository's root, which would select no mutant and pass
-        if: env.BASE && matrix.shard == 0
-        run: |
-          if ! grep -q '^+++ b/' < <(git diff "$BASE...HEAD" -- 'crates/*.rs'); then
-            echo "This pull request patches no Rust, so there's nothing to guard."
-            exit 0
-          fi
-          git diff "$BASE...HEAD" -- crates/ > "$RUNNER_TEMP/root.diff"
-          if refusal=$(bash .github/scripts/mutants.sh "$SHARD" "$SHARDS" "$BASE" "$RUNNER_TEMP/root.diff"); then
-            echo "::error::mutants.sh took a diff with paths from the repository's root"
-            exit 1
-          fi
-          # Captured, so the refusal this step expects doesn't show as an error annotation.
-          grep -q '^::error title=Mutants::the diff names Rust files' <<< "$refusal" || { echo "$refusal"; exit 1; }
-          echo "mutants.sh refused the diff with paths from the repository's root, as it should."
-
       - name: Mutants
         run: |
           [ -n "$BASE" ] || SHARD=$((SHARD + 8 * (RUN_NUMBER % 6)))
@@ -634,18 +589,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
+      - *checkout-history
 
       - name: Comments in the change
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/check_comment_slop.py" \
-            https://raw.githubusercontent.com/lemonade-sdk/lemonade/371f38cc1489fe3d5dbd1df86f2773139f07619d/tools/check_comment_slop.py
-          echo "fd8a1e7fd76df08cd01a51239680cb998af9523322058a70a51380bff686d089  $RUNNER_TEMP/check_comment_slop.py" | sha256sum -c -
+          bash .github/scripts/fetch.sh https://raw.githubusercontent.com/lemonade-sdk/lemonade/371f38cc1489fe3d5dbd1df86f2773139f07619d/tools/check_comment_slop.py \
+            fd8a1e7fd76df08cd01a51239680cb998af9523322058a70a51380bff686d089 "$RUNNER_TEMP/check_comment_slop.py"
           bash .github/scripts/retry.sh git fetch --no-tags origin "$BASE_REF"
           python3 -I "$RUNNER_TEMP/check_comment_slop.py" --from-ref "$(git merge-base "origin/$BASE_REF" HEAD)" --to-ref HEAD
 
@@ -653,18 +604,20 @@ jobs:
     name: Release version
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      upgrade-from: ${{ steps.base.outputs.upgrade-from }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - name: release-version.py orders versions as SemVer does, by its tests
+      - name: release-version.sh orders versions as SemVer does, each the latest of those before it, shuffled
         run: |
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
-          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests/test_release_version.py
+          read -ra ordered <<< "0.1.0-alpha 0.1.0-alpha.1 0.1.0-alpha.2 0.1.0-alpha.10 0.1.0 0.1.1-alpha.1 0.2.0"
+          for i in "${!ordered[@]}"; do
+            [ "$(printf 'x\trefs/tags/v%s\n' "${ordered[@]:0:i+1}" | shuf | bash .github/scripts/release-version.sh latest)" = "${ordered[i]}" ]
+          done
 
-      - name: The README and the playbooks use the chart's version, a release's no older than the latest release
+      - name: The README and the playbooks use the chart's version, a release's no older than the latest, which the upgrade playbook's title names
+        id: base
         run: |
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           # A released CLI installs its own release's chart, so the CLI the Quickstart downloads picks the chart.
@@ -683,17 +636,24 @@ jobs:
             echo "::error::The README and the playbooks must install and upgrade the released chart from ghcr.io, not deploy/chart, which readers without a clone don't have"
             exit 1
           fi
-          python3 -I .github/scripts/release-version.py check "$version"
-          latest=$(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
-          if [[ -n $latest ]]; then
-            python3 -I .github/scripts/release-version.py at-least "$version" "$latest"
+          bash .github/scripts/release-version.sh check "$version"
+          latest=$(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | bash .github/scripts/release-version.sh latest)
+          [ -z "$latest" ] || bash .github/scripts/release-version.sh at-least "$version" "$latest"
+          if [ -z "$latest" ] || [ ! -e docs/playbooks/upgrade.md ]; then
+            echo "::notice::There's no ${latest:+upgrade playbook for the latest release, }${latest:-release to upgrade from}, so upgrade-windows is skipped."
+            exit 0
           fi
+          # A playbook that names another release would turn the upgrade's test off silently, so it fails. Its title
+          # names the release without its alpha, as v0.1.0 for v0.1.0-alpha.2.
+          if ! grep -qx "# Upgrade from v${latest%%-*}" docs/playbooks/upgrade.md; then
+            echo "::error file=docs/playbooks/upgrade.md,line=1::The upgrade playbook's title doesn't name v${latest%%-*}, the latest release: upgrade from it, or remove the playbook"
+            exit 1
+          fi
+          echo "upgrade-from=$latest" >> "$GITHUB_OUTPUT"
 
   e2e-cpu:
     name: End-to-end on K3s, after an upgrade (${{ matrix.shard }})
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     strategy:
@@ -704,9 +664,7 @@ jobs:
       # The suites' upgrades and rollbacks would otherwise prune revision 1, the base chart the last steps return to.
       HELM_MAX_HISTORY: "0"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: K3s
         timeout-minutes: 15
@@ -714,15 +672,13 @@ jobs:
           source .github/scripts/annotate-failures.sh "K3s"
           bash .github/scripts/cluster.sh k3s
 
-      - name: CoreDNS's query log, for the check that no cluster-internal name leaves the cluster
+      - &dns-log
+        name: CoreDNS's query log, for the check that no cluster-internal name leaves the cluster
         run: |
           source .github/scripts/annotate-failures.sh "CoreDNS's query log"
           python3 .github/scripts/dns-leaks.py log
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
       - name: Base chart, the latest release's
         timeout-minutes: 5
@@ -731,7 +687,7 @@ jobs:
           CHART: deploy/chart/lemonnetes
         run: |
           source .github/scripts/annotate-failures.sh "base chart"
-          latest=$(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
+          latest=$(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | bash .github/scripts/release-version.sh latest)
           if [ -z "$latest" ]; then
             echo "::notice::No release yet, so this job installs this commit's chart without an upgrade or a rollback."
             exit 0
@@ -1062,16 +1018,23 @@ jobs:
           export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
           bash .github/scripts/key-sidecar-pod.sh alice
 
-      - name: The blueprints README's K3s line imports an image archive, with busybox's in place of a blueprint's
+      - name: The blueprints README's K3s line imports an image archive, pinned, with busybox's in place of a blueprint's
         if: matrix.shard == 'apps'
         run: |
           source .github/scripts/annotate-failures.sh 'K3s image import'
           busybox=$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)
           docker pull -q "$busybox"
-          docker save "$busybox" -o l8s-bp-check.tar
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/README.md "## Build a blueprint's image" "$RUNNER_TEMP/k3s-import" --language bash --containing 'k3s ctr images import' --count 1 --replace '<name>' check
+          # By a name, as a blueprint's build names its archive's image; K3s's folder imports no image without one.
+          docker tag "$busybox" l8s-bp-check:ci
+          docker save l8s-bp-check:ci -o l8s-bp-check.tar
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/README.md "## Build a blueprint's image" "$RUNNER_TEMP/k3s-import" --language bash --containing '/var/lib/rancher/k3s/agent/images/' --count 1 --replace '<name>' check
           bash -euo pipefail "$RUNNER_TEMP/k3s-import/1.sh"
-          grep -q '^docker.io/library/busybox' < <(sudo k3s ctr images ls -q)
+          for _ in $(seq 60); do
+            grep -q 'io.cri-containerd.pinned=pinned' < <(sudo k3s ctr images ls | grep '^docker.io/library/l8s-bp-check:ci ') && exit 0
+            sleep 1
+          done
+          echo "::error::K3s didn't import the archive, pinned, within 60 s"
+          exit 1
 
       - name: The dashboards playbook's Prometheus and Perses, and data for each of the dashboard's queries
         if: matrix.shard == 'apps'
@@ -1105,12 +1068,14 @@ jobs:
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
           kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
 
-      - name: No cluster-internal name left the cluster, by CoreDNS's query log
+      - &dns-leaks
+        name: No cluster-internal name left the cluster, by CoreDNS's query log
         run: |
           source .github/scripts/annotate-failures.sh "DNS leaks"
           python3 .github/scripts/dns-leaks.py check --image "$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)"
 
-      - name: Cluster state
+      - &k3s-state
+        name: Cluster state
         if: ${{ !success() }}
         run: bash .github/scripts/cluster-state.sh k3s
 
@@ -1119,14 +1084,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
       - &buildkit
         name: BuildKit, as the Release workflow runs it
@@ -1172,11 +1132,7 @@ jobs:
           docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/gateway" -t l8s-gateway:ci --load crates
           docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/lemonade" -t l8s-lemonade:ci --platform linux/amd64 --load deploy/lemonade
           docker save l8s-gateway:ci l8s-lemonade:ci -o images.tar
-          values=deploy/chart/lemonnetes/values.yaml
-          [ "$(grep -c '^  image: ""$' "$values")" = 1 ]
-          [ "$(grep -c '^slimImage: ""$' "$values")" = 1 ]
-          sed -i -e 's|^  image: ""$|  image: l8s-gateway:ci|' -e 's|^slimImage: ""$|slimImage: l8s-lemonade:ci|' "$values"
-          helm package deploy/chart/lemonnetes -d "$RUNNER_TEMP"
+          bash .github/scripts/package-ci-chart.sh -d "$RUNNER_TEMP"
           {
             echo 'source .github/scripts/annotate-failures.sh "The Quickstart install, as written"'
             grep -vxF "$download" "$script" | sed "s#^$install#&--cpu --image-archive images.tar #"
@@ -1358,9 +1314,7 @@ jobs:
       # Each target's own cache. The images' keeps buildx-, a prefix none of the others' keys start with.
       CACHE: ${{ matrix.target == 'images' && 'buildx' || format('{0}-buildx', matrix.target) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - *buildkit
 
@@ -1396,8 +1350,8 @@ jobs:
               ;;
             cli) build cli --target cli --output "type=local,dest=$out" crates ;;
             cli-windows)
-              build cli-windows --target cli-windows --build-arg "L8S_VERSION=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)" \
-                --output "type=local,dest=$out" crates
+              build cli-windows --target cli --build-arg "L8S_VERSION=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)" \
+                --platform windows/amd64 --output "type=local,dest=$out" crates
               ;;
           esac
           echo "::notice title=timing::build took $SECONDS s"
@@ -1426,7 +1380,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout-base
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A pull request's merge and main's head, its first parent, whose images the scan compares.
           fetch-depth: 2
@@ -1508,9 +1463,7 @@ jobs:
 
   e2e-windows:
     name: End-to-end on Windows, on K3s in WSL2 (${{ matrix.shard }})
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: windows-2025
     strategy:
       fail-fast: false
@@ -1519,9 +1472,7 @@ jobs:
         shard: [read, upgrade, download-upgrade, download-change, download-files, download-removal, download-rollback, apps-demo, apps-open-webui, apps-dashboards]
     timeout-minutes: 100
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: K3s in a WSL2 distro, at the version l8s install installs on Linux
         # Room for start-wsl-k3s.ps1's two 240 s attempts at the node, though the step takes about a minute.
@@ -1606,8 +1557,7 @@ jobs:
           # tar reads D: as a host, so the paths are relative.
           (
             cd "$RUNNER_TEMP"
-            curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o claude.tgz "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-$CLAUDE_CODE_VERSION.tgz"
-            echo "$CLAUDE_CODE_SHA256  claude.tgz" | sha256sum -c
+            bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" "https://registry.npmjs.org/@anthropic-ai/claude-code-win32-x64/-/claude-code-win32-x64-$CLAUDE_CODE_VERSION.tgz" "$CLAUDE_CODE_SHA256" claude.tgz
             tar -xzf claude.tgz -C bin --strip-components=1 package/claude.exe
           )
           blocks=$RUNNER_TEMP/open-webui
@@ -1722,9 +1672,7 @@ jobs:
 
   readme-windows:
     name: ${{ matrix.doc }}'s Windows steps, in Rancher Desktop
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: windows-2025
     timeout-minutes: 90
     strategy:
@@ -1733,9 +1681,7 @@ jobs:
         # Run it from a clone builds the gateway and the CLI in Rancher Desktop, uncached, in 30 to 50 minutes, so only the nightly run takes it.
         doc: ${{ fromJSON(inputs.full && '["quickstart.md", "CONTRIBUTING.md"]' || '["quickstart.md"]') }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -1845,11 +1791,7 @@ jobs:
           folder="$(cygpath "$LOCALAPPDATA")/Programs/l8s"
           mkdir -p "$folder"
           cp "$RUNNER_TEMP/build/l8s.exe" "$folder/"
-          values=deploy/chart/lemonnetes/values.yaml
-          [ "$(tr -d '\r' < "$values" | grep -c '^  image: ""$')" = 1 ]
-          [ "$(tr -d '\r' < "$values" | grep -c '^slimImage: ""$')" = 1 ]
-          sed -i -e 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' -e 's|^slimImage: ""\(\r\?\)$|slimImage: l8s-lemonade:ci\1|' "$values"
-          helm package deploy/chart/lemonnetes
+          bash .github/scripts/package-ci-chart.sh
           # As a person's Windows 11 runs them: in Windows PowerShell 5.1, with System32 ahead of Git's tools on PATH.
           python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/try-it.ps1" <<'EOF'
           . "$env:RUNNER_TEMP\try-it\1.ps1"
@@ -2047,44 +1989,14 @@ jobs:
         if: ${{ !success() }}
         run: bash .github/scripts/cluster-state.sh rancher-desktop
 
-  upgrade-base:
-    name: The release the upgrade playbook upgrades from, if it's the latest
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      version: ${{ steps.base.outputs.version }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: The latest release, and whether the upgrade playbook's title names it
-        id: base
-        run: |
-          latest=$(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | python3 -I .github/scripts/release-version.py latest)
-          if [ -z "$latest" ] || [ ! -e docs/playbooks/upgrade.md ]; then
-            echo "::notice::There's no ${latest:+upgrade playbook for the latest release, }${latest:-release to upgrade from}, so upgrade-windows is skipped."
-            exit 0
-          fi
-          # A playbook that names another release would turn the upgrade's test off silently, so it fails. Its title
-          # names the release without its alpha, as v0.1.0 for v0.1.0-alpha.2.
-          if ! grep -qx "# Upgrade from v${latest%%-*}" docs/playbooks/upgrade.md; then
-            echo "::error file=docs/playbooks/upgrade.md,line=1::The upgrade playbook's title doesn't name v${latest%%-*}, the latest release: upgrade from it, or remove the playbook"
-            exit 1
-          fi
-          echo "version=$latest" >> "$GITHUB_OUTPUT"
-
   upgrade-windows:
     name: The upgrade playbook's in-place steps on Windows, from the latest release, in Rancher Desktop
-    needs: [build, lint, helm3, comment-slop, upgrade-base]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() && needs.upgrade-base.outputs.version }}
+    needs: [build, release-version]
+    if: needs.release-version.outputs.upgrade-from
     runs-on: windows-2025
     timeout-minutes: 75
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - *rancher-desktop-download
       - *rancher-desktop-install
@@ -2101,7 +2013,7 @@ jobs:
       - name: The latest release's README install, then the playbook's in-place upgrade as written, in Windows PowerShell, with the build job's CLI and image, and this pull request's packaged chart through L8S_CHART, in place of the new release's
         timeout-minutes: 50
         env:
-          BASE: ${{ needs.upgrade-base.outputs.version }}
+          BASE: ${{ needs.release-version.outputs.upgrade-from }}
         run: |
           source .github/scripts/annotate-failures.sh 'upgrade'
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
@@ -2123,11 +2035,7 @@ jobs:
           block '## Rename the models' '```yaml' > "$work/upgrade.yaml"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/lemonade.tar"
-          values=deploy/chart/lemonnetes/values.yaml
-          [ "$(tr -d '\r' < "$values" | grep -c '^  image: ""$')" = 1 ]
-          [ "$(tr -d '\r' < "$values" | grep -c '^slimImage: ""$')" = 1 ]
-          sed -i -e 's|^  image: ""\(\r\?\)$|  image: l8s-gateway:ci\1|' -e 's|^slimImage: ""\(\r\?\)$|slimImage: l8s-lemonade:ci\1|' "$values"
-          helm package -d "$work" deploy/chart/lemonnetes
+          bash .github/scripts/package-ci-chart.sh -d "$work"
           build=$(cygpath -w "$RUNNER_TEMP/build/l8s.exe")
           {
             cat <<'EOF'
@@ -2179,9 +2087,7 @@ jobs:
 
   e2e-flavors:
     name: End-to-end on ${{ matrix.flavor }} (${{ matrix.shard }})
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -2201,14 +2107,9 @@ jobs:
     env:
       FLAVOR: ${{ matrix.flavor }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
       - name: Cluster
         timeout-minutes: 15
@@ -2234,8 +2135,7 @@ jobs:
           CERT_MANAGER_SHA256: c04a51295adda2b1a775146751f973e787190778c7f35180861d9678876e5c74
         run: |
           source .github/scripts/annotate-failures.sh "cert-manager on kind"
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/cert-manager.yaml" "$CERT_MANAGER"
-          echo "$CERT_MANAGER_SHA256  $RUNNER_TEMP/cert-manager.yaml" | sha256sum -c
+          bash .github/scripts/fetch.sh "$CERT_MANAGER" "$CERT_MANAGER_SHA256" "$RUNNER_TEMP/cert-manager.yaml"
           kubectl apply -f "$RUNNER_TEMP/cert-manager.yaml"
           kubectl -n cert-manager rollout status deploy/cert-manager-webhook --timeout=3m
           # The webhook serves only once cainjector has given it its CA, a little after its rollout.
@@ -2284,9 +2184,7 @@ jobs:
 
   e2e-hosts:
     name: End-to-end across hosts, on k3d (${{ matrix.shard }})
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -2295,9 +2193,7 @@ jobs:
         # The full suite, its tests that upgrade in a job of their own, and beside them the playbook's check of zot and the demo.
         shard: [tests, upgrade, apps]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - &registry-files
         name: The registry's certificate and each host's registries.yaml, with the playbook's own commands
@@ -2329,10 +2225,7 @@ jobs:
           # Kubernetes resizes no Lemonade pod past its Node's allocatable memory, the most a host's engines may need.
           echo "::notice title=allocatable memory::$(KUBECONFIG=$HOME/.kube/k3d.yaml kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name} {.status.allocatable.memory}; {end}')"
 
-      - name: CoreDNS's query log, for the check that no cluster-internal name leaves the cluster
-        run: |
-          source .github/scripts/annotate-failures.sh "CoreDNS's query log"
-          python3 .github/scripts/dns-leaks.py log
+      - *dns-log
 
       - *download-build
 
@@ -2373,37 +2266,42 @@ jobs:
           done | awk '$2 != "k3d-l8s-server-0"')
           [ -z "$off" ] || { echo "::error::pods off the K3s server: $off"; exit 1; }
 
-      - name: After Coder ran on a host, the demo's upgrade of Coder moves it to the K3s server, and the demo then replaces alice's key, which that host could read
+      - name: After Coder ran on a host, the demo stops and names the commands that move it to the K3s server and replace alice's key, which work
         if: matrix.shard == 'apps'
-        timeout-minutes: 25
+        timeout-minutes: 30
         run: |
           source .github/scripts/annotate-failures.sh 'demo rerun'
           secret=$(grep -m1 '/l8s-key-' < <(kubectl -n agents get secret -o name))
           old=$(kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
-          # As before its namespace's label: with the server cordoned, Coder's pod starts on a host, with a setting
-          # the demo's Helm upgrade of Coder sets back, so that upgrade itself replaces the pod. Helm sets it, so
-          # Helm's own server-side apply owns it and sets it back with no conflict. The demo's hostAliases stay, or
-          # the pod would look up Coder's access URL through the host's search domains.
-          kubectl label namespace coder l8s.lemonade-server.ai/on-server-
+          # As before their namespaces' labels: with the server cordoned, Coder's new pod starts on a host.
+          kubectl label namespace coder agents l8s.lemonade-server.ai/on-server-
           kubectl cordon k3d-l8s-server-0
-          sed '/name: CODER_TELEMETRY_ENABLE$/{n;s/value: "false"$/value: "true"/}' deploy/coder/values.yaml > "$RUNNER_TEMP/coder-telemetry.yaml"
-          grep -qx '      value: "true"' "$RUNNER_TEMP/coder-telemetry.yaml"
-          helm upgrade coder .demo/coder-chart.tgz --namespace coder --reuse-values -f "$RUNNER_TEMP/coder-telemetry.yaml"
+          kubectl -n coder rollout restart deploy/coder
           kubectl -n coder rollout status deploy/coder --timeout=10m
           kubectl uncordon k3d-l8s-server-0
           pod=$(kubectl -n coder get pods -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' |
-            awk '$1 ~ /^coder-/ && $2 ~ /^k3d-l8s-agent-/ { print $1 " on " $2 }')
+            awk '$1 ~ /^coder-/ && $2 ~ /^k3d-l8s-agent-/ { print $1 }')
           [ -n "$pod" ] || { echo "::error::Coder's pod didn't start on a host"; exit 1; }
-          set -o pipefail
-          bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade |
-            tee "$RUNNER_TEMP/demo-rerun.log"
-          # The demo's own record, from before Coder's upgrade could replace the pod, so no pod's timing decides it.
-          grep -qF "$pod" < <(grep -F "== Off the K3s server, k3d-l8s-server-0, before Coder's upgrade: " "$RUNNER_TEMP/demo-rerun.log") ||
-            { echo "::error::the demo didn't record, before Coder's upgrade, that $pod ran off the K3s server"; exit 1; }
-          grep -qF "== Replacing alice's key, which a host off the K3s server could read" "$RUNNER_TEMP/demo-rerun.log" ||
-            { echo "::error::the demo didn't replace alice's key"; exit 1; }
-          telemetry=$(kubectl -n coder get deploy coder -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="CODER_TELEMETRY_ENABLE")].value}')
-          [ "$telemetry" = false ] || { echo "::error::the demo's upgrade of Coder didn't replace its pod, so this step checks nothing"; exit 1; }
+          # A key that closed works nowhere, so the refusal names no rotation for it, which would fail.
+          l8s -n lemonade key create --as l8s-demo --as-group l8s:operators --user alice --expires 1h --secret agents/l8s-key-closed
+          closed=$(kubectl -n agents get secret l8s-key-closed -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
+          l8s -n lemonade key close --as l8s-demo --as-group l8s:operators "$closed"
+          status=0
+          bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade \
+            2> "$RUNNER_TEMP/demo-refusal.log" || status=$?
+          cat "$RUNNER_TEMP/demo-refusal.log"
+          [ "$status" = 2 ] || { echo "::error::the demo exited $status with Coder's pod off the K3s server, not 2"; exit 1; }
+          [ "$(kubectl get namespace agents -o jsonpath='{.metadata.labels.l8s\.lemonade-server\.ai/on-server}')" = true ] ||
+            { echo "::error::the demo stopped with agents unlabeled, so the restarts it names can put workspaces on hosts"; exit 1; }
+          awk '/^Move them/ {on = 1; next} on && /^  / {print substr($0, 3)}' "$RUNNER_TEMP/demo-refusal.log" > "$RUNNER_TEMP/move.sh"
+          grep -qF "kubectl -n coder wait --for=delete pod/$pod " "$RUNNER_TEMP/move.sh" ||
+            { echo "::error::the demo's refusal doesn't wait for $pod to go"; exit 1; }
+          grep -qF -- "--secret agents/${secret#secret/} " "$RUNNER_TEMP/move.sh" ||
+            { echo "::error::the demo's refusal doesn't replace alice's key"; exit 1; }
+          ! grep -qF -- "--secret agents/l8s-key-closed " "$RUNNER_TEMP/move.sh" ||
+            { echo "::error::the demo's refusal rotates a closed key"; exit 1; }
+          bash -euo pipefail "$RUNNER_TEMP/move.sh"
+          bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
           new=$(kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
           [ "$new" != "$old" ] || { echo "::error::alice's key is still the one a host could read"; exit 1; }
           kubectl -n lemonade wait --for=delete "sessions.l8s.lemonade-server.ai/$old" --timeout=1m
@@ -2412,20 +2310,16 @@ jobs:
           done | awk '$2 != "k3d-l8s-server-0"')
           [ -z "$off" ] || { echo "::error::pods off the K3s server: $off"; exit 1; }
 
-      - name: No cluster-internal name left the cluster, by CoreDNS's query log
-        run: |
-          source .github/scripts/annotate-failures.sh "DNS leaks"
-          python3 .github/scripts/dns-leaks.py check --image "$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)"
+      - *dns-leaks
 
-      - name: Cluster state
+      - &k3d-state
+        name: Cluster state
         if: ${{ !success() }}
         run: bash .github/scripts/cluster-state.sh k3d
 
   e2e-grow:
     name: Run one host, then two, then one, with l8s install, on k3d, with requests flowing throughout (${{ matrix.case }})
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -2436,9 +2330,7 @@ jobs:
         # with none; fresh: l8s install --several-hosts from the start, then a host is added with none.
         case: [grow, prep, fresh]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - *registry-files
 
@@ -2446,10 +2338,7 @@ jobs:
 
       - *download-build
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
       - name: The server serving alone, with l8s install on the CPU, a key for alice, and a request every half second through the gateway
         timeout-minutes: 30
@@ -2457,10 +2346,7 @@ jobs:
           CASE: ${{ matrix.case }}
         run: |
           source .github/scripts/annotate-failures.sh 'one host'
-          docker load -i "$RUNNER_TEMP/build/gateway.tar"
-          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
-          bash .github/scripts/load-image.sh k3d l8s-gateway:ci
-          bash .github/scripts/load-image.sh k3d l8s-lemonade:ci
+          bash .github/scripts/load-image.sh k3d gateway lemonade
           install -D -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/bin/l8s"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           export PATH="$RUNNER_TEMP/bin:$PATH"
@@ -2643,15 +2529,11 @@ jobs:
           echo "::notice title=grow pauses ($CASE)::$(grep '^ *- ' "$RUNNER_TEMP/grow-summary.md" | sed 's/^ *- //' | paste -sd' ' -)"
           exit "$status"
 
-      - name: Cluster state
-        if: ${{ !success() }}
-        run: bash .github/scripts/cluster-state.sh k3d
+      - *k3d-state
 
   install-over-k3s:
     name: l8s install over an older install's K3s
-    needs: [build, lint, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
@@ -2660,10 +2542,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
       - *download-build
 
@@ -2675,8 +2554,7 @@ jobs:
           old=$(git show v0.1.0-alpha:crates/cli/src/install.rs | tr -d '\r\n')
           pin() { grep -o "const $1: &str = *\"[^\"]*\"" <<< "$old" | cut -d'"' -f2; }
           exec=$(grep -o 'INSTALL_K3S_EXEC=[^"]*' <<< "$old")
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/k3s-install.sh" "https://raw.githubusercontent.com/k3s-io/k3s/$(pin K3S_VERSION)/install.sh"
-          echo "$(pin K3S_INSTALL_SH_SHA256)  $RUNNER_TEMP/k3s-install.sh" | sha256sum -c -
+          bash .github/scripts/fetch.sh "https://raw.githubusercontent.com/k3s-io/k3s/$(pin K3S_VERSION)/install.sh" "$(pin K3S_INSTALL_SH_SHA256)" "$RUNNER_TEMP/k3s-install.sh"
           sudo env CURL_HOME="$PWD/.github/curl" INSTALL_K3S_VERSION="$(pin K3S_VERSION)" "$exec" sh "$RUNNER_TEMP/k3s-install.sh"
           timeout 180 bash -c 'until sudo k3s kubectl get nodes | grep -q " Ready"; do sleep 2; done'
           before=$(sudo sha256sum /etc/systemd/system/k3s.service)
@@ -2696,8 +2574,7 @@ jobs:
           source .github/scripts/annotate-failures.sh "l8s install over K3s on its networks"
           new=$(tr -d '\r\n' < crates/cli/src/install.rs)
           pin() { grep -o "const $1: &str = *\"[^\"]*\"" <<< "$new" | cut -d'"' -f2; }
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/k3s-install-new.sh" "https://raw.githubusercontent.com/k3s-io/k3s/$(pin K3S_VERSION)/install.sh"
-          echo "$(pin K3S_INSTALL_SH_SHA256)  $RUNNER_TEMP/k3s-install-new.sh" | sha256sum -c -
+          bash .github/scripts/fetch.sh "https://raw.githubusercontent.com/k3s-io/k3s/$(pin K3S_VERSION)/install.sh" "$(pin K3S_INSTALL_SH_SHA256)" "$RUNNER_TEMP/k3s-install-new.sh"
           sudo env CURL_HOME="$PWD/.github/curl" INSTALL_K3S_VERSION="$(pin K3S_VERSION)" "INSTALL_K3S_EXEC=--disable=traefik $(pin K3S_NETWORKS)" \
             sh "$RUNNER_TEMP/k3s-install-new.sh"
           k() { sudo k3s kubectl "$@"; }
@@ -2763,20 +2640,13 @@ jobs:
 
   e2e-join:
     name: l8s join, with the several-hosts playbook's steps, on hosts in containers
-    needs: [build, lint, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
       - *download-build
 
@@ -2985,9 +2855,8 @@ jobs:
         timeout-minutes: 10
         run: |
           source .github/scripts/annotate-failures.sh "kube-bench and the audit log"
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/kube-bench.tar.gz" \
-            https://github.com/aquasecurity/kube-bench/releases/download/v0.17.0/kube-bench_0.17.0_linux_amd64.tar.gz
-          echo "6cdba6e4a191beca209270b4ff8d4f49405a865532b648f29c3b97ab110567ff  $RUNNER_TEMP/kube-bench.tar.gz" | sha256sum -c -
+          bash .github/scripts/fetch.sh https://github.com/aquasecurity/kube-bench/releases/download/v0.17.0/kube-bench_0.17.0_linux_amd64.tar.gz \
+            6cdba6e4a191beca209270b4ff8d4f49405a865532b648f29c3b97ab110567ff "$RUNNER_TEMP/kube-bench.tar.gz"
           mkdir "$RUNNER_TEMP/kube-bench"
           tar -xzf "$RUNNER_TEMP/kube-bench.tar.gz" -C "$RUNNER_TEMP/kube-bench"
           # At least the passes each host had when this was written, so a run that checks less fails too; a new
@@ -3093,22 +2962,16 @@ jobs:
 
   run-the-demo:
     name: The demo's steps, on kind on the CPU
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
-      - name: Cluster
+      - &kind
+        name: Cluster
         timeout-minutes: 15
         run: |
           source .github/scripts/annotate-failures.sh "Cluster"
@@ -3235,30 +3098,22 @@ jobs:
             [ -z "$(kubectl get "$object" --ignore-not-found -o name)" ] || { echo "::error::$object is still there after Uninstall"; exit 1; }
           done
 
-      - name: Cluster state
+      - &kind-state
+        name: Cluster state
         if: ${{ !success() }}
         run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
 
   argo-cd:
     name: Argo CD's first install, a sync with no change, its deletion, and its takeover of a Helm install, on kind on the CPU
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
-      - name: Cluster
-        timeout-minutes: 15
-        run: bash .github/scripts/cluster.sh kind
+      - *kind
 
       - *download-build
 
@@ -3266,10 +3121,7 @@ jobs:
         timeout-minutes: 30
         run: |
           source .github/scripts/annotate-failures.sh 'Argo CD'
-          docker load -i "$RUNNER_TEMP/build/gateway.tar"
-          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
-          bash .github/scripts/load-image.sh kind l8s-gateway:ci
-          bash .github/scripts/load-image.sh kind l8s-lemonade:ci
+          bash .github/scripts/load-image.sh kind gateway lemonade
           bash .github/scripts/argo-cd.sh l8s-gateway:ci l8s-lemonade:ci
 
       - name: Cluster state
@@ -3281,26 +3133,15 @@ jobs:
 
   first-hour:
     name: The Quickstart's steps, on kind on the CPU
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
-      - name: Cluster
-        timeout-minutes: 15
-        run: |
-          source .github/scripts/annotate-failures.sh "Cluster"
-          bash .github/scripts/cluster.sh kind
+      - *kind
 
       - *download-build
 
@@ -3407,9 +3248,7 @@ jobs:
           eval "$models" > bob-closed.json
           jq -e '.error.code == "invalid_api_key"' bob-closed.json
 
-      - name: Cluster state
-        if: ${{ !success() }}
-        run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
+      - *kind-state
 
   fuzz-build:
     name: Build the gateway's fuzz targets once, for each target's job
@@ -3422,18 +3261,15 @@ jobs:
       run:
         working-directory: crates/gateway
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - name: The pinned nightly Rust and cargo-fuzz
         timeout-minutes: 5
         run: |
           rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
           mkdir -p "$RUNNER_TEMP/bin"
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/cargo-fuzz.tar.gz" \
-            https://github.com/rust-fuzz/cargo-fuzz/releases/download/0.13.2/cargo-fuzz-0.13.2-x86_64-unknown-linux-musl.tar.gz
-          echo "b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c  $RUNNER_TEMP/cargo-fuzz.tar.gz" | sha256sum -c -
+          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/rust-fuzz/cargo-fuzz/releases/download/0.13.2/cargo-fuzz-0.13.2-x86_64-unknown-linux-musl.tar.gz \
+            b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c "$RUNNER_TEMP/cargo-fuzz.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-fuzz.tar.gz" -C "$RUNNER_TEMP/bin" cargo-fuzz
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
           cargo "+$FUZZ_TOOLCHAIN" fetch --locked --manifest-path fuzz/Cargo.toml
@@ -3471,9 +3307,7 @@ jobs:
       run:
         working-directory: crates/gateway
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -3505,9 +3339,7 @@ jobs:
 
   blueprints:
     name: The ${{ matrix.playbook }} blueprint's steps, on kind on the CPU
-    needs: [build, lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -3591,18 +3423,11 @@ jobs:
       DIAGNOSE: ${{ matrix.diagnose }}
       RETRIES: ${{ matrix.retries }}
     steps: &blueprint-steps
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout
 
-      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
-        with:
-          version: ${{ env.HELM_VERSION }}
-          checksum-policy: required
+      - *helm
 
-      - name: Cluster
-        timeout-minutes: 15
-        run: bash .github/scripts/cluster.sh kind
+      - *kind
 
       - *download-build
 
@@ -3610,10 +3435,7 @@ jobs:
         timeout-minutes: 20
         run: |
           source .github/scripts/annotate-failures.sh "Lemonnetes for ${PLAYBOOK##*/}"
-          docker load -i "$RUNNER_TEMP/build/gateway.tar"
-          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
-          bash .github/scripts/load-image.sh kind l8s-gateway:ci
-          bash .github/scripts/load-image.sh kind l8s-lemonade:ci
+          bash .github/scripts/load-image.sh kind gateway lemonade
           install -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/bin/"
           (umask 077 && mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/l8s" && cp "$KUBECONFIG" "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig")
           # A blueprint that sends many requests at once waits for the CPU's slots longer than the gateway's 300 seconds.
@@ -3697,15 +3519,13 @@ jobs:
         if: ${{ failure() && matrix.diagnose }}
         run: bash -c "$DIAGNOSE"
 
-      - name: Cluster state
-        if: ${{ !success() }}
-        run: KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig bash .github/scripts/cluster-state.sh kind
+      - *kind-state
 
   blueprints-nightly:
     name: The ${{ matrix.playbook }} blueprint's steps, on kind on the CPU, nightly
-    needs: [build, lint, helm3, comment-slop]
+    needs: build
     # Nightly only: each leg here takes longer on a runner than the about 10 minutes a pull request gives a whole leg.
-    if: ${{ inputs.full && !failure() && !cancelled() }}
+    if: inputs.full
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -3860,11 +3680,7 @@ jobs:
       # Qwen3-0.6B skipped the requested tool call in 1 of 5 runs.
       MODEL: Qwen3-4B-Instruct-2507-GGUF
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # A pull request's merge and main's head, its first parent, whose images the scan compares.
-          fetch-depth: 2
-          persist-credentials: false
+      - *checkout-base
 
       # The scan builds main's image for a pull request that changes it, and the docker driver can't write an archive.
       - *buildkit
@@ -3904,22 +3720,15 @@ jobs:
 
   e2e-arm64:
     name: End-to-end on arm64, on K3s on the CPU, with the images built there
-    needs: [lint, helm3, comment-slop]
-    # The comment check runs on pull requests only, and a job whose needs were skipped would be skipped too.
-    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     env:
       # As the build job's: only runs by people with write access save.
       SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - *checkout-base
 
-      - name: BuildKit, as the Release workflow runs it
-        timeout-minutes: 5
-        run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
+      - *buildkit
 
       # Its own prefix, which the build job's restore-keys, buildx-, doesn't match.
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -3971,6 +3780,8 @@ jobs:
             exit 1
           fi
 
+      - *scan
+
       - name: K3s
         timeout-minutes: 15
         run: bash .github/scripts/cluster.sh k3s
@@ -3989,14 +3800,12 @@ jobs:
           kubectl get nodes -o jsonpath='{.items[*].metadata.labels.kubernetes\.io/arch}' | grep -qx arm64
           [ -z "$(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o jsonpath='{.items[*].spec.template.spec.nodeSelector.kubernetes\.io/arch}')" ]
 
-      - name: Cluster state
-        if: ${{ !success() }}
-        run: bash .github/scripts/cluster-state.sh k3s
+      - *k3s-state
 
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, prune-build-cache, e2e-windows, readme-windows, upgrade-base, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

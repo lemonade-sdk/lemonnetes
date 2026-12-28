@@ -12,10 +12,6 @@ spec:
         apiVersions: [v1]
         operations: [CREATE]
         resources: [pods]
-  matchConditions:
-    # A Windows pod may not set runAsUser, runAsGroup, seccomp, capabilities, or allowPrivilegeEscalation, so it's left as it is.
-    - name: linux
-      expression: "!has(object.spec.os) || object.spec.os.name != 'windows'"
   failurePolicy: Fail
   reinvocationPolicy: IfNeeded
   mutations:

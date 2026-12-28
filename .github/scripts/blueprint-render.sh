@@ -6,8 +6,6 @@
 # addresses, a secret in a playbook command's arguments, and an object Kubernetes's schema refuses.
 set -euo pipefail
 
-kubeconform=$(grep -om1 'ghcr.io/yannh/kubeconform:[^ ]*' .github/pins/Dockerfile)
-
 # The kinds Kubernetes keeps outside namespaces that a chart might render.
 cluster_wide='["Namespace", "ClusterRole", "ClusterRoleBinding", "CustomResourceDefinition", "StorageClass", "PriorityClass",
   "PersistentVolume", "IngressClass", "RuntimeClass", "MutatingWebhookConfiguration", "ValidatingWebhookConfiguration",
@@ -32,11 +30,6 @@ for folder in deploy/blueprints/*/; do
   if grep -rqx 'helmCharts:' --include=kustomization.yaml "$folder"; then
     download=$(grep -l '^helm pull ' "$blocks"/install-bash/*.sh | head -n 1) ||
       { echo "::error::$playbook has no Install it step that downloads the chart with helm pull"; status=1; continue; }
-    # A reader's shell may run on past a failed command, so the checksum's failure must stop the unpack by itself.
-    if grep -vqE 'sha256sum -c\)? &&' < <(grep -h 'sha256sum -c' "$download"); then
-      echo "::error::$playbook unpacks its chart even when the checksum fails, in a shell without errexit: join them with &&"
-      status=1
-    fi
     # Docker Hub and ghcr.io refuse a pull now and then.
     for attempt in 1 2 3; do
       bash -euo pipefail "$download" && break
@@ -66,7 +59,7 @@ for folder in deploy/blueprints/*/; do
     echo "::error::$name renders NetworkPolicies that open egress to addresses, which l8s connect --internet gives where it's allowed: $openers"
     status=1
   fi
-  docker run --rm -i "$kubeconform" -strict -summary -kubernetes-version 1.36.0 - <<< "$out" || status=1
+  bash "$(dirname "$0")/kubeconform.sh" 1.36.0 <<< "$out" || status=1
   echo "$name: $(yq ea -N '.kind' <<< "$out" | sort | uniq -c | awk '{printf "%s %s, ", $1, $2}')in $namespace"
 done
 exit "$status"

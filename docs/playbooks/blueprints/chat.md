@@ -36,21 +36,11 @@ Install it as [Connect apps](../connect-apps.md#open-webui) says; it needs nothi
    kubectl -n "$ns" delete secret l8s-key
    ```
 
-3. Download LibreChat's chart, check its SHA-256, and unpack it:
+3. Download LibreChat's chart by its digest, and unpack it beside its kustomization. The same lines run in either shell:
 
    ```bash
-   mkdir -p deploy/blueprints/chat/chart/charts
-   helm pull oci://ghcr.io/librechat-ai/librechat-chart/librechat --version 3.2.4 -d deploy/blueprints/chat/chart/charts
-   (cd deploy/blueprints/chat/chart/charts && echo "3962f6e6caea1683ad2c66cfce230c2eb4a46986bbdd9dd3af8944ec1270e291  librechat-3.2.4.tgz" | sha256sum -c) &&
-   tar -xzf deploy/blueprints/chat/chart/charts/librechat-3.2.4.tgz -C deploy/blueprints/chat/chart/charts
-   ```
-
-   ```powershell
-   $charts = "deploy/blueprints/chat/chart/charts"
-   New-Item -ItemType Directory -Force $charts | Out-Null
-   helm pull oci://ghcr.io/librechat-ai/librechat-chart/librechat --version 3.2.4 -d $charts
-   if ((Get-FileHash "$charts/librechat-3.2.4.tgz").Hash -ne "3962f6e6caea1683ad2c66cfce230c2eb4a46986bbdd9dd3af8944ec1270e291") { throw "librechat-3.2.4.tgz doesn't match its SHA-256" }
-   tar -xzf "$charts/librechat-3.2.4.tgz" -C $charts
+   helm pull oci://ghcr.io/librechat-ai/librechat-chart/librechat@sha256:2bfd51851f72de7dbdc423ac41d90ace7fce012a2ccd0c2734d6ee426a571c74 -d deploy/blueprints/chat/chart
+   tar -xzf deploy/blueprints/chat/chart/librechat@sha256-2bfd51851f72de7dbdc423ac41d90ace7fce012a2ccd0c2734d6ee426a571c74.tgz -C deploy/blueprints/chat/chart
    ```
 
 4. Make LibreChat's secrets, on standard input: the keys that encrypt people's keys and sign sign-ins, and MongoDB's password:
@@ -180,7 +170,7 @@ echo "$answer"
 
 - **LibreChat,** from its chart, with the image pinned by digest. Its one endpoint, `Lemonnetes`, is the gateway. Agents, MCP servers, web and file search, the marketplace, and shared links are off, and its own Content Security Policy is on. Its liveness probe waits 5 minutes to start.
 - **MongoDB 8.0,** in place of the chart's, whose Bitnami images are frozen: for accounts, chats, and keys, with a password, a 2 GiB volume, and a 256 MiB cache, in [mongodb.yaml](../../../deploy/blueprints/chat/mongodb.yaml).
-- **Envoy,** the front door, from the docs fetcher's image: it serves HTTPS on port 443 with your certificate, and adds a second Content Security Policy to every response: `img-src 'self' data: blob:; media-src 'self' data: blob:`.
+- **Envoy,** the front door, the same Envoy image as the key sidecar: it serves HTTPS on port 443 with your certificate, and adds a second Content Security Policy to every response: `img-src 'self' data: blob:; media-src 'self' data: blob:`.
 - **NetworkPolicies:** only Envoy takes connections from outside the namespace, on its HTTPS port.
 
 **Why a second policy:** a model steered by a document or web page can write a Markdown image whose URL carries the chat, which the browser, unlimited by NetworkPolicies, fetches. LibreChat's own policy allows images from any HTTPS site, and browsers enforce every policy a page carries, so Envoy's narrows it. On kind, Chromium blocked such an image through Envoy, with reason `csp`, and fetched it through a port-forward to LibreChat.
