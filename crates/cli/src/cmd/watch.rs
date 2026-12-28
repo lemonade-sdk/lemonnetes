@@ -740,7 +740,10 @@ impl Watcher {
             Message::Line { pod, text } => {
                 for row in self.app.trace.take(&pod, &text) {
                     if self.plain {
-                        println!("{}", row.plain(&self.app.snapshot.people, &self.zone));
+                        let line = row.plain(&self.app.snapshot.people, &self.zone);
+                        if crate::write_out(format_args!("{line}\n")).is_err() {
+                            return true;
+                        }
                     }
                 }
             }
@@ -768,7 +771,10 @@ impl Watcher {
                 }
                 if self.plain {
                     for row in ended {
-                        println!("{}", row.plain(&self.app.snapshot.people, &self.zone));
+                        let line = row.plain(&self.app.snapshot.people, &self.zone);
+                        if crate::write_out(format_args!("{line}\n")).is_err() {
+                            return true;
+                        }
                     }
                 }
                 self.app.refresh(*snapshot);

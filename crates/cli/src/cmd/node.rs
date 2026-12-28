@@ -265,7 +265,7 @@ pub async fn switch_first(settings: &Settings, host: &str, dry_run: bool) -> Res
         ..Options::default()
     };
     if dry_run {
-        println!(
+        outln!(
             "First, l8s switches {} to several hosts, this server the first, as l8s install --several-hosts does, so their guards are on before {host} joins.\n",
             settings.release
         );
@@ -307,7 +307,7 @@ pub async fn add(
     switch_first(settings, name, dry_run).await?;
     let since = Timestamp::now();
     let Some(token) = issue(settings, ttl, Some(name), dry_run).await? else {
-        println!(
+        outln!(
             "\nThen l8s prints l8s join's command for {name}, waits for {name} to join through it, trusts it for {}, labels its kind, and serves on it, as l8s install does.",
             if trust.is_empty() {
                 "no tag".to_owned()
@@ -321,7 +321,7 @@ pub async fn add(
     eprintln!(
         "l8s: on {name}, run this, within {ttl:#}; it holds a token that joins the cluster, so keep it from others:"
     );
-    println!("printf '%s\\n' '{line}' | l8s join --name {name}");
+    outln!("printf '%s\\n' '{line}' | l8s join --name {name}");
     let admission = wait_to_join(&nodes, name, &token.join_id, since, ttl).await?;
     eprintln!("l8s: {name} joined.");
     let uid = admission.uid.clone();
@@ -403,7 +403,7 @@ pub async fn trust(
     steps.extend(upgrade_with(settings, RELEASE_VERSION, std::iter::empty::<String>())?.0);
     let plan = Plan(steps);
     if dry_run {
-        print!("{plan}");
+        out!("{plan}");
         return Ok(());
     }
     plan.run(settings).await?;
@@ -448,7 +448,7 @@ pub async fn remove(settings: &Settings, name: &str, dry_run: bool) -> Result<()
     steps.extend(upgrade_with(settings, RELEASE_VERSION, std::iter::empty::<String>())?.0);
     let plan = Plan(steps);
     if dry_run {
-        print!("{plan}");
+        out!("{plan}");
         return Ok(());
     }
     plan.run(settings).await?;
@@ -478,8 +478,8 @@ pub async fn admit_joined(settings: &Settings, name: &str, dry_run: bool) -> Res
     };
     let admit = Plan(vec![admit(name, Some(admission))]);
     if dry_run {
-        print!("{admit}");
-        println!(
+        out!("{admit}");
+        outln!(
             "\nThen l8s gives {name} a kind of its hardware and serves on it, as l8s install does."
         );
         return Ok(());

@@ -249,10 +249,10 @@ impl Options {
         }
         let cluster = self.cluster(&installed);
         if dry_run {
-            println!("{cluster}");
-            print!("{plan}");
+            outln!("{cluster}");
+            out!("{plan}");
             if self.several_hosts != SeveralHosts::No {
-                println!(
+                outln!(
                     "\nThen, once it serves, l8s switches it to several hosts, this host the first, as l8s install --several-hosts does on an install that runs on one host."
                 );
             }
@@ -340,8 +340,8 @@ impl Options {
         }
         let cluster = self.cluster(installed);
         if dry_run {
-            println!("{cluster}");
-            print!("{plan}");
+            outln!("{cluster}");
+            out!("{plan}");
             return Ok(false);
         }
         eprintln!("l8s: {cluster}");

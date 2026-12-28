@@ -963,7 +963,7 @@ pub async fn logs(
         .map_err(|e| format!("reading {pod}'s log: {e}"))?
         .lines();
     while let Some(line) = lines.try_next().await.map_err(|e| e.to_string())? {
-        println!("{line}");
+        outln!("{line}");
     }
     Ok(())
 }
@@ -1031,7 +1031,7 @@ pub async fn forward(
         ),
     };
     if dry_run {
-        println!(
+        outln!(
             "would forward https://localhost:{port} to the gateway in {}",
             settings.namespace
         );

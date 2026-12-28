@@ -399,7 +399,7 @@ impl Options {
         let options = *self;
         let plan = plan(&here, options, settings)?;
         if dry_run {
-            print!("{plan}");
+            out!("{plan}");
             return Ok(());
         }
         if here.k3s == (K3s::Server { present: true }) && !options.keep_k3s && !options.force_agents

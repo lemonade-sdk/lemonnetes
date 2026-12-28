@@ -159,3 +159,36 @@ fn uninstall_s_summary_says_what_it_removes_on_linux() {
         "{line}"
     );
 }
+
+#[test]
+fn a_closed_pipe_or_a_full_disk_ends_without_a_panic() {
+    let chart =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
+    let catalog = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_l8s"));
+        command.args(["models", "catalog", "--chart", chart.to_str().unwrap()]);
+        command
+    };
+    let mut child = catalog()
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let closed = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&closed.stderr);
+    assert!(closed.status.success() && stderr.is_empty(), "{stderr}");
+    #[cfg(target_os = "linux")]
+    {
+        let full = catalog()
+            .stdout(std::fs::File::create("/dev/full").unwrap())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&full.stderr);
+        assert_eq!(full.status.code(), Some(1), "{stderr}");
+        assert!(
+            stderr.starts_with("l8s: printing to standard output: "),
+            "{stderr}"
+        );
+    }
+}

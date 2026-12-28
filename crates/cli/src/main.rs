@@ -14,6 +14,24 @@
     )
 )]
 
+/// Prints to standard output, as `print!` does, without its panic: a reader that stops early, as
+/// `head` does, has what it wanted, so l8s ends there; any other failure is an error.
+macro_rules! out {
+    ($($arg:tt)*) => {
+        $crate::write_out(format_args!($($arg)*))?
+    };
+}
+
+/// `out!`, then a new line.
+macro_rules! outln {
+    () => {
+        $crate::write_out(format_args!("\n"))?
+    };
+    ($($arg:tt)*) => {
+        $crate::write_out(format_args!("{}\n", format_args!($($arg)*)))?
+    };
+}
+
 mod cluster;
 mod cmd;
 mod config;
@@ -334,11 +352,16 @@ impl Text {
                 .render(&mut text)
                 .map_err(|e| format!("writing the manual page: {e}"))?,
         }
-        match std::io::stdout().write_all(&text) {
-            // A reader that stops early, as head does, has what it wanted.
-            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
-            written => written.map_err(|e| format!("printing to standard output: {e}")),
-        }
+        write_out(format_args!("{}", String::from_utf8_lossy(&text)))
+    }
+}
+
+/// Writes `text` to standard output, and flushes it, for `out!`.
+fn write_out(text: std::fmt::Arguments) -> Result<(), String> {
+    let mut stdout = std::io::stdout().lock();
+    match stdout.write_fmt(text).and_then(|()| stdout.flush()) {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => std::process::exit(0),
+        written => written.map_err(|e| format!("printing to standard output: {e}")),
     }
 }
 
@@ -669,7 +692,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         Command::Join(args) => args.run(&settings, dry_run).await?,
         Command::Status => {
             let (text, ready) = status::status(settings.client(false).await?, &settings).await?;
-            print!("{text}");
+            out!("{text}");
             if !ready {
                 return Ok(ExitCode::FAILURE);
             }
@@ -677,7 +700,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         Command::Models(command) => command.run(&settings, dry_run).await?,
         Command::User(command) => command.run(&settings, dry_run).await?,
         Command::Key(key) => key.command.run(&settings, dry_run).await?,
-        Command::Connect { request, .. } => print!("{}", request.run(&settings, dry_run).await?),
+        Command::Connect { request, .. } => out!("{}", request.run(&settings, dry_run).await?),
         Command::Chat {
             text,
             model,
@@ -687,7 +710,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         } => chat::chat(&settings, user.as_deref(), model, list, text).await?,
         Command::Env { shell, user, .. } => {
             let shell = shell.unwrap_or(Shell::default_for(Os::this()));
-            print!("{}", status::env(&settings, shell, user, dry_run).await?);
+            out!("{}", status::env(&settings, shell, user, dry_run).await?);
         }
         Command::Forward { port } => {
             status::forward(settings.client(false).await?, &settings, port, dry_run).await?;
@@ -790,20 +813,20 @@ impl Join {
 impl ModelsCommand {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         match self {
-            ModelsCommand::Catalog { lemonade_label, .. } => print!(
+            ModelsCommand::Catalog { lemonade_label, .. } => out!(
                 "{}",
                 models::catalog_table(&models::catalog(settings)?, &lemonade_label)
             ),
             ModelsCommand::Show { name, .. } => {
-                print!("{}", models::show(&models::catalog(settings)?, &name)?);
+                out!("{}", models::show(&models::catalog(settings)?, &name)?);
             }
             ModelsCommand::List { .. } => {
                 let client = settings.client(false).await?;
-                print!(
+                out!(
                     "{}",
                     people::printed::<Model>(client.clone(), &settings.namespace).await?
                 );
-                print!(
+                out!(
                     "\n{}",
                     people::printed::<ModelDeployment>(client, &settings.namespace).await?
                 );
@@ -814,7 +837,7 @@ impl ModelsCommand {
                     eprintln!("l8s: {note}");
                 }
                 if dry_run {
-                    print!("{plan}");
+                    out!("{plan}");
                 } else {
                     plan.run(settings).await?;
                 }
@@ -833,7 +856,7 @@ impl UserCommand {
                 people::add_user(client, namespace, &name, clearance, dry_run).await
             }
             UserCommand::List => {
-                print!("{}", people::printed::<User>(client, namespace).await?);
+                out!("{}", people::printed::<User>(client, namespace).await?);
                 Ok(())
             }
             UserCommand::Remove { name } => {
@@ -893,7 +916,7 @@ impl KeyCommand {
                     eprintln!(
                         "Issued a key to {user}, expiring at {expires_at}. It's shown only once:"
                     );
-                    println!("{}", issued.key);
+                    outln!("{}", issued.key);
                 } else {
                     let saved = settings.dirs.keys(namespace);
                     let id = String::from(KeyHash::of(&issued.key));
@@ -925,7 +948,7 @@ impl KeyCommand {
                 issuer.rotate(&target, expires).await
             }
             KeyCommand::List => {
-                print!("{}", people::printed::<Session>(client, namespace).await?);
+                out!("{}", people::printed::<Session>(client, namespace).await?);
                 Ok(())
             }
             KeyCommand::Close { id } => {

@@ -1,6 +1,5 @@
 //! `l8s chat`: one question to a model through the gateway, with a saved key, as an app asks it.
 
-use std::io::Write as _;
 use std::sync::Arc;
 
 use http_body_util::{BodyExt, Full};
@@ -128,7 +127,7 @@ pub async fn chat(
     let gateway = Gateway::of(settings, user).await?;
     if list {
         for model in gateway.models().await? {
-            println!("{model}");
+            outln!("{model}");
         }
         return Ok(());
     }
@@ -146,7 +145,6 @@ pub async fn chat(
         .await?
         .into_body();
     let mut pending = String::new();
-    let mut out = std::io::stdout();
     while let Some(frame) = answer.frame().await {
         let frame = frame.map_err(|e| e.to_string())?;
         let Some(data) = frame.data_ref() else {
@@ -160,13 +158,11 @@ pub async fn chat(
                     .pointer("/choices/0/delta/content")
                     .and_then(Value::as_str)
             {
-                write!(out, "{piece}")
-                    .and_then(|()| out.flush())
-                    .map_err(|e| e.to_string())?;
+                out!("{piece}");
             }
             pending = rest.to_owned();
         }
     }
-    println!();
+    outln!();
     Ok(())
 }

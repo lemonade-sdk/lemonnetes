@@ -424,7 +424,7 @@ pub async fn node_token(
     let Some(token) = issue(settings, ttl, None, dry_run).await? else {
         return Ok(());
     };
-    println!(
+    outln!(
         "{}",
         serde_json::to_string(&token).map_err(|e| e.to_string())?
     );
@@ -492,8 +492,8 @@ pub async fn issue(
     let on_k3s_networks = on_k3s_networks(&nodes, &services);
     let create = token_command(&kubeconfig, ttl);
     if dry_run {
-        print!("{}", Plan(vec![Step::Run(create)]));
-        println!(
+        out!("{}", Plan(vec![Step::Run(create)]));
+        outln!(
             "\nThen l8s prints the join token: K3s's token, with registry {registry}, K3s {k3s}, and the registry's CA, SHA-256 {}.",
             hex::encode(digest(&SHA256, registry_ca.as_bytes()))
         );
@@ -789,7 +789,7 @@ pub async fn join(
         settings,
     )?;
     if dry_run {
-        print!("{plan}");
+        out!("{plan}");
         return Ok(());
     }
     plan.run(settings).await?;
