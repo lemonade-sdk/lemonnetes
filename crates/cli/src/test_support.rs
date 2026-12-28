@@ -55,3 +55,33 @@ pub(crate) fn settings(
 pub(crate) fn alice(flags: crate::config::Flags) -> crate::config::Settings {
     settings(flags, "/home/alice/.config/l8s", "/home/alice/.cache/l8s")
 }
+
+/// A `ModelDeployment`, `name`, on Node `node`, of Model `model`, trusted for `trusted_for`, with
+/// `conditions`.
+pub(crate) fn engine(
+    name: &str,
+    node: &str,
+    model: &str,
+    trusted_for: &[&str],
+    conditions: &[serde_json::Value],
+) -> control::crd::ModelDeployment {
+    serde_json::from_value(serde_json::json!({
+        "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+        "kind": "ModelDeployment",
+        "metadata": {"name": name},
+        "spec": {"node": node, "model": model, "trustedFor": trusted_for},
+        "status": {"conditions": conditions}
+    }))
+    .unwrap()
+}
+
+/// Model `qwen-model`, served as `served_as`, approved for `approved_for`.
+pub(crate) fn model(served_as: &str, approved_for: &[&str]) -> control::crd::Model {
+    serde_json::from_value(serde_json::json!({
+        "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+        "kind": "Model",
+        "metadata": {"name": "qwen-model"},
+        "spec": {"name": served_as, "recipe": "llamacpp", "checkpoints": {}, "approvedFor": approved_for}
+    }))
+    .unwrap()
+}

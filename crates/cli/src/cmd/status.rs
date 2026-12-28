@@ -1135,6 +1135,7 @@ pub fn tls_config(ca: &[u8]) -> Result<rustls::ClientConfig, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{engine, model};
 
     fn service(json: serde_json::Value) -> Service {
         serde_json::from_value(json).unwrap()
@@ -1341,27 +1342,14 @@ mod tests {
         );
     }
 
-    fn model(approved_for: &[&str]) -> Model {
-        serde_json::from_value(serde_json::json!({
-            "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
-            "kind": "Model",
-            "metadata": {"name": "qwen-model"},
-            "spec": {"name": "Qwen3.6-35B-A3B", "recipe": "llamacpp", "checkpoints": {}, "approvedFor": approved_for}
-        }))
-        .unwrap()
-    }
-
     #[test]
     fn an_engine_s_tags_are_the_label_control_serves_it_at() {
         let tags = |trusted_for: &[&str], approved_for: &[&str]| {
-            let engine: ModelDeployment = serde_json::from_value(serde_json::json!({
-                "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
-                "kind": "ModelDeployment",
-                "metadata": {"name": "lemonade-qwen-1"},
-                "spec": {"node": "host-1", "model": "qwen-model", "trustedFor": trusted_for}
-            }))
-            .unwrap();
-            let models = BTreeMap::from([("qwen-model".to_owned(), model(approved_for))]);
+            let engine = engine("lemonade-qwen-1", "host-1", "qwen-model", trusted_for, &[]);
+            let models = BTreeMap::from([(
+                "qwen-model".to_owned(),
+                model("Qwen3.6-35B-A3B", approved_for),
+            )]);
             let (listed, _) = engine_table(
                 &[engine],
                 &models,
@@ -1386,20 +1374,14 @@ mod tests {
 
     #[test]
     fn each_engine_is_listed_on_its_host() {
-        let engine = |name: &str, node: &str, ready: &str| -> ModelDeployment {
-            serde_json::from_value(serde_json::json!({
-                "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
-                "kind": "ModelDeployment",
-                "metadata": {"name": name},
-                "spec": {"node": node, "model": "qwen-model", "trustedFor": []},
-                "status": {"conditions": [{
-                    "type": "Ready", "status": ready, "reason": "r", "message": "loading",
-                    "lastTransitionTime": "2026-12-07T00:00:00Z"
-                }]}
-            }))
-            .unwrap()
+        let engine = |name: &str, node: &str, ready: &str| {
+            let ready = serde_json::json!({
+                "type": "Ready", "status": ready, "reason": "r", "message": "loading",
+                "lastTransitionTime": "2026-12-07T00:00:00Z"
+            });
+            engine(name, node, "qwen-model", &[], &[ready])
         };
-        let models = BTreeMap::from([("qwen-model".to_owned(), model(&[]))]);
+        let models = BTreeMap::from([("qwen-model".to_owned(), model("Qwen3.6-35B-A3B", &[]))]);
         let engines = [
             engine("lemonade-qwen-1", "host-1", "True"),
             engine("lemonade-qwen-2", "host-5", "False"),
@@ -1461,18 +1443,17 @@ mod tests {
 
     #[test]
     fn an_engine_its_lemonade_holds_back_for_memory_says_so_and_not_its_pins() {
-        let engine: ModelDeployment = serde_json::from_value(serde_json::json!({
-            "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
-            "kind": "ModelDeployment",
-            "metadata": {"name": "lemonade-qwen"},
-            "spec": {"node": "host-1", "model": "qwen-model", "trustedFor": []},
-            "status": {"conditions": [{
+        let engine = engine(
+            "lemonade-qwen",
+            "host-1",
+            "qwen-model",
+            &[],
+            &[serde_json::json!({
                 "type": "Ready", "status": "False", "reason": "NotRegistered",
                 "message": "the Lemonade at 10.0.0.9:13305 hasn't registered it: its pod's register container logs say why, such as its model's files not matching their pins",
                 "lastTransitionTime": "2026-12-07T00:00:00Z"
-            }]}
-        }))
-        .unwrap();
+            })],
+        );
         let lemonade = |allocated: Option<&str>, pending: Option<&str>| -> Pod {
             serde_json::from_value(serde_json::json!({
                 "metadata": {"name": "lemonade-0", "annotations": allocated

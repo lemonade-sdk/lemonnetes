@@ -992,25 +992,17 @@ mod tests {
         );
     }
 
-    fn engine(conditions: &serde_json::Value) -> ModelDeployment {
-        serde_json::from_value(serde_json::json!({
-            "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
-            "kind": "ModelDeployment",
-            "metadata": {"name": "lemonade-qwen-1"},
-            "spec": {"node": "host-1", "model": "qwen", "trustedFor": []},
-            "status": {"conditions": conditions}
-        }))
-        .unwrap()
-    }
-
     #[test]
     fn an_engine_that_isn_t_ready_gives_its_reason_and_its_fix() {
         let condition = |kind: &str, status: &str, reason: &str, message: &str| {
             serde_json::json!({"type": kind, "status": status, "reason": reason, "message": message,
                                "lastTransitionTime": "2026-12-16T00:00:00Z"})
         };
+        let engine = |conditions: &[serde_json::Value]| {
+            crate::test_support::engine("lemonade-qwen-1", "host-1", "qwen", &[], conditions)
+        };
         assert_eq!(
-            engine_problem(&engine(&serde_json::json!([
+            engine_problem(&engine(&[
                 condition("Accepted", "True", "Applied", "serves public sessions only"),
                 condition(
                     "Ready",
@@ -1018,13 +1010,13 @@ mod tests {
                     "EndpointNotReady",
                     "Service lemonade has no ready endpoint"
                 ),
-            ])))
+            ]))
             .unwrap()
             .text,
             "Engine lemonade-qwen-1 on host-1: EndpointNotReady: Service lemonade has no ready endpoint; its Lemonade on host-1 isn't ready: see its row above, or l8s logs lemonade --host host-1"
         );
         assert_eq!(
-            engine_problem(&engine(&serde_json::json!([
+            engine_problem(&engine(&[
                 condition(
                     "Accepted",
                     "False",
@@ -1032,18 +1024,13 @@ mod tests {
                     "spec.model names no Model in this namespace"
                 ),
                 condition("Ready", "False", "NotAdmitted", ""),
-            ])))
+            ]))
             .unwrap()
             .text,
             "Engine lemonade-qwen-1 on host-1: ModelNotFound: spec.model names no Model in this namespace; declare its model in models (docs/playbooks/models.md, \"Declare models\")"
         );
         assert_eq!(
-            engine_problem(&engine(&serde_json::json!([condition(
-                "Ready",
-                "True",
-                "EngineReady",
-                ""
-            ),]))),
+            engine_problem(&engine(&[condition("Ready", "True", "EngineReady", "")])),
             None
         );
     }

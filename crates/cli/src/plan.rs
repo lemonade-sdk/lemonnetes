@@ -2703,18 +2703,14 @@ mod tests {
 
     #[test]
     fn an_install_waits_for_each_engine_not_yet_ready_and_says_its_reason() {
-        let engine = |name: &str, ready: Option<(&str, &str)>| -> ModelDeployment {
-            serde_json::from_value(serde_json::json!({
-                "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
-                "kind": "ModelDeployment",
-                "metadata": {"name": name},
-                "spec": {"node": "node-a", "model": "m", "trustedFor": []},
-                "status": {"conditions": ready.map_or_else(Vec::new, |(status, reason)| vec![serde_json::json!({
+        let engine = |name: &str, ready: Option<(&str, &str)>| {
+            let conditions = ready.map_or_else(Vec::new, |(status, reason)| {
+                vec![serde_json::json!({
                     "type": "Ready", "status": status, "reason": reason, "message": "why",
                     "lastTransitionTime": "2026-12-16T00:00:00Z"
-                })])}
-            }))
-            .unwrap()
+                })]
+            });
+            crate::test_support::engine(name, "node-a", "m", &[], &conditions)
         };
         let engines = [
             engine("ready", Some(("True", "EngineReady"))),

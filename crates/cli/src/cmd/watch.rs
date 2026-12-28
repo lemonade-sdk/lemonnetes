@@ -944,13 +944,13 @@ mod tests {
     }
 
     fn deployment(trusted_for: &[&str]) -> ModelDeployment {
-        serde_json::from_value(serde_json::json!({
-            "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
-            "kind": "ModelDeployment",
-            "metadata": {"name": "lemonade-finance-1"},
-            "spec": {"node": "host-1", "model": "qwen-model", "trustedFor": trusted_for}
-        }))
-        .unwrap()
+        crate::test_support::engine(
+            "lemonade-finance-1",
+            "host-1",
+            "qwen-model",
+            trusted_for,
+            &[],
+        )
     }
 
     #[test]
@@ -998,13 +998,7 @@ mod tests {
     #[test]
     fn an_engine_s_tags_are_the_label_control_serves_it_at() {
         let tags = |trusted_for: &[&str], approved_for: &[&str]| {
-            let model: Model = serde_json::from_value(serde_json::json!({
-                "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
-                "kind": "Model",
-                "metadata": {"name": "qwen-model"},
-                "spec": {"name": "Qwen3-0.6B", "recipe": "llamacpp", "checkpoints": {}, "approvedFor": approved_for}
-            }))
-            .unwrap();
+            let model = crate::test_support::model("Qwen3-0.6B", approved_for);
             let models = BTreeMap::from([("qwen-model".to_owned(), model)]);
             let engine = Engine::of(
                 deployment(trusted_for),
