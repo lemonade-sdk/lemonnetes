@@ -132,13 +132,15 @@ def test_each_job_with_the_build_s_files_waits_for_all_three_targets():
 
 
 DOWNLOAD = ROOT / "tests/e2e/test_updates.py"
-SHARDS = [
-    "download_upgrade",
-    "download_change",
-    "download_files",
-    "download_removal",
-    "download_rollback",
-]
+# Each marker of test_updates.py's tests, by the CI shard that runs it.
+SHARDS = {
+    "gateway_upgrade": "upgrade",
+    "download_upgrade": "download-upgrade",
+    "download_change": "download-change",
+    "download_files": "download-files",
+    "download_removal": "download-removal",
+    "download_rollback": "download-rollback",
+}
 
 
 def collected(markers: str | None) -> set[str]:
@@ -176,6 +178,6 @@ def test_each_job_that_runs_the_download_tests_runs_every_shard(job, full):
     shards = {
         combination["shard"]
         for combination in jobs(WORKFLOW.read_text(), job, full)
-        if combination["shard"].startswith("download")
+        if combination["shard"] in SHARDS.values()
     }
-    assert shards == {marker.replace("_", "-") for marker in SHARDS}, shards
+    assert shards == set(SHARDS.values()), shards

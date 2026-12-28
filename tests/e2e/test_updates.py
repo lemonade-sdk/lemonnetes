@@ -1,5 +1,6 @@
 """The download Job and updates: Lemonade takes turns with the Job only to change builds, reaches nothing itself, can't change its engine builds or models, keeps serving when the Job fails, and registers, drains, and replaces engines without a restart, dropping no request."""
 
+import base64
 import concurrent.futures
 import copy
 import datetime
@@ -9,6 +10,7 @@ import pathlib
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -22,8 +24,10 @@ from cluster import (
     Lemonade,
     Load,
     ended_as_a_removal_allows,
+    grants,
     helm,
     kubectl,
+    label,
     lemonade_api,
     release,
     restricted,
@@ -1645,3 +1649,128 @@ def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
     assert ended == [answer, drain], "the drain ended while an answer waited for a load"
     if through == "loopback":
         assert answered[0] == 200 and answered[1]["choices"], answered
+
+
+# A short request, as the gateway's tests ask the chat route.
+SAY_YES = {
+    "messages": [{"role": "user", "content": "Say yes."}],
+    "max_tokens": 8,
+    "enable_thinking": False,
+}
+
+
+@pytest.mark.slow
+@pytest.mark.gateway_upgrade
+@pytest.mark.timeout(2400, method="thread")
+def test_stable_diffusion_draws_an_image_of_the_requested_size(gateway, keys):
+    images = {
+        "name": "SD-Turbo-GGUF",
+        "recipe": "sd-cpp",
+        "weightsMiB": 1930,
+        "computeMiB": 7509,
+        "recipeOptions": {"sd-cpp_backend": "cpu"},
+        "checkpoints": {
+            "main": {
+                "checkpoint": "Green-Sky/SD-Turbo-GGUF:sd_turbo-f16-q8_0.gguf",
+                "files": {
+                    "sd_turbo-f16-q8_0.gguf": "d50be7655f0a554cf8041c145d88b210bd5f3c545423119dee62ae08cae51580"
+                },
+            }
+        },
+    }
+    # Served alone until the rollback, as a 1024x1024 image's memory beside CI's other engines is past the runner's.
+    upgraded = upgrade(
+        models=[images],
+        engines=[{"name": "images", "model": images["name"], "tags": ["finance"]}],
+    )
+    try:
+        assert upgraded.returncode == 0, upgraded.stderr
+        status, body, headers = gateway.retried(
+            "/v1/images/generations",
+            {
+                "model": images["name"],
+                "prompt": "a red apple on a white table",
+                "size": "256x256",
+                "steps": 1,
+                "response_format": "b64_json",
+            },
+            key=keys["finance"],
+            seconds=300,
+            timeout=1800,
+        )
+        assert status == 200, body
+        assert label(headers)["confidentiality"] == ["finance"]
+        png = base64.b64decode(body["data"][0]["b64_json"])
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
+        assert struct.unpack(">II", png[16:24]) == (256, 256)
+    finally:
+        roll_back()
+
+
+@pytest.mark.gateway_upgrade
+def test_an_upgrade_that_changes_an_engines_tags_replaces_it_and_routing_follows(
+    gateway, model, keys
+):
+    engines = [
+        {**engine, "tags": ["legal"]}
+        if sorted(engine["tags"]) == ["finance", "legal"]
+        else engine
+        for engine in values()["engines"]
+    ]
+    before = {
+        item["metadata"]["name"]: item["spec"]["trustedFor"]
+        for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
+            "items"
+        ]
+    }
+    upgraded = upgrade(engines=engines)
+    try:
+        assert upgraded.returncode == 0, upgraded.stderr
+        after = {
+            item["metadata"]["name"]: item["spec"]["trustedFor"]
+            for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
+                "items"
+            ]
+        }
+        assert {n: t for n, t in after.items() if t != ["legal"]} == {
+            n: t for n, t in before.items() if t != ["finance", "legal"]
+        }, (before, after)
+        (replaced,) = [n for n, t in after.items() if t == ["legal"]]
+        assert replaced not in before, (before, after)
+        status, chat, headers = gateway.retried(
+            "/v1/chat/completions",
+            {"model": model, **SAY_YES},
+            key=keys["legal"],
+            seconds=300,
+        )
+        assert status == 200, chat
+        assert label(headers)["confidentiality"] == ["legal"]
+        assert grants(label="legal")[-1]["l8s.deployment"] == replaced
+        status, refused, _ = gateway.call(
+            "/v1/chat/completions",
+            {"model": model, **SAY_YES},
+            key=keys["finance_legal"],
+        )
+        assert status == 403, refused
+        assert refused["error"]["code"] == "no_deployment_for_label", refused
+    finally:
+        roll_back()
+
+
+@pytest.mark.gateway_upgrade
+@pytest.mark.load_balancer
+def test_a_gateway_rollout_drops_nothing(gateway, model, keys):
+    with Load(
+        gateway, keys["finance"], model, threads=8, name="gateway-rollout"
+    ) as load:
+        time.sleep(10)
+        old = kubectl(
+            "get", "pods", "-l", "app.kubernetes.io/component=gateway", "-o", "name"
+        ).split()
+        started = time.monotonic()
+        kubectl("rollout", "restart", "deploy/lemonade-gateway")
+        kubectl("rollout", "status", "deploy/lemonade-gateway", "--timeout=10m")
+        kubectl("wait", "--for=delete", *old, "--timeout=700s")
+        ended = time.monotonic()
+        time.sleep(10)
+    load.whole(started, ended)

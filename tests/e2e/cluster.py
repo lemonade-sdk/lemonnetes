@@ -24,10 +24,22 @@ import urllib.request
 from collections.abc import Iterable, Iterator
 from typing import Self
 
+import fastjsonschema
 import pytest
 
 ROOT = pathlib.Path(__file__).parents[2]
 CHART = ROOT / "deploy/chart/lemonnetes"
+# The label header's schema, as the chart ships it.
+validate_label = fastjsonschema.compile(
+    json.loads((CHART / "label.schema.json").read_text())
+)
+
+
+def label(headers: dict | email.message.Message) -> dict:
+    """An answer's label header, checked against the chart's schema."""
+    value = json.loads(headers["l8s-label"])
+    validate_label(value)
+    return value
 
 
 def server_sent(lines: Iterable[bytes]) -> Iterator[tuple[float, dict | str]]:

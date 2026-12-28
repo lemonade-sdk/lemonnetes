@@ -218,7 +218,7 @@ export OPENAI_API_KEY
 kill "$forward"
 ```
 
-Then issue the tests' keys as a member of `l8s:operators`, and run the gateway's and the download Job's tests. They upgrade the install, so they need `--upgrades`. `-m "not slow"` skips tests that download more than 1 GB:
+Then issue the tests' keys as a member of `l8s:operators`, and run the gateway's tests and the updates'. The updates' upgrade the install, so they need `--upgrades`, and `-m "not slow"` skips one that downloads more than 1 GB:
 
 ```bash
 export PATH=/tmp/l8s-bin:$PATH
@@ -246,8 +246,8 @@ eval "$(l8s env --shell sh --gateway-url https://localhost:13308/v1)"
 export GATEWAY_CA=$L8S_CA
 curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null https://localhost:13308/readyz
 kubectl -n lemonade wait --for=delete "session/$expired" --timeout=2m
-.venv/bin/pytest tests/e2e/test_gateway.py --backend cpu --model Qwen3-0.6B --gateway https://localhost:13308 --upgrades -m "not slow"
-.venv/bin/pytest tests/e2e/test_updates.py --upgrades --gateway https://localhost:13308
+.venv/bin/pytest tests/e2e/test_gateway.py --backend cpu --model Qwen3-0.6B --gateway https://localhost:13308
+.venv/bin/pytest tests/e2e/test_updates.py --upgrades --gateway https://localhost:13308 -m "not slow"
 ```
 
 When you're done, end the port-forward, then run `kind delete cluster --name l8s` and `docker network rm l8s-kind`.

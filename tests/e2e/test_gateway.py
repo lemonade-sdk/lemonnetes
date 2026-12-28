@@ -1,6 +1,5 @@
 """The gateway: a key per person, an engine per label, and the fields it owns."""
 
-import base64
 import concurrent.futures
 import datetime
 import email.message
@@ -12,7 +11,6 @@ import pathlib
 import random
 import re
 import secrets
-import struct
 import time
 import urllib.request
 import uuid
@@ -21,23 +19,15 @@ import wave
 import fastjsonschema
 import pytest
 from cluster import (
-    CHART,
     Lemonade,
-    Load,
     engine_cache,
     gateway_metrics,
     grants,
     kubectl,
+    label,
     masked,
-    roll_back,
     server_sent,
-    upgrade,
     values,
-)
-
-# The label header's schema, as the chart ships it.
-validate_label = fastjsonschema.compile(
-    json.loads((CHART / "label.schema.json").read_text())
 )
 
 ANSWER = {
@@ -111,13 +101,6 @@ def gateway_setting(name: str) -> str:
         "jsonpath={.spec.template.spec.containers[0].env"
         f'[?(@.name=="{name}")].value}}',
     )
-
-
-def label(headers: dict | email.message.Message) -> dict:
-    """The answer's label header, checked against the chart's schema."""
-    value = json.loads(headers["l8s-label"])
-    validate_label(value)
-    return value
 
 
 def stream(
@@ -1234,54 +1217,6 @@ def test_no_engine_of_another_engines_model_for_the_label_is_forbidden(gateway, 
     assert body["error"]["code"] == "no_deployment_for_label", body
 
 
-@pytest.mark.slow
-@pytest.mark.upgrades
-@pytest.mark.timeout(2400, method="thread")
-def test_stable_diffusion_draws_an_image_of_the_requested_size(gateway, keys):
-    images = {
-        "name": "SD-Turbo-GGUF",
-        "recipe": "sd-cpp",
-        "weightsMiB": 1930,
-        "computeMiB": 7509,
-        "recipeOptions": {"sd-cpp_backend": "cpu"},
-        "checkpoints": {
-            "main": {
-                "checkpoint": "Green-Sky/SD-Turbo-GGUF:sd_turbo-f16-q8_0.gguf",
-                "files": {
-                    "sd_turbo-f16-q8_0.gguf": "d50be7655f0a554cf8041c145d88b210bd5f3c545423119dee62ae08cae51580"
-                },
-            }
-        },
-    }
-    # Served alone until the rollback, as a 1024x1024 image's memory beside CI's other engines is past the runner's.
-    upgraded = upgrade(
-        models=[images],
-        engines=[{"name": "images", "model": images["name"], "tags": ["finance"]}],
-    )
-    try:
-        assert upgraded.returncode == 0, upgraded.stderr
-        status, body, headers = gateway.retried(
-            "/v1/images/generations",
-            {
-                "model": images["name"],
-                "prompt": "a red apple on a white table",
-                "size": "256x256",
-                "steps": 1,
-                "response_format": "b64_json",
-            },
-            key=keys["finance"],
-            seconds=300,
-            timeout=1800,
-        )
-        assert status == 200, body
-        assert label(headers)["confidentiality"] == ["finance"]
-        png = base64.b64decode(body["data"][0]["b64_json"])
-        assert png[:8] == b"\x89PNG\r\n\x1a\n"
-        assert struct.unpack(">II", png[16:24]) == (256, 256)
-    finally:
-        roll_back()
-
-
 @pytest.mark.parametrize(
     ("method", "path"),
     [
@@ -1300,72 +1235,3 @@ def test_other_routes_are_not_served(gateway, keys, method, path):
         path, {} if method == "POST" else None, key=keys["finance"], method=method
     )
     assert status == 404, body
-
-
-@pytest.mark.upgrades
-def test_an_upgrade_that_changes_an_engines_tags_replaces_it_and_routing_follows(
-    gateway, model, keys
-):
-    engines = [
-        {**engine, "tags": ["legal"]}
-        if sorted(engine["tags"]) == ["finance", "legal"]
-        else engine
-        for engine in values()["engines"]
-    ]
-    before = {
-        item["metadata"]["name"]: item["spec"]["trustedFor"]
-        for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
-            "items"
-        ]
-    }
-    upgraded = upgrade(engines=engines)
-    try:
-        assert upgraded.returncode == 0, upgraded.stderr
-        after = {
-            item["metadata"]["name"]: item["spec"]["trustedFor"]
-            for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
-                "items"
-            ]
-        }
-        assert {n: t for n, t in after.items() if t != ["legal"]} == {
-            n: t for n, t in before.items() if t != ["finance", "legal"]
-        }, (before, after)
-        (replaced,) = [n for n, t in after.items() if t == ["legal"]]
-        assert replaced not in before, (before, after)
-        status, chat, headers = gateway.retried(
-            "/v1/chat/completions",
-            {"model": model, **ANSWER},
-            key=keys["legal"],
-            seconds=300,
-        )
-        assert status == 200, chat
-        assert label(headers)["confidentiality"] == ["legal"]
-        assert grants(label="legal")[-1]["l8s.deployment"] == replaced
-        status, refused, _ = gateway.call(
-            "/v1/chat/completions",
-            {"model": model, **ANSWER},
-            key=keys["finance_legal"],
-        )
-        assert status == 403, refused
-        assert refused["error"]["code"] == "no_deployment_for_label", refused
-    finally:
-        roll_back()
-
-
-@pytest.mark.upgrades
-@pytest.mark.load_balancer
-def test_a_gateway_rollout_drops_nothing(gateway, model, keys):
-    with Load(
-        gateway, keys["finance"], model, threads=8, name="gateway-rollout"
-    ) as load:
-        time.sleep(10)
-        old = kubectl(
-            "get", "pods", "-l", "app.kubernetes.io/component=gateway", "-o", "name"
-        ).split()
-        started = time.monotonic()
-        kubectl("rollout", "restart", "deploy/lemonade-gateway")
-        kubectl("rollout", "status", "deploy/lemonade-gateway", "--timeout=10m")
-        kubectl("wait", "--for=delete", *old, "--timeout=700s")
-        ended = time.monotonic()
-        time.sleep(10)
-    load.whole(started, ended)
