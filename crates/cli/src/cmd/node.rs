@@ -238,7 +238,7 @@ async fn wait_to_join(
         }
         if started.elapsed() > deadline {
             return Err(format!(
-                "{name} hasn't joined through its token in {}: once it has, l8s node admit {name} admits it, and l8s node trust {name} <tag> trusts it",
+                "{name} hasn't joined through its token in {}: once it has, l8s node admit {name} admits it, and kubectl label node {name} {TAG}<tag>=true, then l8s install, trusts it",
                 crate::cluster::live::wait(deadline)
             ));
         }
@@ -375,49 +375,6 @@ pub async fn add(
     Ok(())
 }
 
-/// Trusts Node `name` for `tag`'s data, or with `untrust`, no longer, then upgrades the release,
-/// which places or removes that tag's engines there; control stops sending a removed tag's
-/// requests there at once, before the upgrade.
-pub async fn trust(
-    settings: &Settings,
-    name: &str,
-    tag: &str,
-    untrust: bool,
-    dry_run: bool,
-) -> Result<(), String> {
-    check_tag(tag)?;
-    let label = format!("{TAG}{tag}");
-    let mut steps = vec![Step::Kube(if untrust {
-        Kube::UnlabelNode {
-            node: name.to_owned(),
-            label,
-        }
-    } else {
-        Kube::LabelNode {
-            node: name.to_owned(),
-            label,
-            value: "true".to_owned(),
-            uid: None,
-        }
-    })];
-    steps.extend(upgrade_with(settings, RELEASE_VERSION, std::iter::empty::<String>())?.0);
-    let plan = Plan(steps);
-    if dry_run {
-        out!("{plan}");
-        return Ok(());
-    }
-    plan.run(settings).await?;
-    eprintln!(
-        "l8s: {name} is {} for {tag}.",
-        if untrust {
-            "no longer trusted"
-        } else {
-            "trusted"
-        }
-    );
-    Ok(())
-}
-
 /// Stops serving on Node `name`: removes its kind and every tag label, so control sends it no
 /// request from then on, and its report, so l8s install doesn't make it a host again, then
 /// upgrades, which removes its Lemonade; its K3s agent stays for you to remove.
@@ -496,7 +453,7 @@ pub async fn admit_joined(settings: &Settings, name: &str, dry_run: bool) -> Res
         .run(settings)
         .await?;
     eprintln!(
-        "l8s: {name} is admitted and serves untagged engines; trust it for a tag with l8s node trust {name} <tag>."
+        "l8s: {name} is admitted and serves untagged engines; trust it for a tag with kubectl label node {name} {TAG}<tag>=true, then l8s install."
     );
     Ok(())
 }

@@ -434,11 +434,6 @@ enum NodeCommand {
         #[arg(long, default_value = "30m", value_parser = join::ttl)]
         ttl: SignedDuration,
     },
-    /// Trust a host for a tag's data, and place that tag's engines there.
-    Trust { name: String, tag: String },
-    /// Stop trusting a host for a tag's data: the gateway stops sending it that tag's requests at
-    /// once, and the upgrade after removes those engines.
-    Untrust { name: String, tag: String },
     /// Stop serving on a host: the gateway sends it no request from then on, and the upgrade after
     /// removes its Lemonade; its K3s agent stays, for you to remove.
     Remove { name: String },
@@ -818,12 +813,6 @@ impl NodeCommand {
         match self {
             NodeCommand::Add { name, trust, ttl } => {
                 node::add(settings, &name, &trust, ttl, dry_run).await
-            }
-            NodeCommand::Trust { name, tag } => {
-                node::trust(settings, &name, &tag, false, dry_run).await
-            }
-            NodeCommand::Untrust { name, tag } => {
-                node::trust(settings, &name, &tag, true, dry_run).await
             }
             NodeCommand::Remove { name } => node::remove(settings, &name, dry_run).await,
             NodeCommand::Admit { name } => node::admit_joined(settings, &name, dry_run).await,

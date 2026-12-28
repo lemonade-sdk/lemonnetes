@@ -70,7 +70,7 @@ Install on the K3s server, then add each host from there.
      <img alt="1: on the K3s server, l8s node add host-2 --trust finance prints an l8s join for host-2, with a token that works for 30 minutes and for that name alone. 2: on host-2, l8s join installs K3s's agent at the server's version, writes the registry's files, lets K3s's networks and ports through ufw if it's on, and reports the host's hardware on its own Node. 3: once host-2 registers, the server labels its Node under node-restriction.kubernetes.io/, with l8s-tag-finance and l8s-host-kind, and for a GPU host installs AMD's device plugin if the cluster runs none. 4: an upgrade places host-2's Lemonade, which pulls its models and serves." src="../assets/host-join.light.svg" width="720">
    </picture>
 
-   **What a host can't claim:** only `l8s node add` and `l8s node trust` trust a host for a tag, with labels K3s keeps a host from setting on itself. Its own hardware report decides only its kind. A host that joins any other way serves nothing, and `l8s status` names it. Keep tokens as secret as passwords: a holder can claim the name first.
+   **What a host can't claim:** only `l8s node add` and `kubectl label` on the server trust a host for a tag, with labels K3s keeps a host from setting on itself. Its own hardware report decides only its kind. A host that joins any other way serves nothing, and `l8s status` names it. Keep tokens as secret as passwords: a holder can claim the name first.
 
    **The first host you add pauses requests twice.** On a server that serves alone, `l8s node add` first switches it to several hosts, in two upgrades: one runs zot on the server, the next makes the server a host too, serving from zot. Models, keys, Users, and trust stay. Requests pause while Lemonade restarts, and on ROCm through its build: in [one test](../findings.md#on-the-strix-halos-cpu-switching-a-host-that-served-alone-to-several-took-124-s-requests-failed-for-21-s-and-one-got-no-answer-for-120-s) on a CPU, they failed for 21 s, then one got no answer for 120 s. Later hosts pause nothing.
 
@@ -97,10 +97,10 @@ Install on the K3s server, then add each host from there.
 Run these on the K3s server:
 
 - **Add a host:** `l8s node add`, as step 2 says.
-- **Trust a host for another tag:** `l8s node trust host-2 legal`. It upgrades to place that tag's engines there.
-- **Stop trusting a host for a tag:** `l8s node untrust host-2 finance`. The gateway stops sending it that tag's requests at once, and the upgrade removes those engines.
+- **Trust a host for another tag:** `kubectl label node host-2 node-restriction.kubernetes.io/l8s-tag-legal=true`, then `l8s install`, which places that tag's engines there.
+- **Stop trusting a host for a tag:** `kubectl label node host-2 node-restriction.kubernetes.io/l8s-tag-finance-`, then `l8s install`. The gateway stops sending it that tag's requests at once, and the upgrade removes those engines.
 - **Remove a host:** `l8s node remove host-2` stops its requests at once, and removes its Lemonade. Then run `sudo /usr/local/bin/k3s-agent-uninstall.sh` on the host, and `kubectl delete node host-2` on the server.
-- **Admit a host that joined with `l8s node token`:** `l8s node admit host-2` gives it a kind and serves untagged engines on it; trust it with `l8s node trust`.
+- **Admit a host that joined with `l8s node token`:** `l8s node admit host-2` gives it a kind and serves untagged engines on it; trust it for a tag as above.
 
 ## Override with values
 
