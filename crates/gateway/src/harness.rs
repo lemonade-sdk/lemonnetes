@@ -536,25 +536,6 @@ pub(crate) fn world(
     (world.control, engines)
 }
 
-pub(crate) fn unready() -> (
-    Control,
-    Writer<EndpointSlice>,
-    EndpointSlice,
-    Writer<ModelDeployment>,
-    std::net::TcpListener,
-    Writer<Model>,
-) {
-    let (world, engine, ready) = World::unready();
-    (
-        world.control,
-        world.slices,
-        ready,
-        world.deployments,
-        engine.0,
-        world.models,
-    )
-}
-
 pub(crate) fn unlisted() -> Control {
     World::unlisted().control
 }
@@ -677,35 +658,6 @@ pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node
     (alice, session, model, deployment, node, slice)
 }
 
-/// Sends a chat request under `key` and returns the call, and on `engines`, which engine took
-/// it and its open socket.
-pub(crate) async fn chat_on(
-    gateway: &Arc<Gateway>,
-    engines: &[tokio::net::TcpListener],
-    key: &str,
-) -> (
-    tokio::task::JoinHandle<Result<Response<Body>, Infallible>>,
-    usize,
-    tokio::net::TcpStream,
-) {
-    let call = tokio::spawn(
-        gateway.clone().handle(
-            Request::post("/v1/chat/completions")
-                .header(AUTHORIZATION, format!("Bearer {key}"))
-                .body(Full::new(Bytes::from_static(
-                    br#"{"model": "Qwen3-0.6B", "messages": []}"#,
-                )))
-                .unwrap(),
-        ),
-    );
-    let (taken, mut socket) = tokio::select! {
-        accepted = engines[0].accept() => (0, accepted.unwrap().0),
-        accepted = engines[1].accept() => (1, accepted.unwrap().0),
-    };
-    received(&mut socket).await;
-    (call, taken, socket)
-}
-
 pub(crate) async fn answer(
     call: tokio::task::JoinHandle<Result<Response<Body>, Infallible>>,
     mut socket: tokio::net::TcpStream,
@@ -768,79 +720,6 @@ pub(crate) fn answer_with(
         socket.write_all(&written).await
     });
     sent
-}
-
-/// A gateway with `slot_wait` and `hold`, whose one engine's one slot a stream holds: the
-/// stream's engine socket, its collected body, the control, the engine's listener, its address,
-/// and the writers of its deployments and models.
-pub(crate) async fn held_by_a_stream(
-    slot_wait: Duration,
-    hold: Duration,
-) -> (
-    Arc<Gateway>,
-    tokio::net::TcpStream,
-    tokio::task::JoinHandle<Result<http_body_util::Collected<Bytes>, BoxError>>,
-    Control,
-    tokio::net::TcpListener,
-    String,
-    (Writer<ModelDeployment>, Writer<Model>),
-) {
-    let (control, mut slices, ready, deployments, engine, models) = unready();
-    let address = engine.local_addr().unwrap().to_string();
-    slices.apply_watcher_event(&watcher::Event::Apply(ready));
-    control.observe::<EndpointSlice>(&Ok(watcher::Event::Apply(EndpointSlice::default())));
-    let engine = tokio::net::TcpListener::from_std(engine).unwrap();
-    let gateway = Arc::new(Gateway::new(
-        control.clone(),
-        Config {
-            engine_parallel: 1,
-            slot_wait,
-            hold,
-            ..config()
-        },
-    ));
-    let streamed = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
-    let holder = tokio::spawn(
-        gateway
-            .clone()
-            .handle(chat(KEY, "/v1/chat/completions", streamed)),
-    );
-    let (mut first, _) = engine.accept().await.unwrap();
-    received(&mut first).await;
-    first
-        .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n")
-        .await
-        .unwrap();
-    let holder = holder.await.unwrap().unwrap();
-    let streaming = tokio::spawn(holder.into_body().collect());
-    (
-        gateway,
-        first,
-        streaming,
-        control,
-        engine,
-        address,
-        (deployments, models),
-    )
-}
-
-/// Returns once a request waits for a slot of `engine`, or fails after 5 s.
-pub(crate) async fn waits_at(gateway: &Gateway, engine: &str) {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while waiting(gateway, engine) < 1 {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap_or_else(|_| panic!("no request waited for a slot of {engine}"));
-}
-
-/// The audit lines in `logged` that name `event`.
-pub(crate) fn audited(logged: &Captured, event: &str) -> usize {
-    String::from_utf8_lossy(&logged.0.lock().unwrap())
-        .lines()
-        .filter(|line| line.contains(&format!(r#""{event}""#)))
-        .count()
 }
 
 /// A chat request under `key` with `body`.
