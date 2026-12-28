@@ -6,13 +6,13 @@ Checked with its chart 0.3.0 and images 0.3.0, from the commit [Run AMD's soluti
 
 ## What it needs
 
-- **A chat model:** Qwen3-VL-8B-Instruct-GGUF, AMD's choice for Radeon GPUs. Name it in `llm.model` in [values.yaml](../../../deploy/blueprints/pdf-to-podcast/chart/values.yaml). CI uses Qwen3-4B-Instruct-2507-GGUF on the CPU, which failed 1 of 3 podcasts of the sample PDF, with `Failed to structure podcast outline: empty result`.
-- **A `ctxSize` that holds the longest request,** prompt and answer: 5,727 tokens for the 4-page sample PDF, more than the CPU's default of 4,096. A longer PDF needs more, since its summary's prompt carries its whole text.
-- **A speech model, with an engine at the key's tags:** kokoro-v1, in place of AMD's Qwen3-TTS, which Lemonade doesn't serve. The chart's default engines serve chat models alone, so declare one in `engines`, as [Declare models](../models.md#declare-models) says. Without one, the gateway answers speech with 403 `no_deployment_for_label`.
+- **A chat model:** Qwen3-VL-8B-Instruct-GGUF, AMD's choice for Radeon GPUs. Name it in `llm.model` in [values.yaml](../../../deploy/blueprints/pdf-to-podcast/chart/values.yaml). CI uses Qwen3-4B-Instruct-2507-GGUF on the CPU, which fails some podcasts with `Failed to structure podcast outline: empty result`.
+- **A `ctxSize` that holds the longest request:** 5,727 tokens for the 4-page sample PDF, more than the CPU's default of 4,096. A longer PDF needs more.
+- **A speech model, with an engine at the key's tags:** kokoro-v1, in place of AMD's Qwen3-TTS, which Lemonade doesn't serve. Declare its engine in `engines`, as [Declare models](../models.md#declare-models) says; without one, the gateway answers speech with 403 `no_deployment_for_label`.
 - **The internet once,** for step 5's PDF models, and an image you build.
 
 > [!WARNING]
-> The page's voice list is still Qwen3-TTS's: Vivian, Ryan, Aiden, and the rest. Kokoro answers each of those names with 500 `backend returned HTTP 500`, and the podcast fails as it starts to speak. Keep the defaults, Onyx and Echo, Kokoro's American male voices, or type one of Kokoro's into the field: OpenAI's names, such as `nova` or `fable`, or Kokoro's own, such as `af_heart` or `bm_george`. The hosts take the voices' names. Kokoro takes no style.
+> The page's voice list is still Qwen3-TTS's, such as Vivian or Ryan, and Kokoro fails the podcast on each of them. Keep the defaults, Onyx and Echo, or type one of Kokoro's voices into the field, such as `nova`, `af_heart`, or `bm_george`.
 
 ## Install it
 
@@ -64,7 +64,7 @@ Checked with its chart 0.3.0 and images 0.3.0, from the commit [Run AMD's soluti
    kubectl -n "$ns" rollout status deployment/aimsb-pdf-to-podcast-pp-app --timeout=15m
    ```
 
-   The first line puts docling's layout and table models, about 506 MiB from Hugging Face, on the app's volume. The worker runs with `HF_HUB_OFFLINE=1` and reads them there. Without them, a PDF fails with `Cannot find an appropriate cached snapshot folder`.
+   The first line puts docling's layout and table models, about 506 MiB, on the app's volume, where the offline worker reads them. Without them, a PDF fails with `Cannot find an appropriate cached snapshot folder`.
 
 ## Make a podcast
 
@@ -109,20 +109,11 @@ $transcript = Invoke-RestMethod "http://localhost:8000/podcasts/$id/transcript?u
 curl.exe -sf -o podcast.mp3 "http://localhost:8000/podcasts/$id/audio?user_id=bob"
 ```
 
-**What you should see:** on kind, on a 32-core host shared with other work, with Qwen3-4B-Instruct-2507-GGUF on the CPU at a `ctxSize` of 16,384:
-
-- **Time:** 1,043 seconds from the request to the podcast.
-- **The podcast:** 18 lines of dialogue, and 110 seconds of audio, in a 110 KB MP3.
-- **No restarts,** with the worker's memory at 2,323 MiB at its peak.
-
-Not measured yet: Qwen3-VL-8B-Instruct-GGUF on a GPU, and a PDF of more than 4 pages.
+**What you should see:** on kind, with Qwen3-4B-Instruct-2507-GGUF on the CPU at a `ctxSize` of 16,384, a podcast of 18 lines of dialogue and 110 seconds of audio, after 1,043 seconds.
 
 ## How it's wired
 
-A worker converts each PDF to text with docling's models, outside the gateway. Then the app calls the models through the [key sidecar](README.md#point-a-blueprint-at-the-gateway) and the gateway:
-
-- **Chat,** one request at a time: a summary of each PDF, an outline, then each segment's text and dialogue, and the whole dialogue as JSON. The summaries' prompts carry each PDF's whole text.
-- **Speech,** one request per line of dialogue, 4 at once. Unless you pick **Full audio**, only the lines in the first 3,000 characters are spoken.
+A worker converts each PDF to text with docling's models, outside the gateway. Then the app calls the models through the [key sidecar](README.md#point-a-blueprint-at-the-gateway): chat requests, with each PDF's whole text in its summary's prompt, and one speech request per line of dialogue. Unless you pick **Full audio**, only the lines in the first 3,000 characters are spoken.
 
 - **The documents:** the PDFs, their text, the transcripts, and the audio stay on the app's volume until you delete the namespace. A transcript holds every prompt the app sent and every answer.
 - **Who reads a podcast:** anyone who reaches the app's ports and knows its ID and user name, which anyone can set; the page uses `test-userid`.
@@ -131,15 +122,9 @@ A worker converts each PDF to text with docling's models, outside the gateway. T
 
 [The kustomization](../../../deploy/blueprints/pdf-to-podcast/chart/kustomization.yaml) and [its values](../../../deploy/blueprints/pdf-to-podcast/chart/values.yaml) set:
 
-- **The key sidecar** for the chat and speech services.
-- **The worker, without a key or sidecar,** and without its init containers, which wait for the model.
-- **The app's and worker's image,** `l8s-bp-pdf-to-podcast:0.3.0`, from step 3: AMD's, with its chat client's limit of 150 seconds a request raised to 900, the gateway's 300 seconds' wait for a slot and 600 for the answer. The app tries a request 5 times, then fails the podcast: on a loaded host, 150 seconds once failed it with `Failed to combine dialogues`. Its packages are past every HIGH or CRITICAL vulnerability with a fix, by Trivy, and it drops pip, kernel headers, and compilers.
-- **The volumes** from `local-path`, and the app's as `ReadWriteOnce`, which serves the app and the worker on one host, in place of AMD's own NFS, `mlstorage` and `ReadWriteMany`.
-- **Memory** near each container's peak, with no CPU limit. The worker's peak came from a 4-page PDF: a longer one takes more.
-- **No volume for the page,** which writes only to `/tmp`, in place of the chart's 20Gi.
-- **No liveness probe.** The chart's restarts the app after one missed answer, losing the podcast in progress.
-- **A restart that stops the old app first,** so step 5 needs no room for a second app.
-- **Redis without snapshots,** `--save ""`: as user 1000, it can't write the image's `/data`, and a failed snapshot makes it refuse writes.
+- **The image** step 3 builds: AMD's, with its chat client's limit of 150 seconds a request raised to 900, and its packages past every HIGH or CRITICAL vulnerability with a fix, by Trivy.
+- **The app's volume** as `ReadWriteOnce` from `local-path`, so the app and the worker share one host, in place of AMD's NFS. The worker holds no key.
+- **Memory** near each container's peak, from a 4-page PDF: a longer one takes more.
 
 ## Remove it
 

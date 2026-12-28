@@ -1,13 +1,11 @@
 # Agentic RAG
 
-[Agentic RAG](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/agentic-rag) answers questions from documents you give it, with citations. You upload PDFs or text files into a collection and ask a question; an agent searches the collection as often as it needs, and answers from the passages it found.
-
-Checked with its chart 0.7.1, from the commit `bb233d0cc997c3da39fd8f5d1263103f2140c466`.
+[Agentic RAG](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/agentic-rag) answers questions from documents you give it, with citations. You upload PDFs or text files into a collection and ask a question; an agent searches the collection as often as it needs, and answers from the passages it found. Checked with its chart 0.7.1, from the commit `bb233d0cc997c3da39fd8f5d1263103f2140c466`.
 
 ## What it needs
 
-- **A chat model that calls tools:** [chart/values.yaml](../../../deploy/blueprints/agentic-rag/chart/values.yaml) names AMD's choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, in `llm.model`. It hasn't run this blueprint on a GPU yet. CI runs Qwen3-4B-Instruct-2507-GGUF on the CPU.
-- **An embedding model, with an engine at the key's tags:** Qwen3-Embedding-0.6B-GGUF, in place of AMD's multilingual-e5-large-instruct, which has no GGUF from its authors for Lemonade's llama.cpp. The chart's default engines serve chat models alone, as [Declare models](../models.md#declare-models) says. One collection can't mix two embedding models: change the model, and upload the documents again.
+- **A chat model that calls tools:** [chart/values.yaml](../../../deploy/blueprints/agentic-rag/chart/values.yaml) names AMD's choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, in `llm.model`, not yet run here on a GPU. CI runs Qwen3-4B-Instruct-2507-GGUF on the CPU.
+- **An embedding model, with an engine at the key's tags:** Qwen3-Embedding-0.6B-GGUF, in place of AMD's multilingual-e5-large-instruct, which has no GGUF from its authors. The chart's default engines serve chat models alone, as [Declare models](../models.md#declare-models) says. One collection can't mix two embedding models: change the model, and upload the documents again.
 
 ## Install it
 
@@ -44,9 +42,7 @@ Forward the app's port. On Windows, run it in a second PowerShell window, withou
 kubectl -n "$ns" port-forward svc/aimsb-agentic-rag-rag-agent-app 7860:80 >/dev/null &
 ```
 
-Open `http://localhost:7860`. Upload a document into a collection, and ask about it. The answer cites the passages it used.
-
-Or from the shell: upload a short document, ask about it, and print the answer and how many passages it cites:
+Open `http://localhost:7860`. Upload a document into a collection, and ask about it. The answer cites the passages it used. Or from the shell: upload a short document, ask about it, and print the answer and how many passages it cites:
 
 ```bash
 printf 'The Lemon Grove clinic keeps its on-call roster here. On Tuesdays, the on-call nurse is alice, at extension 4417. On Thursdays, it is bob, at extension 5520.\n' > roster.txt
@@ -66,21 +62,11 @@ $answer.answer
 $answer.citations.Count
 ```
 
-**What you should see:** on kind on the CPU, with engines of Qwen3-4B-Instruct-2507 (a `ctxSize` of 16,384) and Qwen3-Embedding-0.6B (8,192) for keys with no tags, the steps took 90 seconds, from the chart's download to the answer. The answer read "The on-call nurse at the Lemon Grove clinic on Tuesdays is alice, at extension 4417.", citing `roster.txt`'s one chunk. Bob's key made 7 requests, each granted, with no 429s, and no pod restarted.
+**What you should see:** on kind on the CPU, with engines of Qwen3-4B-Instruct-2507 (a `ctxSize` of 16,384) and Qwen3-Embedding-0.6B (8,192) for keys with no tags, the steps took 90 seconds, from the chart's download to the answer. The answer read "The on-call nurse at the Lemon Grove clinic on Tuesdays is alice, at extension 4417.", citing `roster.txt`'s one chunk.
 
 ## How it's wired
 
-The agent searches through an MCP server over a ChromaDB vector store. Every model call goes through the [key sidecar](README.md#point-a-blueprint-at-the-gateway) and the gateway: the agent's chat, and an embedding of each chunk and each search. The documents, their chunks, and their embeddings stay on ChromaDB's volume until you clear the collection or delete the namespace. The pods have no internet.
-
-[The blueprint's folder](../../../deploy/blueprints/agentic-rag) sets, in [chart/values.yaml](../../../deploy/blueprints/agentic-rag/chart/values.yaml) and [chart/kustomization.yaml](../../../deploy/blueprints/agentic-rag/chart/kustomization.yaml):
-
-- **The key sidecar** in the agent's pod and the MCP server's. The app's embedding requests and model lookups send no key, and get bob's from the sidecar.
-- **The embedding model's address:** the app takes the first model `/v1/models` lists as its embedding model, with no setting for it. So `embedding.existingService` is the sidecar's `/m/Qwen3-Embedding-0.6B-GGUF`, which lists that model alone. On kind, five malformed paths in its place, such as `..` and encoded slashes, went on to the gateway, which answered 404.
-- **The MCP server's image:** the agent's, by digest, in place of Python's own. Its start-up `pip install` reads the same `requirements.txt` the agent's image was built from, so it finds each package installed, and reaches nothing.
-- **No init containers.** Both pods' init containers install curl with `apk add`, which needs root and the internet. Without them, Kubernetes restarts a pod until what it needs answers.
-- **ChromaDB's volume** from `local-path`, in place of AMD's `mlstorage`, and its image by digest.
-- **`HF_HUB_OFFLINE`:** the app looks up a tokenizer by the embedding model's name, which Hugging Face doesn't have. Offline, the lookup fails at once, and the app counts characters instead.
-- **Memory:** 256 MiB requested for each of the agent, the MCP server, and ChromaDB, with a tenth of a CPU, and at most 1 GiB, or 2 GiB for ChromaDB, whose use grows with the collections. AMD's chart reserves 4, 2, and 4 GiB. On kind, with the roster above, their peaks were 159, 132, and 16 MiB.
+The agent searches through an MCP server over a ChromaDB vector store. Every model call goes through the [key sidecar](README.md#point-a-blueprint-at-the-gateway) and the gateway: the agent's chat, and an embedding of each chunk and each search. The documents, their chunks, and their embeddings stay on ChromaDB's volume until you clear the collection or delete the namespace. The pods have no internet. The app takes the first model `/v1/models` lists as its embedding model, with no setting for it, so [chart/values.yaml](../../../deploy/blueprints/agentic-rag/chart/values.yaml) points `embedding.existingService` at the sidecar's `/m/Qwen3-Embedding-0.6B-GGUF`, which lists that model alone.
 
 ## Remove it
 

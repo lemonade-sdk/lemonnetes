@@ -1,14 +1,12 @@
 # Agentic translation
 
-[Agentic translation](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/agentic-translation) translates text with three agents that check each other, for anyone who translates documents. You enter a text, its language, the language to translate into, and optional instructions; an action agent translates, a critique agent reviews it, and in the second round a judge says whether it's good enough.
-
-Checked with its chart 0.8.10, from the commit [Run AMD's solution blueprints](README.md) names.
+[Agentic translation](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/agentic-translation) translates text with three agents that check each other, for anyone who translates documents. You enter a text, its language, the language to translate into, and optional instructions; an action agent translates, a critique agent reviews it, and in the second round a judge says whether it's good enough. Checked with its chart 0.8.10, from the commit [Run AMD's solution blueprints](README.md) names.
 
 ## What it needs
 
-- **A chat model that writes the target language:** Qwen3-VL-8B-Instruct-GGUF, from the [catalog](../models.md#declare-models), AMD's own choice for Radeon GPUs. Name it in `llm.model` in [values.yaml](../../../deploy/blueprints/agentic-translation/chart/values.yaml). CI uses Qwen3-4B-Instruct-2507-GGUF on the CPU. Its requests on kind were at most 1,641 tokens, under the CPU's default `ctxSize` of 4,096.
-- **An image you build,** with Docker, as [Build a blueprint's image](README.md#build-a-blueprints-image) says.
-- **Text only:** the blueprint can transcribe recorded speech with Qwen3-ASR, which Lemonade doesn't serve. Its chart leaves that off by default, as here.
+- **A chat model that writes the target language:** AMD's choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, in `llm.model` in [values.yaml](../../../deploy/blueprints/agentic-translation/chart/values.yaml). CI uses Qwen3-4B-Instruct-2507-GGUF on the CPU, whose requests on kind stayed under the CPU's default `ctxSize` of 4,096.
+- **An image you build,** with Docker.
+- **Text only:** transcribing recorded speech needs Qwen3-ASR, which Lemonade doesn't serve, so it stays off, as in AMD's chart.
 
 ## Install it
 
@@ -58,9 +56,7 @@ Forward the app's port. On Windows, run it in a second PowerShell window, withou
 kubectl -n "$ns" port-forward svc/aimsb-agentic-translation-tr 5000:5000 >/dev/null &
 ```
 
-Open `http://localhost:5000`. Pick the languages, enter a text, and press **Translate**. The page shows each agent's turn as it arrives, then the final translation. Stop the port-forward when you're done: anyone who reaches the port translates as bob.
-
-Or translate one from the shell, and print the last translation and the judge's verdicts:
+Open `http://localhost:5000`. Pick the languages, enter a text, and press **Translate**. The page shows each agent's turn as it arrives, then the final translation. Stop the port-forward when you're done: anyone who reaches the port translates as bob. Or translate one from the shell, and print the last translation and the judge's verdicts:
 
 ```bash
 curl -sfN --retry 30 --retry-delay 2 --retry-all-errors -H 'Content-Type: application/json' -d '{"context": {"source_language": "English", "target_language": "French", "source_text": "Alice and Bob share a small garden behind their house. Every spring they plant tomatoes, beans, and basil, and every summer they argue about who watered the plants last."}}' http://localhost:5000/translate > translation.ndjson
@@ -80,17 +76,10 @@ $turns = (Invoke-RestMethod -Method Post -ContentType "application/json" -Body $
 
 ## How it's wired
 
-The app runs two rounds, and splits a text of 2,000 tokens or more into chunks, each translated so. Every model call goes through the [key sidecar](README.md#point-a-blueprint-at-the-gateway) and the gateway, one at a time: per round, a translation, its critique, and from the second round the judge's verdict. Each carries the source text, or one chunk, and the translations and critiques so far.
+The app runs two rounds, one model call at a time through the [key sidecar](README.md#point-a-blueprint-at-the-gateway): a translation, its critique, and in the second round the judge's verdict. A text of 2,000 tokens or more goes in chunks. Nothing is stored: texts and translations pass through the app's memory to the model and back to the page.
 
-- **What it stores:** nothing. The texts and translations pass through the app's memory to the model and back to the page.
-- **The internet:** none. The image holds what the app downloads otherwise, and the pod's request to `https://huggingface.co` failed with `Network is unreachable`.
-- **Other sites' pages:** the app sends no CORS headers, and `/translate` takes only JSON, so another site's page can't run a translation through your port-forward: a `text/plain` post got 400.
-
-[The blueprint's folder](../../../deploy/blueprints/agentic-translation) sets, in [chart/values.yaml](../../../deploy/blueprints/agentic-translation/chart/values.yaml) and [chart/kustomization.yaml](../../../deploy/blueprints/agentic-translation/chart/kustomization.yaml):
-
-- **The image,** `l8s-bp-agentic-translation:0.8.10`, which step 3 builds from AMD's, by digest. It adds tiktoken's `cl100k_base` encoding, which the app downloads otherwise to count and split the text, and fixes for the vulnerabilities a scan finds in AMD's image: Debian's updates, and newer Python packages, among them LangChain 1.7.0 and Transformers 5.27.1. It removes pip, which the app doesn't run, and whose vendored setuptools 70.3.0 Trivy flags.
-- **`HF_HUB_OFFLINE=1`,** so the app's look-up of the model's tokenizer on Hugging Face fails at once, and it counts with `cl100k_base` instead.
-- **Memory:** 256 MiB requested, and 1 GiB at most, with a tenth of a CPU, in place of the chart's 4 GiB and a CPU. On kind, the app's peak was 207 MiB, and the key sidecar's 16 MiB.
+- **No internet.** The image holds what the app would otherwise download, such as tiktoken's `cl100k_base` encoding, which it counts tokens with.
+- **Other sites' pages** can't run a translation through your port-forward: the app sends no CORS headers, and `/translate` takes only JSON.
 
 ## Remove it
 
