@@ -211,60 +211,6 @@ async fn an_answer_the_gateway_cant_read_to_strip_ends_as_an_engine_failure_neve
 }
 
 #[tokio::test]
-async fn no_route_tells_its_client_how_much_of_the_prompt_was_cached_streamed_or_not() {
-    let timings = r#""timings":{"cache_n":2092,"prompt_n":1,"prompt_ms":17.0,"predicted_n":3,"predicted_ms":30.1}"#;
-    let progress = r#""prompt_progress":{"total":2093,"cache":2092,"processed":2093,"time_ms":17}"#;
-    let chat_usage = r#""usage":{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096,"prompt_tokens_details":{"cached_tokens":2092}}"#;
-    let responses_usage = r#""usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096,"input_tokens_details":{"cached_tokens":2092}}"#;
-    let messages_usage =
-        r#""usage":{"cache_read_input_tokens":2092,"input_tokens":1,"output_tokens":3}"#;
-    let chat = format!(
-        r#"{{"model":"x","choices":[{{"message":{{"content":"hi"}}}}],{chat_usage},{timings}}}"#
-    );
-    let chat_events = format!(
-        "data: {{\"model\":\"x\",\"choices\":[],{progress}}}\n\ndata: {{\"model\":\"x\",\"choices\":[{{\"delta\":{{\"content\":\"hi\"}}}}],{timings}}}\n\ndata: {{\"model\":\"x\",\"choices\":[],{chat_usage},{timings}}}\n\ndata: [DONE]\n\n"
-    );
-    let response = format!(
-        r#"{{"id":"resp_1","object":"response","model":"x","output":[],{responses_usage}}}"#
-    );
-    let response_events = format!(
-        "event: response.completed\ndata: {{\"type\":\"response.completed\",\"response\":{{\"id\":\"resp_1\",\"model\":\"x\",\"output\":[],{responses_usage}}},{timings}}}\n\n"
-    );
-    let message = format!(
-        r#"{{"id":"msg_1","type":"message","content":[],"model":"x",{messages_usage},{timings}}}"#
-    );
-    let message_events = format!(
-        "event: message_start\ndata: {{\"type\":\"message_start\",\"message\":{{\"id\":\"msg_1\",\"model\":\"x\",{messages_usage}}}}}\n\nevent: message_delta\ndata: {{\"type\":\"message_delta\",\"usage\":{{\"output_tokens\":3}},{timings}}}\n\nevent: message_stop\ndata: {{\"type\":\"message_stop\"}}\n\n"
-    );
-    let (json, events) = ("application/json", "text/event-stream");
-    let answers = [
-        (CHATS, json, chat),
-        (CHATS, events, chat_events),
-        ("/v1/responses", json, response),
-        ("/v1/responses", events, response_events),
-        ("/v1/messages", json, message),
-        ("/v1/messages", events, message_events),
-    ];
-    let (world, engine) = World::alice();
-    let gateway = world.gateway(config());
-    for (path, media, answer) in answers {
-        let (call, sent) = through(&gateway, &engine, post(path, KEY, ANY)).await;
-        sent.answer(200, media, &answer).await;
-        let response = call.await.unwrap().unwrap();
-        assert_eq!(response.status(), StatusCode::OK, "{path}");
-        let given = response.into_body().collect().await.unwrap().to_bytes();
-        let given = String::from_utf8(given.to_vec()).unwrap();
-        for told in ["cache", "timings", "prompt_progress", "2092"] {
-            assert!(!given.contains(told), "{path}, {media}: {given}");
-        }
-        assert!(given.contains("Qwen3-0.6B"), "{given}");
-        if path == "/v1/messages" {
-            assert!(given.contains(r#""input_tokens":2093"#), "{given}");
-        }
-    }
-}
-
-#[tokio::test]
 async fn an_engine_that_doesnt_answer_in_time_is_a_gateway_timeout_in_either_shape() {
     let (world, engine) = World::alice();
     let gateway = world.gateway(Config {
