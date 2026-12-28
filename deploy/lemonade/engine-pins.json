@@ -146,5 +146,55 @@
    }
   }
  },
+ "heads": {
+  "therock-dist-linux-gfx101X-dgpu-10.2.0.tar.gz": {
+   "etag": "\"d9101b270ccd4a38ab5cb120526cc970-17\"",
+   "size": 2165178320
+  },
+  "therock-dist-linux-gfx103X-all-10.2.0.tar.gz": {
+   "etag": "\"2ea61ff9928b9be352f8f9e69c682df4-22\"",
+   "size": 2906702786
+  },
+  "therock-dist-linux-gfx110X-all-10.2.0.tar.gz": {
+   "etag": "\"094efd2c709b929e7f9f81bdcf1dbcaf-22\"",
+   "size": 2845535074
+  },
+  "therock-dist-linux-gfx1150-10.2.0.tar.gz": {
+   "etag": "\"b69257df5627578553acbccd800352f7-16\"",
+   "size": 2137865107
+  },
+  "therock-dist-linux-gfx1151-10.2.0.tar.gz": {
+   "etag": "\"ce1a66f921554afb58b6ee16002732ac-17\"",
+   "size": 2161040469
+  },
+  "therock-dist-linux-gfx1152-10.2.0.tar.gz": {
+   "etag": "\"2ed39127db2d9bcaf4f43aef23d65936-16\"",
+   "size": 2135883157
+  },
+  "therock-dist-linux-gfx1153-10.2.0.tar.gz": {
+   "etag": "\"3cf1dceec88bfb0f476ddc6433799574-16\"",
+   "size": 2136031955
+  },
+  "therock-dist-linux-gfx120X-all-10.2.0.tar.gz": {
+   "etag": "\"5c7a7e9a92e74093a90f90cf8bb80885-21\"",
+   "size": 2786162881
+  },
+  "therock-dist-linux-gfx908-10.2.0.tar.gz": {
+   "etag": "\"26d922faffaf27048c652d54eb977e50-18\"",
+   "size": 2322257314
+  },
+  "therock-dist-linux-gfx90a-10.2.0.tar.gz": {
+   "etag": "\"426e20f945ada52290892d6d2e7828d9-19\"",
+   "size": 2485974745
+  },
+  "therock-dist-linux-gfx94X-dcgpu-10.2.0.tar.gz": {
+   "etag": "\"fcb4712b35e76ccc7a4fe2031e7e9bff-31\"",
+   "size": 4051235434
+  },
+  "therock-dist-linux-gfx950-dcgpu-10.2.0.tar.gz": {
+   "etag": "\"c848a3f0829ee1fd0fe4c089ef29fed1-21\"",
+   "size": 2737354990
+  }
+ },
  "lemonade": "v2026.52.0"
 }

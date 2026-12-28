@@ -6,8 +6,9 @@ runtime tarballs it doesn't check at all. This writes deploy/lemonade/engine-pin
 Dockerfile merges into Lemonade's checksums: every Linux asset of the llama.cpp, whisper.cpp, stable-diffusion.cpp,
 and Kokoro releases the chart's backends select, and every Linux ROCm runtime tarball, each downloaded and hashed
 here. A GitHub asset must also match GitHub's digest, and a tarball Lemonade's ModelScope mirror pins, that pin.
---check fetches only GitHub's release listings, and fails on any asset whose digest no longer matches its pin, or
-an unpinned Linux asset, or a build Lemonade selects at another release.
+--check downloads no build: it fetches GitHub's release listings and AMD's tarballs' headers, and fails on an asset
+whose GitHub digest, or a tarball whose ETag or size, no longer matches what was pinned, an unpinned Linux asset, or a
+build Lemonade selects at another release.
 """
 
 import argparse
@@ -103,6 +104,22 @@ def therock_names(versions: dict) -> list[str]:
     )
 
 
+def head(name: str) -> dict | None:
+    """AMD's S3 ETag and size of a ROCm runtime tarball, which change when it's replaced; None if unpublished."""
+    try:
+        with urllib.request.urlopen(
+            urllib.request.Request(THEROCK.format(name=name), method="HEAD"), timeout=60
+        ) as answer:
+            return {
+                "etag": answer.headers["ETag"],
+                "size": int(answer.headers["Content-Length"]),
+            }
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        return None
+
+
 def selected(versions: dict) -> dict[str, set[str]]:
     releases: dict[str, set[str]] = {}
     for build, repo in BUILDS.items():
@@ -117,6 +134,7 @@ def write(tag: str, versions: dict) -> dict:
         "lemonade": tag,
         "builds": BUILDS,
         "checksums": {"github": {}, "therock": {}},
+        "heads": {},
     }
     with concurrent.futures.ThreadPoolExecutor(6) as pool:
         for repo, tags in sorted(selected(versions).items()):
@@ -133,21 +151,15 @@ def write(tag: str, versions: dict) -> dict:
             .get(versions["therock"]["version"], {})
         )
         for name in therock_names(versions):
-            url = THEROCK.format(name=name)
-            try:
-                urllib.request.urlopen(
-                    urllib.request.Request(url, method="HEAD"), timeout=60
-                ).close()
-            except urllib.error.HTTPError as error:
-                if error.code != 404:
-                    raise
+            if (published := head(name)) is None:
                 print(
                     f"{name}: AMD doesn't publish it, so Lemonade can't install it",
                     file=sys.stderr,
                 )
                 continue
+            pins["heads"][name] = published
             jobs[("therock", versions["therock"]["version"], name)] = (
-                pool.submit(hashed, url),
+                pool.submit(hashed, THEROCK.format(name=name)),
                 mirror.get(name, ""),
             )
         for (repo, release, name), (future, expected) in sorted(jobs.items()):
@@ -195,6 +207,11 @@ def check(tag: str, versions: dict, pins: dict) -> list[str]:
         problems.append(
             f"the ROCm runtime {versions['therock']['version']}, which Lemonade {tag} installs, has no pins"
         )
+    for name in sorted(rock):
+        if (published := head(name)) != pins["heads"].get(name):
+            problems.append(
+                f"{name}: AMD now serves {published}, pinned {pins['heads'].get(name)}"
+            )
     return problems
 
 
