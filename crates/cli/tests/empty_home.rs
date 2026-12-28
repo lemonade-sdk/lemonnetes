@@ -42,6 +42,9 @@ fn the_kubeconfig_install_records_is_used_without_a_home_directory() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!output.status.success());
-    assert!(stderr.starts_with("l8s: listing Nodes:"), "{stderr}");
+    assert!(
+        stderr.starts_with("l8s: can't reach the cluster at https://127.0.0.1:1/"),
+        "{stderr}"
+    );
     fs::remove_dir_all(&dir).unwrap();
 }

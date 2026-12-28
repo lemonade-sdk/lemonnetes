@@ -1015,12 +1015,15 @@ pub async fn download_failure(
 }
 
 /// Serves the gateway on localhost's `port`, through the API server, until interrupted.
-pub async fn forward(
-    client: Client,
-    settings: &Settings,
-    port: Option<u16>,
-    dry_run: bool,
-) -> Result<(), String> {
+pub async fn forward(settings: &Settings, port: Option<u16>, dry_run: bool) -> Result<(), String> {
+    if let (true, Some(port)) = (dry_run, port) {
+        outln!(
+            "would forward https://localhost:{port} to the gateway in {}",
+            settings.namespace
+        );
+        return Ok(());
+    }
+    let client = settings.client(false).await?;
     let port = match port {
         Some(port) => port,
         None => service_port(

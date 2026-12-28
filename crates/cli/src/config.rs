@@ -231,7 +231,24 @@ impl Settings {
     /// A client of the cluster; `impersonate` acts as `as_user` in `as_groups`, as kubectl's
     /// `--as` and `--as-group` do.
     pub async fn client(&self, impersonate: bool) -> Result<Client, String> {
-        Client::try_from(self.config(impersonate).await?).map_err(|e| e.to_string())
+        let config = self.config(impersonate).await?;
+        let url = config.cluster_url.clone();
+        let client = Client::try_from(config).map_err(|e| e.to_string())?;
+        // Anyone may read the version, so this fails only for a cluster that doesn't answer.
+        if let Err(e) = client.apiserver_version().await
+            && !matches!(e, kube::Error::Api(_))
+        {
+            let mut why = e.to_string();
+            let mut source = std::error::Error::source(&e);
+            while let Some(cause) = source {
+                why = format!("{why}: {cause}");
+                source = cause.source();
+            }
+            return Err(format!(
+                "can't reach the cluster at {url} ({why}): start it, as sudo systemctl start k3s starts the K3s l8s installs, or name another with --kubeconfig"
+            ));
+        }
+        Ok(client)
     }
 
     /// The kubeconfig's settings; `impersonate` sets the user and groups l8s has, and keeps those
@@ -252,7 +269,10 @@ impl Settings {
             None if self.context.is_some() => Config::from_kubeconfig(&options)
                 .await
                 .map_err(|e| e.to_string())?,
-            None => Config::infer().await.map_err(|e| e.to_string())?,
+            None => Config::infer().await.map_err(|_| {
+                "no cluster to reach: l8s install sets one up, or name one with --kubeconfig"
+                    .to_owned()
+            })?,
         };
         // A proxy from HTTPS_PROXY can't reach this host's loopback, where l8s install's K3s answers.
         let host = config.cluster_url.host().unwrap_or_default();
@@ -265,6 +285,8 @@ impl Settings {
         if loopback {
             config.proxy_url = None;
         }
+        // kube waits 30 s by default; a local cluster refuses at once.
+        config.connect_timeout = Some(std::time::Duration::from_secs(10));
         if impersonate {
             if let Some(user) = &self.as_user {
                 config.auth_info.impersonate = Some(user.clone());

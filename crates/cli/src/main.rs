@@ -713,7 +713,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             out!("{}", status::env(&settings, shell, user, dry_run).await?);
         }
         Command::Forward { port } => {
-            status::forward(settings.client(false).await?, &settings, port, dry_run).await?;
+            status::forward(&settings, port, dry_run).await?;
         }
         Command::Logs {
             part,

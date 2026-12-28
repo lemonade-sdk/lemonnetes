@@ -65,7 +65,10 @@ fn a_cluster_on_this_host_is_reached_directly_and_another_through_the_proxy() {
         &format!("https://127.0.0.1:{}", closed_port()),
         unasked.local_addr().unwrap().port(),
     );
-    assert!(local.starts_with("l8s: listing Nodes:"), "{local}");
+    assert!(
+        local.starts_with("l8s: can't reach the cluster at https://127.0.0.1:"),
+        "{local}"
+    );
     assert!(
         unasked.accept().is_err(),
         "l8s asked the proxy for a cluster on this host"
