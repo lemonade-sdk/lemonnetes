@@ -13,7 +13,7 @@ import time
 import urllib.request
 
 import pytest
-from conftest import Lemonade, Load, engine_cache, kubectl, pinned
+from conftest import Lemonade, Load, engine_cache, kubectl, pinned, release, values
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 SERVER = "k3d-l8s-server-0"
@@ -1183,13 +1183,7 @@ def test_a_rollback_starts_a_host_that_a_failed_upgrade_left_stopped(gateway):
     subprocess.run(
         [*upgrade, "--reset-then-reuse-values", "--timeout", "15m"], check=True
     )
-    history = subprocess.run(
-        ["helm", "-n", "lemonade", "history", "lemonade", "-o", "json"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
-    revision = json.loads(history)[-1]["revision"]
+    revision = release()["version"]
     # As a ROCm build's stop leaves its host when the build, and so the upgrade, fails.
     scale(node, 0)
     try:
@@ -1218,17 +1212,10 @@ def test_a_rollback_starts_a_host_that_a_failed_upgrade_left_stopped(gateway):
 @pytest.mark.upgrades
 @pytest.mark.timeout(2 * UPGRADE_TIMEOUT, method="thread")
 def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
-    values = json.loads(
-        subprocess.run(
-            ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-    )
-    models = [*values["models"], "Qwen3-Embedding-0.6B-GGUF"]
+    installed = values()
+    models = [*installed["models"], "Qwen3-Embedding-0.6B-GGUF"]
     engines = [
-        *values["engines"],
+        *installed["engines"],
         # On agent-1 alone, by a tag only it is trusted for: agent-0's engines leave a 16 GB
         # runner too little memory for another.
         {
@@ -1261,9 +1248,9 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
         finally:
             upgrade(
                 "--set-json",
-                f"models={json.dumps(values['models'])}",
+                f"models={json.dumps(installed['models'])}",
                 "--set-json",
-                f"engines={json.dumps(values['engines'])}",
+                f"engines={json.dumps(installed['engines'])}",
             )
     finally:
         subprocess.run(
@@ -1276,18 +1263,11 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
 def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and_one_removed_takes_them_off(
     gateway,
 ):
-    values = json.loads(
-        subprocess.run(
-            ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-    )
+    installed = values()
     legal = {"name": "legal", "model": "Qwen3-0.6B", "tags": ["legal"], "ctxSize": 512}
     kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}legal=true")
     try:
-        upgrade("--set-json", f"engines={json.dumps([*values['engines'], legal])}")
+        upgrade("--set-json", f"engines={json.dumps([*installed['engines'], legal])}")
         assert placed()["legal"] == {TRUSTED, UNTRUSTED}
         # Control may not yet see the new engines ready just after the rollout.
         deadline = time.monotonic() + 30
@@ -1346,9 +1326,9 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
         subprocess.run(
             ["kubectl", "label", "node", UNTRUSTED, f"{TAG_LABEL}legal-"], check=False
         )
-    upgrade("--set-json", f"engines={json.dumps([*values['engines'], legal])}")
+    upgrade("--set-json", f"engines={json.dumps([*installed['engines'], legal])}")
     assert placed()["legal"] == {TRUSTED}
-    upgrade("--set-json", f"engines={json.dumps(values['engines'])}")
+    upgrade("--set-json", f"engines={json.dumps(installed['engines'])}")
     assert "legal" not in placed()
 
 
@@ -1373,20 +1353,8 @@ def upgraded_with(added: dict) -> int:
     Returns:
         The revision to roll back to.
     """
-    values = json.loads(
-        subprocess.run(
-            ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-    )
-    history = subprocess.run(
-        ["helm", "-n", "lemonade", "history", "lemonade", "-o", "json"],
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout
+    installed = values()
+    revision = release()["version"]
     subprocess.run(
         [
             "helm",
@@ -1400,11 +1368,11 @@ def upgraded_with(added: dict) -> int:
             "--timeout",
             "20m",
             "--set-json",
-            f"engines={json.dumps([*values['engines'], added])}",
+            f"engines={json.dumps([*installed['engines'], added])}",
         ],
         check=True,
     )
-    return json.loads(history)[-1]["revision"]
+    return revision
 
 
 def rolled_back(revision: int) -> None:

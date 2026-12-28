@@ -416,6 +416,27 @@ def kubectl(*args: str, stdin: str | None = None) -> str:
         raise
 
 
+def helm(*args: str) -> subprocess.CompletedProcess:
+    """Runs helm in the install's namespace, and returns the command, which may have failed."""
+    return subprocess.run(
+        ["helm", "-n", "lemonade", *args], check=False, capture_output=True, text=True
+    )
+
+
+def values() -> dict:
+    """The install's values, as Helm keeps them."""
+    read = helm("get", "values", "lemonade", "-o", "json")
+    assert read.returncode == 0, read.stderr
+    return json.loads(read.stdout)
+
+
+def release() -> dict:
+    """The release, as helm status prints it."""
+    read = helm("status", "lemonade", "-o", "json")
+    assert read.returncode == 0, read.stderr
+    return json.loads(read.stdout)
+
+
 def gateway_metrics(path: str = "/metrics") -> str:
     """The gateway's metrics, or Lemonade's it relays, read through a port-forward to its metrics port.
 
@@ -658,12 +679,7 @@ def declared_engines() -> set[str] | None:
         Their names, or `None` without Helm, or if it can't read the install.
     """
     try:
-        read = subprocess.run(
-            ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
-            check=False,
-            capture_output=True,
-            encoding="utf-8",
-        )
+        read = helm("get", "values", "lemonade", "-o", "json")
     except FileNotFoundError:
         return None
     if read.returncode != 0:

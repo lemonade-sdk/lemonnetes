@@ -28,6 +28,7 @@ from conftest import (
     gateway_metrics,
     kubectl,
     masked,
+    values,
 )
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
@@ -590,17 +591,9 @@ def slow_prompt(gateway: Lemonade, model: str, key: str, seconds: float) -> str:
     Returns:
         The prompt's filler, which takes about as long behind any other random prefix.
     """
-    values = json.loads(
-        subprocess.run(
-            ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
-            check=True,
-            capture_output=True,
-            encoding="utf-8",
-        ).stdout
-    )
     slot = min(
         engine["ctxSize"]
-        for engine in values["engines"]
+        for engine in values()["engines"]
         if engine["model"] == model and engine["tags"] == ["finance"]
     )
     repetitions = 100
@@ -1009,15 +1002,7 @@ def test_no_engine_changes_its_label_or_service_in_place(gateway, kind, spec, re
 
 
 def test_the_model_list_shows_what_the_key_may_use(gateway, model, keys):
-    values = json.loads(
-        subprocess.run(
-            ["helm", "-n", "lemonade", "get", "values", "lemonade", "-o", "json"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
-    )
-    served = {e["model"] for e in values["engines"] if e["tags"] == ["finance"]}
+    served = {e["model"] for e in values()["engines"] if e["tags"] == ["finance"]}
     status, models, _ = gateway.call("/v1/models", key=keys["finance"])
     assert status == 200, models
     assert model in served, served
@@ -1637,17 +1622,11 @@ def test_an_upgrade_that_changes_an_engines_tags_replaces_it_and_routing_follows
     tmp_path, gateway, model, keys
 ):
     helm = ["helm", "-n", "lemonade"]
-    values = subprocess.run(
-        [*helm, "get", "values", "lemonade", "-o", "json"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
     engines = [
         {**engine, "tags": ["legal"]}
         if sorted(engine["tags"]) == ["finance", "legal"]
         else engine
-        for engine in json.loads(values.stdout)["engines"]
+        for engine in values()["engines"]
     ]
     (tmp_path / "engines.json").write_text(json.dumps({"engines": engines}))
     before = {

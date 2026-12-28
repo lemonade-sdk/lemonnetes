@@ -17,7 +17,15 @@ import urllib.error
 import urllib.request
 
 import pytest
-from conftest import Lemonade, Load, ended_as_a_removal_allows, kubectl
+from conftest import (
+    Lemonade,
+    Load,
+    ended_as_a_removal_allows,
+    helm,
+    kubectl,
+    release,
+    values,
+)
 
 pytestmark = pytest.mark.upgrades
 
@@ -96,20 +104,6 @@ finally:
 """
 
 
-def helm(*args: str) -> subprocess.CompletedProcess:
-    """Runs helm on the install's release.
-
-    Args:
-        args: The command's arguments, after the namespace.
-
-    Returns:
-        The finished command, which may have failed.
-    """
-    return subprocess.run(
-        ["helm", "-n", "lemonade", *args], check=False, capture_output=True, text=True
-    )
-
-
 def upgrade_models(
     tmp_path: pathlib.Path,
     models: list[dict],
@@ -127,11 +121,11 @@ def upgrade_models(
     Returns:
         The finished upgrade, which may have failed.
     """
-    values = tmp_path / "models.json"
+    path = tmp_path / "models.json"
     chosen = {"models": models}
     if engines is not None:
         chosen["engines"] = engines
-    values.write_text(json.dumps(chosen))
+    path.write_text(json.dumps(chosen))
     return helm(
         "upgrade",
         "lemonade",
@@ -139,7 +133,7 @@ def upgrade_models(
         "--reset-then-reuse-values",
         "--timeout=10m",
         "-f",
-        str(values),
+        str(path),
         *flags,
     )
 
@@ -162,11 +156,6 @@ def l8s_install(tmp_path: pathlib.Path, values: dict) -> subprocess.CompletedPro
         capture_output=True,
         text=True,
     )
-
-
-def release() -> dict:
-    """The release, as helm status prints it."""
-    return json.loads(helm("status", "lemonade", "-o", "json").stdout)
 
 
 def serving() -> None:
@@ -317,8 +306,7 @@ def on_the_volume(program: str, *args: str) -> None:
 
 @pytest.fixture
 def declared() -> list[dict]:
-    values = helm("get", "values", "lemonade", "-o", "json")
-    return json.loads(values.stdout)["models"]
+    return values()["models"]
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -459,7 +447,7 @@ def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollba
     previous = helm(
         "get", "values", "lemonade", "--revision", str(revision), "-o", "json"
     )
-    assert helm("get", "values", "lemonade", "-o", "json").stdout == previous.stdout
+    assert values() == json.loads(previous.stdout)
     on_its_builds()
     assert downloaded(declared[0]["name"])
     assert lemonade_pod()["metadata"]["uid"] == before
@@ -508,8 +496,7 @@ def test_helm_s_rollback_on_failure_after_a_wrong_pin_ends_deployed_with_lemonad
 
 @pytest.mark.download_upgrade
 def test_l8s_install_refuses_values_that_remove_an_engine_and_changes_nothing(tmp_path):
-    values = json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)
-    engines = values.get("engines") or []
+    engines = values().get("engines") or []
     if not engines:
         pytest.skip("the install declares no engines to leave out")
     revision = release()["version"]
@@ -920,9 +907,7 @@ def test_a_changed_file_keeps_only_its_engines_unregistered(tmp_path, declared):
         for file in json.loads(listed)["files"]
         if file["path"].endswith(f"/{pinned}")
     ]
-    engines = json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)[
-        "engines"
-    ]
+    engines = values()["engines"]
     of_model = [e["name"] for e in engines if e["model"] == name]
     others = [e["name"] for e in engines if e["model"] != name]
     assert of_model and others, engines
@@ -979,9 +964,7 @@ def test_a_revision_pin_downloads_its_snapshot_over_another_commit_s_with_the_sa
     on_the_volume(REPIN, repository, revision, older)
     pinning = copy.deepcopy(declared)
     pinning[0]["checkpoints"]["main"]["revision"] = revision
-    engines = json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)[
-        "engines"
-    ]
+    engines = values()["engines"]
     try:
         upgraded = upgrade_models(tmp_path, pinning)
         assert upgraded.returncode == 0, upgraded.stderr
@@ -1310,11 +1293,7 @@ def test_a_changed_checkpoint_under_a_declared_name_registers_again_without_a_re
     changed[0]["checkpoints"]["main"]["checkpoint"] = f"{repo}:{path}"
     before = lemonade_pod()["metadata"]["uid"]
     engines = [
-        e["name"]
-        for e in json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)[
-            "engines"
-        ]
-        if e["model"] == declared[0]["name"]
+        e["name"] for e in values()["engines"] if e["model"] == declared[0]["name"]
     ]
     ready = {e: ("True", "EngineReady") for e in engines}
     upgraded = upgrade_models(tmp_path, changed)
@@ -1390,11 +1369,6 @@ def stopped_since(when: datetime.datetime) -> list[str]:
     ]
 
 
-def values() -> dict:
-    """The install's values, as Helm keeps them."""
-    return json.loads(helm("get", "values", "lemonade", "-o", "json").stdout)
-
-
 def asked(gateway: Lemonade, key: str, model: str, *, seconds: float = 300) -> float:
     """Asks `model` once through the gateway, as an app would, and waits for its answer.
 
@@ -1439,7 +1413,7 @@ def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
     tmp_path, gateway, finance_key, legal_key, settled
 ):
     installed = values()
-    revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
+    revision = release()["version"]
     model = installed["models"][0]
     before = lemonade_pod()["metadata"]["uid"]
     again = {**model, "name": f"{model['name']}-Again"}
@@ -1636,7 +1610,7 @@ def test_removing_an_engine_waits_for_its_answers(
     tmp_path, gateway, finance_key, legal_key, settled
 ):
     installed = values()
-    revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
+    revision = release()["version"]
     model = installed["models"][0]["name"]
     before = lemonade_pod()["metadata"]["uid"]
     e3 = {"name": "e3", "model": model, "tags": ["legal"], "ctxSize": 4096}
@@ -1728,7 +1702,7 @@ def test_removing_an_engine_waits_for_its_answers(
 @pytest.mark.download_change
 def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key, settled):
     installed = values()
-    revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
+    revision = release()["version"]
     model = installed["models"][0]["name"]
     before = lemonade_pod()["metadata"]["uid"]
     changed = [
@@ -1841,7 +1815,7 @@ def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_onc
 @pytest.mark.download_change
 def test_a_settings_change_drains_and_drops_no_request(tmp_path, gateway, finance_key):
     installed = values()
-    revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
+    revision = release()["version"]
     model = installed["models"][0]["name"]
     before = lemonade_pod()["metadata"]["uid"]
     settings = installed.get("settings", {})
@@ -1893,7 +1867,7 @@ def test_a_build_change_restarts_lemonade_once_onto_its_new_builds_with_no_stop(
         raise pytest.UsageError(
             "run on an install with backend cpu or vulkan, whose builds install without its devices"
         )
-    revision = json.loads(helm("status", "lemonade", "-o", "json").stdout)["version"]
+    revision = release()["version"]
     model = installed["models"][0]["name"]
     before = lemonade_pod()
     since = datetime.datetime.now(datetime.UTC)
