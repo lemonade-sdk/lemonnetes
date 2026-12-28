@@ -161,6 +161,9 @@ impl Control {
             .map(|s| (s.name_any(), s.uid()))
             .collect();
         for (name, uid) in ended {
+            if !self.live() {
+                return;
+            }
             let only_this = DeleteParams {
                 preconditions: Some(Preconditions {
                     uid,
@@ -689,6 +692,43 @@ mod tests {
         sweep_ticks(2).await;
         assert_eq!(accepted.load(Ordering::SeqCst), 0);
         assert!(sweeping.is_finished());
+    }
+
+    #[tokio::test]
+    async fn a_sweep_already_running_deletes_nothing_once_control_stops_writing() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (control, mut sessions) =
+            control_through(Client::try_from(Config::new(url.parse().unwrap())).unwrap());
+        sessions.apply_watcher_event(&expired("key-1", false));
+        sessions.apply_watcher_event(&expired("key-2", false));
+        let deletes = Arc::new(AtomicUsize::new(0));
+        tokio::spawn({
+            let (control, deletes) = (control.clone(), deletes.clone());
+            async move {
+                loop {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    deletes.fetch_add(1, Ordering::SeqCst);
+                    control.stop_writing();
+                    let mut read = Vec::new();
+                    while !read.ends_with(b"\r\n\r\n") {
+                        let mut byte = [0u8; 1];
+                        if socket.read(&mut byte).await.unwrap() == 0 {
+                            break;
+                        }
+                        read.push(byte[0]);
+                    }
+                    let gone = r#"{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}"#;
+                    let answer = format!(
+                        "HTTP/1.1 404 Not Found\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{gone}",
+                        gone.len()
+                    );
+                    socket.write_all(answer.as_bytes()).await.unwrap();
+                }
+            }
+        });
+        control.sweep().await;
+        assert_eq!(deletes.load(Ordering::SeqCst), 1);
     }
 
     /// An API server that answers each list after `delay`, with no items, or never if `None`.
