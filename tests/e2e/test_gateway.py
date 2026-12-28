@@ -101,14 +101,7 @@ def people() -> list[str]:
 
 
 def gateway_setting(name: str) -> str:
-    """A setting the chart gives the gateway in its environment.
-
-    Args:
-        name: The variable's name, such as `L8S_IDLE_TIMEOUT_SECONDS`.
-
-    Returns:
-        Its value.
-    """
+    """The value of a variable the chart sets in the gateway's environment, such as `L8S_IDLE_TIMEOUT_SECONDS`."""
     return kubectl(
         "get",
         "deploy/lemonade-gateway",
@@ -128,17 +121,8 @@ def label(headers: dict | email.message.Message) -> dict:
 def stream(
     gateway: Lemonade, body: dict, key: str
 ) -> tuple[email.message.Message, list[bytes], float, float]:
-    """Streams one chat answer.
-
-    Args:
-        gateway: The gateway.
-        body: The request, without `stream`.
-        key: The key to send.
-
-    Returns:
-        The response headers, every `data:` event to the end, and the monotonic times of the
-        first event with content and of the end.
-    """
+    """Streams one chat answer, and returns its headers, every `data:` event to the end, and the monotonic times of the
+    first event with content and of the end."""
     request = gateway.request("/v1/chat/completions", {**body, "stream": True}, key=key)
     started = time.monotonic()
     first_content = None
@@ -166,15 +150,7 @@ def stream(
 
 
 def form(fields: dict[str, str], wav: bytes) -> tuple[bytes, str]:
-    """A multipart form, as OpenAI's clients send audio.
-
-    Args:
-        fields: The form's text fields, by name.
-        wav: The audio, sent as the form's file.
-
-    Returns:
-        The body, and its media type.
-    """
+    """A multipart form of `fields`, with `wav` as its file, as OpenAI's clients send audio, and its media type."""
     boundary = uuid.uuid4().hex
     parts = [
         f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
@@ -202,19 +178,8 @@ def responses_text(response: dict) -> str:
 def ask_for_secret(
     gateway: Lemonade, model: str, key: str, secret: str, path: str, streamed: bool
 ) -> tuple[dict | email.message.Message, str]:
-    """Asks for the secret in the system prompt, as its holder would.
-
-    Args:
-        gateway: The gateway.
-        model: The model to ask.
-        key: The holder's key.
-        secret: The secret the system prompt holds.
-        path: `/v1/chat/completions` or `/v1/messages`.
-        streamed: Whether to stream the answer.
-
-    Returns:
-        The response headers and the answer's text.
-    """
+    """Asks on `path`, `/v1/chat/completions` or `/v1/messages`, for the secret its system prompt holds, as its holder
+    would, and returns the headers and the answer's text."""
     if path == "/v1/chat/completions":
         body = {
             "model": model,
@@ -558,22 +523,12 @@ FILLER = "The quick brown fox jumps over the lazy dog. "
 
 
 def slow_prompt(gateway: Lemonade, model: str, key: str, seconds: float) -> str:
-    """A prompt the finance engine's answer takes at least `seconds` to start, as a client times it.
+    """Filler for a prompt that the finance engine's answer takes at least `seconds` to start, as a client times it,
+    behind any random prefix.
 
-    A host's prefill rate decides how long a prompt takes, so the filler is sized from each try's
-    time to its whole one-token answer, at most three tries, within the engine's slot. Each prompt
-    starts with a new random prefix, so no slot's cache holds it, and the time a client sees is
-    the prefill and a little more.
-
-    Args:
-        gateway: The gateway.
-        model: The model, which the finance engine serves.
-        key: A finance key.
-        seconds: The wait the prompt must cause, at least.
-
-    Returns:
-        The prompt's filler, which takes about as long behind any other random prefix.
-    """
+    A host's prefill rate decides how long a prompt takes, so the filler is sized from each try's time to its whole one-
+    token answer, at most three tries, within the engine's slot. Each prompt starts with a new random prefix, so no
+    slot's cache holds it, and the time a client sees is the prefill and a little more."""
     slot = min(
         engine["ctxSize"]
         for engine in values()["engines"]

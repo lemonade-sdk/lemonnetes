@@ -64,18 +64,9 @@ def test_nothing_is_annotated_outside_github_actions(monkeypatch, capsys, enviro
 
 
 def annotations(script, cwd=None, env=None, given=None):
-    """Runs `script` as CI runs a step, and returns the annotations it printed.
-
-    Args:
-        script: The step's lines.
-        cwd: Its folder, the repository's root by default.
-        env: Its environment, by default this one's outside a composite action's step, which
-            CI's e2e action runs these tests in.
-        given: Its standard input.
-
-    Returns:
-        Each annotation line, each a dict of its `level`, `title`, and `message`, unescaped.
-    """
+    """Runs `script` as CI runs a step, in `cwd`, by default the repository's root, with `given` on stdin, and returns
+    each annotation it printed, unescaped, as its `level`, `title`, and `message`. `env` defaults to this one outside
+    a composite action's step, which CI's e2e action runs these tests in."""
     if env is None:
         env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTION_PATH"}
     shown = subprocess.run(

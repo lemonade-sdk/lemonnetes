@@ -29,14 +29,7 @@ if not away:
 
 
 def running(pid: int) -> bool:
-    """Whether a process runs.
-
-    Args:
-        pid: Its PID.
-
-    Returns:
-        Whether it runs.
-    """
+    """Whether a process runs."""
     if sys.platform == "win32":
         listed = subprocess.run(
             ["tasklist", "/FI", f"PID eq {pid}", "/NH"],

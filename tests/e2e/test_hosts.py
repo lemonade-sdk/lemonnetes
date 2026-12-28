@@ -155,15 +155,8 @@ def scale(node: str, replicas: int) -> None:
 
 
 def registry(path: str, *args: str) -> tuple[int, str]:
-    """Calls the registry from this computer at the server's name, trusting the registry's CA.
-
-    Args:
-        path: The path, such as `/v2/`.
-        args: More of curl's arguments.
-
-    Returns:
-        The HTTP status, and the body, or with `-I`, the headers.
-    """
+    """Calls the registry at `path` from this computer at the server's name, trusting its CA, with more of curl's
+    `args`, and returns the status and the body, or with `-I`, the headers."""
     address = kubectl(
         "get",
         "node",
@@ -1104,14 +1097,7 @@ def lemonades() -> dict[str, str]:
 
 
 def upgraded_with(added: dict) -> int:
-    """Upgrades the install with one more engine, and returns the revision before.
-
-    Args:
-        added: The engine, of a model the install declares.
-
-    Returns:
-        The revision to roll back to.
-    """
+    """Upgrades the install with one more engine, of a model it declares, and returns the revision to roll back to."""
     installed = values()
     revision = release()["version"]
     subprocess.run(

@@ -73,21 +73,9 @@ class Lemonade:
         authorized: bool = True,
         method: str | None = None,
     ) -> urllib.request.Request:
-        """Builds one request.
-
-        Args:
-            path: Relative to the base URL, such as `health`, or from the server's
-                root, such as `/internal/config`.
-            body: The JSON body of a POST, or `None` for a GET.
-            data: A body of another type, in place of `body`.
-            content_type: The body's media type.
-            key: The API key to send instead of the install's.
-            authorized: Whether to send a key.
-            method: The method, if not GET or POST.
-
-        Returns:
-            The request, for `urlopen` with this client's TLS context.
-        """
+        """One request to `path`, relative to the base URL, such as `health`, or from the server's root, such as
+        `/internal/config`: a POST of `body` as JSON, or of `data`, or a GET, with `key` in place of the install's
+        unless not `authorized`."""
         headers = {"Content-Type": content_type}
         if authorized:
             headers["Authorization"] = f"Bearer {key or self.key}"
@@ -101,15 +89,7 @@ class Lemonade:
     def send(
         self, request: urllib.request.Request, *, timeout: float = 60
     ) -> tuple[int, email.message.Message, bytes]:
-        """Sends one request and returns its answer as it came.
-
-        Args:
-            request: From `request`.
-            timeout: Seconds to wait for the answer.
-
-        Returns:
-            The HTTP status, the response headers, and the body.
-        """
+        """Sends one request, and returns its status, headers, and body as they came."""
         try:
             with urllib.request.urlopen(
                 request, timeout=timeout, context=self.context
@@ -128,19 +108,7 @@ class Lemonade:
         method: str | None = None,
         timeout: float = 60,
     ) -> tuple[int, dict, dict]:
-        """Sends one request and decodes its JSON answer.
-
-        Args:
-            path: As `request` takes it.
-            body: As `request` takes it.
-            key: As `request` takes it.
-            authorized: As `request` takes it.
-            method: As `request` takes it.
-            timeout: Seconds to wait for the answer.
-
-        Returns:
-            The HTTP status, the decoded body, and the response headers.
-        """
+        """Sends one request, as `request` builds it, and returns its status, decoded body, and headers."""
         request = self.request(
             path, body, key=key, authorized=authorized, method=method
         )
@@ -160,14 +128,7 @@ class Lemonade:
             time.sleep(1)
 
     def gpu_gb_used(self) -> float | None:
-        """Sums the memory in use on every GPU Lemonade sees.
-
-        Returns:
-            Gigabytes in use, or `None` if Lemonade sees no GPU.
-
-        Raises:
-            AssertionError: Lemonade sees a GPU but doesn't report its memory.
-        """
+        """The gigabytes in use on every GPU Lemonade sees, or `None` if it sees none."""
         status, stats, _ = self.call("system-stats")
         assert status == 200, stats
         used = [gpu["memory_used_gb"] for gpu in stats["gpus"]]
@@ -241,11 +202,7 @@ class Load:
                 self.answered.append(answered)
 
     def one(self) -> Answered:
-        """Streams one answer.
-
-        Returns:
-            How it went.
-        """
+        """Streams one answer, and returns how it went."""
         body = {
             "model": self.model,
             "messages": [{"role": "user", "content": "Count from 1 to 100."}],
@@ -342,15 +299,9 @@ REMOVAL_REFUSALS = {(503, "not_ready"), (403, "no_deployment_for_label")}
 
 
 def ended_as_a_removal_allows(answer: dict, removing: float) -> bool:
-    """Whether an answer of a removed engine's key ended as the removal allows.
-
-    Args:
-        answer: As `long_answer` in test_download.py gives it, with when it was asked.
-        removing: When the upgrade that removes the engine started, a monotonic time.
-
-    Returns:
-        Whether it ended whole, or, asked once the removal began, was refused as one of `REMOVAL_REFUSALS`.
-    """
+    """Whether an answer of a removed engine's key, as `long_answer` in test_download.py gives it with when it was
+    asked, ended whole, or, asked once the removal began at monotonic `removing`, was refused as one of
+    `REMOVAL_REFUSALS`."""
     return answer["whole"] or (
         answer["started"] >= removing
         and (answer["status"], answer["code"]) in REMOVAL_REFUSALS
@@ -386,16 +337,8 @@ def rendered(template: str) -> str:
 
 
 def masked(text: str, secrets: dict[str, str]) -> list[str]:
-    """The lines of `text` that hold any of `secrets`, each by its number, with every secret it
-    holds replaced by its name, so a failure never prints one.
-
-    Args:
-        text: The log or metrics to search.
-        secrets: Each secret's value, by the name to show in its place.
-
-    Returns:
-        The offending lines, masked.
-    """
+    """The lines of `text` that hold any of `secrets`' values, by number, each value replaced by its name, so a failure
+    never prints one."""
     found = []
     for number, line in enumerate(text.splitlines(), start=1):
         held = [name for name, value in secrets.items() if value in line]
@@ -407,15 +350,8 @@ def masked(text: str, secrets: dict[str, str]) -> list[str]:
 
 
 def kubectl(*args: str, stdin: str | None = None) -> str:
-    """Runs kubectl in the install's namespace.
-
-    Args:
-        args: The command's arguments, after the namespace.
-        stdin: What kubectl reads, as `apply -f -` reads its objects.
-
-    Returns:
-        Its standard output.
-    """
+    """Runs kubectl in the install's namespace, with `stdin` as `apply -f -` reads its objects, and returns its standard
+    output."""
     try:
         return subprocess.run(
             ["kubectl", "-n", "lemonade", *args],
@@ -469,16 +405,8 @@ def restricted(
 def lemonade_api(
     path: str, body: dict | None = None, target: str = "deploy/lemonade"
 ) -> tuple[int, dict]:
-    """Calls Lemonade's API with its own key, from inside its pod, the key on curl's stdin rather than in its arguments.
-
-    Args:
-        path: Such as `/api/v1/health`.
-        body: A POST's JSON body, or `None` for a GET.
-        target: The pod, or the Deployment whose pod, to call from.
-
-    Returns:
-        The HTTP status, and the decoded answer.
-    """
+    """Calls Lemonade's API at `path`, a GET or a POST of `body`, from inside `target`, a pod or a Deployment's, with
+    Lemonade's key on curl's stdin rather than in its arguments, and returns the status and the decoded answer."""
     script = 'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -s -w "\\n%{http_code}" -H @- "$@"'
     data = (
         []
@@ -523,14 +451,8 @@ def release() -> dict:
 
 
 def gateway_metrics(path: str = "/metrics") -> str:
-    """The gateway's metrics, or Lemonade's it relays, read through a port-forward to its metrics port.
-
-    Args:
-        path: `/metrics` for the gateway's own, or `/metrics/lemonade` for Lemonade's.
-
-    Returns:
-        The metrics' text.
-    """
+    """The gateway's metrics, or at `/metrics/lemonade` Lemonade's it relays, read through a port-forward to its metrics
+    port."""
     with (
         forwarded("deploy/lemonade-gateway", 13310) as port,
         urllib.request.urlopen(
@@ -542,15 +464,8 @@ def gateway_metrics(path: str = "/metrics") -> str:
 
 @contextlib.contextmanager
 def forwarded(target: str, port: int) -> Iterator[int]:
-    """A kubectl port-forward to a target in the install's namespace, open while the block runs.
-
-    Args:
-        target: Such as `deploy/lemonade-gateway` or `svc/lemonade-code-runner`.
-        port: The target's port.
-
-    Yields:
-        The local port on 127.0.0.1.
-    """
+    """A kubectl port-forward to `target`'s `port` in the install's namespace, such as `svc/lemonade-code-runner`, open
+    while the block runs; it yields the local port on 127.0.0.1."""
     with listening(
         ["kubectl", "-n", "lemonade", "port-forward", target, f":{port}"]
     ) as local:
@@ -559,14 +474,8 @@ def forwarded(target: str, port: int) -> Iterator[int]:
 
 @contextlib.contextmanager
 def listening(command: list[str]) -> Iterator[int]:
-    """A port-forward, such as kubectl's, open while the block runs.
-
-    Args:
-        command: The forward, which prints "Forwarding from <address>:<port> " once it listens.
-
-    Yields:
-        The local port.
-    """
+    """Runs `command`, a port-forward that prints "Forwarding from <address>:<port> " once it listens, while the block
+    runs; it yields the local port."""
     # On Linux, a session of its own, so stopping its group stops what it started too.
     forward = subprocess.Popen(
         command,
@@ -615,13 +524,9 @@ def listening(command: list[str]) -> Iterator[int]:
 
 
 def stop_tree(process: subprocess.Popen) -> None:
-    """Stops a process and the processes it started, and waits for it.
+    """Stops a process, on Linux started in a session of its own, and the processes it started, and waits for it.
 
-    On a Windows runner, kubectl is a Chocolatey shim that starts kubectl.exe, which a stopped shim leaves running.
-
-    Args:
-        process: On Linux, started in a session of its own.
-    """
+    On a Windows runner, kubectl is a Chocolatey shim that starts kubectl.exe, which a stopped shim leaves running."""
     if sys.platform == "win32":
         # PIDs are reused, so a process that has ended is left alone.
         if process.poll() is None:
@@ -662,15 +567,8 @@ def grants(
 
 
 def engine_cache(deployment: str) -> tuple[int, int]:
-    """The prompt tokens of an engine's latest request, and how many its prompt cache served, as
-    Lemonade counts them.
-
-    Args:
-        deployment: The engine's ModelDeployment.
-
-    Returns:
-        The prompt's tokens, and its cached tokens.
-    """
+    """The prompt tokens of `deployment`'s latest request, and how many its prompt cache served, as Lemonade counts
+    them."""
     counts = {}
     for line in gateway_metrics("/metrics/lemonade").splitlines():
         name, _, rest = line.partition("{")
@@ -683,14 +581,8 @@ def engine_cache(deployment: str) -> tuple[int, int]:
 
 
 def pinned(image: str) -> str:
-    """Reads an image's tag and digest from the pins file, where Dependabot keeps them up to date.
-
-    Args:
-        image: The image's name, such as `docker.io/library/busybox`.
-
-    Returns:
-        The image, with its tag and digest.
-    """
+    """An image, such as `docker.io/library/busybox`, with the tag and digest the pins file gives it, where Dependabot
+    keeps them up to date."""
     pins = os.path.join(
         os.path.dirname(__file__), "..", ".github", "pins", "Dockerfile"
     )
@@ -787,11 +679,7 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def declared_engines() -> set[str] | None:
-    """The engines the install declares in its values.
-
-    Returns:
-        Their names, or `None` without Helm, or if it can't read the install.
-    """
+    """The names of the engines the install declares, or `None` without Helm, or if it can't read the install."""
     try:
         read = helm("get", "values", "lemonade", "-o", "json")
     except FileNotFoundError:
@@ -855,13 +743,8 @@ ARGUMENT = re.compile(r"^[A-Za-z_]\w* = .*$\n?", re.MULTILINE)
 
 
 def annotate(title: str, text: str) -> None:
-    """Shows `text` on the GitHub Actions run's page as an error, which anyone can read signed out.
-
-    Args:
-        title: The annotation's title, such as the test's node id.
-        text: The failure, without its frames' arguments; only its last 3,000 characters, which
-            end with the assertion, are shown.
-    """
+    """Shows `text`, a failure without its frames' arguments, on the GitHub Actions run's page as an error, which anyone
+    can read signed out; only its last 3,000 characters, which end with the assertion, show."""
     if os.environ.get("GITHUB_ACTIONS") != "true" or ANNOTATIONS["left"] == 0:
         return
     ANNOTATIONS["left"] -= 1

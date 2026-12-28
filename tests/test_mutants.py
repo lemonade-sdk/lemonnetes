@@ -16,15 +16,7 @@ pytestmark = NEEDS_BASH
 
 
 def git(repo, *args):
-    """Runs git in `repo`.
-
-    Args:
-        repo: The repository.
-        *args: Git's arguments.
-
-    Returns:
-        What git printed.
-    """
+    """Runs git in `repo`, and returns what it printed."""
     return subprocess.run(
         ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
     ).stdout
@@ -47,15 +39,8 @@ def repo(tmp_path):
 
 
 def guard(repo, diff=None):
-    """Runs mutants.sh's guard against the base tag; cargo-mutants itself isn't needed for it.
-
-    Args:
-        repo: The repository.
-        diff: A diff to give in place of the one the script makes.
-
-    Returns:
-        What the script printed.
-    """
+    """Runs mutants.sh's guard against the base tag, with `diff` in place of the one it makes, and returns what it
+    printed; cargo-mutants itself isn't needed for it."""
     run = repo.parent / "run"
     run.mkdir(exist_ok=True)
     return subprocess.run(

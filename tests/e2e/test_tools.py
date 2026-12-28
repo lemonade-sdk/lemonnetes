@@ -46,16 +46,8 @@ class Mcp:
     def post(
         self, message: dict | list, timeout: float = 180
     ) -> tuple[int, dict, list[dict]]:
-        """Sends one message, or a batch, and reads every JSON-RPC message of the answer.
-
-        Args:
-            message: The JSON-RPC message.
-            timeout: Seconds to wait for the answer.
-
-        Returns:
-            The HTTP status, the response headers, and the messages, from JSON or from each
-            event of a stream.
-        """
+        """Sends one message, or a batch, and returns the status, the headers, and every JSON-RPC message of the answer,
+        from JSON or from each event of a stream."""
         request = self.gateway.request("/mcp", message, key=self.key)
         request.add_header("Accept", "application/json, text/event-stream")
         if self.session:
@@ -78,15 +70,7 @@ class Mcp:
         return status, dict(headers), messages
 
     def call(self, method: str, params: dict | None = None) -> dict:
-        """Sends one request and returns its response.
-
-        Args:
-            method: The JSON-RPC method.
-            params: Its parameters.
-
-        Returns:
-            The response with the request's id.
-        """
+        """Sends one request, and returns the response with its id."""
         id_ = self.next_id
         self.next_id += 1
         status, _, messages = self.post(
@@ -97,11 +81,7 @@ class Mcp:
         return answers[0]
 
     def start(self) -> "Mcp":
-        """Initializes the session, as a client does before anything else.
-
-        Returns:
-            This session.
-        """
+        """Initializes the session, as a client does before anything else."""
         initialized = self.call(
             "initialize",
             {
@@ -123,15 +103,7 @@ class Mcp:
         return sorted(t["name"] for t in listed["result"]["tools"])
 
     def run(self, language: str, code: str) -> dict:
-        """Runs a program with the code runner.
-
-        Args:
-            language: python or shell.
-            code: The program.
-
-        Returns:
-            The JSON-RPC response.
-        """
+        """Runs `code`, python or shell, with the code runner, and returns the JSON-RPC response."""
         return self.call(
             "tools/call",
             {"name": RUN, "arguments": {"language": language, "code": code}},
@@ -181,16 +153,9 @@ def test_a_key_with_a_tag_the_tool_isnt_approved_for_neither_lists_nor_calls_it(
 
 
 def every_log(namespace: str, pods: list[str] | None = None) -> dict[str, str]:
-    """Each pod's log in a namespace, every container's, init containers' too, current and previous.
-
-    Args:
-        namespace: The namespace.
-        pods: The pods, as `pod/<name>`; by default, every pod there now.
-
-    Returns:
-        Each pod's logs, by pod. A `kubectl logs` that fails fails the test, but for a previous
-        log a container that never restarted doesn't have.
-    """
+    """Each pod's logs in `namespace`, every container's, init containers' too, current and previous, for `pods` as
+    `pod/<name>`, or every pod there now. A failed `kubectl logs` fails the test, but for a previous log a container
+    that never restarted doesn't have."""
     if pods is None:
         pods = subprocess.run(
             ["kubectl", "-n", namespace, "get", "pods", "-o", "name"],
@@ -455,15 +420,8 @@ class SandboxWatch:
                     self.changed.notify_all()
 
     def claims(self, count: int) -> dict[str, str]:
-        """Waits up to 60 s for `count` sandboxes claimed since the watch opened, each claimed only
-        once the gateway has admitted its call.
-
-        Args:
-            count: How many to wait for.
-
-        Returns:
-            Them, by name, to their caller's kind.
-        """
+        """Waits up to 60 s for `count` sandboxes claimed since the watch opened, each claimed only once the gateway has
+        admitted its call, and returns them by name, to their caller's kind."""
         with self.changed:
             came = self.changed.wait_for(lambda: len(self.claimed) >= count, timeout=60)
             assert came, f"{len(self.claimed)} of {count} sandboxes came up"
@@ -662,15 +620,11 @@ def listed(gateway: Lemonade, key: str) -> list[str]:
 
 
 def project_now(tool: str, served: bool) -> None:
-    """Waits for control to write agentgateway's ConfigMap, then has kubelet project it at once.
+    """Waits for control to write agentgateway's ConfigMap with `tool`'s server, or without it, then has kubelet project
+    it at once.
 
-    kubelet refreshes a pod's ConfigMap volumes each time it syncs the pod, and a change to the
-    pod's annotations syncs it; otherwise it waits for its sync period, 1 minute by default.
-
-    Args:
-        tool: A Tool's name.
-        served: Whether the ConfigMap is to hold the Tool's server.
-    """
+    kubelet refreshes a pod's ConfigMap volumes each time it syncs the pod, and a change to the pod's annotations syncs
+    it; otherwise it waits for its sync period, 1 minute by default."""
     deadline = time.monotonic() + 60
     while True:
         config = kubectl(
@@ -746,12 +700,7 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
 
 
 def apply_tool(name: str, tools: list[str]) -> None:
-    """Creates a public Tool on the code runner's server, which offers only run.
-
-    Args:
-        name: The Tool's name.
-        tools: The server's tools it names.
-    """
+    """Creates public Tool `name` on the code runner's server, which offers only run, naming the server's `tools`."""
     server = json.loads(kubectl("get", "tool", "code-runner", "-o", "json"))["spec"][
         "server"
     ]
@@ -903,15 +852,8 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
 
 
 def fetch(mcp: Mcp, url: str) -> tuple[dict, dict]:
-    """Fetches a page with the docs fetcher.
-
-    Args:
-        mcp: A started session.
-        url: The page.
-
-    Returns:
-        The JSON-RPC response, and the answer's headers.
-    """
+    """Fetches `url` with the docs fetcher in a started session, and returns the JSON-RPC response and the answer's
+    headers."""
     id_ = mcp.next_id
     mcp.next_id += 1
     status, headers, messages = mcp.post(
@@ -951,14 +893,7 @@ def test_a_public_key_fetches_a_listed_page_as_untrusted_text(gateway, keys):
 
 
 def stated(schema: dict) -> dict:
-    """A JSON schema without its titles and descriptions, which a Tool gives in its own words.
-
-    Args:
-        schema: The schema.
-
-    Returns:
-        The schema, its properties' schemas stripped too.
-    """
+    """`schema` without its titles and descriptions, its properties' too, which a Tool gives in its own words."""
     kept = {k: v for k, v in schema.items() if k not in {"title", "description"}}
     if "properties" in kept:
         kept["properties"] = {n: stated(s) for n, s in kept["properties"].items()}

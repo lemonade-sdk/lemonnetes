@@ -7,17 +7,7 @@ REMOVING = 100.0
 
 
 def answer(started: float, status: int, code: str | None, whole: bool = False) -> dict:
-    """An answer as `long_answer` gives it, with when it was asked.
-
-    Args:
-        started: When it was asked.
-        status: Its HTTP status.
-        code: The gateway's error code, if it refused it.
-        whole: Whether it ended whole.
-
-    Returns:
-        The answer.
-    """
+    """An answer as `long_answer` gives it, asked at `started`."""
     return {
         "status": status,
         "code": code,

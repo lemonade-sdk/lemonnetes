@@ -112,17 +112,8 @@ def upgrade_models(
     engines: list[dict] | None = None,
     flags: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess:
-    """Upgrades the install with these models, keeping its other values.
-
-    Args:
-        tmp_path: A directory for the values file.
-        models: The models to declare.
-        engines: The engines to declare instead of the install's, if given.
-        flags: More of Helm's flags for the upgrade, such as `--rollback-on-failure`.
-
-    Returns:
-        The finished upgrade, which may have failed.
-    """
+    """Upgrades the install with these models, and `engines` in place of its own if given, keeping its other values; the
+    upgrade may have failed."""
     path = tmp_path / "models.json"
     chosen = {"models": models}
     if engines is not None:
@@ -143,16 +134,8 @@ def upgrade_models(
 def l8s_install(
     tmp_path: pathlib.Path, values: dict, env: dict | None = None
 ) -> subprocess.CompletedProcess:
-    """Upgrades the install with `l8s install --values`, as the playbooks do, from this chart.
-
-    Args:
-        tmp_path: A directory for the values file.
-        values: The values file's settings.
-        env: l8s's environment, if not this one.
-
-    Returns:
-        The finished command, which may have failed.
-    """
+    """Upgrades the install with `l8s install --values`, as the playbooks do, from this chart; the command may have
+    failed."""
     path = tmp_path / "l8s-values.json"
     path.write_text(json.dumps(values))
     return subprocess.run(
@@ -203,11 +186,7 @@ def on_its_builds() -> None:
 
 
 def roll_back(revision: int | None = None) -> None:
-    """Rolls the install back and waits for Lemonade.
-
-    Args:
-        revision: The revision to return to, or `None` for the one before the latest.
-    """
+    """Rolls the install back to `revision`, by default the one before the latest, and waits for Lemonade."""
     rolled = helm(
         "rollback",
         "lemonade",
@@ -219,27 +198,16 @@ def roll_back(revision: int | None = None) -> None:
 
 
 def downloaded(name: str) -> bool:
-    """Asks Lemonade whether it has a declared model's files.
-
-    Args:
-        name: The model's name in values, which Lemonade registers as `user.<name>`.
-
-    Returns:
-        Lemonade's `downloaded` for `user.<name>`, by that ID rather than the name
-        `lemonade list` shows, which drops `user.` unless another model has the name.
-    """
+    """Lemonade's `downloaded` for declared model `name`, by its ID `user.<name>` rather than the name `lemonade list`
+    shows, which drops `user.` unless another model has the name."""
     status, model = lemonade_api(f"/v1/models/user.{name}")
     assert status == 200, model
     return model["downloaded"]
 
 
 def on_the_volume(program: str, *args: str) -> None:
-    """Runs a Python program in a pod that can write the models' volume, where Lemonade's pod mounts it.
-
-    Args:
-        program: The program's source, which reads `args` from `sys.argv[1:]`.
-        args: The program's arguments.
-    """
+    """Runs a Python `program`, with `args` as its `sys.argv[1:]`, in a pod that can write the models' volume, where
+    Lemonade's pod mounts it."""
     # The docs fetcher's image, which the cluster has, and which has Python, unlike the slim Lemonade image.
     image = kubectl(
         "get",
@@ -332,11 +300,7 @@ def test_lemonade_reaches_nothing_outside_the_cluster():
 
 
 def lemonade_pod() -> dict:
-    """Lemonade's one pod, once it's ready.
-
-    Returns:
-        The pod.
-    """
+    """Lemonade's one pod, once it's ready."""
     kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
     # The rollout can end while the old pod still drains, for up to drainSeconds and the grace after.
     deadline = time.monotonic() + 180
@@ -811,11 +775,7 @@ def test_lemonade_can_change_nothing_on_its_volume():
 
 
 def readiness() -> dict[str, tuple[str, str]]:
-    """Each engine's `Ready` condition, as control writes it.
-
-    Returns:
-        By the engine's name in values, its status and reason.
-    """
+    """Each engine's `Ready` status and reason, as control writes them, by the engine's name in values."""
     found = {}
     for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))["items"]:
         engine = item["metadata"]["name"].removeprefix("lemonade-").rsplit("-", 1)[0]
@@ -829,12 +789,7 @@ def readiness() -> dict[str, tuple[str, str]]:
 
 
 def until_ready(want: dict[str, tuple[str, str]], seconds: float = 300) -> None:
-    """Waits until each named engine's `Ready` condition is as given.
-
-    Args:
-        want: By engine, its status and reason.
-        seconds: How long to wait.
-    """
+    """Waits up to `seconds` until each engine's `Ready` status and reason are as `want` gives them."""
     deadline = time.monotonic() + seconds
     while True:
         found = readiness()
@@ -905,14 +860,7 @@ def test_a_revision_pin_downloads_its_snapshot_over_another_commit_s_with_the_sa
 
 
 def pinned_path(model: dict) -> str:
-    """The path Lemonade resolves a declared model's first pinned main file to.
-
-    Args:
-        model: The model, as values declare it.
-
-    Returns:
-        The file's path in Lemonade's pod.
-    """
+    """The path in Lemonade's pod that a declared model's first pinned main file resolves to."""
     pinned = next(iter(model["checkpoints"]["main"]["files"]))
     status, listed = lemonade_api(
         f"/v1/models/user.{model['name']}/files?include_paths=true"
@@ -954,11 +902,7 @@ def test_a_file_changed_while_lemonade_serves_takes_it_out_of_rotation_until_it_
 
 
 def serving_loaded(name: str) -> None:
-    """Waits until Lemonade serves a declared model's engines, then loads each of them.
-
-    Args:
-        name: The model's name in values.
-    """
+    """Waits until Lemonade serves declared model `name`'s engines, then loads each of them."""
     serving()
     until_ready(
         {
@@ -1051,28 +995,16 @@ def test_the_registrar_asks_lemonade_again_when_a_call_goes_unanswered(declared)
 
 
 def registered(name: str) -> bool:
-    """Asks Lemonade whether it has registered a declared model.
-
-    Args:
-        name: The model's name in values.
-
-    Returns:
-        Whether `GET /v1/models/user.<name>` finds it.
-    """
+    """Whether Lemonade has registered declared model `name`, as `GET /v1/models/user.<name>` finds it."""
     return lemonade_api(f"/v1/models/user.{name}")[0] == 200
 
 
 def until_registered_as(name: str, checkpoint: str, seconds: float = 300) -> None:
-    """Waits until Lemonade's registration of a declared model names a checkpoint and has its files.
+    """Waits up to `seconds` until Lemonade's registration of declared model `name` names `checkpoint` and has its
+    files.
 
     The registrar replaces a registration whose checkpoint changed by deleting it and importing it again, once the
-    ConfigMap's change reaches its pod, so until then the old checkpoint shows, and between the two, none.
-
-    Args:
-        name: The model's name in values.
-        checkpoint: The checkpoint the registration must name.
-        seconds: How long to wait.
-    """
+    ConfigMap's change reaches its pod, so until then the old checkpoint shows, and between the two, none."""
     deadline = time.monotonic() + seconds
     while True:
         status, model = lemonade_api(f"/v1/models/user.{name}")
@@ -1216,14 +1148,7 @@ def legal_key() -> str:
 
 
 def stopped_since(when: datetime.datetime) -> list[str]:
-    """Events of the stop Job, which Helm deletes once it succeeds, since `when`.
-
-    Args:
-        when: An aware time.
-
-    Returns:
-        Each event's reason and message.
-    """
+    """The reasons and messages of the stop Job's events since aware time `when`; Helm deletes the Job once it succeeds."""
     events = json.loads(
         kubectl(
             "get",
@@ -1247,17 +1172,8 @@ def stopped_since(when: datetime.datetime) -> list[str]:
 
 
 def asked(gateway: Lemonade, key: str, model: str, *, seconds: float = 300) -> float:
-    """Asks `model` once through the gateway, as an app would, and waits for its answer.
-
-    Args:
-        gateway: The gateway.
-        key: The key to ask with.
-        model: The model to ask.
-        seconds: The longest the gateway may hold the request, and Lemonade answer it.
-
-    Returns:
-        How long the answer took, in seconds.
-    """
+    """Asks `model` once through the gateway, as an app would, and returns how many seconds its answer took; the gateway
+    may hold it, and Lemonade answer it, for `seconds`."""
     started = time.monotonic()
     status, answer, _ = gateway.call(
         "/v1/chat/completions",
@@ -1345,19 +1261,9 @@ def long_answer(
     tokens: int = 3000,
     times: list[float] | None = None,
 ) -> dict:
-    """Asks for a long answer, as an open answer during an upgrade.
-
-    Args:
-        gateway: The gateway.
-        key: The key to ask with.
-        model: The model to ask.
-        stream: Whether to stream it.
-        tokens: How many tokens it is, or, not streamed, at most, by `UNSTREAMED_MS`.
-        times: For a stream, gets when each of its events arrived, as they arrive.
-
-    Returns:
-        The status, the error code if any, and for a stream, whether it ended whole and when.
-    """
+    """Asks for a long answer, as an open answer during an upgrade: `tokens` long, or not streamed, at most that, by
+    `UNSTREAMED_MS`. `times` gets when each streamed event arrives. Returns the status, the error code if any, and
+    for a stream, whether it ended whole and when."""
     body = {
         "model": model,
         "messages": [{"role": "user", "content": "Write a long story."}],
@@ -1442,18 +1348,7 @@ def chained(
     gateway: Lemonade, key: str, model: str, stream: bool, until: threading.Event
 ) -> list[dict]:
     """Asks for one answer after another, each `LINK_TOKENS` long, until `until` is set, so one is open whenever a
-    change comes.
-
-    Args:
-        gateway: The gateway.
-        key: The key to ask with.
-        model: The model to ask.
-        stream: Whether to stream them.
-        until: Set once the change has happened.
-
-    Returns:
-        Each answer, as `long_answer` gives it, with when it was asked.
-    """
+    change comes, and returns each as `long_answer` gives it, with when it was asked."""
     answered = []
     while not until.is_set():
         started = time.monotonic()

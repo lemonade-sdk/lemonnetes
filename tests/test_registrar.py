@@ -24,15 +24,8 @@ pytestmark = pytest.mark.skipif(
 
 
 def literal(text: str, header: str) -> str:
-    """The YAML literal block that follows the first line of `text` ending in `header`, dedented.
-
-    Args:
-        text: Rendered YAML.
-        header: How the block's line ends, such as `models.txt: |`.
-
-    Returns:
-        The block's text.
-    """
+    """The YAML literal block that follows the first line of `text` ending in `header`, such as `models.txt: |`,
+    dedented."""
     lines = text.splitlines()
     at = next(i for i, line in enumerate(lines) if line.endswith(header))
     indent = len(lines[at]) - len(lines[at].lstrip())
@@ -66,19 +59,12 @@ def registrar(
     mmproj: bool = False,
     revision: str | None = None,
 ) -> tuple[int, str]:
-    """Runs one of the rendered registrar's functions on the model's snapshots under `tmp_path`, as the registrar does.
+    """Runs one of the rendered registrar's functions, `call`, such as `precheck MODEL tmp_path/etc/model-0.json`, as
+    the registrar does, and returns its status and what it printed.
 
-    Args:
-        tmp_path: Holds the snapshots, and the ConfigMap's files in place of /etc/lemonade, as `tmp_path/etc`.
-        script: From the `script` fixture.
-        served: The snapshot the model's files last passed in.
-        call: The function and its arguments, such as `precheck MODEL tmp_path/etc/model-0.json`.
-        mmproj: Whether the model also has a vision projector, `MMPROJ`, pinned to `PINNED`, as a second role.
-        revision: The revision pinned for the main role, if any.
-
-    Returns:
-        The function's status, and what it printed.
-    """
+    The snapshots are under `tmp_path`, and the ConfigMap's files in `tmp_path/etc`; `served` is the snapshot the files
+    last passed in, `mmproj` adds a vision projector, `MMPROJ`, pinned to `PINNED`, as a second role, and `revision`
+    pins the main role."""
     script, files = script
     etc = tmp_path / "etc"
     etc.mkdir(exist_ok=True)

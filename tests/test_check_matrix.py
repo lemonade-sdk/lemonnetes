@@ -19,18 +19,8 @@ WORKFLOW = pathlib.Path(__file__).parent.parent / ".github" / "workflows" / "che
 
 
 def evaluate(value: str, full: bool):
-    """A matrix value, with an expression of the form `inputs.full && 'a' || 'b'`, maybe in `fromJSON`, evaluated.
-
-    Args:
-        value: The value as the workflow writes it.
-        full: The workflow's `inputs.full`, true nightly.
-
-    Returns:
-        The value: a string, or a list for a flow list or `fromJSON`.
-
-    Raises:
-        ValueError: An expression of another form.
-    """
+    """A matrix value as the workflow writes it, with an expression of the form `inputs.full && 'a' || 'b'`, maybe in
+    `fromJSON`, evaluated for `full`, true nightly: a string, or a list for a flow list or `fromJSON`."""
     expression = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", value)
     if not expression:
         if value.startswith("["):
@@ -48,16 +38,7 @@ def evaluate(value: str, full: bool):
 
 
 def jobs(workflow: str, job: str, full: bool) -> list[dict]:
-    """The combinations GitHub runs for `job`'s matrix.
-
-    Args:
-        workflow: The workflow's text.
-        job: The job's name, such as `e2e-flavors`.
-        full: The workflow's `inputs.full`.
-
-    Returns:
-        Each combination, a dict of the matrix's keys.
-    """
+    """The combinations GitHub runs for `job`'s matrix, each a dict of the matrix's keys."""
     block = re.search(rf"^  {job}:\n(.*?)^    \w", workflow, re.MULTILINE | re.DOTALL)
     block = re.search(
         r"^      matrix:\n((?: {8}.*\n|\s*\n)*)",
@@ -159,14 +140,7 @@ def test_an_include_entry_joins_every_combination_it_doesn_t_change_or_stands_al
 
 
 def blocks(workflow: str) -> dict[str, str]:
-    """Each job's text in the workflow.
-
-    Args:
-        workflow: The workflow's text.
-
-    Returns:
-        Each job's name, and its lines.
-    """
+    """Each job's text in the workflow, by its name."""
     body = workflow.split("\njobs:\n", 1)[1]
     return {
         name: text
@@ -209,14 +183,7 @@ SHARDS = [
 
 
 def collected(markers: str | None) -> set[str]:
-    """The download tests pytest collects.
-
-    Args:
-        markers: A `-m` expression, or `None` for every test.
-
-    Returns:
-        Their node IDs.
-    """
+    """The node IDs of the download tests pytest collects, for a `-m` expression, or all."""
     command = [
         sys.executable,
         "-m",
