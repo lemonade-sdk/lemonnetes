@@ -1,9 +1,8 @@
 helmGlobals:
-  chartHome: charts
+  chartHome: .
 helmCharts:
   - name: aimsb-financial-stock-intelligence
     releaseName: fsi
-    namespace: bp-stocks
     valuesFile: values.yaml
 images:
   - name: docker.io/library/python

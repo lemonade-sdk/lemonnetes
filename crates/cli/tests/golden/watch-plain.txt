@@ -1,0 +1,9 @@
+03:47:20  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  completed in 0.1s
+03:47:20  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  completed in 0.3s
+03:47:20  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  completed in 0.4s
+03:47:20  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  completed in 0.4s
+03:47:21  bob  legal  Qwen3-0.6B  refused: no engine at the key's tags
+03:47:21  ?  a key  refused: unknown key
+03:47:21  alice  public  Qwen3-0.6B  refused: no engine at the key's tags
+03:47:23  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  failed in 1.4s
+03:47:23  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  completed in 0.1s

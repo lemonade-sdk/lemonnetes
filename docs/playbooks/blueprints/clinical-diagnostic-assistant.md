@@ -45,19 +45,11 @@ You need what [Set up a namespace](README.md#set-up-a-namespace) lists, and Dock
    $ns = "bp-clinical"
    ```
 
-3. Download the blueprint's chart beside its kustomization, check its SHA-256, and unpack it:
+3. Download the blueprint's chart by its digest, and unpack it beside its kustomization. The same lines run in either shell:
 
    ```bash
-   mkdir -p deploy/blueprints/clinical-diagnostic-assistant/chart/charts
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-clinical-diagnostic-assistant --version 0.2.3 -d deploy/blueprints/clinical-diagnostic-assistant/chart/charts
-   (cd deploy/blueprints/clinical-diagnostic-assistant/chart/charts && echo "1686fb52e009897971d4335aa1adfadc556e59d43020aa35f67e0063f4af3c1c  aimsb-clinical-diagnostic-assistant-0.2.3.tgz" | sha256sum -c && tar -xzf aimsb-clinical-diagnostic-assistant-0.2.3.tgz)
-   ```
-
-   ```powershell
-   New-Item -ItemType Directory -Force deploy/blueprints/clinical-diagnostic-assistant/chart/charts | Out-Null
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-clinical-diagnostic-assistant --version 0.2.3 -d deploy/blueprints/clinical-diagnostic-assistant/chart/charts
-   if ((Get-FileHash deploy/blueprints/clinical-diagnostic-assistant/chart/charts/aimsb-clinical-diagnostic-assistant-0.2.3.tgz).Hash -ne "1686fb52e009897971d4335aa1adfadc556e59d43020aa35f67e0063f4af3c1c") { throw "aimsb-clinical-diagnostic-assistant-0.2.3.tgz doesn't match its SHA-256" }
-   tar -xzf deploy/blueprints/clinical-diagnostic-assistant/chart/charts/aimsb-clinical-diagnostic-assistant-0.2.3.tgz -C deploy/blueprints/clinical-diagnostic-assistant/chart/charts
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-clinical-diagnostic-assistant@sha256:8b920627b851510203c2d9d654a681dbf708d2f84d6fa451898adc02dfa0bfb0 -d deploy/blueprints/clinical-diagnostic-assistant/chart
+   tar -xzf deploy/blueprints/clinical-diagnostic-assistant/chart/aimsb-clinical-diagnostic-assistant@sha256-8b920627b851510203c2d9d654a681dbf708d2f84d6fa451898adc02dfa0bfb0.tgz -C deploy/blueprints/clinical-diagnostic-assistant/chart
    ```
 
 4. Build the NER and embedding services' images from their Dockerfiles, [NER's](../../../deploy/blueprints/clinical-diagnostic-assistant/image/ner/Dockerfile) and [embedding's](../../../deploy/blueprints/clinical-diagnostic-assistant/image/embedding/Dockerfile), and check that they're the images this playbook was checked with. bash prints `true` twice. Then load both into your cluster, as [Build a blueprint's image](README.md#build-a-blueprints-image) says:

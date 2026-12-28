@@ -13,9 +13,10 @@ RUN echo "APT::Snapshot \"$(sed -n 's|^# http://snapshot.debian.org/archive/debi
 
 # Not FROM rust, whose RUSTUP_TOOLCHAIN would skip rust-toolchain.toml's lint components.
 FROM debian AS test
-# l8s join reads the host's routes with iproute2's ip, and its tests read this one's.
+# l8s join reads the host's routes with iproute2's ip, and its tests read this one's; l8s install's
+# download tests run curl, as its plan does.
 RUN apt-get -o Acquire::Retries=5 update; \
-    apt-get -o Acquire::Retries=5 install -y --no-install-recommends iproute2; \
+    apt-get -o Acquire::Retries=5 install -y --no-install-recommends curl iproute2; \
     rm -rf /var/lib/apt/lists/*
 
 FROM debian AS rust

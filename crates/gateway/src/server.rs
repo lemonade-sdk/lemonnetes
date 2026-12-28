@@ -745,9 +745,9 @@ impl Gateway {
             (&Method::GET, "/metrics/lemonade") => return self.lemonade_metrics().await,
             _ => return full(StatusCode::NOT_FOUND, "text/plain", "not found"),
         }
-        let reported: BTreeMap<String, String> = self
-            .control
-            .engine_labels()
+        let labels = self.control.engine_labels();
+        let engines_known = labels.is_some();
+        let reported: BTreeMap<String, String> = labels
             .unwrap_or_default()
             .iter()
             .map(|(engine, label)| (engine.clone(), label::tags(label)))
@@ -768,6 +768,8 @@ impl Gateway {
             .map(|(engine, (running, waiting))| EngineLoad {
                 name: engine,
                 tags: reported.get(engine).map(String::as_str),
+                slots: (!engines_known || reported.contains_key(engine) || running + waiting > 0)
+                    .then_some(self.engine_parallel),
                 running: *running,
                 waiting: *waiting,
                 longest_wait: waits
@@ -778,6 +780,7 @@ impl Gateway {
         drop(waits);
         let text = self.metrics.encode(&Scrape {
             engines: &engines,
+            engines_known,
             users: self.control.users(),
             sessions: self.control.sessions(),
             control_current: self.control.current().is_ok(),
@@ -2050,7 +2053,7 @@ mod tests {
 
     /// What a log writer has written so far.
     #[derive(Clone, Default)]
-    pub(super) struct Captured(Arc<StdMutex<Vec<u8>>>);
+    pub(super) struct Captured(pub(super) Arc<StdMutex<Vec<u8>>>);
 
     impl io::Write for Captured {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -4150,6 +4153,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_engine_control_no_longer_serves_stops_reporting_its_slots() {
+        let (control, _, _, mut deployments, _engine, _) = unready();
+        let gateway = Gateway::new(
+            control.clone(),
+            "lemonade-key".to_owned(),
+            ROOMY,
+            IDLE,
+            PARALLEL,
+        );
+        let mut scraped = Vec::new();
+        for deleted in [false, true] {
+            if deleted {
+                let (_, _, _, old, _, _) = objects(0);
+                deployments.apply_watcher_event(&watcher::Event::Delete(old.clone()));
+                control.observe::<ModelDeployment>(&Ok(watcher::Event::Delete(old)));
+            }
+            let response = gateway
+                .metrics(
+                    &Request::get("/metrics")
+                        .body(Empty::<Bytes>::new())
+                        .unwrap(),
+                    Some(4_949_673_406),
+                )
+                .await;
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            scraped.push(String::from_utf8(body.to_vec()).unwrap());
+        }
+        let slots = format!(r#"l8s_gateway_engine_slots{{engine="engine-finance"}} {PARALLEL}"#);
+        assert!(
+            scraped[0].lines().any(|line| line == slots),
+            "{}",
+            scraped[0]
+        );
+        assert!(
+            !scraped[1].contains(r#"l8s_gateway_engine_slots{engine="engine-finance"}"#),
+            "{}",
+            scraped[1]
+        );
+    }
+
+    #[tokio::test]
     async fn every_series_known_without_a_request_is_listed_at_zero_before_any() {
         for (control, engines) in [(unlisted(), false), (control().0, true)] {
             let gateway = Gateway::new(control, "lemonade-key".to_owned(), ROOMY, IDLE, PARALLEL);
@@ -4185,6 +4229,8 @@ mod tests {
                 r#"l8s_gateway_tokens_total{engine="engine-finance",kind="completion"} 0"#,
                 r#"l8s_gateway_engine_requests{engine="engine-finance",state="running"} 0"#,
                 r#"l8s_gateway_engine_requests{engine="engine-finance",state="waiting"} 0"#,
+                format!(r#"l8s_gateway_engine_slots{{engine="engine-finance"}} {PARALLEL}"#)
+                    .as_str(),
             ] {
                 assert_eq!(
                     text.lines().any(|line| line == sample),

@@ -6,17 +6,12 @@ alertmanager:
   enabled: false
 grafana:
   enabled: false
-kubeStateMetrics:
-  enabled: true
 kubelet:
-  enabled: true
   serviceMonitor:
     # cAdvisor alone, for the CPU and memory of whole pods in Lemonnetes's namespaces, its tools'
     # sandboxes', Coder's, its workspaces', and Open WebUI's.
     kubelet: false
     probes: false
-    resource: false
-    cAdvisor: true
     cAdvisorInterval: 15s
     cAdvisorMetricRelabelings:
       - sourceLabels: [__name__]

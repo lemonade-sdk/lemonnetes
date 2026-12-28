@@ -1,0 +1,32 @@
+# The chart copies each item's panel in from files/dashboard.yaml, by its $ref.
+kind: Dashboard
+metadata:
+  name: demo
+  project: lemonnetes
+spec:
+  display:
+    name: Lemonnetes demo
+  duration: "10m"
+  refreshInterval: "5s"
+  layouts:
+    - kind: Grid
+      spec:
+        items:
+          - x: 0
+            "y": 0
+            width: 10
+            height: 7
+            content:
+              "$ref": "#/spec/panels/requests"
+          - x: 10
+            "y": 0
+            width: 7
+            height: 7
+            content:
+              "$ref": "#/spec/panels/engine-requests"
+          - x: 17
+            "y": 0
+            width: 7
+            height: 7
+            content:
+              "$ref": "#/spec/panels/gpu-busy"

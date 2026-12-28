@@ -176,6 +176,8 @@ Another program holds port 13308. Forward another local port, and use it in the 
 l8s forward --port 13309
 ```
 
+For Open WebUI's `kubectl port-forward`, a lone `[::1]` line, or an error, means another program has port 8080: press Ctrl+C, run it again with `18080:80`, and open port 18080.
+
 ### Apps get "connection refused" after an upgrade or restart, without the gateway
 
 The port-forward ended with the old pod. Start it again.
@@ -211,6 +213,24 @@ If `l8s status` shows `last ended OOMKilled`, Lemonade sized the context past th
 
 **Fix:** set a smaller one, as `ctx.yaml` above does.
 
+### A model's engines stay unregistered, or every engine on a host stops serving
+
+A model's file changed after its download. Before its engines register, that model's engines stay unregistered, with the reason `NotRegistered` in `kubectl -n lemonade get modeldeployments -o wide`, while the pod's other engines serve on. Changed while its engines serve, it takes every engine on that Lemonade out of rotation until the files match again, since Lemonade can't unregister an engine.
+
+**Fix:** check the pin, or rerun `l8s install` with your install's flags, such as `--cpu`, to download it again.
+
+### K3s stops after a restore
+
+Without the archive's token, K3s stops with `bootstrap data already found and encrypted with different token`. Over a folder a server already ran from, it stops, naming files "newer than datastore".
+
+**Fix:** restore into an empty folder, with the token from the same archive, as [Back up and restore](lemonade-on-kubernetes.md#k3ss-datastore) does.
+
+### Every upgrade and rollback fails after the Prometheus Operator's CRDs are removed
+
+The chart's PodMonitor needs them. Turn the monitor off, with `metrics: {podMonitor: {enabled: false}}` in an upgrade, before you remove them.
+
+**Fix:** apply the PodMonitor CRD again, then upgrade with the monitor off.
+
 ### A model runs on the CPU, though the host has a GPU
 
 With `backend=auto`, Lemonade picks the best llama.cpp build on the volume, and a lone CPU build stays in use.
@@ -226,6 +246,8 @@ devices:
 ```bash
 l8s install --values gpu.yaml
 ```
+
+After an install with `--cpu`, run `l8s install` without it first, then set `backend: auto` and `devices: {amd.com/gpu: 1}`.
 
 ### An install or upgrade fails with "the engines on host … take … MiB of GPU memory, more than its gpuMemoryMiB"
 
@@ -262,6 +284,8 @@ K3s's certificates last a year, and K3s renews them only when it starts within 1
 K3s keeps the volume under `/var/lib/rancher/k3s/storage` by default, its size unenforced.
 
 **Fix:** remove unneeded models from `models`, and upgrade. Or install K3s with `--default-local-storage-path` on a larger disk.
+
+K3s's audit log takes about 0.076 GB a day on an idle install, at most 2.2 GB over its default 14 days. Each day more that `l8s install --audit-days` keeps may take up to 0.15 GB; reruns keep the number.
 
 ## Questions
 
