@@ -131,7 +131,7 @@ def test_each_job_with_the_build_s_files_waits_for_all_three_targets():
     assert "name: build-${{ matrix.target }}" in blocks(workflow)["build"]
 
 
-DOWNLOAD = ROOT / "tests/e2e/test_download.py"
+DOWNLOAD = ROOT / "tests/e2e/test_updates.py"
 SHARDS = [
     "download_upgrade",
     "download_change",

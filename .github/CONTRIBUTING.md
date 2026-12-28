@@ -247,7 +247,7 @@ export GATEWAY_CA=$L8S_CA
 curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null https://localhost:13308/readyz
 kubectl -n lemonade wait --for=delete "session/$expired" --timeout=2m
 .venv/bin/pytest tests/e2e/test_gateway.py --backend cpu --model Qwen3-0.6B --gateway https://localhost:13308 --upgrades -m "not slow"
-.venv/bin/pytest tests/e2e/test_download.py --upgrades --gateway https://localhost:13308
+.venv/bin/pytest tests/e2e/test_updates.py --upgrades --gateway https://localhost:13308
 ```
 
 When you're done, end the port-forward, then run `kind delete cluster --name l8s` and `docker network rm l8s-kind`.

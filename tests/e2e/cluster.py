@@ -279,7 +279,7 @@ REMOVAL_REFUSALS = {(503, "not_ready"), (403, "no_deployment_for_label")}
 
 
 def ended_as_a_removal_allows(answer: dict, removing: float) -> bool:
-    """Whether an answer of a removed engine's key, as `long_answer` in test_download.py gives it with when it was
+    """Whether an answer of a removed engine's key, as `long_answer` in test_updates.py gives it with when it was
     asked, ended whole, or, asked once the removal began at monotonic `removing`, was refused as one of
     `REMOVAL_REFUSALS`."""
     return answer["whole"] or (

@@ -587,7 +587,7 @@ runs:
         # One shard's tests, by their marker; pytest fails a shard whose marker selects none.
         markers=()
         [ "$SUITES" = all ] || markers=(-m "${SUITES//-/_}")
-        python -m pytest tests/e2e/test_download.py --upgrades --gateway "$url" "${markers[@]}" --durations=20
+        python -m pytest tests/e2e/test_updates.py --upgrades --gateway "$url" "${markers[@]}" --durations=20
 
     - name: The node's memory and CPU, when a step before failed
       if: failure()
