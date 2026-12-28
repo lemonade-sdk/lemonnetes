@@ -10,7 +10,7 @@ Bring a v0.1.0 install up to this release. Here's what changed, and what to do:
 
 Then [upgrade in place](#upgrade-in-place), on Linux or Windows. Everything stays: Users, keys, the certificate apps trust, Open WebUI, Coder, and the models, and the cluster keeps its old networks.
 
-To move to the new networks instead, as when a computer on a VPN or Wi-Fi gets an address in 10.42.0.0/16 or 10.43.0.0/16 and loses its replies from the host, reinstall: `l8s uninstall` removes K3s with everything it stored, keys, models, and Open WebUI's chats included, then install as the [Quickstart](quickstart.md) does. People need new keys.
+To move to the new networks instead, as when a computer on a VPN or Wi-Fi gets an address in 10.42.0.0/16 or 10.43.0.0/16 and loses its replies from the host, reinstall: `l8s uninstall` removes K3s with everything it stored, keys, models, and Open WebUI's chats included, then install as the [Quickstart](quickstart.md) does. People need new keys, and their apps the new certificate.
 
 ## Rename the models
 
