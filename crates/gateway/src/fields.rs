@@ -153,9 +153,10 @@ pub(crate) const MAX_DEPTH: usize = 64;
 const MAX_TOP_LOGPROBS: i64 = 20;
 
 /// An answer's fields that say how much of its prompt the engine's cache served or how long its
-/// parts took: llama-server's `timings`, which holds `cache_n`, and the `prompt_progress` it sends
-/// with `return_progress`, which holds `cache`.
-const CACHE_FIELDS: [&str; 2] = ["timings", "prompt_progress"];
+/// parts took: llama-server's `timings`, which holds `cache_n`, the `prompt_progress` it sends
+/// with `return_progress`, which holds `cache`, and Lemonade's `x_lemonade_context`, which holds
+/// `cached_prompt_tokens`.
+const CACHE_FIELDS: [&str; 3] = ["timings", "prompt_progress", "x_lemonade_context"];
 
 /// The fields of an answer's `usage` that count its prompt's cached tokens: chat completions'
 /// `prompt_tokens_details`, the Responses API's `input_tokens_details`, and the Messages API's
@@ -3361,6 +3362,9 @@ mod tests {
     /// `timings_per_token`, to every event.
     const TIMINGS: &str = r#"{"cache_n":2092,"prompt_n":1,"prompt_ms":17.0,"prompt_per_token_ms":17.0,"prompt_per_second":58.8,"predicted_n":3,"predicted_ms":30.1,"predicted_per_token_ms":10.0,"predicted_per_second":99.7}"#;
 
+    /// Lemonade's counts of an answer's prompt, as it adds them to a chat completion's last event.
+    const CONTEXT: &str = r#"{"last_prompt_tokens":2093,"evaluated_prompt_tokens":1,"cached_prompt_tokens":2092,"uncached_prompt_tokens":1,"slot_id":0,"retained_context_tokens":2096,"capacity_tokens":8192}"#;
+
     #[test]
     fn no_answer_says_how_much_of_its_prompt_was_cached_or_how_long_it_took() {
         let progress = r#"{"total":2093,"cache":2092,"processed":2093,"time_ms":17}"#;
@@ -3371,6 +3375,13 @@ mod tests {
                     r#"{{"choices":[{{"index":0,"message":{{"role":"assistant","content":"hi"}}}}],"model":"user.engine","object":"chat.completion","usage":{{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096,"prompt_tokens_details":{{"cached_tokens":2092}}}},"timings":{TIMINGS}}}"#
                 ),
                 r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"}}],"model":"Qwen3-0.6B","object":"chat.completion","usage":{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096}}"#,
+            ),
+            (
+                "chat completions' last chunk, with Lemonade's context counts",
+                format!(
+                    r#"{{"choices":[{{"index":0,"delta":{{}},"finish_reason":"stop"}}],"model":"user.engine","object":"chat.completion.chunk","timings":{TIMINGS},"x_lemonade_context":{CONTEXT}}}"#
+                ),
+                r#"{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"model":"Qwen3-0.6B","object":"chat.completion.chunk"}"#,
             ),
             (
                 "a chat completions chunk with progress",

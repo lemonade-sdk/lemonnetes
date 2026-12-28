@@ -3286,6 +3286,7 @@ mod tests {
     #[tokio::test]
     async fn no_route_tells_its_client_how_much_of_the_prompt_was_cached_streamed_or_not() {
         let timings = r#""timings":{"cache_n":2092,"prompt_n":1,"prompt_ms":17.0,"predicted_n":3,"predicted_ms":30.1}"#;
+        let context = r#""x_lemonade_context":{"last_prompt_tokens":2093,"evaluated_prompt_tokens":1,"cached_prompt_tokens":2092,"uncached_prompt_tokens":1,"slot_id":0,"retained_context_tokens":2096,"capacity_tokens":8192}"#;
         let progress =
             r#""prompt_progress":{"total":2093,"cache":2092,"processed":2093,"time_ms":17}"#;
         let chat_usage = r#""usage":{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096,"prompt_tokens_details":{"cached_tokens":2092}}"#;
@@ -3297,14 +3298,14 @@ mod tests {
                 "/v1/chat/completions",
                 false,
                 format!(
-                    r#"{{"model":"x","choices":[{{"message":{{"content":"hi"}}}}],{chat_usage},{timings}}}"#
+                    r#"{{"model":"x","choices":[{{"message":{{"content":"hi"}}}}],{chat_usage},{timings},{context}}}"#
                 ),
             ),
             (
                 "/v1/chat/completions",
                 true,
                 format!(
-                    "data: {{\"model\":\"x\",\"choices\":[],{progress}}}\n\ndata: {{\"model\":\"x\",\"choices\":[{{\"delta\":{{\"content\":\"hi\"}}}}],{timings}}}\n\ndata: {{\"model\":\"x\",\"choices\":[],{chat_usage},{timings}}}\n\ndata: [DONE]\n\n"
+                    "data: {{\"model\":\"x\",\"choices\":[],{progress}}}\n\ndata: {{\"model\":\"x\",\"choices\":[{{\"delta\":{{\"content\":\"hi\"}}}}],{timings}}}\n\ndata: {{\"model\":\"x\",\"choices\":[{{\"delta\":{{}},\"finish_reason\":\"stop\"}}],{timings},{context}}}\n\ndata: {{\"model\":\"x\",\"choices\":[],{chat_usage},{timings}}}\n\ndata: [DONE]\n\n"
                 ),
             ),
             (
