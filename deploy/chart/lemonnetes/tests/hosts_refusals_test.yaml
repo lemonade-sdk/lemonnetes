@@ -239,9 +239,9 @@ tests:
   - it: refuses engines past a host kind's GPU memory, naming the host, and checks each host apart
     set:
       hostKinds:
-        big: {devices: {amd.com/gpu: 1}, deviceGroups: [992], gpuMemoryMiB: 64042}
+        big: {backend: vulkan, devices: {amd.com/gpu: 1}, deviceGroups: [992], gpuMemoryMiB: 64042}
         cpu: {backend: cpu, devices: null, gpuMemoryMiB: 1}
-        small: {devices: {amd.com/gpu: 1}, deviceGroups: [993], gpuMemoryMiB: 9431}
+        small: {backend: vulkan, devices: {amd.com/gpu: 1}, deviceGroups: [993], gpuMemoryMiB: 9431}
     kubernetesProvider:
       scheme:
         "v1/Node":

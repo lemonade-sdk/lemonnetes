@@ -1,9 +1,6 @@
 {{- if .Values.zot.enabled }}
 {{- /* On one host too, so the first upgrade with hostKinds finds the registry there to push to. */}}
 {{- include "l8s.zotOnServer" . }}
-{{- if not .Values.registry.clients }}
-{{- fail "with zot, set registry.clients to the addresses nodes pull from, such as the hosts' subnet" }}
-{{- end }}
 {{- /* Kept across upgrades, so a push never needs a new password. */}}
 {{- $password := dig "data" "password" "" (lookup "v1" "Secret" .Release.Namespace "l8s-registry-push" | default dict) | b64dec }}
 {{- $rocmPassword := dig "data" "password" "" (lookup "v1" "Secret" .Release.Namespace "l8s-registry-rocm-push" | default dict) | b64dec }}

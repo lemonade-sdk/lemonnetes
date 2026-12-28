@@ -289,7 +289,7 @@ Set up K3s and the chart yourself, as with Helm alone:
              - matchFields: [{key: metadata.name, operator: In, values: [host-1]}]
    hostKinds:
      radeon-780m:
-       backend: vulkan  # by default, the top-level backend
+       backend: vulkan
        devices: {amd.com/gpu: 1}
        deviceGroups: [992]  # its hosts' render group: getent group render | cut -d: -f3
        gpuMemoryMiB: 64042  # as l8s join reports it: models.md, Size engines

@@ -118,7 +118,10 @@ tests:
 
   - it: with several hosts, says to delete each mirror of a host's static pod from before the no-node-pods policy
     set:
+      node: server-a
       hostKinds: {cpu: {backend: cpu, devices: null}}
+      registry: {address: server-a:30050, clients: [192.0.2.0/24]}
+      zot.enabled: true
     kubernetesProvider:
       scheme:
         "v1/Pod":

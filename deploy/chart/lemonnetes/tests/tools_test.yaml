@@ -413,6 +413,8 @@ tests:
     set:
       node: server-a
       hostKinds: {cpu: {backend: cpu, devices: null}}
+      registry: {address: server-a:30050, clients: [192.0.2.0/24]}
+      zot.enabled: true
     asserts:
       - template: tools.yaml
         equal:

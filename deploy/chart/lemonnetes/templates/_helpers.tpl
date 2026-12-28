@@ -43,14 +43,6 @@ from a model's own registration by name, so no model takes an engine's name. */}
 {{- if regexMatch (printf "^%s-.+-[0-9a-f]{8}$" (regexQuoteMeta $.Release.Name)) .name }}
 {{- fail (printf "models names %s, which has the shape of an engine's name in Lemonade, %s-<engine>-<8 hex digits>; give the model another name" .name $.Release.Name) }}
 {{- end }}
-{{- $model := . }}
-{{- if eq .recipe "vllm" }}
-{{- range $role, $checkpoint := .checkpoints }}
-{{- if not (and $checkpoint.files $checkpoint.revision) }}
-{{- fail (printf "model %s runs on vLLM, whose files the chart checks as it does every other model's: give checkpoints.%s its revision, the Hugging Face commit, and its files, each file of that snapshot with its SHA-256, as the models playbook's Declare models section shows" $model.name $role) }}
-{{- end }}
-{{- end }}
-{{- end }}
 {{- end }}
 {{- toJson $models }}
 {{- end }}
@@ -201,26 +193,11 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- if not .Values.hostKinds }}
 {{- $node := include "l8s.node" . }}
 {{- range $engines }}
-{{- if .hostKind }}
-{{- fail (printf "engine %s names a hostKind, so define it in hostKinds" .name) }}
-{{- end }}
 {{- $_ := set . "node" $node }}
 {{- $_ := set . "service" (printf "%s-lemonade" $.Release.Name) }}
 {{- end }}
 {{- $lemonades = append $lemonades (dict "name" .Release.Name "node" $node "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "backend" .Values.backend "gpuMemoryMiB" (.Values.gpuMemoryMiB | default 0) "engines" $engines) }}
 {{- else }}
-{{- if not .Values.gateway.enabled }}
-{{- fail "hostKinds needs the gateway, which sends each request to its engine's host: set gateway.enabled=true" }}
-{{- end }}
-{{- if not .Values.node }}
-{{- fail "with hostKinds, set node to the server's Node, where the download Job and the registry run" }}
-{{- end }}
-{{- if not .Values.registry.address }}
-{{- fail "with hostKinds, set registry.address to the registry's address, host:port, as every node's registries.yaml names it" }}
-{{- end }}
-{{- if not .Values.zot.enabled }}
-{{- fail "with hostKinds, set zot.enabled=true: the download and ROCm build Jobs push each host's models and builds there" }}
-{{- end }}
 {{- include "l8s.zotOnServer" . }}
 {{- /* Helm installs crds/ only on a first install, and an older definition would drop spec.hostKind, the field control's trust check reads. */}}
 {{- with lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "modeldeployments.l8s.lemonade-server.ai" }}
@@ -235,23 +212,9 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- end }}
 {{- end }}
 {{- $settings := .Values.settings | default dict }}
-{{- range $name, $kind := .Values.hostKinds }}
-{{- $backend := $kind.backend | default $.Values.backend }}
-{{- if not (has $backend (list "vulkan" "cpu" "rocm")) }}
-{{- fail (printf "hostKinds.%s's backend is %s: hosts take vulkan, cpu, or rocm" $name $backend) }}
-{{- end }}
-{{- if eq $backend "rocm" }}
-{{- if not $kind.family }}
-{{- fail (printf "set hostKinds.%s.family to its GPU's, such as gfx1100 or gfx1151, since a ROCm build holds a runtime for one family" $name) }}
-{{- end }}
-{{- if not (has (get $settings "rocm_channel" | default "stable") (list "stable" "preview")) }}
+{{- range .Values.hostKinds }}
+{{- if and (eq .backend "rocm") (not (has (get $settings "rocm_channel" | default "stable") (list "stable" "preview"))) }}
 {{- fail (printf "settings.rocm_channel is %s, but a ROCm host's builds come from the stable channel, the one with TheRock's runtime" (get $settings "rocm_channel")) }}
-{{- end }}
-{{- else if $kind.family }}
-{{- fail (printf "hostKinds.%s sets family, which only a rocm kind takes" $name) }}
-{{- end }}
-{{- if and (include "l8s.kindDevices" $kind | fromJson) (kindIs "invalid" $kind.deviceGroups) }}
-{{- fail (printf "set hostKinds.%s.deviceGroups to the groups that may open its devices, such as its hosts' render group from getent group render | cut -d: -f3, or [] if they need none" $name) }}
 {{- end }}
 {{- end }}
 {{- $recipes := dict }}
@@ -281,11 +244,6 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- range $engines }}
 {{- if and .hostKind (not (hasKey $.Values.hostKinds .hostKind)) }}
 {{- fail (printf "engine %s's hostKind %s isn't in hostKinds" .name .hostKind) }}
-{{- end }}
-{{- range .tags }}
-{{- if not (and (regexMatch "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$" .) (le (len .) 55)) }}
-{{- fail (printf "tag %s can't be in a node label, so no host can be trusted for it: with hostKinds, a tag is at most 55 letters, digits, '-', '_', and '.', starting and ending with a letter or digit" .) }}
-{{- end }}
 {{- end }}
 {{- end }}
 {{- $nodes := dict }}
@@ -333,7 +291,7 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- fail (printf "host %s's Service would be %s, longer than Kubernetes's 63 characters; use a shorter release name" $host $service) }}
 {{- end }}
 {{- $devices := include "l8s.kindDevices" $kind | fromJson }}
-{{- $backend := $kind.backend | default $.Values.backend }}
+{{- $backend := $kind.backend }}
 {{- $build := ternary (printf "rocm-%s" $kind.family) $backend (eq $backend "rocm") }}
 {{- $onCPU := or (eq $backend "cpu") (empty $devices) }}
 {{- $on := list }}
@@ -821,12 +779,6 @@ changed engine is a new one, and Lemonade never reloads a name with other option
 {{- if eq $source "auto" }}
 {{- $source = ternary "existing" (ternary "cert-manager" "chart" $certManager) (ne .Values.tls.existingSecret "") }}
 {{- end }}
-{{- if and (eq $source "existing") (not .Values.tls.existingSecret) }}
-{{- fail "tls.source is existing, so set tls.existingSecret" }}
-{{- end }}
-{{- if and (ne $source "existing") .Values.tls.existingSecret }}
-{{- fail (printf "tls.existingSecret is set, but tls.source is %s" $source) }}
-{{- end }}
 {{- if and (eq $source "cert-manager") (not $certManager) }}
 {{- fail "tls.source is cert-manager, but the cluster doesn't serve cert-manager.io/v1" }}
 {{- end }}
@@ -901,7 +853,7 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- $defaults = mergeOverwrite $defaults (dict "whispercpp" (dict "backend" .backend) "sdcpp" (dict "backend" .backend)) }}
 {{- end }}
 {{- range $root.Values.hostKinds }}
-{{- if eq (.backend | default $root.Values.backend) "rocm" }}
+{{- if eq .backend "rocm" }}
 {{- $_ := set $defaults "rocm_install_method" "tarball" }}
 {{- end }}
 {{- end }}
@@ -1574,9 +1526,6 @@ app.kubernetes.io/component: code-runner
 {{- /* zot, on the server's Node by its name, since a host's kubelet may set its own labels,
 kubernetes.io/hostname among them, to the server's, and zot holds every image hosts mount. */}}
 {{- define "l8s.zotOnServer" -}}
-{{- if not .Values.node }}
-{{- fail "with zot or hostKinds, set node to the server's Node, where the download Job and the registry run" }}
-{{- end }}
 {{- $pinned := dict "key" "metadata.name" "operator" "In" "values" (list .Values.node) }}
 {{- $terms := dig "nodeAffinity" "requiredDuringSchedulingIgnoredDuringExecution" "nodeSelectorTerms" list (.Values.zot.affinity | default dict) }}
 {{- $byName := not (empty $terms) }}
