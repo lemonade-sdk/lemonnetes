@@ -7,8 +7,8 @@ Dockerfile merges into Lemonade's checksums: every Linux asset of the llama.cpp,
 and Kokoro releases the chart's backends select, and every Linux ROCm runtime tarball, each downloaded and hashed
 here. A GitHub asset must also match GitHub's digest, and a tarball Lemonade's ModelScope mirror pins, that pin.
 --check downloads no build: it fetches GitHub's release listings and AMD's tarballs' headers, and fails on an asset
-whose GitHub digest, or a tarball whose ETag or size, no longer matches what was pinned, an unpinned Linux asset, or a
-build Lemonade selects at another release.
+whose GitHub digest, or a tarball whose ETag or size, no longer matches what was pinned or is gone, an unpinned Linux
+asset or published tarball, or a build Lemonade selects at another release.
 """
 
 import argparse
@@ -207,8 +207,12 @@ def check(tag: str, versions: dict, pins: dict) -> list[str]:
         problems.append(
             f"the ROCm runtime {versions['therock']['version']}, which Lemonade {tag} installs, has no pins"
         )
-    for name in sorted(rock):
-        if (published := head(name)) != pins["heads"].get(name):
+    for name in sorted(set(therock_names(versions)) | set(rock)):
+        published = head(name)
+        if name not in rock:
+            if published is not None:
+                problems.append(f"{name}, which AMD publishes, is unpinned")
+        elif published != pins["heads"].get(name):
             problems.append(
                 f"{name}: AMD now serves {published}, pinned {pins['heads'].get(name)}"
             )
