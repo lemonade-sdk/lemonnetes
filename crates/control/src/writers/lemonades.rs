@@ -32,7 +32,8 @@ pub(crate) const ALLOCATED: &str = "l8s.lemonade-server.ai/memory-allocated";
 const RETRY: Duration = Duration::from_secs(30);
 
 /// Keeps every Lemonade pod in `namespace` in step with its `ConfigMap`, at each change to either
-/// and every `RETRY`. Never ends: a failed watch backs off and starts again.
+/// and every `RETRY`; once control's writers stop, it only reads them. Never ends: a failed watch
+/// backs off and starts again.
 pub(crate) async fn tend(client: Client, control: Control) {
     control.synced().await;
     let namespace = control.namespace().to_owned();
@@ -195,7 +196,7 @@ async fn step(
     {
         told.insert(ALLOCATED.to_owned(), allocated.into());
     }
-    if !told.is_empty() {
+    if !told.is_empty() && !control.stopped() {
         let told = json!({"metadata": {"annotations": told}});
         if let Err(error) = pods
             .patch_metadata(&name, &PatchParams::default(), &Patch::Merge(told))
@@ -237,7 +238,7 @@ async fn resize(pods: &Api<Pod>, pod: &Pod, wanted_mib: u64, draining: bool, con
         control.resize_refused(address, None);
         return;
     }
-    if draining && requested > Some(wanted_mib) {
+    if draining && requested > Some(wanted_mib) || control.stopped() {
         return;
     }
     let wanted = format!("{wanted_mib}Mi");

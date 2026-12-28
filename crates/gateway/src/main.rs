@@ -150,8 +150,10 @@ async fn run() -> Result<(), String> {
         &namespace,
         settings.max_session,
         agentgateway()?,
+        std::env::var("HOSTNAME").ok(),
     )
     .map_err(|e| e.to_string())?;
+    let writer = control.clone();
     let idle = settings.gateway.idle_timeout;
     let gateway = Arc::new(Gateway::new(control, settings.gateway));
     tokio::spawn(certificate.clone().watch());
@@ -209,6 +211,7 @@ async fn run() -> Result<(), String> {
         }
     }
     drop(listener);
+    writer.stop_writing();
     if tokio::time::timeout(settings.drain, graceful.shutdown())
         .await
         .is_err()

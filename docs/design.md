@@ -179,7 +179,7 @@ A script writes the catalog from the models Lemonade suggests, pinned from Huggi
 
 ## The gateway
 
-The gateway runs as one replica. A rollout starts the new pod first, and the old one gives its open answers up to `gateway.drainSeconds`, 600 s by default. `gateway.enabled=false` keeps Lemonade's own Service instead.
+The gateway runs as one replica. A rollout starts the new pod first, and the old one gives its open answers up to `gateway.drainSeconds`, 600 s by default. Control in the old pod stops writing at its SIGTERM, and control in the new pod starts writing once the old pod is gone. `gateway.enabled=false` keeps Lemonade's own Service instead.
 
 **One replica, and why.** What the gateway counts lives in its pod: each engine's running and waiting requests, the body budget and each person's share of it, each address's connections, the engine each key last used, and the key that began each MCP session. A second replica would admit up to `engineParallel` more requests to each engine, send a key to another engine than the one holding its cached prompt, when its label has several, and answer a `/mcp` request that reaches the other pod with 404, so MCP clients begin their session again. Control's writes agree across pods, which is why a rollout may run two for a while. More replicas would need those counts shared first; the roadmap's **No single point of failure** tracks it.
 

@@ -72,6 +72,16 @@ pub(crate) struct Inner {
     pub(crate) failing: Mutex<BTreeMap<(String, Shown), Instant>>,
     /// A change updates the deployments' statuses.
     pub(crate) lemonades: watch::Sender<Lemonades>,
+    pub(crate) writes: watch::Sender<Writes>,
+}
+
+/// Whether control's writers run: held while an older gateway pod may still write, and stopped
+/// once the gateway is told to stop, for the next pod to take over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Writes {
+    Held,
+    Live,
+    Stopped,
 }
 
 /// What control last read of the Lemonade pods, from the gateway and from `lemonades`.
@@ -247,6 +257,7 @@ impl Control {
                 listed: watch::Sender::new(BTreeSet::new()),
                 failing: Mutex::default(),
                 lemonades: watch::Sender::new(Lemonades::default()),
+                writes: watch::Sender::new(Writes::Live),
             }),
         }
     }
@@ -491,6 +502,34 @@ impl Control {
                     .iter()
                     .any(|name| !listed.contains(name) && !models.contains(name))
             })
+    }
+
+    /// Stops control's writes of statuses, of agentgateway's configuration, of ended sessions'
+    /// deletions, and of the Lemonade pods, for good, while it keeps reading: at the gateway's
+    /// SIGTERM, so the pod that replaces it writes alone.
+    pub fn stop_writing(&self) {
+        self.inner.writes.send_replace(Writes::Stopped);
+    }
+
+    /// Waits until control's writers may start: `false` if they never will.
+    pub(crate) async fn writing(&self) -> bool {
+        let mut writes = self.inner.writes.subscribe();
+        writes
+            .wait_for(|w| *w != Writes::Held)
+            .await
+            .is_ok_and(|w| *w == Writes::Live)
+    }
+
+    /// Ends once control's writers are stopped.
+    pub(crate) fn until_stopped(&self) -> impl Future<Output = ()> + Send + Sync + 'static {
+        let mut writes = self.inner.writes.subscribe();
+        async move {
+            _ = writes.wait_for(|w| *w == Writes::Stopped).await;
+        }
+    }
+
+    pub(crate) fn stopped(&self) -> bool {
+        *self.inner.writes.borrow() == Writes::Stopped
     }
 
     /// Changes each time what control read of the Lemonade pods changes.

@@ -3,20 +3,20 @@
 //! pods' tender.
 
 use std::fmt::Debug;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use futures::channel::mpsc;
 use futures::{StreamExt, future};
-use k8s_openapi::api::core::v1::{ConfigMap, Node};
+use k8s_openapi::api::core::v1::{ConfigMap, Node, Pod};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 use k8s_openapi::jiff::Timestamp;
 use kube::api::{DeleteParams, Patch, PatchParams, Preconditions};
 use kube::core::object::HasStatus;
 use kube::runtime::controller::{self, Action, Controller};
-use kube::runtime::reflector;
-use kube::runtime::watcher;
+use kube::runtime::{WatchStreamExt, reflector, watcher};
 use kube::{Api, Client, Config, Resource, ResourceExt};
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -25,7 +25,7 @@ use tokio::time::MissedTickBehavior;
 
 use crate::crd::{Model, ModelDeployment, ResourceStatus, Session, Tool, User};
 use crate::decide::CONDITION_TYPES;
-use crate::facts::{Control, SERVICE_SLICES, Stores, api_failure, mirror, watch_failure};
+use crate::facts::{Control, SERVICE_SLICES, Stores, Writes, api_failure, mirror, watch_failure};
 
 pub(crate) mod lemonades;
 
@@ -40,16 +40,85 @@ const WATCH_TIMEOUT_SECS: u32 = 20;
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often control deletes ended sessions.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(10);
+/// The gateway's pods, by the labels the chart gives them, and the label that names their release.
+const GATEWAYS: &str = "app.kubernetes.io/name=l8s,app.kubernetes.io/component=gateway";
+const INSTANCE: &str = "app.kubernetes.io/instance";
 
-/// Sweeps every `SWEEP_INTERVAL` once control's caches have synced, one sweep at a time.
+/// Sweeps every `SWEEP_INTERVAL` once control's caches have synced and its writers run, one sweep
+/// at a time, until they stop.
 async fn sweeps(control: Control) {
     control.synced().await;
+    if !control.writing().await {
+        return;
+    }
     let mut every = tokio::time::interval(SWEEP_INTERVAL);
     every.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut stopped = pin!(control.until_stopped());
     loop {
-        every.tick().await;
-        control.sweep().await;
+        tokio::select! {
+            _ = every.tick() => control.sweep().await,
+            () = &mut stopped => return,
+        }
     }
+}
+
+/// Holds control's writers while a gateway pod of its release older than `own` may still write,
+/// then lets them start; ends once they stop.
+async fn while_older(pods: Api<Pod>, own: String, control: Control) {
+    let (store, writer) = reflector::store();
+    let changes = watcher(pods, watcher::Config::default().labels(GATEWAYS))
+        .default_backoff()
+        .reflect(writer);
+    let mut changes = pin!(changes);
+    while let Some(event) = changes.next().await {
+        if matches!(event, Ok(watcher::Event::InitDone)) {
+            break;
+        }
+    }
+    loop {
+        let now = Timestamp::now();
+        let older = older(&store.state(), &own, now);
+        if older.is_empty() {
+            break;
+        }
+        let wake = older
+            .into_iter()
+            .flatten()
+            .min()
+            .map(|at| Duration::try_from(at.duration_since(now)).unwrap_or_default());
+        tokio::select! {
+            _ = changes.next() => {}
+            () = tokio::time::sleep(wake.unwrap_or_default()), if wake.is_some() => {}
+        }
+    }
+    control.inner.writes.send_if_modified(|writes| {
+        let held = *writes == Writes::Held;
+        if held {
+            *writes = Writes::Live;
+        }
+        held
+    });
+    control.until_stopped().await;
+}
+
+/// The gateway pods of `own`'s release older than it, by `creationTimestamp` and then name, that
+/// may still write: each one not yet stopped, with when its deletion's grace runs out, if it's
+/// being deleted. None without `own` among `pods`.
+fn older(pods: &[Arc<Pod>], own: &str, now: Timestamp) -> Vec<Option<Timestamp>> {
+    let Some(me) = pods.iter().find(|pod| pod.name_any() == own) else {
+        return Vec::new();
+    };
+    let age = |pod: &Pod| (pod.creation_timestamp().map(|t| t.0), pod.name_any());
+    pods.iter()
+        .filter(|pod| pod.labels().get(INSTANCE) == me.labels().get(INSTANCE))
+        .filter(|pod| age(pod) < age(me))
+        .filter(|pod| {
+            let phase = pod.status.as_ref().and_then(|s| s.phase.as_deref());
+            !matches!(phase, Some("Succeeded" | "Failed"))
+        })
+        .map(|pod| pod.metadata.deletion_timestamp.as_ref().map(|t| t.0))
+        .filter(|deadline| deadline.is_none_or(|at| at > now))
+        .collect()
 }
 
 /// Sends on `trigger` each time what control read of the Lemonade pods changes.
@@ -106,14 +175,18 @@ impl Control {
     /// its read timeout set; keeps each `ModelDeployment`'s and `Tool`'s status current, and with
     /// `tools_config`, agentgateway's configuration in that `ConfigMap`; and deletes sessions as
     /// they end, none living past `max_session_lifetime`. Run one per namespace, since each
-    /// writes the statuses. No task in the returned set ends while it runs: if one does, by
-    /// panicking, exit so that the process restarts, since a stopped watch would leave changes in
-    /// Kubernetes, deleted users among them, unapplied.
+    /// writes the statuses. Run in `pod`, the gateway's own, those writes wait until no older
+    /// gateway pod of its release may still make them, as in a rollout, which starts the new pod
+    /// before the old one stops. Until `stop_writing`, no task
+    /// in the returned set ends: if one does, by panicking, exit so that the process restarts,
+    /// since a stopped watch would leave changes in Kubernetes, deleted users among them,
+    /// unapplied.
     pub fn start(
         mut config: Config,
         namespace: &str,
         max_session_lifetime: Duration,
         tools_config: Option<Agentgateway>,
+        pod: Option<String>,
     ) -> Result<(Self, JoinSet<()>), kube::Error> {
         config.read_timeout = Some(READ_TIMEOUT);
         config.reset_reader_on_write = true;
@@ -148,6 +221,11 @@ impl Control {
         let (tools_trigger, tools_triggered) = mpsc::channel(1);
         let (config_trigger, config_triggered) = mpsc::channel(1);
         let mut tasks = JoinSet::new();
+        if let Some(own) = pod {
+            control.inner.writes.send_replace(Writes::Held);
+            let pods = Api::namespaced(client.clone(), namespace);
+            tasks.spawn(while_older(pods, own, control.clone()));
+        }
         tasks.spawn(mirror(
             Api::<User>::namespaced(client.clone(), namespace),
             all(),
@@ -203,16 +281,13 @@ impl Control {
         tasks.spawn(sweeps(control.clone()));
         tasks.spawn(judge(deployments, control.clone(), deployments_triggered));
         tasks.spawn(judge(tools, control.clone(), tools_triggered));
-        match tools_config {
-            Some(agentgateway) => {
-                tasks.spawn(configure_tools(
-                    Api::namespaced(client, namespace),
-                    agentgateway,
-                    control.clone(),
-                    config_triggered,
-                ));
-            }
-            None => drop(config_triggered),
+        if let Some(agentgateway) = tools_config {
+            tasks.spawn(configure_tools(
+                Api::namespaced(client, namespace),
+                agentgateway,
+                control.clone(),
+                config_triggered,
+            ));
         }
         Ok((control, tasks))
     }
@@ -244,8 +319,8 @@ impl Judged for Tool {
     }
 }
 
-/// Keeps every `K`'s status current, once control's caches have synced, and again for all of
-/// them on each `triggered`.
+/// Keeps every `K`'s status current, once control's caches have synced and its writers run, and
+/// again for all of them on each `triggered`, until they stop.
 async fn judge<K: Judged>(api: Api<K>, control: Control, triggered: mpsc::Receiver<()>) {
     let kind = K::kind(&()).to_string();
     let context = Arc::new(Context {
@@ -254,10 +329,14 @@ async fn judge<K: Judged>(api: Api<K>, control: Control, triggered: mpsc::Receiv
     });
     // Until every cache has listed, a deployment's Model or Node reads as missing.
     context.control.synced().await;
+    if !context.control.writing().await {
+        return;
+    }
     // Its own watch and cache: reconcile reads only its copy of the object and control's caches
     // of the rest, so the two caches never need to agree.
     Controller::new(api, watcher::Config::default().timeout(WATCH_TIMEOUT_SECS))
         .reconcile_all_on(triggered)
+        .graceful_shutdown_on(context.control.until_stopped())
         .run(reconcile, error_policy, context)
         .for_each(|result| {
             match result {
@@ -357,8 +436,9 @@ pub struct Agentgateway {
 }
 
 /// Keeps agentgateway's configuration, `config.yaml` in its `ConfigMap`, equal to `tools_config`,
-/// once control's caches have synced, and again after each change to the Tools. The chart makes
-/// the `ConfigMap`; control owns its data, and writes only a change.
+/// once control's caches have synced and its writers run, and again after each change to the
+/// Tools, until they stop. The chart makes the `ConfigMap`; control owns its data, and writes only
+/// a change.
 async fn configure_tools(
     api: Api<ConfigMap>,
     agentgateway: Agentgateway,
@@ -370,6 +450,10 @@ async fn configure_tools(
         cluster_domain,
     } = agentgateway;
     control.synced().await;
+    if !control.writing().await {
+        return;
+    }
+    let mut stopped = pin!(control.until_stopped());
     let mut written = None;
     loop {
         let wanted = control.tools_config(&cluster_domain).to_string();
@@ -399,8 +483,9 @@ async fn configure_tools(
                 }
             }
         }
-        if triggered.next().await.is_none() {
-            return;
+        tokio::select! {
+            next = triggered.next() => if next.is_none() { return },
+            () = &mut stopped => return,
         }
     }
 }
@@ -411,7 +496,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
 
-    use k8s_openapi::api::core::v1::Node;
+    use k8s_openapi::api::core::v1::{Node, Pod};
     use k8s_openapi::api::discovery::v1::EndpointSlice;
     use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
     use k8s_openapi::jiff::{SignedDuration, Timestamp};
@@ -419,11 +504,12 @@ mod tests {
     use kube::runtime::reflector::{self, store::Writer};
     use kube::runtime::watcher;
     use kube::{Api, Client, Config};
+    use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
     use tokio::time::Instant;
 
-    use super::{READ_TIMEOUT, sweeps};
+    use super::{READ_TIMEOUT, older, sweeps};
     use crate::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User};
     use crate::facts::{
         Control, PROBE_INTERVAL, PROBE_TIMEOUT, STALE_AFTER, Stores, api_failure, probe,
@@ -537,6 +623,20 @@ mod tests {
         assert_eq!(accepted.load(Ordering::SeqCst), 1);
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn sweeps_end_once_control_stops_writing() {
+        let (url, accepted) = api_server(false).await;
+        let (control, mut sessions) =
+            control_through(Client::try_from(Config::new(url.parse().unwrap())).unwrap());
+        control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
+        let sweeping = tokio::spawn(sweeps(control.clone()));
+        control.stop_writing();
+        sessions.apply_watcher_event(&expired("key", false));
+        sweep_ticks(2).await;
+        assert_eq!(accepted.load(Ordering::SeqCst), 0);
+        assert!(sweeping.is_finished());
+    }
+
     /// An API server that answers each list after `delay`, with no items, or never if `None`.
     async fn slow_api_server(delay: Option<Duration>) -> Client {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -625,6 +725,87 @@ mod tests {
                 && refused <= PROBE_INTERVAL + PROBE_TIMEOUT + STALE_AFTER + Duration::from_secs(1),
             "{refused:?}"
         );
+    }
+
+    #[test]
+    fn a_gateway_pod_waits_for_each_older_one_of_its_release_that_may_still_write() {
+        let now: Timestamp = "2026-12-28T12:00:00Z".parse().unwrap();
+        let pod =
+            |name: &str, created: &str, release: &str, phase: &str, deleting: Option<&str>| {
+                Arc::new(
+                    serde_json::from_value::<Pod>(json!({
+                        "metadata": {
+                            "name": name,
+                            "creationTimestamp": created,
+                            "deletionTimestamp": deleting,
+                            "labels": {"app.kubernetes.io/instance": release},
+                        },
+                        "status": {"phase": phase},
+                    }))
+                    .unwrap(),
+                )
+            };
+        let own = pod("gw-b", "2026-12-28T11:00:00Z", "l8s", "Running", None);
+        let cases = [
+            (
+                pod("gw-z", "2026-12-28T10:00:00Z", "l8s", "Running", None),
+                vec![None],
+            ),
+            (
+                pod("gw-a", "2026-12-28T11:00:00Z", "l8s", "Pending", None),
+                vec![None],
+            ),
+            (
+                pod("gw-c", "2026-12-28T11:00:00Z", "l8s", "Running", None),
+                vec![],
+            ),
+            (
+                pod("gw-y", "2026-12-28T11:30:00Z", "l8s", "Running", None),
+                vec![],
+            ),
+            (
+                pod("gw-z", "2026-12-28T10:00:00Z", "other", "Running", None),
+                vec![],
+            ),
+            (
+                pod("gw-z", "2026-12-28T10:00:00Z", "l8s", "Failed", None),
+                vec![],
+            ),
+            (
+                pod("gw-z", "2026-12-28T10:00:00Z", "l8s", "Succeeded", None),
+                vec![],
+            ),
+            (
+                pod(
+                    "gw-z",
+                    "2026-12-28T10:00:00Z",
+                    "l8s",
+                    "Running",
+                    Some("2026-12-28T12:05:00Z"),
+                ),
+                vec![Some("2026-12-28T12:05:00Z".parse().unwrap())],
+            ),
+            (
+                pod(
+                    "gw-z",
+                    "2026-12-28T10:00:00Z",
+                    "l8s",
+                    "Running",
+                    Some("2026-12-28T12:00:00Z"),
+                ),
+                vec![],
+            ),
+        ];
+        for (other, waits) in cases {
+            assert_eq!(
+                older(&[own.clone(), other.clone()], "gw-b", now),
+                waits,
+                "{:?}",
+                other.metadata
+            );
+        }
+        let lone = pod("gw-z", "2026-12-28T10:00:00Z", "l8s", "Running", None);
+        assert_eq!(older(&[lone], "gw-b", now), vec![], "without its own pod");
     }
 
     #[test]

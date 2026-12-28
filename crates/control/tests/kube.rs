@@ -206,8 +206,14 @@ impl Cluster {
 
     /// Control watching this namespace as `config` says, once its caches have synced.
     async fn control(&self, config: Config) -> (Control, JoinSet<()>) {
-        let (control, mut running) =
-            Control::start(config, &self.namespace, DEFAULT_MAX_SESSION_LIFETIME, None).unwrap();
+        let (control, mut running) = Control::start(
+            config,
+            &self.namespace,
+            DEFAULT_MAX_SESSION_LIFETIME,
+            None,
+            None,
+        )
+        .unwrap();
         tokio::time::timeout(SYNC_TIMEOUT, control.synced())
             .await
             .expect("control's caches never synced");
@@ -1311,6 +1317,108 @@ async fn an_engine_is_ready_only_while_its_pod_is_and_its_status_says_so() {
     cluster.delete_namespace().await;
 }
 
+/// A gateway pod of a release named `l8s` that no Node takes, so deleting it is immediate.
+async fn gateway_pod(cluster: &Cluster, name: &str) {
+    cluster
+        .create(
+            &serde_json::from_value::<Pod>(json!({
+                "metadata": {"name": name, "labels": {"app.kubernetes.io/name": "l8s",
+                    "app.kubernetes.io/instance": "l8s", "app.kubernetes.io/component": "gateway"}},
+                "spec": {
+                    "nodeSelector": {"l8s.lemonade-server.ai/test-nowhere": "true"},
+                    "containers": [{"name": "gateway", "image": "registry.k8s.io/pause:3.10"}],
+                },
+            }))
+            .unwrap(),
+        )
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
+async fn only_the_oldest_gateway_pod_writes_and_it_stops_at_its_sigterm() {
+    let cluster = Cluster::connect().await;
+    gateway_pod(&cluster, "l8s-gateway-z").await;
+    // Creation times are whole seconds; the newer pod's name sorts first.
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    gateway_pod(&cluster, "l8s-gateway-a").await;
+    let bob = cluster.create(&user("bob", &["finance"])).await;
+    let orphan = cluster
+        .create(&deployment("engine-orphan", &cluster.node, &["finance"]))
+        .await;
+    let start = |pod: &str| {
+        Control::start(
+            cluster.config.clone(),
+            &cluster.namespace,
+            DEFAULT_MAX_SESSION_LIFETIME,
+            None,
+            Some(pod.to_owned()),
+        )
+        .unwrap()
+    };
+    let (old, _old_running) = start("l8s-gateway-z");
+    let (new, _new_running) = start("l8s-gateway-a");
+    cluster
+        .until_conditions(
+            "engine-orphan",
+            [
+                ("Accepted", "False", "ModelNotFound"),
+                ("Ready", "False", "NotAccepted"),
+            ],
+        )
+        .await;
+
+    old.stop_writing();
+    let mut expired = common::session("key-b", &bob, &["finance"]);
+    expired.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_mins(1));
+    let expired = cluster.create(&expired).await;
+    cluster.create(&model("qwen3", MODEL, &["finance"])).await;
+    for control in [&old, &new] {
+        until_decided(|| control.conditions(&orphan)[0].1, |accepted| *accepted).await;
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let held = cluster
+        .api::<ModelDeployment>()
+        .get("engine-orphan")
+        .await
+        .unwrap();
+    let accepted = held.status.as_ref().unwrap().conditions.iter();
+    assert!(
+        accepted
+            .filter(|c| c.type_ == "Accepted")
+            .all(|c| c.reason == "ModelNotFound"),
+        "neither wrote: the old one stopped, and the new one waits for it to go"
+    );
+    assert!(
+        cluster
+            .api::<Session>()
+            .get_opt(&expired.name_any())
+            .await
+            .unwrap()
+            .is_some(),
+        "neither swept"
+    );
+
+    cluster
+        .api::<Pod>()
+        .delete("l8s-gateway-z", &DeleteParams::default())
+        .await
+        .unwrap();
+    cluster
+        .until_conditions(
+            "engine-orphan",
+            [
+                ("Accepted", "True", "Applied"),
+                ("Ready", "False", "NoEndpointSlices"),
+            ],
+        )
+        .await;
+    cluster
+        .until_gone(&expired, "the new one never swept once the old pod went")
+        .await;
+    cluster.delete_namespace().await;
+}
+
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
 async fn control_sweeps_ended_sessions_on_its_rbac() {
@@ -1479,6 +1587,7 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
             config_map: "l8s-agentgateway".to_owned(),
             cluster_domain: "cluster.local".to_owned(),
         }),
+        None,
     )
     .unwrap();
     tokio::time::timeout(SYNC_TIMEOUT, control.synced())

@@ -68,7 +68,8 @@ metadata:
     {{- include "l8s.gatewayLabels" . | nindent 4 }}
 spec:
   # One replica: control in it writes the deployments' statuses, and ends sessions. A rollout starts
-  # the new pod first, since two gateways' writes agree, and the old one drains.
+  # the new pod first, whose control writes only once the old pod, which stops writing at its
+  # SIGTERM and then drains, is gone.
   replicas: 1
   strategy:
     type: RollingUpdate
