@@ -750,6 +750,10 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
+        "hosts: tests several hosts, so it runs only with --hosts, against the k3d install of tests/e2e/hosts.yaml",
+    )
+    config.addinivalue_line(
+        "markers",
         "smoke: one check of a route, tool, or host behaviour, which every distribution's job runs",
     )
     config.addinivalue_line(
@@ -808,6 +812,12 @@ def pytest_collection_modifyitems(
             item.add_marker(
                 pytest.mark.skip(
                     reason="run with --upgrades, which upgrades the install and rolls it back"
+                )
+            )
+        if item.get_closest_marker("hosts") and not config.getoption("--hosts"):
+            item.add_marker(
+                pytest.mark.skip(
+                    reason="run with --hosts against the k3d install of tests/e2e/hosts.yaml"
                 )
             )
     gateway = config.getoption("--gateway")

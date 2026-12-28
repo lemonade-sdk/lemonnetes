@@ -26,6 +26,8 @@ from conftest import (
     values,
 )
 
+pytestmark = pytest.mark.hosts
+
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 SERVER = "k3d-l8s-server-0"
 TRUSTED = "k3d-l8s-agent-0"
@@ -47,18 +49,7 @@ YES = {
 
 
 @pytest.fixture(scope="module")
-def gateway(pytestconfig: pytest.Config) -> Lemonade:
-    if not pytestconfig.getoption("--hosts"):
-        pytest.skip("run with --hosts against the k3d install of tests/e2e/hosts.yaml")
-    url = pytestconfig.getoption("--gateway")
-    ca = os.environ.get("GATEWAY_CA")
-    if not url or not ca:
-        raise pytest.UsageError("--hosts needs --gateway and GATEWAY_CA")
-    return Lemonade(url, "", ca)
-
-
-@pytest.fixture(scope="module")
-def keys() -> tuple[str, str]:
+def public_keys() -> tuple[str, str]:
     """Two keys of the same person, each a session of its own, with no tags."""
     names = ["KEY_PUBLIC", "KEY_PUBLIC_OTHER"]
     missing = [n for n in names if not os.environ.get(n)]
@@ -219,7 +210,7 @@ def zot_gets(digest: str, client: str) -> int:
 
 
 @pytest.mark.smoke
-def test_each_host_serves_only_the_tags_a_cluster_admin_trusts_it_for(gateway):
+def test_each_host_serves_only_the_tags_a_cluster_admin_trusts_it_for():
     assert placed() == {
         "public": {TRUSTED, UNTRUSTED},
         **{
@@ -244,7 +235,7 @@ def test_each_host_serves_only_the_tags_a_cluster_admin_trusts_it_for(gateway):
     ],
 )
 def test_a_controller_whose_token_creates_pods_anywhere_runs_on_the_server_pinned_by_its_node_name(
-    gateway, namespace, app
+    namespace, app
 ):
     """Its token creates pods in every namespace, so pods that mount any Secret, and a host's root
     could read it there."""
@@ -277,9 +268,7 @@ def test_a_controller_whose_token_creates_pods_anywhere_runs_on_the_server_pinne
 
 
 @pytest.mark.smoke
-def test_a_hosts_static_pod_with_the_gateways_labels_reaches_no_other_hosts_lemonade(
-    gateway,
-):
+def test_a_hosts_static_pod_with_the_gateways_labels_reaches_no_other_hosts_lemonade():
     """A host's root can run a static pod, but its mirror Pod is refused, so no NetworkPolicy
     takes it for the gateway. The probe meets restricted Pod Security, which the namespace enforces,
     so only the chart's policy refuses it."""
@@ -369,9 +358,7 @@ spec:
 
 
 @pytest.mark.smoke
-def test_a_host_mounts_each_recipes_build_from_the_registry_and_lemonade_finds_it_installed(
-    gateway,
-):
+def test_a_host_mounts_each_recipes_build_from_the_registry_and_lemonade_finds_it_installed():
     """Each host's Lemonade finds the builds of its engines' recipes installed, from the registry's
     images, and no others."""
     for node, mounted in [
@@ -405,9 +392,9 @@ def test_a_host_mounts_each_recipes_build_from_the_registry_and_lemonade_finds_i
 
 @pytest.mark.smoke
 def test_a_label_on_two_hosts_takes_the_idler_host_and_each_session_keeps_its_own(
-    gateway, keys
+    gateway, public_keys
 ):
-    first, second = keys
+    first, second = public_keys
     # The first session's answer streams on, holding a slot of the engine on the first host.
     holding = gateway.request(
         "/v1/chat/completions",
@@ -432,8 +419,8 @@ def test_a_label_on_two_hosts_takes_the_idler_host_and_each_session_keeps_its_ow
         assert ask(gateway, first, "Say yes.")[1] == held_on
 
 
-def test_a_session_reads_its_prompt_cache_on_its_own_host(gateway, keys):
-    _, second = keys
+def test_a_session_reads_its_prompt_cache_on_its_own_host(gateway, public_keys):
+    _, second = public_keys
     filler = "The quick brown fox jumps over the lazy dog. " * 20
     prompt = f"{os.urandom(8).hex()} {filler}Say yes."
     _, on = ask(gateway, second, prompt)
@@ -445,8 +432,8 @@ def test_a_session_reads_its_prompt_cache_on_its_own_host(gateway, keys):
     assert cached == prompt_tokens - 1, (prompt_tokens, cached)
 
 
-def test_a_label_answers_while_one_of_its_hosts_is_stopped(gateway, keys):
-    first, second = keys
+def test_a_label_answers_while_one_of_its_hosts_is_stopped(gateway, public_keys):
+    first, second = public_keys
     _, second_on = ask(gateway, second, "Say yes.")
     scale(second_on, 0)
     try:
@@ -461,9 +448,7 @@ def test_a_label_answers_while_one_of_its_hosts_is_stopped(gateway, keys):
 
 
 @pytest.mark.smoke
-def test_a_host_whose_model_differs_from_its_pins_registers_none_of_its_engines_and_a_copy_comes_from_the_other_host(
-    gateway,
-):
+def test_a_host_whose_model_differs_from_its_pins_registers_none_of_its_engines_and_a_copy_comes_from_the_other_host():
     node = "k3d-l8s-agent-1"
     status, tags = registry(f"/v2/{MODEL_IMAGE}/tags/list")
     assert status == 200, tags
@@ -583,9 +568,7 @@ PREFER_UNTRUSTED = {
 
 
 @pytest.mark.smoke
-def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_label_or_a_pod_names_a_host(
-    gateway,
-):
+def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_label_or_a_pod_names_a_host():
     """A host's kubelet may set its own kubernetes.io/hostname label to the server's, so the chart
     pins key-holding pods by the server's Node name."""
     spoof = subprocess.run(
@@ -730,9 +713,7 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
         )
 
 
-def test_a_pod_where_l8s_connect_put_a_key_runs_on_the_server_and_trusts_the_gateway(
-    gateway,
-):
+def test_a_pod_where_l8s_connect_put_a_key_runs_on_the_server_and_trusts_the_gateway():
     namespace = f"l8s-app-{os.urandom(3).hex()}"
     try:
         subprocess.run(
@@ -780,9 +761,7 @@ def test_a_pod_where_l8s_connect_put_a_key_runs_on_the_server_and_trusts_the_gat
         )
 
 
-def test_a_provisioner_pod_no_scheduler_takes_is_on_the_server_and_binds_to_no_host(
-    gateway,
-):
+def test_a_provisioner_pod_no_scheduler_takes_is_on_the_server_and_binds_to_no_host():
     """A binding's admission sees the Binding, which carries none of its pod's labels, so a binding
     could take an unscheduled provisioner pod, and the provisioner's token, to a host."""
     name = f"provisioner-{os.urandom(3).hex()}"
@@ -825,9 +804,7 @@ def test_a_provisioner_pod_no_scheduler_takes_is_on_the_server_and_binds_to_no_h
         subprocess.run([*pod, "delete", "pod", name, "--wait=false"], check=False)
 
 
-def test_the_registry_lets_anyone_it_admits_pull_the_jobs_push_and_a_rocm_builder_push_only_rocm_builds(
-    gateway,
-):
+def test_the_registry_lets_anyone_it_admits_pull_the_jobs_push_and_a_rocm_builder_push_only_rocm_builds():
     status, body = registry(f"/v2/{MODEL_IMAGE}/tags/list")
     assert status == 200, body
     for credentials in [[], ["-u", "l8s-push:wrong"]]:
@@ -893,7 +870,7 @@ def available() -> dict[str, dict]:
     }
 
 
-def test_each_model_says_the_registry_holds_every_image_of_it(gateway):
+def test_each_model_says_the_registry_holds_every_image_of_it():
     conditions = available()
     assert conditions, "no Model has an Available condition"
     for name, condition in conditions.items():
@@ -903,9 +880,7 @@ def test_each_model_says_the_registry_holds_every_image_of_it(gateway):
         )
 
 
-def test_a_second_pack_of_the_same_files_makes_the_same_images_wherever_lemonade_found_them(
-    gateway,
-):
+def test_a_second_pack_of_the_same_files_makes_the_same_images_wherever_lemonade_found_them():
     def digests() -> dict[str, str]:
         found = {}
         for image in [MODEL_IMAGE, "l8s/builds/llamacpp/cpu"]:
@@ -980,7 +955,7 @@ def test_a_second_pack_of_the_same_files_makes_the_same_images_wherever_lemonade
 
 
 @pytest.mark.upgrades
-def test_a_rollback_starts_a_host_that_a_failed_upgrade_left_stopped(gateway):
+def test_a_rollback_starts_a_host_that_a_failed_upgrade_left_stopped():
     node = "k3d-l8s-agent-0"
     upgrade = ["helm", "-n", "lemonade", "upgrade", "lemonade", str(CHART)]
     subprocess.run(
@@ -1014,7 +989,7 @@ def test_a_rollback_starts_a_host_that_a_failed_upgrade_left_stopped(gateway):
 
 @pytest.mark.upgrades
 @pytest.mark.timeout(2 * UPGRADE_TIMEOUT, method="thread")
-def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it(gateway):
+def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it():
     installed = values()
     models = [*installed["models"], "Qwen3-Embedding-0.6B-GGUF"]
     engines = [
@@ -1172,12 +1147,14 @@ def rolled_back(revision: int) -> None:
 
 @pytest.mark.upgrades
 @pytest.mark.timeout(2400, method="thread")
-def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
+def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, public_keys):
     legal = os.environ.get("KEY_LEGAL")
     if not legal:
         raise pytest.UsageError("set KEY_LEGAL to a key of label legal")
     before = lemonades()
-    with Load(gateway, keys[0], "Qwen3-0.6B", threads=4, name="hosts-engine") as load:
+    with Load(
+        gateway, public_keys[0], "Qwen3-0.6B", threads=4, name="hosts-engine"
+    ) as load:
         time.sleep(5)
         started = time.monotonic()
         revision = upgraded_with(
@@ -1212,10 +1189,12 @@ def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
 @pytest.mark.upgrades
 @pytest.mark.timeout(2400, method="thread")
 def test_a_model_new_to_a_host_restarts_only_that_host_and_drops_no_request(
-    gateway, keys
+    gateway, public_keys
 ):
     before = lemonades()
-    with Load(gateway, keys[0], "Qwen3-0.6B", threads=4, name="hosts-model") as load:
+    with Load(
+        gateway, public_keys[0], "Qwen3-0.6B", threads=4, name="hosts-model"
+    ) as load:
         time.sleep(5)
         started = time.monotonic()
         revision = upgraded_with(
