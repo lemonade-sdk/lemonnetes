@@ -19,22 +19,18 @@ pub(crate) const MAX_BODY: usize = 16 << 20;
 
 const BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The most of the body budget one person holds, across all their keys: a quarter, so one
-/// person's stalled bodies leave the rest to everyone else.
+/// A quarter, so one person's stalled bodies leave the rest of the body budget to everyone else.
 const USER_SHARE: u32 = 4;
 
-/// Bodies one person may be reading at once, across all their keys.
 const USER_READS: usize = 16;
 
-/// The most of the body budget one label's requests waiting for a slot hold: a quarter, so a
-/// queue behind one label's busy engines leaves the rest to the other labels.
+/// A quarter, so a queue behind one label's busy engines leaves the rest to the other labels.
 pub(crate) const WAITING_SHARE: u32 = 4;
 
 /// A person's share of the body budget, and their reads in flight.
 pub(crate) type UserShare = (Arc<Semaphore>, Arc<Semaphore>);
 
-/// A request body as read, with the shares of the byte budget, its person's and the gateway's, it
-/// holds until it's sent.
+/// `budget` holds the person's share and the gateway's until the body is sent.
 pub(crate) struct Received {
     pub(crate) accept: Option<HeaderValue>,
     pub(crate) content_type: Option<HeaderValue>,
@@ -43,8 +39,6 @@ pub(crate) struct Received {
 }
 
 impl Gateway {
-    /// Room for `bytes` in the share of the byte budget that requests at `tags` waiting for a
-    /// slot hold, if it has that much left.
     pub(crate) fn waiting_room(&self, tags: &str, bytes: usize) -> Option<OwnedSemaphorePermit> {
         let size = (self.config.body_budget / WAITING_SHARE).max(1);
         let share = {
@@ -61,8 +55,6 @@ impl Gateway {
             .ok()
     }
 
-    /// Reads the body, of at most `max` bytes, once the share of the byte budget of `user` and the
-    /// budget itself have room for it, and `user` reads fewer than `USER_READS` bodies.
     pub(crate) async fn read<B>(
         &self,
         user: &str,

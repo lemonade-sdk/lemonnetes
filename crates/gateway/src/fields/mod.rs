@@ -1,10 +1,5 @@
-//! What the gateway lets through in a request body, and what it sets itself (R10): no fields that
-//! steer Lemonade's engines or their prompt cache, on the Responses API nothing that reaches a
-//! stored conversation, and on the other engines' routes only the fields Lemonade documents.
-//!
-//! A body is never built into a tree: its top-level fields stay the raw JSON they came in, and
-//! the Responses API's input items are checked one at a time, so a body takes about its own size
-//! in memory however it's shaped.
+//! What the gateway lets through in a request body, and what it sets itself (R10). A body is never
+//! built into a tree, so it takes about its own size in memory however it's shaped.
 
 mod answer;
 mod chat;
@@ -34,7 +29,6 @@ pub use answer::{Unreadable, carries_output, engine_error, for_client};
 pub use engine::for_engine;
 pub use media::check_form;
 
-/// The routes that carry a request to an engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
     ChatCompletions,
@@ -138,7 +132,6 @@ const MAX_ENTRIES: usize = 10_000;
 /// parser; real requests, tool schemas included, nest far less.
 pub(crate) const MAX_DEPTH: usize = 64;
 
-/// A checked body, the model it names, and whether it offers tools, as agents' requests do.
 pub struct Checked<'a> {
     route: Route,
     body: Body<'a>,
@@ -147,7 +140,6 @@ pub struct Checked<'a> {
 }
 
 enum Body<'a> {
-    /// The top-level fields as they came in.
     Json(Vec<(String, &'a RawValue)>),
     /// A form's parts, each with its name, its file name if it's a file, and its bytes; and the
     /// boundary, which no part holds after a line break.
@@ -168,7 +160,6 @@ fn field_not_served(field: &str, served: &[&str]) -> Refusal {
     )
 }
 
-/// An object's top-level fields, at most `MOST`, or why they were refused.
 struct TopLevel<'a, const MOST: usize = MAX_FIELDS>(Result<Vec<(String, &'a RawValue)>, Refusal>);
 
 impl<'de, const MOST: usize> Deserialize<'de> for TopLevel<'de, MOST> {
@@ -334,7 +325,6 @@ impl<'de> Deserialize<'de> for Entries {
     }
 }
 
-/// A tool choice's allowed tools, as far as their count goes.
 #[derive(Deserialize)]
 struct AllowedToolsCount<'a> {
     #[serde(borrow)]
@@ -347,8 +337,6 @@ struct ToolsCount<'a> {
     tools: Option<&'a RawValue>,
 }
 
-/// Refuses `fields`, a body's or its `extra_params`', with one the operator sets, a grammar, or
-/// one past its route's bounds.
 fn within_request_rules(route: Route, checked: &[(String, &RawValue)]) -> Result<(), Refusal> {
     if let Some((field, _)) = checked.iter().find(|(k, v)| {
         (OPERATOR_FIELDS.contains(&k.as_str()) || k.ends_with("_args"))
@@ -397,7 +385,6 @@ fn within_request_rules(route: Route, checked: &[(String, &RawValue)]) -> Result
     within_bounds(route, checked)
 }
 
-/// Checks `body` for `route`, and keeps its fields for `Checked::body_for`.
 pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
     within_depth(body)?;
     let fields = top_level(body)?;
@@ -585,7 +572,6 @@ impl Checked<'_> {
         }
     }
 
-    /// The media type of `body_for`'s body.
     pub fn content_type(&self) -> String {
         match &self.body {
             Body::Json(_) => "application/json".to_owned(),

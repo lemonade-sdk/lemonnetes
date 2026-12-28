@@ -35,8 +35,6 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// A client gets this long to send a request's headers, so an idle connection doesn't hold a slot.
 pub const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Serves one front-door connection over TLS until it ends, its client reads nothing for `idle`
-/// while an answer waits to go out, or `watcher` says to stop.
 pub async fn serve_tls(
     stream: TcpStream,
     idle: Duration,
@@ -63,7 +61,6 @@ pub async fn serve_tls(
     }
 }
 
-/// How often the files are compared with what's loaded.
 const RELOAD_EVERY: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
@@ -85,7 +82,6 @@ fn load(certificate: &Path, key: &Path) -> Result<Arc<CertifiedKey>, String> {
         .map_err(|e| format!("{} with {}: {e}", certificate.display(), key.display()))
 }
 
-/// When `certificate` expires, in seconds since the Unix epoch, or `None` if it doesn't parse.
 fn expires(certificate: &CertificateDer) -> Option<u64> {
     let parsed = Certificate::from_der(certificate).ok()?;
     Some(
@@ -113,7 +109,6 @@ impl Reloading {
         }))
     }
 
-    /// Re-reads the files every 30 s, and swaps in a changed certificate that loads.
     pub async fn watch(self: Arc<Self>) {
         let mut every = tokio::time::interval(RELOAD_EVERY);
         loop {
@@ -161,7 +156,6 @@ impl<S> WriteProgress<S> {
         }
     }
 
-    /// `polled`, a write's poll, or an error once writes have waited `timeout`.
     fn progress<T>(
         &mut self,
         cx: &mut Context<'_>,
@@ -252,7 +246,6 @@ impl Sources {
         })
     }
 
-    /// Admits a connection from `source`, unless it already has its share open.
     pub fn admit(self: &Arc<Self>, source: IpAddr) -> Option<Admitted> {
         let mut open = self.open.lock();
         let count = open.entry(source).or_default();

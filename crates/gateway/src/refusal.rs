@@ -42,7 +42,6 @@ impl Refusal {
         }
     }
 
-    /// Seconds a client should wait before retrying, for the 429s and 503s that clients retry.
     pub fn retry_after(&self) -> Option<u32> {
         match (self.status, self.code) {
             (
@@ -73,7 +72,6 @@ impl Refusal {
         )
     }
 
-    /// The refusal for control's `reply`.
     fn decided(reply: &ErrorReply) -> Self {
         let reason = reply.denial.as_ref().map(Denial::reason);
         let unauthenticated = reply.code == ErrorCode::InvalidApiKey

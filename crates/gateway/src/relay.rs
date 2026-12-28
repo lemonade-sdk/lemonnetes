@@ -28,10 +28,8 @@ struct Relayed<'a> {
     samples: Vec<String>,
 }
 
-/// Lemonade's metrics, as each engine Service in `scraped` served them in Prometheus's text
-/// format, merged by family, each sample with its `engine_service` and only the labels in
-/// `LEMONADE_LABELS`. A sample that doesn't parse is left out, and so is one whose series, with
-/// only those labels, an earlier sample already gave.
+/// A sample that doesn't parse is left out, and so is one whose series, with only the labels in
+/// `LEMONADE_LABELS`, an earlier sample already gave.
 pub fn relay(scraped: &[(&str, &str)]) -> String {
     let mut families: BTreeMap<&str, Relayed> = BTreeMap::new();
     let mut series = BTreeSet::new();
@@ -87,8 +85,7 @@ pub fn relay(scraped: &[(&str, &str)]) -> String {
     text
 }
 
-/// A sample's metric name, its series with `engine_service` and only the first of each label in
-/// `LEMONADE_LABELS`, and its value, or `None` if it doesn't parse.
+/// Keeps only the first of each label in `LEMONADE_LABELS`.
 fn relabeled<'a>(line: &'a str, service: &str) -> Option<(&'a str, String, &'a str)> {
     let (name, mut rest) = line.split_at(line.find(['{', ' '])?);
     let mut labels = vec![format!("engine_service=\"{service}\"")];
@@ -118,9 +115,8 @@ fn relabeled<'a>(line: &'a str, service: &str) -> Option<(&'a str, String, &'a s
 }
 
 impl Gateway {
-    /// Lemonade's own metrics, from each engine Service control knows, read with Lemonade's key
-    /// so Prometheus needs none, relayed as `metrics::relay` keeps them. A Service that doesn't
-    /// answer is left out; if none does, the scrape fails.
+    /// Read with Lemonade's key so Prometheus needs none. A Service that doesn't answer is left
+    /// out; if none does, the scrape fails.
     pub(crate) async fn lemonade_metrics(&self) -> Response<Body> {
         let services = self.control.engine_services().unwrap_or_default();
         let scraped =

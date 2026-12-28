@@ -17,8 +17,6 @@ use crate::metrics::{MODELS, TOOLS};
 use crate::refusal::Refusal;
 use crate::{Body, BoxError, Gateway};
 
-/// What a path serves: an engine's route, which takes POST; the model list, or one model in it,
-/// which take GET; or the tools, which take POST and DELETE.
 #[derive(Clone, Copy)]
 enum Served {
     Engine(Route),
@@ -26,10 +24,8 @@ enum Served {
     Tools,
 }
 
-/// Where one model of the model list is, by its name: `/v1/models/{id}`.
 const MODEL_PATH: &str = "/v1/models/";
 
-/// What `path` serves to `method`, or the refusal that says which methods or paths it takes.
 fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Response<Body>>> {
     let found = Route::ALL
         .into_iter()
@@ -120,9 +116,8 @@ pub(crate) fn full(
     response
 }
 
-/// A refusal in the shape `OpenAI` clients parse, or Anthropic's on the Messages API, whose type
-/// its clients read the status by and whose message carries the code. A 429 or 503 says when to
-/// retry, so clients' SDKs wait rather than give up after two quick tries.
+/// Anthropic's clients read the status by the error's type. A 429 or 503 says when to retry, so
+/// clients' SDKs wait rather than give up after two quick tries.
 fn refused(refusal: &Refusal, anthropic: bool) -> Response<Body> {
     let body = if anthropic {
         let kind = match refusal.status {
@@ -148,8 +143,7 @@ fn refused(refusal: &Refusal, anthropic: bool) -> Response<Body> {
     response
 }
 
-/// The answer to kubelet's liveness probe, on the health port: `/livez` and nothing else, with no
-/// key, body, or control.
+/// `/livez` and nothing else, with no key, body, or control.
 pub fn live<B>(request: &Request<B>) -> Response<Body> {
     if request.method() == Method::GET && request.uri().path() == "/livez" {
         full(StatusCode::OK, "text/plain", "ok")
@@ -274,8 +268,7 @@ impl Gateway {
         Ok(labeled(response, &label))
     }
 
-    /// The models `key` may use, or with `one`, the one of them it names, which a model `key`
-    /// may not use, or none at all, is refused the same as.
+    /// A model `key` may not use is refused the same as one that doesn't exist.
     fn models(&self, key: &KeyHash, one: Option<&str>) -> Result<Response<Body>, Refusal> {
         let list = self.control.list_models(key)?;
         let mut data = list

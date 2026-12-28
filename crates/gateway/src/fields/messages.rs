@@ -11,14 +11,12 @@ use serde_json::value::RawValue;
 use crate::fields::{All, Entry, Shaped};
 use crate::refusal::Refusal;
 
-/// What a Messages API message says about itself.
 #[derive(Deserialize)]
 struct Message {
     role: Option<String>,
 }
 
-/// Whether any Messages API message has the system role; messages are read one at a time and
-/// dropped, and an entry that isn't a message is left for Lemonade to drop.
+/// Messages are read one at a time and dropped; an entry that isn't one is left for Lemonade.
 pub(crate) struct SystemRole(pub(crate) bool);
 
 impl<'de> Deserialize<'de> for SystemRole {
@@ -134,7 +132,6 @@ impl Shaped for AnthropicBlock<'_> {
     }
 }
 
-/// A block of a tool result's content.
 #[derive(Deserialize)]
 struct ToolResultBlock {
     #[serde(rename = "type")]
@@ -153,14 +150,12 @@ impl Shaped for ToolResultBlock {
     }
 }
 
-/// A Messages API `system` block, `thinking`, or output format, by its type.
 #[derive(Deserialize)]
 struct Typed {
     #[serde(rename = "type")]
     kind: Option<String>,
 }
 
-/// A Messages API `output_config`.
 #[derive(Deserialize)]
 struct OutputConfig {
     format: Option<Typed>,
@@ -182,9 +177,8 @@ struct MessagesTool<'a> {
     name: Option<&'a RawValue>,
 }
 
-/// Refuses a Messages request with a role, block type, image media type, or other type Lemonade
-/// would log as it ignored it, or whose chat request llama-server would refuse naming the chosen
-/// tool, as it does unless the request supplies that tool exactly once.
+/// Refuses what Lemonade would log as it ignored it, or a tool choice llama-server would refuse
+/// naming the tool, as it does unless the request supplies that tool exactly once.
 pub(crate) fn within_messages_shapes(fields: &[(String, &RawValue)]) -> Result<(), Refusal> {
     let raw = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
     let typed = |value: &str, known: &[&str]| {

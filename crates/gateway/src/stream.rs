@@ -20,7 +20,6 @@ use crate::{Body, BoxError, MAX_ANSWER};
 /// buffer and the socket's.
 pub(crate) const TAIL: usize = 256 << 10;
 
-/// How often a Messages API stream gets a ping while its engine is silent between events.
 pub(crate) const PING_EVERY: Duration = Duration::from_secs(1);
 
 pub(crate) const PING: &[u8] = b"event: ping\ndata: {\"type\": \"ping\"}\n\n";
@@ -28,18 +27,15 @@ pub(crate) const PING: &[u8] = b"event: ping\ndata: {\"type\": \"ping\"}\n\n";
 /// Told once how an answer ended; an error it gives takes the place of the answer's last frame.
 pub(crate) type End = Box<dyn FnOnce(Ended) -> Result<(), BoxError> + Send + Sync>;
 
-/// Whether an answer was whole, and for an event stream, when its first output went on and the kind
-/// of error it reported, if any.
 pub(crate) struct Ended {
     pub(crate) whole: bool,
     pub(crate) first_output: Option<Instant>,
     pub(crate) error: Option<String>,
 }
 
-/// `answer`, read in a task of its own up to `TAIL` bytes ahead of its client, so it ends, and
-/// gives back `held`, its engine's slot, when its engine is done rather than when its client is.
-/// Each piece goes on in copies of at most `TAIL`, so no more than that, in memory too, waits for
-/// the client once the slot is back. Its client leaving ends it at once.
+/// Read in a task of its own up to `TAIL` bytes ahead of its client, so it gives back `held`, its
+/// engine's slot, when its engine is done rather than when its client is. Each piece goes on in
+/// copies of at most `TAIL`, so no more than that, in memory too, waits for the client.
 pub(crate) fn pumped<B, H>(mut answer: B, held: H) -> Body
 where
     B: http_body::Body<Data = Bytes, Error = BoxError> + Send + Unpin + 'static,
@@ -99,14 +95,8 @@ where
     .boxed()
 }
 
-/// What an engine's event stream has said so far, line by line: whether its last event ends an
-/// answer, as `data: [DONE]`, Anthropic's `message_stop`, the Responses API's `response.completed`,
-/// `response.incomplete`, and `response.failed`, and an event that reports an error do. Each line
-/// goes on once it's whole, naming only the model the client asked for.
 pub struct Events {
-    /// The model as the client named it.
     model: String,
-    /// The line being read.
     line: Vec<u8>,
     /// Whether the last line ended at a carriage return, so a line feed next ends it too.
     after_cr: bool,
@@ -115,14 +105,11 @@ pub struct Events {
     /// Whether the last event closed by its blank line ends an answer; one left open is
     /// discarded, as the event stream format says.
     pub ended: bool,
-    /// When the first event that carries generated output went on.
     pub first_output: Option<Instant>,
-    /// The kind of error the first event that reports one gave, as `fields::engine_error` reads it.
     pub error: Option<String>,
 }
 
 impl Events {
-    /// A stream's reader, for a client that asked for `model`.
     pub fn new(model: String) -> Self {
         Self {
             model,
@@ -135,9 +122,8 @@ impl Events {
         }
     }
 
-    /// Reads `bytes`, and gives back the lines they end, as they go on; why not, once a line is
-    /// longer than any answer read whole, or its data can't be read to give the client. A line ends
-    /// at a carriage return, a line feed, or both, as the event stream format says.
+    /// Refuses a line longer than any answer read whole. A line ends at a carriage return, a line
+    /// feed, or both, as the event stream format says.
     pub fn read(&mut self, bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
         let mut out = Vec::with_capacity(self.line.len() + bytes.len());
         for piece in bytes.split_inclusive(|byte| matches!(byte, b'\n' | b'\r')) {
@@ -159,8 +145,7 @@ impl Events {
         Ok(out)
     }
 
-    /// The line a stream's end left open, as it goes on; withheld if it can't be read, as clients
-    /// discard a line left open.
+    /// Withheld if it can't be read, as clients discard a line left open.
     pub fn rest(&mut self) -> Vec<u8> {
         let mut out = Vec::new();
         if !self.line.is_empty() {
@@ -169,8 +154,7 @@ impl Events {
         out
     }
 
-    /// Puts the line being read in `out`, its `data` as `fields::for_client` gives it, unless
-    /// that can't read it. A `closed` line, one its line ending ended, also counts toward its event.
+    /// A `closed` line, one its line ending ended, also counts toward its event.
     fn take(&mut self, out: &mut Vec<u8>, closed: bool) -> Result<(), fields::Unreadable> {
         let line = std::mem::take(&mut self.line);
         let text = line
@@ -228,21 +212,14 @@ impl Events {
     }
 }
 
-/// An answer passed on as it comes, ended with an error after `timeout` of silence. `end` learns,
-/// once, whether it was whole: yes at its end; no on an error, after the silence, or if the client
-/// went away first. At the end, an error from `end` takes the place of the last frame.
-///
-/// With `events`, it's an event stream, passed on line by line as each is whole, naming only the
-/// model the client asked for. It's whole only if its last event ends an answer and none reported
-/// an error, and one that ends without that last event ends in an error, so its client sees it cut
-/// off. With pings, a ping event goes out each `PING_EVERY` the engine is silent between events.
+/// An event stream that ends without an event that ends an answer ends in an error, so its client
+/// sees it cut off.
 pub(crate) struct Passed<B> {
     inner: B,
     timeout: Duration,
     silence: Pin<Box<Sleep>>,
     events: Option<Events>,
     ping: Option<Pin<Box<Sleep>>>,
-    /// A tool call's admission, given back when its answer ends.
     _held: Option<OwnedSemaphorePermit>,
     end: Option<End>,
 }
@@ -265,7 +242,6 @@ impl<B> Passed<B> {
         }
     }
 
-    /// Reads the answer as an event stream, for a client that asked for `model`.
     pub(crate) fn events(mut self, model: String, pings: bool) -> Self {
         self.events = Some(Events::new(model));
         self.ping = pings.then(|| Box::pin(tokio::time::sleep(PING_EVERY)));

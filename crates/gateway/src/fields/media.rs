@@ -34,8 +34,6 @@ const MAX_SPEECH_CHARS: usize = 4096;
 /// make it, grow as the speed falls: at 0.01, one sentence took 49 s and 16.8 MB.
 const SPEECH_SPEEDS: std::ops::RangeInclusive<f64> = 0.25..=4.0;
 
-/// Refuses a request that would start more work than its route allows, or an image request that
-/// carries stable-diffusion.cpp's settings in its prompt.
 pub(crate) fn within_bounds(route: Route, fields: &[(String, &RawValue)]) -> Result<(), Refusal> {
     let raw = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
     // Lemonade appends its settings to an image's prompt in this block, and stable-diffusion.cpp's
@@ -131,9 +129,7 @@ pub(crate) fn within_bounds(route: Route, fields: &[(String, &RawValue)]) -> Res
     }
 }
 
-/// Checks a multipart form for `route`, sent with `content_type`, and keeps its parts for
-/// `Checked::body_for`, which builds the form again: what reaches Lemonade is only what the gateway
-/// read here.
+/// `Checked::body_for` builds the form again, so what reaches Lemonade is only what was read here.
 pub async fn check_form(
     route: Route,
     content_type: Option<&str>,

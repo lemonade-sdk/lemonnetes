@@ -43,7 +43,6 @@ const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPEC
 const HEALTH: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13309);
 /// Prometheus's scrapes, in plain HTTP, which the chart admits only from Prometheus's pods.
 const METRICS: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13310);
-/// Connections each plain HTTP port serves at once.
 const PLAIN_CONNECTIONS: usize = 4;
 const CERTIFICATE: &str = "/etc/l8s/tls/tls.crt";
 const KEY: &str = "/etc/l8s/tls/tls.key";
@@ -88,7 +87,6 @@ fn main() -> ExitCode {
     })
 }
 
-/// A setting the chart passes in the environment.
 fn setting<T>(name: &str) -> Result<T, String>
 where
     T: std::str::FromStr,
@@ -100,7 +98,6 @@ where
     }
 }
 
-/// What the chart passes the gateway in its environment.
 struct Settings {
     gateway: Config,
     max_session: Duration,
@@ -130,8 +127,6 @@ impl Settings {
     }
 }
 
-/// Where control writes agentgateway's configuration, with tools on: `L8S_TOOLS_CONFIGMAP`, and
-/// `L8S_CLUSTER_DOMAIN`, which its tools' Services are named under.
 fn agentgateway() -> Result<Option<Agentgateway>, String> {
     std::env::var("L8S_TOOLS_CONFIGMAP")
         .ok()
@@ -226,8 +221,8 @@ async fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// Answers plain HTTP on `listener` with `respond`, with connections of its own: a TLS port whose
-/// every connection is taken stays live and scraped, and a stuck runtime doesn't.
+/// Connections of its own, so a TLS port whose every connection is taken stays live and scraped,
+/// and a stuck runtime doesn't.
 async fn serve_plain<F, A>(listener: TcpListener, respond: F)
 where
     F: Fn(Request<Incoming>) -> A + Clone + Send + Sync + 'static,

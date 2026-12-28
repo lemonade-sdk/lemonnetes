@@ -12,7 +12,6 @@ use crate::fields::chat::{ChatToolCall, chat_tool_names, inline, not_inline, wit
 use crate::fields::{All, Entry, Shaped, top_level};
 use crate::refusal::Refusal;
 
-/// Responses API fields that reach a stored response or conversation.
 pub(crate) const STATEFUL_FIELDS: [&str; 2] = ["previous_response_id", "conversation"];
 
 /// Responses API input items that carry their content inline. An item without a type is a
@@ -59,8 +58,7 @@ impl Shaped for ResponsesImage<'_> {
     }
 }
 
-/// The first input item that names stored state, a type that isn't served, or tool calls of a
-/// shape llama-server would log whole, if any; items are read one at a time and dropped.
+/// Items are read one at a time and dropped, so a long input isn't built.
 pub(crate) struct InputItems(pub(crate) Option<Refusal>);
 
 impl<'de> Deserialize<'de> for InputItems {
@@ -147,9 +145,8 @@ struct ResponsesNamed<'a> {
     name: Option<&'a RawValue>,
 }
 
-/// Refuses a Responses request whose tools, tool choice, or `extra_params` llama-server would log
-/// whole as it refused the chat request it converts the request to: the tool choice goes on as it
-/// came, and `extra_params`' fields replace the converted request's.
+/// Refuses what llama-server would log whole as it refused the chat request it converts this to:
+/// the tool choice goes on as it came, and `extra_params`' fields replace the converted request's.
 pub(crate) fn within_responses_shapes<'a>(
     fields: &[(String, &'a RawValue)],
     extra: &[(String, &'a RawValue)],

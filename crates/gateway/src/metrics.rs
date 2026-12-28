@@ -1,6 +1,5 @@
-//! The gateway's metrics, in Prometheus's text format on a port of their own: totals by route,
-//! tags, outcome, and engine, and never a person, key, session, request, prompt, or answer. Beside
-//! them, Lemonade's own, relayed with only the labels that name a model or an engine's kind.
+//! The gateway's metrics on a port of their own, which never name a person, key, session,
+//! request, prompt, or answer, and Lemonade's own beside them, relayed.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicU64;
@@ -21,10 +20,8 @@ use crate::fields::Route;
 use crate::routes::full;
 use crate::{Body, Gateway};
 
-/// The route of `/v1/models`, which carries no prompt.
 pub const MODELS: &str = "models";
 
-/// The route of `/mcp`, the tools'.
 pub const TOOLS: &str = "mcp";
 
 /// With 2 s a bound, as the roadmap's chat target is.
@@ -76,8 +73,6 @@ struct RouteName {
     route: &'static str,
 }
 
-/// An engine at a scrape: the tags of the keys it serves, once control reports it, its requests
-/// running and waiting, and its oldest waiting request's wait for a slot.
 pub struct EngineLoad<'a> {
     pub name: &'a str,
     pub tags: Option<&'a str>,
@@ -86,7 +81,6 @@ pub struct EngineLoad<'a> {
     pub longest_wait: Duration,
 }
 
-/// What a scrape reads from the gateway's state.
 pub struct Scrape<'a> {
     pub engines: &'a [EngineLoad<'a>],
     /// Control's counts, `None` while it can't decide.
@@ -94,7 +88,6 @@ pub struct Scrape<'a> {
     pub sessions: Option<usize>,
     pub control_current: bool,
     pub certificate_expires: Option<u64>,
-    /// Bytes of request bodies held against the budget, and the budget.
     pub bodies_held: u64,
     pub body_budget: u64,
 }
@@ -146,7 +139,6 @@ impl Default for Metrics {
 }
 
 impl Metrics {
-    /// The metrics with each family in the registry.
     fn registered(mut self) -> Self {
         let root = &mut self.registry;
         root.register("l8s_users", "Users control knows", self.users.clone());
@@ -241,7 +233,6 @@ impl Metrics {
             .observe(waited.as_secs_f64());
     }
 
-    /// Whether each engine Service's Lemonade answered the last relay, and no others.
     pub fn lemonade_scraped(&self, services: &[(&str, bool)]) {
         self.lemonade_scraped.clear();
         for (service, answered) in services {
@@ -266,8 +257,7 @@ impl Metrics {
             .observe(after.as_secs_f64());
     }
 
-    /// The metrics as Prometheus reads them, with what `scrape` read. An engine's series start at
-    /// zero, so a rate counts its first requests too.
+    /// An engine's series start at zero, so a rate counts its first requests too.
     pub fn encode(&self, scrape: &Scrape) -> String {
         let Scrape {
             engines,
@@ -349,9 +339,6 @@ impl Metrics {
 }
 
 impl Gateway {
-    /// The answer on the metrics port, with no key: the gateway's own metrics at `GET /metrics`,
-    /// with when its served certificate `certificate_expires`, Lemonade's at
-    /// `GET /metrics/lemonade`, and nothing else.
     pub async fn metrics<B>(
         &self,
         request: &Request<B>,

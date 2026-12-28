@@ -18,12 +18,9 @@ struct Reasoning {
     effort: String,
 }
 
-/// `body`, a JSON body as `Checked::body_for` gives it, for the engine named `engine_model` in
-/// Lemonade, which a request that waited may have found after the body was built. For an engine
-/// of a model whose thinking is optional, given its `switch`, a chat or Responses request also gets its card's
-/// sampling in `switch`, in the fields it leaves out, for the mode its engine will use; a
-/// reasoning effort that picks it also sets `enable_thinking`, as llama-server turns thinking off
-/// for an effort but never on. `None` if `body` isn't one `body_for` gave.
+/// A request that waited may have found its engine after `body_for` built the body. A reasoning
+/// effort that picks the mode also sets `enable_thinking`, as llama-server turns thinking off for
+/// an effort but never on.
 pub fn for_engine(
     route: Route,
     body: &[u8],

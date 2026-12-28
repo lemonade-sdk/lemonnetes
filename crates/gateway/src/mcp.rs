@@ -1,6 +1,5 @@
 //! `/mcp`: MCP's streamable HTTP, passed to agentgateway with the session's tags, which no client
-//! sends. One JSON-RPC message per request, of the methods tools need, and each `tools/call`
-//! decided by control before it leaves.
+//! sends, and each `tools/call` decided by control before it leaves.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -51,13 +50,11 @@ const EMPTY_LISTS: [(&str, &str); 3] = [
 const SESSION: HeaderName = HeaderName::from_static("mcp-session-id");
 const VERSION: HeaderName = HeaderName::from_static("mcp-protocol-version");
 
-/// A checked message: its id, for a refusal's reply, and the tool a `tools/call` names, as
-/// agentgateway lists it: its Tool's name, `_`, and the server's own.
+/// `tool` is as agentgateway lists it: its Tool's name, `_`, and the server's own.
 #[derive(Debug, PartialEq)]
 pub struct Message {
     pub id: Value,
     pub tool: Option<String>,
-    /// For a list the gateway answers itself, its result's empty list.
     pub empty: Option<&'static str>,
 }
 
@@ -87,7 +84,6 @@ struct Envelope<'a> {
     error: Option<&'a RawValue>,
 }
 
-/// A `tools/call`'s tool name; its arguments are skipped unread.
 #[derive(Deserialize)]
 struct Call<'a> {
     #[serde(borrow)]
@@ -99,9 +95,7 @@ fn invalid(message: &str) -> Refusal {
 }
 
 /// One JSON-RPC 2.0 message, never a batch: MCP's streamable HTTP has taken none since its
-/// 2025-06-18 revision, and a batch would carry several calls past one decision. Only its
-/// top-level fields and a call's tool name are read, so a body takes no more memory than itself.
-/// A refusal comes with the message's id, if it had one.
+/// 2025-06-18 revision, and a batch would carry several calls past one decision.
 pub fn check(body: &[u8]) -> Result<Message, (Refusal, Value)> {
     fields::within_depth(body).map_err(|refusal| (refusal, Value::Null))?;
     if body.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'[') {
@@ -167,7 +161,6 @@ pub fn check(body: &[u8]) -> Result<Message, (Refusal, Value)> {
     Ok(Message { id, tool, empty })
 }
 
-/// A refusal as a JSON-RPC error, with `id` if the message had one.
 fn refused(status: StatusCode, refusal: &Refusal, id: &Value) -> Response<crate::Body> {
     let code = match refusal.code {
         "method_not_served" => -32601,
@@ -197,14 +190,11 @@ fn refused(status: StatusCode, refusal: &Refusal, id: &Value) -> Response<crate:
 const CALLS_PER_KEY: usize = 2;
 /// How long an MCP session may go unused before the gateway forgets it: agentgateway's own.
 const SESSION_IDLE: Duration = Duration::from_mins(30);
-/// The most MCP sessions the gateway remembers; past that, it forgets the least recently used.
 const MAX_SESSIONS: usize = 65_536;
 /// The most MCP sessions one key may have; past that, the gateway forgets that key's least
 /// recently used, so one key can't push out everyone else's.
 const SESSIONS_PER_KEY: usize = 16;
 
-/// What the gateway keeps for `/mcp`: agentgateway's URL, each key's running tool calls, and each
-/// MCP session's key, so no other key uses the session.
 pub(crate) struct Tools {
     url: String,
     calls: Mutex<HashMap<KeyHash, Arc<Semaphore>>>,
@@ -221,7 +211,6 @@ impl Tools {
         }
     }
 
-    /// Room for one more of `key`'s tool calls, held until its answer ends.
     fn admit(&self, key: &KeyHash) -> Option<OwnedSemaphorePermit> {
         let mut calls = self.calls.lock();
         calls.retain(|_, running| running.available_permits() < CALLS_PER_KEY);
@@ -233,7 +222,6 @@ impl Tools {
             .ok()
     }
 
-    /// Whether `key` may use MCP session `id`: only one it began, still remembered.
     fn owned(&self, id: &str, key: &KeyHash) -> Result<(), Refusal> {
         let mut sessions = self.sessions.lock();
         let id = KeyHash::of(id);
@@ -262,7 +250,6 @@ impl Tools {
         }
     }
 
-    /// The MCP session `headers` name, if any, once it's shown to be `key`'s.
     fn session(&self, headers: &http::HeaderMap, key: &KeyHash) -> Result<Option<String>, Refusal> {
         let Some(id) = headers.get(SESSION) else {
             return Ok(None);
@@ -306,8 +293,6 @@ impl Tools {
 }
 
 impl Gateway {
-    /// Passes one request on `/mcp` to agentgateway, for `key`'s session at `label`, held by
-    /// `user`.
     pub(super) async fn call_tools<B>(
         &self,
         key: KeyHash,
@@ -420,9 +405,6 @@ impl Gateway {
         out
     }
 
-    /// Reads and checks one message for `key`, held by `user`, decides its tool call, if it's
-    /// one, and admits it among `key`'s calls. Returns the body to send on, its id, and the call's
-    /// admission.
     async fn message<B>(
         &self,
         key: &KeyHash,

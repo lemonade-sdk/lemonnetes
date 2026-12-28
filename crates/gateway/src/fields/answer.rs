@@ -13,9 +13,7 @@ use crate::fields::{object, top_level};
 /// with `return_progress`, which holds `cache`.
 const CACHE_FIELDS: [&str; 2] = ["timings", "prompt_progress"];
 
-/// The fields of an answer's `usage` that count its prompt's cached tokens: chat completions'
-/// `prompt_tokens_details`, the Responses API's `input_tokens_details`, and the Messages API's
-/// cache counts.
+/// The fields of an answer's `usage` that count its prompt's cached tokens.
 const CACHE_USAGE: [&str; 4] = [
     "prompt_tokens_details",
     "input_tokens_details",
@@ -23,8 +21,6 @@ const CACHE_USAGE: [&str; 4] = [
     "cache_creation_input_tokens",
 ];
 
-/// What a streamed event says of the output it carries, in the shapes of chat completions, the
-/// Responses API, and the Messages API; every other field is skipped unread.
 #[derive(Deserialize)]
 struct Generated {
     #[serde(rename = "type")]
@@ -35,8 +31,6 @@ struct Generated {
     delta: Option<Piece>,
 }
 
-/// A Responses API delta's text, or a Messages API content block delta's text, thinking, or
-/// tool input.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Piece {
@@ -82,24 +76,16 @@ struct Item {
     kind: Option<String>,
 }
 
-/// An answer, or one streamed event's data, as its client gets it: each `model` it names set to
-/// `model`, and without what says how much of its prompt the engine's cache served, or how long
-/// the prompt took, which would let one key test whether another at its label sent a prompt. Both
-/// hold for the answer, and for the `message` or `response` it carries, as Messages and Responses
-/// streams do. `None` if it has neither, so it goes on as it came; `Unreadable` if it, or a
-/// `usage`, `message`, or `response` object in it, isn't an object the gateway reads, so nothing
-/// could be dropped from it.
+/// Sets each `model` to `model` and drops the prompt cache's counts and timings, which would let
+/// one key test whether another at its label sent a prompt; `None` if that changes nothing.
 pub fn for_client(answer: &[u8], model: &str) -> Result<Option<String>, Unreadable> {
     let fields = top_level(answer).map_err(|_| Unreadable)?;
     rebuilt(&fields, &Value::String(model.to_owned()).to_string(), true)
 }
 
-/// An engine's answer, or event, that the gateway can't read to give its client.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Unreadable;
 
-/// `fields` as `for_client` gives them, naming the model `name`, and so for the `message` or
-/// `response` they carry if `carrying`; `None` if that changes nothing.
 fn rebuilt<'a>(
     fields: &[(String, &'a RawValue)],
     name: &str,
@@ -164,9 +150,7 @@ fn uncached(usage: &[(String, &RawValue)]) -> String {
 }
 
 /// Whether a streamed event's data carries generated output, not a role, a lifecycle event, or a
-/// ping: a chat completion chunk with content, reasoning, or tool calls; a Responses API text,
-/// reasoning, or function call's arguments delta, or a function call added; or a Messages API
-/// content block delta, each with some text, or a tool use's block started, which names the tool.
+/// ping.
 pub fn carries_output(event: &[u8]) -> bool {
     let Ok(event) = serde_json::from_slice::<Generated>(event) else {
         return false;
@@ -203,9 +187,6 @@ pub fn carries_output(event: &[u8]) -> bool {
         }
 }
 
-/// The kind of error one streamed event's data reports, if it reports one: its `error`'s `type`, as
-/// chat completions and the Messages API give it, or the `code` of the Responses API's `error`
-/// event or of its failed response; `unknown` for an error that names neither.
 pub fn engine_error(event: &[u8]) -> Option<String> {
     if !event.windows(7).any(|w| w == b"\"error\"") {
         return None;

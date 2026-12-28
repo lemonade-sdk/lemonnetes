@@ -34,7 +34,6 @@ pub(crate) struct Opened {
 }
 
 impl Opened {
-    /// Ends the request as refused for `refusal`'s code, and gives back the refusal, audited.
     pub(crate) fn refuse(mut self, refusal: Refusal) -> Refusal {
         self.open = false;
         if let Err(reply) = self
@@ -46,7 +45,6 @@ impl Opened {
         refusal.audited()
     }
 
-    /// Ends the request as failed, with the kind of `error` its engine reported, if it reported one.
     fn fail(mut self, error: Option<&str>) {
         self.open = false;
         if let Err(reply) = self.control.fail_request(&self.key, self.request, error) {
@@ -54,8 +52,7 @@ impl Opened {
         }
     }
 
-    /// Ends the request, whose `answer` is sent or held, and refuses if its session may no longer
-    /// use what it ran on.
+    /// Refuses if the request's session may no longer use what it ran on.
     fn complete(mut self, answer: Answer) -> Result<(), Refusal> {
         self.open = false;
         self.control
@@ -75,8 +72,7 @@ impl Drop for Opened {
 }
 
 impl Gateway {
-    /// Sends the request to its engine, and counts each answer it gives; a refusal it returns is
-    /// counted by `handle`.
+    /// A refusal it returns is counted by `handle`.
     pub(crate) async fn forward<B>(
         &self,
         route: Route,

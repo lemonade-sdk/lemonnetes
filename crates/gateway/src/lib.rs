@@ -60,7 +60,6 @@ const MAX_ANSWER: usize = 8 << 20;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// What the chart sets for the gateway, beside control.
 pub struct Config {
     pub lemonade_key: String,
     /// Bytes of request bodies held at once: each counts twice while it's read and checked, then
@@ -72,7 +71,6 @@ pub struct Config {
     /// gets of silence: Lemonade's converter drops its own heartbeats there, so a prefill sends
     /// nothing at all.
     pub headers_timeout: Duration,
-    /// How long an admitted request waits for a slot.
     pub slot_wait: Duration,
     /// How long a request whose model has engines at its label, none ready, waits for one.
     pub hold: Duration,
@@ -85,13 +83,11 @@ pub struct Config {
 pub struct Gateway {
     control: Control,
     config: Config,
-    /// Bytes of request bodies held at once, from before one is read until it's sent on: each
-    /// takes twice its declared length, or `MAX_BODY`, while it's read and checked, then the
-    /// size of the body sent on.
+    /// Each body takes twice its declared length, or `MAX_BODY`, while it's read and checked.
     body_budget: Arc<Semaphore>,
     /// By `User` UID.
     user_shares: Mutex<HashMap<String, UserShare>>,
-    /// By label: the bytes its requests waiting for a slot hold.
+    /// By label.
     waiting_shares: Mutex<HashMap<String, Arc<Semaphore>>>,
     client: Client<HttpConnector, BoxBody<Bytes, Infallible>>,
     engines: Mutex<HashMap<String, Admission>>,

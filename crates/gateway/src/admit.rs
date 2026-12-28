@@ -15,14 +15,12 @@ use crate::Gateway;
 use crate::forward::Opened;
 use crate::refusal::Refusal;
 
-/// Requests that may wait for an engine, beyond those it works on, until the queue by band.
+/// Requests that may wait for an engine, beyond those it works on.
 pub(crate) const ENGINE_WAITING: usize = 32;
 
-/// Sessions whose last engine the gateway keeps; past this, it forgets the least recently used.
 const STICKY_SESSIONS: usize = 1024;
 
-/// Each session's last engine, with the order sessions last used theirs in, for forgetting the
-/// least recently used without scanning on every request.
+/// Each session's last engine, with `uses` so forgetting the least recently used needs no scan.
 #[derive(Default)]
 pub(crate) struct Sticky {
     /// By session: the engine, and the use that recorded it.
@@ -30,7 +28,6 @@ pub(crate) struct Sticky {
     /// Uses, oldest first; a use that a later one of its session replaced is skipped.
     uses: VecDeque<(String, u64)>,
     next: u64,
-    /// By engine: how many sessions it's the last engine of.
     sessions: HashMap<String, usize>,
 }
 
@@ -39,8 +36,6 @@ impl Sticky {
         self.engines.get(session).map(|(deployment, _)| deployment)
     }
 
-    /// Records `deployment` as `session`'s engine, forgetting the least recently used sessions
-    /// beyond `limit`.
     fn remember(&mut self, session: String, deployment: String, limit: usize) {
         let used = self.next;
         self.next += 1;
@@ -71,7 +66,6 @@ impl Sticky {
         }
     }
 
-    /// Counts one session fewer on `deployment`.
     fn leave(&mut self, deployment: &str) {
         if let Some(sessions) = self.sessions.get_mut(deployment) {
             *sessions -= 1;
@@ -101,7 +95,6 @@ impl Waits {
         }
     }
 
-    /// The oldest waiting request's wait at `now`.
     pub(crate) fn longest(&self, now: Instant) -> Duration {
         self.waiting
             .keys()
@@ -110,8 +103,7 @@ impl Waits {
     }
 }
 
-/// A request's wait for a slot of `engine`, timed when it ends, however it ends: with a slot, at
-/// the slot wait, or with its client gone.
+/// Timed on drop, however the wait ends: with a slot, at the slot wait, or with its client gone.
 struct Waiting<'a> {
     gateway: &'a Gateway,
     engine: &'a str,
@@ -148,7 +140,6 @@ impl Drop for Waiting<'_> {
     }
 }
 
-/// How a request's wait for an engine's slot ended.
 enum Waited {
     Slot(OwnedSemaphorePermit),
     /// The engine no longer serves the request's model at its key's label.
@@ -157,8 +148,6 @@ enum Waited {
     Full,
 }
 
-/// A request admitted to its engine: control's request, the engine as dispatch authorized it, the
-/// request's place in the engine's admission, and its slot.
 pub(crate) struct Dispatched {
     pub(crate) guard: Opened,
     pub(crate) engine: Candidate,
@@ -166,13 +155,9 @@ pub(crate) struct Dispatched {
     pub(crate) slot: OwnedSemaphorePermit,
 }
 
-/// Where a request's candidates left it.
 enum Placed {
-    /// No engine serves the request.
     Nowhere,
-    /// Every engine that does admits no more.
     Busy,
-    /// An engine, with the request's place in its admission, and its slots to wait for.
     Admitted {
         candidate: Candidate,
         place: OwnedSemaphorePermit,
@@ -181,10 +166,8 @@ enum Placed {
 }
 
 impl Gateway {
-    /// The session's last engine while it has a free slot, since it holds the session's prompt
-    /// cache, or while no engine has one and it admits more; otherwise the one with the most free
-    /// slots, then the most free waiting places, then the fewest sessions whose last engine it is,
-    /// so sessions that start one at a time spread across idle engines, then the first by name.
+    /// The session's last engine holds its prompt cache; fewest sessions breaks ties so sessions
+    /// that start one at a time spread across idle engines.
     fn choose(&self, session: &str, candidates: &[Candidate]) -> Option<Candidate> {
         let (stuck, sessions): (_, HashMap<&str, usize>) = {
             let sticky = self.sticky.lock();
@@ -229,8 +212,7 @@ impl Gateway {
             .cloned()
     }
 
-    /// The engine `choose` picks for `session`, with a place in its admission taken; if another
-    /// request took that engine's last place in the meantime, the next choice among the rest.
+    /// If another request took the chosen engine's last place in the meantime, the next choice.
     fn admit(&self, session: &str, candidates: &[Candidate]) -> Placed {
         if candidates.is_empty() {
             return Placed::Nowhere;
@@ -266,8 +248,6 @@ impl Gateway {
             .remember(session, deployment, STICKY_SESSIONS);
     }
 
-    /// Opens the request, once one of its model's engines at the key's label is ready, waiting
-    /// up to `hold` while they're all unready.
     pub(crate) async fn open_held(
         &self,
         key: &KeyHash,
@@ -279,9 +259,7 @@ impl Gateway {
         self.control.open_request(key, Some(model))
     }
 
-    /// One of `running`'s slots for a request to `deployment`, by `until`, or `Gone` once that
-    /// engine no longer serves `model` at the key's label, as `changes` from before the request
-    /// read its candidates show; it may have gone already.
+    /// `changes` predates the read of the candidates, so the engine may have gone already.
     async fn slot(
         &self,
         key: &KeyHash,
@@ -318,8 +296,6 @@ impl Gateway {
         }
     }
 
-    /// The ready engines the key's session may use for `model`, read again for a request already
-    /// open, once one is ready, waiting up to `hold` while they're all unready.
     async fn ready_held(&self, key: &KeyHash, model: &Name) -> Result<Vec<Candidate>, ErrorReply> {
         let held = Instant::now() + self.config.hold;
         let mut changes = self.control.updates();
@@ -335,8 +311,6 @@ impl Gateway {
         }
     }
 
-    /// The ready engines read again for a request whose engine went, held as `ready_held` holds,
-    /// but no later than `until`, the end of its slot wait.
     async fn reread(
         &self,
         key: &KeyHash,
@@ -350,7 +324,6 @@ impl Gateway {
         }
     }
 
-    /// The refusal of a request whose slot wait ran out, among however many engines.
     fn stayed_full(&self, model: &Name) -> Refusal {
         Refusal::new(
             StatusCode::TOO_MANY_REQUESTS,
@@ -363,12 +336,8 @@ impl Gateway {
         )
     }
 
-    /// Admits the opened request to one of its engines, waits for that engine's slot for at most
-    /// the slot wait, and dispatches it there. An upgrade may replace the engine, or it may go
-    /// unready, while the request waits: the same request then goes on among the engines that stand,
-    /// within the same slot wait. A request that has to wait holds room for its `bytes` in the share
-    /// the requests waiting at `tags` may hold, once, whichever engines it waits for. Every refusal
-    /// ends the request through `guard`, which audits it.
+    /// An upgrade may replace the engine, or it may go unready, while the request waits: it then
+    /// goes on among the engines that stand, within the same slot wait and its one waiting share.
     pub(crate) async fn dispatched(
         &self,
         key: &KeyHash,

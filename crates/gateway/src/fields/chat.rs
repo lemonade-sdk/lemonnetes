@@ -138,14 +138,12 @@ struct ChosenTool {
     function: Option<Named>,
 }
 
-/// A chat request's `response_format`, as far as llama-server reads it.
 #[derive(Deserialize)]
 struct ResponseFormat {
     #[serde(rename = "type")]
     kind: Option<String>,
 }
 
-/// A function as a tool or a tool choice names it.
 #[derive(Deserialize)]
 struct Named {
     name: Option<String>,
@@ -182,8 +180,6 @@ struct MediaSource<'a> {
     data: Option<&'a RawValue>,
 }
 
-/// Whether media llama-server reads from `source` comes inline: a data URL of an image's, audio's,
-/// or a video's type, or base64, not an address.
 pub(crate) fn inline(source: &str) -> bool {
     match source.strip_prefix("data:") {
         Some(rest) => ["image/", "audio/", "video/"]
@@ -217,7 +213,6 @@ impl Shaped for MediaPart<'_> {
     }
 }
 
-/// A chat message's content, as far as llama-server reads its media.
 #[derive(Deserialize)]
 struct MediaMessage<'a> {
     #[serde(borrow)]
@@ -234,7 +229,6 @@ impl Shaped for MediaMessage<'_> {
     }
 }
 
-/// The refusal of media from anywhere but inline.
 pub(crate) fn not_inline() -> Refusal {
     Refusal::new(
         StatusCode::BAD_REQUEST,
@@ -243,7 +237,6 @@ pub(crate) fn not_inline() -> Refusal {
     )
 }
 
-/// The names of the functions of chat `tools`, as llama-server reads them.
 pub(crate) fn chat_tool_names(tools: Option<&str>) -> Vec<String> {
     tools
         .and_then(|tools| serde_json::from_str::<Option<Vec<NamedTool>>>(tools).ok())
@@ -254,9 +247,8 @@ pub(crate) fn chat_tool_names(tools: Option<&str>) -> Vec<String> {
         .collect()
 }
 
-/// Refuses chat messages, tools, or a tool choice of a shape llama-server would log whole as it
-/// refused it, so a request's text never reaches the engine's log; a tool choice also names
-/// functions among `supplied`, each once.
+/// Refuses shapes llama-server would log whole as it refused them, so a request's text never
+/// reaches the engine's log.
 pub(crate) fn within_chat_shapes(
     fields: &[(String, &RawValue)],
     supplied: &[String],
@@ -340,7 +332,6 @@ pub(crate) fn within_chat_shapes(
     Ok(())
 }
 
-/// What a chat request asks beyond one answer with a few alternatives per token, if anything.
 pub(crate) fn beyond_one_answer<'a>(raw: impl Fn(&str) -> Option<&'a str>) -> Option<String> {
     let alternatives = |value: &str| {
         serde_json::from_str::<i64>(value).is_ok_and(|n| (0..=MAX_TOP_LOGPROBS).contains(&n))

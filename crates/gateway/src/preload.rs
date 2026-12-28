@@ -14,7 +14,6 @@ use serde_json::json;
 
 use crate::{Gateway, MAX_ANSWER};
 
-/// How often the gateway asks each Lemonade which engines it has registered and loaded.
 const PRELOAD_EVERY: Duration = Duration::from_secs(5);
 /// How long a Lemonade gets to answer a GET, within Prometheus's 10 s scrape timeout for its metrics.
 const ASK_TIMEOUT: Duration = Duration::from_secs(5);
@@ -40,8 +39,6 @@ struct ListedModel {
 }
 
 impl Gateway {
-    /// Every `PRELOAD_EVERY`, asks each ready engine's Lemonade which engines it has loaded, and
-    /// asks it to load each ready engine it hasn't, once per endpoint.
     pub async fn preload(self: Arc<Self>) {
         let mut every = tokio::time::interval(PRELOAD_EVERY);
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -107,8 +104,6 @@ impl Gateway {
             .retain(|engine, _| ready.iter().any(|(ready, _)| ready == engine));
     }
 
-    /// The engines the Lemonade at `endpoint` has registered, by their deployments' names, or
-    /// `None` if it didn't say.
     async fn registered_at(&self, endpoint: &str) -> Option<BTreeSet<String>> {
         let listed: Listed =
             serde_json::from_slice(&self.ask(endpoint, "/v1/models").await?).ok()?;
@@ -126,7 +121,6 @@ impl Gateway {
         )
     }
 
-    /// The models the Lemonade at `endpoint` has loaded, or `None` if it didn't say.
     async fn loaded_at(&self, endpoint: &str) -> Option<HashSet<String>> {
         let health: Health =
             serde_json::from_slice(&self.ask(endpoint, "/api/v1/health").await?).ok()?;
@@ -139,8 +133,6 @@ impl Gateway {
         )
     }
 
-    /// The answer to a GET of `path` from the Lemonade at `endpoint`, or `None` if it didn't
-    /// give one in time.
     pub(super) async fn ask(&self, endpoint: &str, path: &str) -> Option<Bytes> {
         let request = Request::get(format!("http://{endpoint}{path}"))
             .header(
@@ -164,7 +156,6 @@ impl Gateway {
         Some(response.to_bytes())
     }
 
-    /// Asks the Lemonade at `endpoint` to load `engine`, and logs how that went.
     async fn load(self: Arc<Self>, engine: String, endpoint: String) {
         let body = json!({"model_name": format!("user.{engine}")}).to_string();
         let Ok(request) = Request::post(format!("http://{endpoint}/api/v1/load"))
