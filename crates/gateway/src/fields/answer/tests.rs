@@ -8,10 +8,8 @@ fn an_answer_gives_back_the_model_as_the_client_named_it() {
     let answer = br#"{"model": "user.engine", "choices": [{"message": {"content": "42"}}]}"#;
     let given: Value =
         serde_json::from_str(&for_client(answer, "Qwen3-0.6B").unwrap().unwrap()).unwrap();
-    assert_eq!(
-        given,
-        json!({"model": "Qwen3-0.6B", "choices": [{"message": {"content": "42"}}]})
-    );
+    let want = json!({"model": "Qwen3-0.6B", "choices": [{"message": {"content": "42"}}]});
+    assert_eq!(given, want);
     assert_eq!(for_client(b"data: not json", "m"), Err(Unreadable));
 }
 
@@ -36,10 +34,8 @@ fn each_streamed_event_names_only_the_model_the_client_asked_for_and_is_otherwis
             r#"{"type":"message_start","message":{"model":"Qwen3-0.6B","message":{"model":"user.engine-finance"}}}"#,
         ),
     ] {
-        assert_eq!(
-            for_client(event.as_bytes(), "Qwen3-0.6B"),
-            Ok(Some(given.to_owned()))
-        );
+        let sent = for_client(event.as_bytes(), "Qwen3-0.6B");
+        assert_eq!(sent, Ok(Some(given.to_owned())), "{event}");
     }
     for event in [
         r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"model"}}"#,
@@ -56,60 +52,40 @@ fn each_streamed_event_names_only_the_model_the_client_asked_for_and_is_otherwis
 #[test]
 fn no_answer_says_how_much_of_its_prompt_was_cached_or_how_long_it_took() {
     let progress = r#"{"total":2093,"cache":2092,"processed":2093,"time_ms":17}"#;
-    for (shape, answer, given) in [
+    // Each answer's `$t` stands for llama-server's timings and `$p` for its prompt progress.
+    for (answer, given) in [
         (
-            "chat completions",
-            format!(
-                r#"{{"choices":[{{"index":0,"message":{{"role":"assistant","content":"hi"}}}}],"model":"user.engine","object":"chat.completion","usage":{{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096,"prompt_tokens_details":{{"cached_tokens":2092}}}},"timings":{TIMINGS}}}"#
-            ),
+            r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"}}],"model":"user.engine","object":"chat.completion","usage":{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096,"prompt_tokens_details":{"cached_tokens":2092}},"timings":$t}"#,
             r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"}}],"model":"Qwen3-0.6B","object":"chat.completion","usage":{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096}}"#,
         ),
         (
-            "a chat completions chunk with progress",
-            format!(
-                r#"{{"choices":[{{"index":0,"delta":{{"content":"h"}}}}],"model":"user.engine","object":"chat.completion.chunk","timings":{TIMINGS},"prompt_progress":{progress}}}"#
-            ),
+            r#"{"choices":[{"index":0,"delta":{"content":"h"}}],"model":"user.engine","object":"chat.completion.chunk","timings":$t,"prompt_progress":$p}"#,
             r#"{"choices":[{"index":0,"delta":{"content":"h"}}],"model":"Qwen3-0.6B","object":"chat.completion.chunk"}"#,
         ),
         (
-            "the Responses API",
-            r#"{"id":"resp_1","model":"user.engine","object":"response","output":[],"status":"completed","usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096,"input_tokens_details":{"cached_tokens":2092}}}"#.to_owned(),
+            r#"{"id":"resp_1","model":"user.engine","object":"response","output":[],"status":"completed","usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096,"input_tokens_details":{"cached_tokens":2092}}}"#,
             r#"{"id":"resp_1","model":"Qwen3-0.6B","object":"response","output":[],"status":"completed","usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096}}"#,
         ),
         (
-            "the Responses API's last event",
-            format!(
-                r#"{{"type":"response.completed","response":{{"id":"resp_1","object":"response","status":"completed","model":"user.engine","output":[],"usage":{{"input_tokens":2093,"output_tokens":3,"total_tokens":2096,"input_tokens_details":{{"cached_tokens":2092}}}}}},"timings":{TIMINGS}}}"#
-            ),
+            r#"{"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","model":"user.engine","output":[],"usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096,"input_tokens_details":{"cached_tokens":2092}}},"timings":$t}"#,
             r#"{"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","model":"Qwen3-0.6B","output":[],"usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096}}}"#,
         ),
         (
-            "the Messages API",
-            format!(
-                r#"{{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"user.engine","stop_reason":"end_turn","usage":{{"cache_read_input_tokens":2092,"input_tokens":1,"output_tokens":3}},"timings":{TIMINGS}}}"#
-            ),
+            r#"{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"user.engine","stop_reason":"end_turn","usage":{"cache_read_input_tokens":2092,"input_tokens":1,"output_tokens":3},"timings":$t}"#,
             r#"{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"Qwen3-0.6B","stop_reason":"end_turn","usage":{"input_tokens":2093,"output_tokens":3}}"#,
         ),
         (
-            "the Messages API's first event",
-            r#"{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"user.engine","usage":{"cache_read_input_tokens":2092,"input_tokens":1,"output_tokens":0}}}"#.to_owned(),
+            r#"{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"user.engine","usage":{"cache_read_input_tokens":2092,"input_tokens":1,"output_tokens":0}}}"#,
             r#"{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"Qwen3-0.6B","usage":{"input_tokens":2093,"output_tokens":0}}}"#,
         ),
         (
-            "the Messages API's last delta",
-            format!(
-                r#"{{"type":"message_delta","delta":{{"stop_reason":"end_turn"}},"usage":{{"output_tokens":3}},"timings":{TIMINGS}}}"#
-            ),
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3},"timings":$t}"#,
             r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}"#,
         ),
     ] {
-        assert_eq!(
-            for_client(answer.as_bytes(), "Qwen3-0.6B")
-                .unwrap()
-                .as_deref(),
-            Some(given),
-            "{shape}"
-        );
+        let answer = answer.replace("$t", TIMINGS).replace("$p", progress);
+        let sent = for_client(answer.as_bytes(), "Qwen3-0.6B").unwrap();
+        assert_eq!(sent.as_deref(), Some(given), "{answer}");
     }
     let text = r#"{"choices":[{"delta":{"content":"\"timings\": {\"cache_n\": 1}"}}]}"#;
     assert_eq!(
@@ -118,13 +94,12 @@ fn no_answer_says_how_much_of_its_prompt_was_cached_or_how_long_it_took() {
         "content stays as it came"
     );
     for unread in [
-        format!(r#"{{"model":"user.engine","choices":[],"timings":{TIMINGS},"timings":{{}}}}"#),
-        r#"{"model":"user.engine","usage":{"prompt_tokens":3,"prompt_tokens_details":{"cached_tokens":2},"prompt_tokens":3}}"#
-            .to_owned(),
-        r#"{"type":"message_start","message":{"model":"x","model":"y","usage":{"cache_read_input_tokens":2}}}"#
-            .to_owned(),
-        format!(r#"[{{"timings":{TIMINGS}}}]"#),
+        r#"{"model":"user.engine","choices":[],"timings":$t,"timings":{}}"#,
+        r#"{"model":"user.engine","usage":{"prompt_tokens":3,"prompt_tokens_details":{"cached_tokens":2},"prompt_tokens":3}}"#,
+        r#"{"type":"message_start","message":{"model":"x","model":"y","usage":{"cache_read_input_tokens":2}}}"#,
+        r#"[{"timings":$t}]"#,
     ] {
+        let unread = unread.replace("$t", TIMINGS);
         assert_eq!(
             for_client(unread.as_bytes(), "m"),
             Err(Unreadable),
@@ -135,105 +110,68 @@ fn no_answer_says_how_much_of_its_prompt_was_cached_or_how_long_it_took() {
 
 #[test]
 fn an_engine_error_is_read_by_its_kind_in_each_apis_shape_and_nothing_else_is_one() {
-    for (event, kind) in [
+    for (kind, event) in [
         (
+            "unavailable_error",
             r#"{"error":{"code":503,"message":"server is shutting down","type":"unavailable_error"}}"#,
-            Some("unavailable_error"),
         ),
         (
+            "api_error",
             r#"{"error":{"message":"llama-server was unresponsive","type":"api_error"},"type":"error"}"#,
-            Some("api_error"),
         ),
         (
+            "server_error",
             r#"{"type":"error","code":"server_error","message":"failed"}"#,
-            Some("server_error"),
         ),
         (
+            "server_error",
             r#"{"type":"response.failed","response":{"error":{"code":"server_error"}}}"#,
-            Some("server_error"),
         ),
-        (r#"{"error":{"message":"no kind"}}"#, Some("unknown")),
-        (
-            r#"{"type":"response.completed","response":{"error":null}}"#,
-            None,
-        ),
-        (r#"{"error":null}"#, None),
-        (r#"{"choices":[{"delta":{"content":"\"error\""}}]}"#, None),
-        ("[DONE]", None),
+        ("unknown", r#"{"error":{"message":"no kind"}}"#),
     ] {
         assert_eq!(
-            super::engine_error(event.as_bytes()).as_deref(),
-            kind,
+            engine_error(event.as_bytes()).as_deref(),
+            Some(kind),
             "{event}"
         );
+    }
+    for event in [
+        r#"{"type":"response.completed","response":{"error":null}}"#,
+        r#"{"error":null}"#,
+        r#"{"choices":[{"delta":{"content":"\"error\""}}]}"#,
+        "[DONE]",
+    ] {
+        assert_eq!(engine_error(event.as_bytes()), None, "{event}");
     }
 }
 
 #[test]
 fn only_an_event_with_generated_output_carries_it() {
-    for (event, output) in [
-        (
-            r#"{"choices":[{"index":0,"delta":{"content":"The"}}]}"#,
-            true,
-        ),
-        (
-            r#"{"choices":[{"index":0,"delta":{"reasoning_content":"Hm"}}]}"#,
-            true,
-        ),
-        (
-            r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"ls"}}]}}]}"#,
-            true,
-        ),
-        (
-            r#"{"type":"response.output_text.delta","delta":"The"}"#,
-            true,
-        ),
-        (
-            r#"{"type":"response.function_call_arguments.delta","delta":"{"}"#,
-            true,
-        ),
-        (
-            r#"{"type":"response.output_item.added","item":{"type":"function_call","name":"ls"}}"#,
-            true,
-        ),
-        (
-            r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{"}}"#,
-            true,
-        ),
-        (
-            r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"ls","input":{}}}"#,
-            true,
-        ),
-        (
-            r#"{"choices":[{"index":0,"delta":{"role":"assistant","content":null}}]}"#,
-            false,
-        ),
-        (r#"{"choices":[{"index":0,"delta":{"content":""}}]}"#, false),
-        (r#"{"type":"response.output_text.delta","delta":""}"#, false),
-        (
-            r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":""}}"#,
-            false,
-        ),
-        (r#"{"choices":[],"usage":{"prompt_tokens":5}}"#, false),
-        (
-            r#"{"type":"response.created","response":{"output":[]}}"#,
-            false,
-        ),
-        (
-            r#"{"type":"response.output_item.added","item":{"type":"message","content":[]}}"#,
-            false,
-        ),
-        (
-            r#"{"type":"message_start","message":{"content":[]}}"#,
-            false,
-        ),
-        (
-            r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
-            false,
-        ),
-        (r#"{"type":"ping"}"#, false),
-        ("[DONE]", false),
+    for event in [
+        r#"{"choices":[{"index":0,"delta":{"content":"The"}}]}"#,
+        r#"{"choices":[{"index":0,"delta":{"reasoning_content":"Hm"}}]}"#,
+        r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"ls"}}]}}]}"#,
+        r#"{"type":"response.output_text.delta","delta":"The"}"#,
+        r#"{"type":"response.function_call_arguments.delta","delta":"{"}"#,
+        r#"{"type":"response.output_item.added","item":{"type":"function_call","name":"ls"}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{"}}"#,
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"ls","input":{}}}"#,
     ] {
-        assert_eq!(carries_output(event.as_bytes()), output, "{event}");
+        assert!(carries_output(event.as_bytes()), "{event}");
+    }
+    for event in [
+        r#"{"choices":[{"index":0,"delta":{"role":"assistant","content":null}}]}"#,
+        r#"{"choices":[{"index":0,"delta":{"content":""}}]}"#,
+        r#"{"type":"response.output_text.delta","delta":""}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":""}}"#,
+        r#"{"choices":[],"usage":{"prompt_tokens":5}}"#,
+        r#"{"type":"response.created","response":{"output":[]}}"#,
+        r#"{"type":"response.output_item.added","item":{"type":"message","content":[]}}"#,
+        r#"{"type":"message_start","message":{"content":[]}}"#,
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+        r#"{"type":"ping"}"#,
+        "[DONE]",
+    ] {
+        assert!(!carries_output(event.as_bytes()), "{event}");
     }
 }
