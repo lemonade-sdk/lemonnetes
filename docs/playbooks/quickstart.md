@@ -12,7 +12,7 @@ Pick the computer that becomes the host, which runs Lemonade. `l8s`, the Lemonne
 
 ### On Linux
 
-You need Linux on x86-64, or on Arm with `--cpu`, with `sudo`, `curl`, Helm 3.14.0 or later, and WireGuard in the kernel, as in Linux 5.6 and later ([requirements](lemonade-on-kubernetes.md#requirements)). Without Helm, download its release for your computer's architecture, check its SHA-256, and install it:
+You need Linux on x86-64, or on Arm with `--cpu`, with `sudo`, `curl`, Helm 3.17.0 or later, and WireGuard in the kernel, as in Linux 5.6 and later ([requirements](lemonade-on-kubernetes.md#requirements)). Without Helm, download its release for your computer's architecture, check its SHA-256, and install it:
 
 ```bash
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')

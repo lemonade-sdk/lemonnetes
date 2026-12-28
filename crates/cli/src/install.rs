@@ -85,9 +85,9 @@ pub const RANCHER_DESKTOP_ENGINE: &str = "containerd";
 pub const RANCHER_DESKTOP_CONTEXT: &str = "rancher-desktop";
 /// How long Rancher Desktop may take to start, as CI allows it; its start can hang on Windows.
 pub const RANCHER_DESKTOP_START: Duration = Duration::from_mins(6);
-/// The oldest Helm with every flag l8s passes: `helm upgrade --reset-then-reuse-values` came in
-/// 3.14.0. CI's Helm 3 job runs this one.
-pub const HELM_MINIMUM: (u64, u64, u64) = (3, 14, 0);
+/// The oldest Helm that pulls a chart by digest, as the playbooks pin Open WebUI's and the
+/// blueprints' charts, and has every flag l8s passes. CI's Helm 3 job runs this one.
+pub const HELM_MINIMUM: (u64, u64, u64) = (3, 17, 0);
 /// Each engine's slots on the CPU, where every slot holds its full `ctxSize` of KV cache: 2 serve a
 /// chat beside the title and tags requests a chat app sends with it, in 1,154 MiB less than the
 /// chart's 4 for the default model.
@@ -6676,21 +6676,22 @@ mod tests {
     fn helm_versions_parse_from_helm_version_short() {
         assert_eq!(helm_version("v3.22.1+g8cfa3c3"), Some((3, 22, 1)));
         assert_eq!(helm_version("v4.3.2+g8346aaa"), Some((4, 3, 2)));
-        assert_eq!(helm_version("v3.14.0"), Some((3, 14, 0)));
+        assert_eq!(helm_version("v3.17.0"), Some((3, 17, 0)));
         assert_eq!(helm_version("v3.15.0-rc.1+gabc"), Some((3, 15, 0)));
-        assert_eq!(helm_version("3.14.0"), None);
-        assert_eq!(helm_version("v3.14"), None);
-        assert_eq!(helm_version("v3.14.0.1"), None);
+        assert_eq!(helm_version("3.17.0"), None);
+        assert_eq!(helm_version("v3.17"), None);
+        assert_eq!(helm_version("v3.17.0.1"), None);
         assert_eq!(helm_version("v3.x.0"), None);
         assert_eq!(helm_version(""), None);
     }
 
     #[test]
     fn helm_below_the_minimum_stops_the_plan() {
-        for new_enough in ["v3.14.0+g3fc9f4b", "v3.22.1+g8cfa3c3", "v4.0.0+g99cd196"] {
+        for new_enough in ["v3.17.0+g301108e", "v3.22.1+g8cfa3c3", "v4.0.0+g99cd196"] {
             assert_eq!(check_helm_version(new_enough), Ok(()));
         }
         let refused = [
+            "v3.16.4+g7877b45",
             "v3.13.3+gc8b9489",
             "v3.0.0+ge29ce2a",
             "Client: v2.17.0+ga690bad",
