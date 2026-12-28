@@ -551,13 +551,15 @@ runs:
           upgrade) shard=gateway_upgrade ;;
           *) shard=${SUITES//-/_} ;;
         esac
-        # Every update test's node ID and this shard's, for Checks, which fails unless each ran in exactly one shard.
-        mkdir -p "$RUNNER_TEMP/update-ids"
-        python -m pytest tests/e2e/test_updates.py --collect-only -q -p no:cacheprovider | grep '::' > "$RUNNER_TEMP/update-ids/all.txt"
-        python -m pytest tests/e2e/test_updates.py --collect-only -q -p no:cacheprovider ${shard:+-m "$shard"} | grep '::' > "$RUNNER_TEMP/update-ids/shard.txt"
+        if [ "$SLOW" = true ]; then runnable=""; else runnable="not slow"; fi
         markers=$shard
-        [ "$SLOW" = true ] || markers="${markers:+$markers and }not slow"
-        python -m pytest tests/e2e/test_updates.py --upgrades --gateway "$url" -m "$markers" --durations=20
+        [ -z "$runnable" ] || markers="${markers:+$markers and }$runnable"
+        options=(tests/e2e/test_updates.py --upgrades --gateway "$url")
+        # The update tests this job runs and this shard's, selected as the run selects them, for Checks, which fails unless each ran in exactly one shard.
+        mkdir -p "$RUNNER_TEMP/update-ids"
+        python -m pytest "${options[@]}" --collect-only -q -p no:cacheprovider -m "$runnable" | grep '::' > "$RUNNER_TEMP/update-ids/all.txt"
+        python -m pytest "${options[@]}" --collect-only -q -p no:cacheprovider -m "$markers" | grep '::' > "$RUNNER_TEMP/update-ids/shard.txt"
+        python -m pytest "${options[@]}" -m "$markers" --durations=20
 
     - name: The update tests this shard ran, for Checks' test that each ran in exactly one shard
       if: inputs.hosts != 'true' && (contains(fromJSON('["all", "upgrade"]'), inputs.suites) || startsWith(inputs.suites, 'download-')) && !cancelled()
