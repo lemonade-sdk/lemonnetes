@@ -6,7 +6,7 @@ node: k3d-l8s-server-0
 backend: cpu
 devices: null
 registry:
-  address: k3d-l8s-server-0:30500
+  address: k3d-l8s-server-0:30050
   clients: [198.19.128.0/17]  # where docker-network.sh puts the nodes
 zot:
   enabled: true

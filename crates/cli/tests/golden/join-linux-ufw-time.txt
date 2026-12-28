@@ -1,7 +1,7 @@
 Steps that need root (each runs through sudo):
   sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/l8s-registry-ca.crt < [the registry's CA, SHA-256 961320a9c9b7c496e5edf66cc4ca64b47ff82c209d0c6d6c17f1578f2a29d4b2]
-  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from server.example.lan:30500 with that CA]
-  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.l8s.json < [the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {"mirrors":["*","server.example.lan:30500"],"configs":["server.example.lan:30500"]}]
+  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from server.example.lan:30050 with that CA]
+  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.l8s.json < [the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {"mirrors":["*","server.example.lan:30050"],"configs":["server.example.lan:30050"]}]
   sudo install -D -m 0600 /dev/stdin /etc/rancher/k3s/join-token < [K3s's token, from the join token]
   sudo install -D -m 0644 /dev/stdin /etc/systemd/timesyncd.conf.d/l8s.conf < [timesyncd's NTP=server.example.lan]
   sudo systemctl restart systemd-timesyncd
@@ -25,8 +25,8 @@ Steps that need root (each runs through sudo):
 Plan:
   [you]   curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 --create-dirs -o /home/alice/.cache/l8s/k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2+k3s1/install.sh
   [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/l8s-registry-ca.crt < [the registry's CA, SHA-256 961320a9c9b7c496e5edf66cc4ca64b47ff82c209d0c6d6c17f1578f2a29d4b2]
-  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from server.example.lan:30500 with that CA]
-  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.l8s.json < [the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {"mirrors":["*","server.example.lan:30500"],"configs":["server.example.lan:30500"]}]
+  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.yaml < [registries.yaml: pull from the other hosts, then from server.example.lan:30050 with that CA]
+  [sudo]  sudo install -D -m 0644 /dev/stdin /etc/rancher/k3s/registries.l8s.json < [the entries of registries.yaml l8s wrote, for l8s uninstall to remove: {"mirrors":["*","server.example.lan:30050"],"configs":["server.example.lan:30050"]}]
   [sudo]  sudo install -D -m 0600 /dev/stdin /etc/rancher/k3s/join-token < [K3s's token, from the join token]
   [sudo]  sudo install -D -m 0644 /dev/stdin /etc/systemd/timesyncd.conf.d/l8s.conf < [timesyncd's NTP=server.example.lan]
   [sudo]  sudo systemctl restart systemd-timesyncd

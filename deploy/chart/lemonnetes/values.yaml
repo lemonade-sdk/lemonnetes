@@ -80,10 +80,13 @@ zot:
   persistence: true
   pvc:
     storage: 200Gi
-  # On the address of the node that runs the registry only, where pulls keep the node's own address.
+  # On the address of the node that runs the registry only, where pulls keep the node's own address. The port is in
+  # the band Kubernetes gives random node ports only once the rest of the range is full (KEP-3668): for the default
+  # range, 30000-32767, min(max(16, 2768/32), 128) = 86 ports, 30000-30085, so a Service's random node port can't take
+  # it first. Every host's registries.yaml names it in registry.address, so keep it across upgrades.
   service:
     type: NodePort
-    nodePort: 30500
+    nodePort: 30050
     externalTrafficPolicy: Local
   httpGet:
     scheme: HTTPS

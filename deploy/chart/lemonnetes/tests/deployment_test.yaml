@@ -2326,7 +2326,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
-          pattern: "pinned_sums\\(\\) \\{\\n *pinned_list=\\$1\\n *shift\\n *pinned_odd=\\$\\(sed 's/\\^\\[0-9a-f\\]\\*  //' \"\\$pinned_list\" \\| while IFS= read -r pinned_file; do\\n *\\[ ! -e \"\\$pinned_file\" \\] \\|\\| \\[ -f \"\\$pinned_file\" \\] \\|\\| printf '%s: FAILED\\\\n' \"\\$pinned_file\"\\n"
+          pattern: "pinned_sums\\(\\) \\{\\n *pinned_list=\\$1\\n *shift\\n *pinned_odd=\\$\\(sed 's/\\^\\[0-9a-f\\]\\*  //' \"\\$pinned_list\" \\| while IFS= read -r pinned_file; do\\n *\\[ ! -e \"\\$pinned_file\" \\] \\|\\| \\[ -f \"\\$pinned_file\" \\] \\|\\| printf '%s\\\\n' \"\\$pinned_file\"\\n(.*\\n){7} *\\[ -z \"\\$pinned_rest\" \\] \\|\\| printf '%s\\\\n' \"\\$pinned_rest\" \\| sha256sum \"\\$@\" -c - \\|\\| pinned_status=\\$\\?\\n"
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: '\(cd "\$snapshot" && pinned_sums "/etc/lemonade/\$pins" --strict > "\$state/sums" 2>&1\) && passed=\$snapshot && break'

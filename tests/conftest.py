@@ -309,6 +309,27 @@ def endings(answered: list[Answered]) -> dict[str, int]:
     return counted
 
 
+# How the gateway refuses a request whose only engine is going: not ready while Lemonade's list has dropped the engine
+# and its ModelDeployment stands, then no engine for its tags once that's gone.
+REMOVAL_REFUSALS = {(503, "not_ready"), (403, "no_deployment_for_label")}
+
+
+def ended_as_a_removal_allows(answer: dict, removing: float) -> bool:
+    """Whether an answer of a removed engine's key ended as the removal allows.
+
+    Args:
+        answer: As `long_answer` in test_download.py gives it, with when it was asked.
+        removing: When the upgrade that removes the engine started, a monotonic time.
+
+    Returns:
+        Whether it ended whole, or, asked once the removal began, was refused as one of `REMOVAL_REFUSALS`.
+    """
+    return answer["whole"] or (
+        answer["started"] >= removing
+        and (answer["status"], answer["code"]) in REMOVAL_REFUSALS
+    )
+
+
 def kubectl(*args: str, stdin: str | None = None) -> str:
     """Runs kubectl in the install's namespace.
 
