@@ -27,9 +27,8 @@ use crate::config::{File, Settings};
 use crate::fits::{Fits, may_run_on};
 use crate::install::{
     self, CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, GPU_ISOLATION_RULE, HELM_MINIMUM,
-    KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, KUBERNETES_MINIMUM, RANCHER_DESKTOP_ENGINE,
-    RANCHER_DESKTOP_KUBERNETES, Removals, check_helm, check_kubernetes_version,
-    check_rancher_desktop, check_release, device_plugin_runs, helm_output,
+    KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES,
+    Removals, check_helm, check_rancher_desktop, check_release, device_plugin_runs, helm_output,
     rancher_desktop_settings,
 };
 use crate::node::Admission;
@@ -374,9 +373,6 @@ pub fn quote(text: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kube {
     WaitNode,
-    /// Stops unless the API server runs Kubernetes `KUBERNETES_MINIMUM` or later, before any step
-    /// changes the cluster.
-    KubernetesVersion,
     /// Fetches and checks AMD's GPU device plugin's chart, then installs it, unless the cluster
     /// already runs that plugin.
     DevicePlugin(Box<DevicePlugin>),
@@ -496,13 +492,6 @@ impl fmt::Display for Kube {
                 "wait for a Node to be Ready, for at most {}",
                 spoken(NODE_TIMEOUT)
             ),
-            Kube::KubernetesVersion => {
-                let (major, minor) = KUBERNETES_MINIMUM;
-                write!(
-                    f,
-                    "stop unless the cluster runs Kubernetes {major}.{minor} or later, which the chart needs"
-                )
-            }
             Kube::DevicePlugin(plugin) => write!(
                 f,
                 "unless a DaemonSet already runs ROCm's device plugin or a Node offers amd.com/gpu: {}, then sha256 {} == {}, then {}",
@@ -1210,13 +1199,6 @@ impl Kube {
     async fn run(&self, client: Client) -> Result<(), String> {
         match self {
             Kube::WaitNode => wait_node(client).await,
-            Kube::KubernetesVersion => {
-                let version = client
-                    .apiserver_version()
-                    .await
-                    .map_err(|e| format!("reading the cluster's Kubernetes version: {e}"))?;
-                check_kubernetes_version(&version.major, &version.minor, &version.git_version)
-            }
             Kube::Namespace(name) => apply_namespace(client, name).await,
             Kube::ProxySecret {
                 namespace,

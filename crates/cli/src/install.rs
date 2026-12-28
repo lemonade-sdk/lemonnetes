@@ -92,8 +92,6 @@ pub const HELM_MINIMUM: (u64, u64, u64) = (3, 14, 0);
 /// chat beside the title and tags requests a chat app sends with it, in 1,154 MiB less than the
 /// chart's 4 for the default model.
 pub(crate) const CPU_ENGINE_PARALLEL: u32 = 2;
-/// The oldest Kubernetes the chart's `kubeVersion` takes.
-pub const KUBERNETES_MINIMUM: (u64, u64) = (1, 36);
 const DEVICE_PLUGIN_VERSION: &str = "0.22.0";
 /// The device plugin's Helm release in kube-system, which l8s labels `INSTALLED_BY`, so a later
 /// install upgrades it and leaves a release of the same name it didn't make alone.
@@ -1286,33 +1284,6 @@ pub fn check_helm_version(short: &str) -> Result<(), String> {
     }
 }
 
-/// Refuses a cluster below [`KUBERNETES_MINIMUM`], from the API server's `major` and `minor`, such
-/// as `1` and `35`, or `35+` as some providers give it, or where a build leaves them empty, from
-/// its `git_version`, such as `v1.35.2+k3s1`.
-pub fn check_kubernetes_version(major: &str, minor: &str, git_version: &str) -> Result<(), String> {
-    let mut parts = git_version.trim_start_matches('v').split('.');
-    let (major, minor) = if major.is_empty() || minor.is_empty() {
-        (
-            parts.next().unwrap_or_default(),
-            parts.next().unwrap_or_default(),
-        )
-    } else {
-        (major, minor)
-    };
-    let number = |text: &str| {
-        text.trim_end_matches('+').parse::<u64>().map_err(|_| {
-            format!("the cluster's Kubernetes version, {major}.{minor} ({git_version}), isn't one")
-        })
-    };
-    let (want_major, want_minor) = KUBERNETES_MINIMUM;
-    if (number(major)?, number(minor)?) < KUBERNETES_MINIMUM {
-        return Err(format!(
-            "the cluster runs Kubernetes {major}.{minor}, and Lemonnetes needs {want_major}.{want_minor} or later, so l8s changed nothing there: upgrade the cluster one minor version at a time, as troubleshooting.md says, or install on another"
-        ));
-    }
-    Ok(())
-}
-
 /// The major, minor, and patch of a Helm version, such as `v3.22.1+g1234abc` or `v4.0.0`.
 pub fn helm_version(short: &str) -> Option<(u64, u64, u64)> {
     let core = short.strip_prefix('v')?.split(['+', '-']).next()?;
@@ -1845,12 +1816,11 @@ fn chart_steps(
     device_groups: Option<Vec<u32>>,
     gpu_memory_mib: Option<u64>,
 ) -> Vec<Step> {
-    // The version, a release Helm holds pending, and the namespace's Pod Security first, so a
-    // cluster l8s refuses gets nothing; then the namespace and definitions the upgrade's dry run
+    // A release Helm holds pending, and the namespace's Pod Security first, so a cluster l8s
+    // refuses gets nothing; then the namespace and definitions the upgrade's dry run
     // needs, and only once it fits, the device plugin and the proxy's Secret.
     let mut steps = vec![
         Step::Kube(Kube::WaitNode),
-        Step::Kube(Kube::KubernetesVersion),
         Step::Release(None),
         Step::Kube(Kube::Namespace(installed.namespace.clone())),
     ];
@@ -6429,33 +6399,6 @@ mod tests {
         assert!(
             !copy_left,
             "the copy of the kubeconfig stayed after the refusal"
-        );
-    }
-
-    #[test]
-    fn a_cluster_below_the_chart_s_kubernetes_is_refused() {
-        assert_eq!(check_kubernetes_version("1", "36", "v1.36.4"), Ok(()));
-        assert_eq!(
-            check_kubernetes_version("1", "37+", "v1.37.2-gke.1"),
-            Ok(())
-        );
-        assert_eq!(check_kubernetes_version("2", "0", "v2.0.0"), Ok(()));
-        assert_eq!(check_kubernetes_version("", "", "v1.37.2+k3s1"), Ok(()));
-        assert!(check_kubernetes_version("", "", "v1.35.2+k3s1").is_err());
-        let refused = check_kubernetes_version("1", "35", "v1.35.1").unwrap_err();
-        assert!(
-            refused.contains("runs Kubernetes 1.35, and Lemonnetes needs 1.36 or later"),
-            "{refused}"
-        );
-        assert!(check_kubernetes_version("1", "x", "").is_err());
-        let chart = fs::read_to_string(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes/Chart.yaml"),
-        )
-        .unwrap();
-        let (major, minor) = KUBERNETES_MINIMUM;
-        assert!(
-            chart.contains(&format!("kubeVersion: \">={major}.{minor}.0-0\"")),
-            "Chart.yaml's kubeVersion differs from KUBERNETES_MINIMUM"
         );
     }
 

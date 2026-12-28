@@ -5,7 +5,6 @@ Plan:
   [check] helm version --short is v3.14.0 or later
   [write] /home/alice/.config/l8s/config.json: {"kubeconfig":"/home/alice/kind.yaml","namespace":"ai","release":"lemonade","chart":"deploy/chart/lemonnetes","as":"alice","asGroups":["l8s:operators"]}
   [kube]  wait for a Node to be Ready, for at most 5 min
-  [kube]  stop unless the cluster runs Kubernetes 1.36 or later, which the chart needs
   [check] stop if Helm holds the release pending, from an install, upgrade, or rollback that stopped partway
   [kube]  apply Namespace ai, labeled pod-security.kubernetes.io/enforce=restricted
   [helm]  (umask 077; helm show crds deploy/chart/lemonnetes --namespace ai --kubeconfig /home/alice/kind.yaml > /home/alice/.cache/l8s/crds.yaml)

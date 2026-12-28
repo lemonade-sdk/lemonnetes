@@ -35,7 +35,6 @@ Plan:
   [write] /home/alice/.config/l8s/config.json: {"kubeconfig":"/home/alice/.config/l8s/kubeconfig","k3s":"created","namespace":"lemonade","release":"lemonade","chart":"deploy/chart/lemonnetes","as":"alice","asGroups":["l8s:operators"],"auditDays":14}
   [write] /home/alice/.cache/l8s/proxy-values.json: {"proxy":{"cidrs":["10.1.2.3/32"],"existingSecret":"l8s-proxy","https":"http://proxy.example.lan:3128","noProxy":["corp.example","localhost"]}}
   [kube]  wait for a Node to be Ready, for at most 5 min
-  [kube]  stop unless the cluster runs Kubernetes 1.36 or later, which the chart needs
   [check] stop if Helm holds the release pending, from an install, upgrade, or rollback that stopped partway
   [kube]  apply Namespace lemonade, labeled pod-security.kubernetes.io/enforce=restricted
   [helm]  (umask 077; helm show crds deploy/chart/lemonnetes --namespace lemonade --kubeconfig /home/alice/.config/l8s/kubeconfig > /home/alice/.cache/l8s/crds.yaml)
