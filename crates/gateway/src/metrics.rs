@@ -1,14 +1,16 @@
 //! The gateway's metrics on a port of their own, which never name a person, key, session,
-//! request, prompt, or answer, and Lemonade's own beside them, relayed.
+//! prompt, or answer, nor in a label a request, and Lemonade's own beside them, relayed.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
+use control::TraceId;
 use http::{Method, Request, Response, StatusCode};
 use prometheus_client::encoding::EncodeLabelSet;
 use prometheus_client::encoding::text::encode;
 use prometheus_client::metrics::counter::Counter;
+use prometheus_client::metrics::exemplar::HistogramWithExemplars;
 use prometheus_client::metrics::family::Family;
 use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::metrics::histogram::Histogram;
@@ -74,6 +76,14 @@ struct RouteName {
     route: &'static str,
 }
 
+/// An exemplar's link from a histogram's bucket to the last request it counted.
+#[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct Trace {
+    trace_id: String,
+}
+
+type Linked = HistogramWithExemplars<Trace>;
+
 pub struct EngineLoad<'a> {
     pub name: &'a str,
     pub tags: Option<&'a str>,
@@ -96,11 +106,11 @@ pub struct Scrape<'a> {
 pub struct Metrics {
     registry: Registry,
     requests: Family<Answered, Counter>,
-    first_token: Family<Client, Histogram, fn() -> Histogram>,
+    first_token: Family<Client, Linked, fn() -> Linked>,
     engine_requests: Family<Engine, Gauge>,
     engine_wait: Family<EngineName, Histogram, fn() -> Histogram>,
     longest_wait: Family<EngineName, Gauge<f64, AtomicU64>>,
-    duration: Family<RouteName, Histogram, fn() -> Histogram>,
+    duration: Family<RouteName, Linked, fn() -> Linked>,
     control_current: Gauge,
     bodies_held: Gauge,
     body_budget: Gauge,
@@ -113,8 +123,8 @@ pub struct Metrics {
 
 impl Default for Metrics {
     fn default() -> Self {
-        let first_token: Family<Client, Histogram, fn() -> Histogram> =
-            Family::new_with_constructor(|| Histogram::new(FIRST_TOKEN_BUCKETS));
+        let first_token: Family<Client, Linked, fn() -> Linked> =
+            Family::new_with_constructor(|| Linked::new(FIRST_TOKEN_BUCKETS.into_iter()));
         // At zero from the start, so a rate counts the first requests too.
         for kind in ["agent", "chat"] {
             drop(first_token.get_or_create(&Client { kind }));
@@ -126,7 +136,7 @@ impl Default for Metrics {
             engine_requests: Family::default(),
             engine_wait: Family::new_with_constructor(|| Histogram::new(ENGINE_WAIT_BUCKETS)),
             longest_wait: Family::default(),
-            duration: Family::new_with_constructor(|| Histogram::new(DURATION_BUCKETS)),
+            duration: Family::new_with_constructor(|| Linked::new(DURATION_BUCKETS.into_iter())),
             control_current: Gauge::default(),
             bodies_held: Gauge::default(),
             body_budget: Gauge::default(),
@@ -258,17 +268,27 @@ impl Metrics {
         }
     }
 
-    pub fn duration(&self, route: &'static str, took: Duration) {
-        self.duration
-            .get_or_create(&RouteName { route })
-            .observe(took.as_secs_f64());
+    pub fn duration(&self, route: &'static str, took: Duration, trace_id: TraceId) {
+        let trace = Trace {
+            trace_id: trace_id.to_string(),
+        };
+        self.duration.get_or_create(&RouteName { route }).observe(
+            took.as_secs_f64(),
+            Some(trace),
+            None,
+        );
     }
 
-    pub fn first_token(&self, agent: bool, after: Duration) {
+    pub fn first_token(&self, agent: bool, after: Duration, trace_id: TraceId) {
         let kind = if agent { "agent" } else { "chat" };
-        self.first_token
-            .get_or_create(&Client { kind })
-            .observe(after.as_secs_f64());
+        let trace = Trace {
+            trace_id: trace_id.to_string(),
+        };
+        self.first_token.get_or_create(&Client { kind }).observe(
+            after.as_secs_f64(),
+            Some(trace),
+            None,
+        );
     }
 
     /// An engine's series start at zero, so a rate counts its first requests too.

@@ -344,7 +344,7 @@ The network enforces the list too. The fetcher reaches only DNS and an egress pr
 
 ## Metrics and the dashboard
 
-The gateway serves Prometheus metrics in plain HTTP on port 13310, without a key, only to the pods in `metrics.namespace` with the labels in `metrics.prometheusLabels`. They count requests, latency, and each engine's slots and queue, by route, tags, HTTP status, and engine. No label names a person, key, Session, or request, or holds a prompt or an answer. The gateway relays Lemonade's metrics at `/metrics/lemonade`, keeping only labels that name a model or an engine's kind.
+The gateway serves Prometheus metrics in plain HTTP on port 13310, without a key, only to the pods in `metrics.namespace` with the labels in `metrics.prometheusLabels`. They count requests, latency, and each engine's slots and queue, by route, tags, HTTP status, and engine. No label names a person, key, Session, or request, or holds a prompt or an answer. Time to first token and request duration carry OpenMetrics exemplars: each bucket's last request's random ID, which finds its audit lines in a Prometheus that stores exemplars. The gateway relays Lemonade's metrics at `/metrics/lemonade`, keeping only labels that name a model or an engine's kind.
 
 With the gateway's PodMonitor, the chart adds the alerts [the dashboards playbook lists](playbooks/dashboards.md#what-each-graph-shows). The dashboard is Perses, not Grafana, because its dashboard is a file the chart ships and it needs no database. It runs read-only, without accounts, behind a port-forward.
 

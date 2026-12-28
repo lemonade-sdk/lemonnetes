@@ -310,7 +310,11 @@ async fn a_request_waits_for_a_slot_as_long_as_the_slot_wait_and_no_longer_and_i
         r#"l8s_gateway_request_duration_seconds_bucket{le="0.5",route="chat_completions"} 0"#,
         r#"l8s_gateway_request_duration_seconds_bucket{le="1.0",route="chat_completions"} 2"#,
     ] {
-        assert!(text.lines().any(|line| line == sample), "{sample}\n{text}");
+        // A bucket's exemplar follows its count.
+        let found = text
+            .lines()
+            .any(|line| line.split(" # ").next() == Some(sample));
+        assert!(found, "{sample}\n{text}");
     }
 }
 

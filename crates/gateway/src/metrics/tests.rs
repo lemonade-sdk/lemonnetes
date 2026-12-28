@@ -161,3 +161,47 @@ async fn the_metrics_port_serves_get_metrics_alone() {
         assert_eq!(response.status(), status, "{request:?}");
     }
 }
+
+#[tokio::test]
+async fn a_streamed_answers_first_token_and_duration_link_to_its_request_id_as_exemplars() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
+    let streamed = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
+    let call = tokio::spawn(
+        gateway
+            .clone()
+            .handle(post("/v1/chat/completions", KEY, streamed)),
+    );
+    let answer = "data: {\"choices\": [{\"delta\": {\"content\": \"42\"}}]}\n\ndata: [DONE]\n\n";
+    engine
+        .take()
+        .await
+        .answer(200, "text/event-stream", answer)
+        .await;
+    let response = call.await.unwrap().unwrap();
+    let id = response.headers()["x-request-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    response.into_body().collect().await.unwrap();
+    let text = scraped(&gateway, None).await;
+    let exemplar = format!(r#" # {{trace_id="{id}"}} "#);
+    // The bucket it fell in, whichever that is.
+    for (metric, series) in [
+        (
+            "l8s_gateway_first_token_seconds_bucket{",
+            r#"kind="chat"} 1 "#,
+        ),
+        (
+            "l8s_gateway_request_duration_seconds_bucket{",
+            r#"route="chat_completions"} 1 "#,
+        ),
+    ] {
+        let linked: Vec<&str> = text
+            .lines()
+            .filter(|line| line.starts_with(metric) && line.contains(&exemplar))
+            .collect();
+        assert_eq!(linked.len(), 1, "{metric}\n{text}");
+        assert!(linked[0].contains(series), "{}", linked[0]);
+    }
+}

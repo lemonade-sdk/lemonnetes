@@ -251,9 +251,9 @@ impl Gateway {
             let tags = tags.to_owned();
             let held = (admitted, running);
             let end = move |ended: Ended| {
-                metrics.duration(route.as_str(), arrived.elapsed());
+                metrics.duration(route.as_str(), arrived.elapsed(), trace_id);
                 if let Some(first) = ended.first_output.filter(|_| succeeded) {
-                    metrics.first_token(agent, first - arrived);
+                    metrics.first_token(agent, first - arrived, trace_id);
                 }
                 let (outcome, passed) = match (succeeded, ended.whole) {
                     (false, _) => {
@@ -329,7 +329,8 @@ impl Gateway {
             let outcome = if succeeded { "ok" } else { "engine_error" };
             self.metrics
                 .request(route.as_str(), tags, outcome, parts.status);
-            self.metrics.duration(route.as_str(), arrived.elapsed());
+            self.metrics
+                .duration(route.as_str(), arrived.elapsed(), trace_id);
             Response::new(Full::new(answer).map_err(|never| match never {}).boxed())
         };
         *out.status_mut() = parts.status;

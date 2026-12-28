@@ -159,7 +159,7 @@ Each alert fires when:
 
 The metrics keep people's names out:
 
-- **The gateway's metrics,** and the Lemonade metrics it relays, name no person, key, Session, or request ([design.md](../design.md#metrics-and-the-dashboard)). The relay drops labels such as `checkpoint`, a path that can name a person.
+- **The gateway's metrics,** and the Lemonade metrics it relays, name no person, key, or Session, and a request only by its random ID, in the exemplars of the latency histograms ([design.md](../design.md#metrics-and-the-dashboard)). The relay drops labels such as `checkpoint`, a path that can name a person.
 - **kube-state-metrics** names pods and Jobs only in `lemonade` and `monitoring`, since elsewhere a pod's name, such as a workspace's, can name a person. It reads no Users or Sessions.
 - **cAdvisor's relabeling** keeps pod names only in `lemonade`, `monitoring`, and `coder`. In the other namespaces it reads, it keeps only each pod's UID and scope, before Prometheus stores anything. The recording rules find a claimed sandbox by that UID.
 
