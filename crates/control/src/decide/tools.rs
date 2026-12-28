@@ -5,7 +5,7 @@ use crate::policy::{self, Denial, Label};
 use kube::ResourceExt;
 use serde_json::{Value, json};
 
-use super::{Audit, CONDITION_TYPES, endpoint_ready};
+use super::{Audit, endpoint_ready};
 use crate::call::ErrorReply;
 use crate::crd::Tool;
 use crate::facts::Control;
@@ -18,20 +18,11 @@ pub const TAGS_HEADER: &str = "l8s-tags";
 const AGENTGATEWAY_PORT: u16 = 3000;
 
 impl Control {
-    /// The tool's `Accepted` and `Ready` conditions, as (type, status, reason, message).
+    /// The tool's `Ready` condition, as (type, status, reason, message).
     pub(crate) fn tool_conditions(
         &self,
         tool: &Tool,
-    ) -> [(&'static str, bool, &'static str, String); 2] {
-        let [accepted, ready] = CONDITION_TYPES;
-        let approved = Label::new(&tool.spec.approved_for);
-        let serves = if tool.spec.capabilities.internet {
-            "serves public sessions only, since it reaches the internet".to_owned()
-        } else if approved == Label::public() {
-            "serves public sessions only".to_owned()
-        } else {
-            format!("serves sessions whose tags are all within {approved}")
-        };
+    ) -> (&'static str, bool, &'static str, String) {
         let service = &tool.spec.server.service.name;
         let slices = self.slices(service);
         let any_ready = slices
@@ -53,10 +44,7 @@ impl Control {
                 format!("Service {service} has no ready endpoint"),
             )
         };
-        [
-            (accepted, true, "Applied", serves),
-            (ready, status, reason, message),
-        ]
+        ("Ready", status, reason, message)
     }
 
     /// Whether `key`'s session may use the tools at all now: its label still within its person's
@@ -394,15 +382,6 @@ mod tests {
             denial(&world.control, 1, "search"),
             Some(Denial::InternetToolPublicOnly)
         );
-        let [(_, accepted, _, message), _] =
-            world
-                .control
-                .tool_conditions(&tool("search", &["finance"], true));
-        assert!(accepted);
-        assert_eq!(
-            message,
-            "serves public sessions only, since it reaches the internet"
-        );
     }
 
     #[tokio::test]
@@ -410,12 +389,6 @@ mod tests {
         let mut world = world(&[&[]]);
         let mut fetch = tool("fetch", &[], true);
         fetch.spec.isolation = crate::crd::Isolation::PerLabel;
-        let [(_, accepted, _, message), _] = world.control.tool_conditions(&fetch);
-        assert!(accepted);
-        assert_eq!(
-            message,
-            "serves public sessions only, since it reaches the internet"
-        );
         world
             .tools
             .apply_watcher_event(&watcher::Event::Apply(fetch));
@@ -482,7 +455,7 @@ mod tests {
     async fn a_tool_is_ready_once_its_service_has_a_ready_endpoint() {
         let mut world = world(&[]);
         let runner = tool("runner", &[], false);
-        let ready = |world: &World| world.control.tool_conditions(&runner)[1].2;
+        let ready = |world: &World| world.control.tool_conditions(&runner).2;
         assert_eq!(ready(&world), "NoEndpointSlices");
         let slice = |ready: bool| -> EndpointSlice {
             serde_json::from_value(json!({

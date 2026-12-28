@@ -425,7 +425,7 @@ pub enum Isolation {
 
 /// Conditions in the Kubernetes convention. On a `ModelDeployment`, control's `Accepted` (its
 /// `Model` exists, or why not) and `Ready` (the engine can take work). On a `Tool`, control's
-/// `Accepted` (control serves it, or why not) and `Ready` (its server can take calls). On a
+/// `Ready` (its server can take calls). On a
 /// `Model`, with several hosts, the chart's `Available`: reason `InRegistry` when the registry
 /// holds every image of it, or `NotInRegistry`, naming those it lacks.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default, schemars::JsonSchema)]

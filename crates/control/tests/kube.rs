@@ -392,7 +392,7 @@ impl Cluster {
 
     /// Waits until control's conditions in a `Tool`'s status are exactly `expected`, as (type,
     /// status, reason).
-    async fn until_tool_conditions(&self, name: &str, expected: [(&str, &str, &str); 2]) {
+    async fn until_tool_conditions(&self, name: &str, expected: [(&str, &str, &str); 1]) {
         let written = |tool: Option<&Tool>| {
             tool.and_then(|t| t.status.as_ref()).is_some_and(|s| {
                 s.conditions
@@ -1601,13 +1601,7 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
         .expect("control's caches never synced");
 
     cluster
-        .until_tool_conditions(
-            "runner",
-            [
-                ("Accepted", "True", "Applied"),
-                ("Ready", "False", "NoEndpointSlices"),
-            ],
-        )
+        .until_tool_conditions("runner", [("Ready", "False", "NoEndpointSlices")])
         .await;
     let host = format!(
         "http://runner.{}.svc.cluster.local.:8080/mcp",

@@ -294,7 +294,7 @@ impl Control {
     }
 }
 
-/// A kind whose status control writes: its `Accepted` and `Ready` conditions.
+/// A kind whose status control writes: its conditions of `CONDITION_TYPES`.
 trait Judged:
     Resource<DynamicType = ()>
     + HasStatus<Status = ResourceStatus>
@@ -305,18 +305,18 @@ trait Judged:
     + Sync
     + 'static
 {
-    fn conditions(&self, control: &Control) -> [(&'static str, bool, &'static str, String); 2];
+    fn conditions(&self, control: &Control) -> Vec<(&'static str, bool, &'static str, String)>;
 }
 
 impl Judged for ModelDeployment {
-    fn conditions(&self, control: &Control) -> [(&'static str, bool, &'static str, String); 2] {
-        control.conditions(self)
+    fn conditions(&self, control: &Control) -> Vec<(&'static str, bool, &'static str, String)> {
+        control.conditions(self).into()
     }
 }
 
 impl Judged for Tool {
-    fn conditions(&self, control: &Control) -> [(&'static str, bool, &'static str, String); 2] {
-        control.tool_conditions(self)
+    fn conditions(&self, control: &Control) -> Vec<(&'static str, bool, &'static str, String)> {
+        vec![control.tool_conditions(self)]
     }
 }
 
@@ -364,7 +364,7 @@ struct Context<K: Judged> {
     api: Api<K>,
 }
 
-/// Writes the object's `Accepted` and `Ready` conditions with a server-side apply, unless they
+/// Writes the object's conditions with a server-side apply, unless they
 /// already say exactly that, so writing a status doesn't wake the watch into another write.
 /// Other writers' conditions are left alone.
 async fn reconcile<K: Judged>(

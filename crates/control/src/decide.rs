@@ -27,7 +27,8 @@ pub use tools::TAGS_HEADER;
 /// On a `ModelDeployment`, the engine it is a version of: the chart names each version of an
 /// engine anew, and labels each with the engine's name in values.
 const ENGINE: &str = "l8s.lemonade-server.ai/engine";
-/// The conditions control writes into a `ModelDeployment`'s or a `Tool`'s status.
+/// The conditions control writes into a `ModelDeployment`'s status, and of them, `Ready` into a
+/// `Tool`'s.
 pub(crate) const CONDITION_TYPES: [&str; 2] = ["Accepted", "Ready"];
 
 #[derive(Default)]

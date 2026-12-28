@@ -289,7 +289,7 @@
                 ]
               },
               "status": {
-                "description": "Conditions in the Kubernetes convention. On a `ModelDeployment`, control's `Accepted` (its\n`Model` exists, or why not) and `Ready` (the engine can take work). On a `Tool`, control's\n`Accepted` (control serves it, or why not) and `Ready` (its server can take calls). On a\n`Model`, with several hosts, the chart's `Available`: reason `InRegistry` when the registry\nholds every image of it, or `NotInRegistry`, naming those it lacks.",
+                "description": "Conditions in the Kubernetes convention. On a `ModelDeployment`, control's `Accepted` (its\n`Model` exists, or why not) and `Ready` (the engine can take work). On a `Tool`, control's\n`Ready` (its server can take calls). On a\n`Model`, with several hosts, the chart's `Available`: reason `InRegistry` when the registry\nholds every image of it, or `NotInRegistry`, naming those it lacks.",
                 "nullable": true,
                 "properties": {
                   "conditions": {
@@ -608,7 +608,7 @@
                 ]
               },
               "status": {
-                "description": "Conditions in the Kubernetes convention. On a `ModelDeployment`, control's `Accepted` (its\n`Model` exists, or why not) and `Ready` (the engine can take work). On a `Tool`, control's\n`Accepted` (control serves it, or why not) and `Ready` (its server can take calls). On a\n`Model`, with several hosts, the chart's `Available`: reason `InRegistry` when the registry\nholds every image of it, or `NotInRegistry`, naming those it lacks.",
+                "description": "Conditions in the Kubernetes convention. On a `ModelDeployment`, control's `Accepted` (its\n`Model` exists, or why not) and `Ready` (the engine can take work). On a `Tool`, control's\n`Ready` (its server can take calls). On a\n`Model`, with several hosts, the chart's `Available`: reason `InRegistry` when the registry\nholds every image of it, or `NotInRegistry`, naming those it lacks.",
                 "nullable": true,
                 "properties": {
                   "conditions": {
@@ -869,7 +869,7 @@
                 ]
               },
               "status": {
-                "description": "Conditions in the Kubernetes convention. On a `ModelDeployment`, control's `Accepted` (its\n`Model` exists, or why not) and `Ready` (the engine can take work). On a `Tool`, control's\n`Accepted` (control serves it, or why not) and `Ready` (its server can take calls). On a\n`Model`, with several hosts, the chart's `Available`: reason `InRegistry` when the registry\nholds every image of it, or `NotInRegistry`, naming those it lacks.",
+                "description": "Conditions in the Kubernetes convention. On a `ModelDeployment`, control's `Accepted` (its\n`Model` exists, or why not) and `Ready` (the engine can take work). On a `Tool`, control's\n`Ready` (its server can take calls). On a\n`Model`, with several hosts, the chart's `Available`: reason `InRegistry` when the registry\nholds every image of it, or `NotInRegistry`, naming those it lacks.",
                 "nullable": true,
                 "properties": {
                   "conditions": {

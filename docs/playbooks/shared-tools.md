@@ -50,7 +50,7 @@ Turn on the gateway's shared tools, served as MCP at `/mcp`, and add them to Cla
    kubectl -n lemonade get tools
    ```
 
-   `get tools` shows each Tool's tags and readiness, and `kubectl -n lemonade describe tool code-runner` says why control refuses one. To change its tags, delete it with `kubectl -n lemonade delete tool code-runner`, and install again. With a [namespace admin](other-distributions.md#install-as-a-namespace-admin)'s install, apply the cluster-scoped objects again with these values.
+   `get tools` shows each Tool's tags and readiness, and `kubectl -n lemonade describe tool code-runner` says why one isn't ready. To change its tags, delete it with `kubectl -n lemonade delete tool code-runner`, and install again. With a [namespace admin](other-distributions.md#install-as-a-namespace-admin)'s install, apply the cluster-scoped objects again with these values.
 
 3. Give alice a key and the certificate, as [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5 says. `l8s env` prints the tools' URL as `L8S_MCP_URL`, and the code runner's tool is `code-runner_run`.
    - **Claude Code:** run these in the shell that starts it:
