@@ -535,8 +535,8 @@ impl Options {
             }
         }
         plan.run(settings).await?;
-        let sandbox = if here.has_release(options.keep_k3s) {
-            match Api::<Namespace>::all(settings.client(false).await?)
+        let sandbox = here.has_release(options.keep_k3s)
+            && match Api::<Namespace>::all(settings.client(false).await?)
                 .get_opt(AGENT_SANDBOX)
                 .await
             {
@@ -544,10 +544,7 @@ impl Options {
                 // A namespace's admin may not read Namespaces, so can't tell.
                 Err(kube::Error::Api(status)) if status.code == 403 => false,
                 Err(e) => return Err(format!("reading Namespace {AGENT_SANDBOX}: {e}")),
-            }
-        } else {
-            false
-        };
+            };
         eprintln!("{}", kept(&here, options, settings, sandbox));
         Ok(())
     }
