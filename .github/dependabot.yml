@@ -3,7 +3,8 @@ version: 2
 # need nothing more; the others can wait on a person or on another release, so they move apart and it never waits:
 # - rust: a new Rust's image comes out days after it, and CI requires the toolchain and the image to agree.
 # - docs-fetch: the Release dry run requires sources.txt to list a new lxml's or Debian package's sources.
-# - pins: CI requires the troubleshooting playbook to name the pinned BusyBox, which Dependabot can't edit.
+# - pins: CI requires the troubleshooting playbook to name the pinned BusyBox, and runs a new Coder with the chart
+#   demo.sh pins, which moves by hand; Dependabot can't edit either.
 # - chart-images: a new Lemonade rewrites the model catalog, whose changes get a review of their own.
 # - blueprint-images: a new base changes its blueprint's image digest, which its playbook names.
 # - zot's chart: CI requires charts/ to hold the new archive, which `helm dependency update` writes.
@@ -83,7 +84,6 @@ updates:
 
   - package-ecosystem: docker
     directories:
-      - /deploy/coder
       - /deploy/coder/claude-code
       - /deploy/open-webui
       - /tests/e2e/workspace
@@ -92,10 +92,6 @@ updates:
     rebase-strategy: disabled
     cooldown:
       default-days: 7
-    # A Postgres major version can't read the previous one's data directory, so Coder's database moves by hand.
-    ignore:
-      - dependency-name: library/postgres
-        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: terraform
     directory: /deploy/coder/template
@@ -106,7 +102,9 @@ updates:
       default-days: 7
 
   - package-ecosystem: docker
-    directory: /.github/pins
+    directories:
+      - /.github/pins
+      - /deploy/coder
     schedule:
       interval: weekly
     rebase-strategy: disabled
@@ -116,6 +114,9 @@ updates:
       pins:
         patterns: ["*"]
     ignore:
+      # A Postgres major version can't read the previous one's data directory, so Coder's database moves by hand.
+      - dependency-name: library/postgres
+        update-types: ["version-update:semver-major"]
       # kind stays on the oldest Kubernetes the chart supports, and K3s and k0s on the minor version the
       # CLI installs; a K3s patch bump goes into the CLI's K3S_VERSION and the playbooks too, by hand.
       - dependency-name: kindest/node
