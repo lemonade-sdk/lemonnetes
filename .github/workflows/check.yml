@@ -96,6 +96,12 @@ jobs:
           version: ${{ env.HELM_VERSION }}
           checksum-policy: required
 
+      - name: The Python tests that need no cluster, which the e2e action runs on Windows
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider tests/unit
+
       - name: Chart
         run: |
           # Dependabot bumps zot in Chart.yaml and Chart.lock, but not its archive in charts/, which helm lint doesn't check.

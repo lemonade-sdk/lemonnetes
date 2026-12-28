@@ -84,6 +84,7 @@ typos=$(sed -n 's|.*crate-ci/typos/releases/download/v\([0-9.]*\)/.*|\1|p' deplo
 .venv/bin/typos --config .github/typos.toml
 .venv/bin/ruff check
 .venv/bin/ruff format --check
+.venv/bin/pytest tests/unit
 python3 .github/scripts/docs-blocks.py check
 markdownlint=docker.io/davidanson/markdownlint-cli2:v0.24.2
 lychee=docker.io/lycheeverse/lychee:0.24.2
@@ -213,7 +214,7 @@ curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://local
 export OPENAI_BASE_URL=http://localhost:13308/v1
 OPENAI_API_KEY=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
 export OPENAI_API_KEY
-.venv/bin/pytest tests --backend cpu --model Qwen3-0.6B
+.venv/bin/pytest tests/e2e/test_lemonade.py --backend cpu --model Qwen3-0.6B
 kill "$forward"
 ```
 
@@ -254,7 +255,7 @@ When you're done, end the port-forward, then run `kind delete cluster --name l8s
 To test the Quickstart's install on a GPU, port-forward to Lemonade's pod as above, passing the backend and model:
 
 ```bash
-.venv/bin/pytest tests --backend vulkan --model Qwen3-4B-Instruct-2507-GGUF
+.venv/bin/pytest tests/e2e/test_lemonade.py --backend vulkan --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
 CI runs the end-to-end tests only on the CPU. When you change the chart, state the GPU backends and hardware the tests passed on, installed with `--set backend=<name>` and run with `--backend <name>`. Without a GPU, say so, and a maintainer will run them.

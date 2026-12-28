@@ -394,6 +394,10 @@ runs:
         else
           targets=svc/lemonade
         fi
+        # The tests that need no cluster run once per OS: here on Windows, and in Check's lint job on Linux.
+        if [ "$RUNNER_OS" = Windows ]; then
+          python -m pytest tests/unit
+        fi
         for target in $targets; do
           if [ "$target" = svc/lemonade ]; then
             kubectl -n lemonade port-forward svc/lemonade 13308 >"$RUNNER_TEMP/port-forward.log" 2>&1 &
@@ -403,7 +407,7 @@ runs:
           forward=$!
           curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:13308/live ||
             { echo "$target didn't answer through the port-forward"; exit 1; }
-          python -m pytest tests --backend cpu --model Qwen3-0.6B
+          python -m pytest tests/e2e/test_lemonade.py --backend cpu --model Qwen3-0.6B
           kill "$forward"
           wait "$forward" || true
         done
