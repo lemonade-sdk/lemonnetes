@@ -21,24 +21,11 @@ Checked with its chart 0.7.1, from the commit `bb233d0cc997c3da39fd8f5d1263103f2
    $ns = "bp-rag"
    ```
 
-2. Download the blueprint's chart into its folder, check its SHA-256, and unpack it:
+2. Download the blueprint's chart by its digest, and unpack it beside its kustomization. The same lines run in either shell:
 
    ```bash
-   cd deploy/blueprints/agentic-rag/chart
-   mkdir -p charts
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-rag --version 0.7.1 -d charts
-   echo "98880c3e735a416aac5797b07afaa426d94fc5058d58ba50cffc31e37e96a3fc  charts/aimsb-agentic-rag-0.7.1.tgz" | sha256sum -c &&
-   tar -xzf charts/aimsb-agentic-rag-0.7.1.tgz -C charts
-   cd - >/dev/null
-   ```
-
-   ```powershell
-   Push-Location deploy/blueprints/agentic-rag/chart
-   New-Item -ItemType Directory -Force charts | Out-Null
-   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-rag --version 0.7.1 -d charts
-   if ((Get-FileHash charts/aimsb-agentic-rag-0.7.1.tgz).Hash -ne "98880c3e735a416aac5797b07afaa426d94fc5058d58ba50cffc31e37e96a3fc") { throw "aimsb-agentic-rag-0.7.1.tgz doesn't match its SHA-256" }
-   tar -xzf charts/aimsb-agentic-rag-0.7.1.tgz -C charts
-   Pop-Location
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-agentic-rag@sha256:6a742eea1ade7c811b2461425cce1cdbf08e87da0f8c58370c57bc940b31141d -d deploy/blueprints/agentic-rag/chart
+   tar -xzf deploy/blueprints/agentic-rag/chart/aimsb-agentic-rag@sha256-6a742eea1ade7c811b2461425cce1cdbf08e87da0f8c58370c57bc940b31141d.tgz -C deploy/blueprints/agentic-rag/chart
    ```
 
 3. Install it, and wait for it. The same lines run in either shell:

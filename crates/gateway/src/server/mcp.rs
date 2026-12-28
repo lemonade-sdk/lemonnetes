@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use control::{KeyHash, Name, TAGS_HEADER};
+use control::{KeyHash, Name, TAGS_HEADER, ToolCall};
 use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -202,6 +202,9 @@ const MAX_SESSIONS: usize = 65_536;
 /// recently used, so one key can't push out everyone else's.
 const SESSIONS_PER_KEY: usize = 16;
 
+/// The longest JSON-RPC id an audit line names; a client chooses it, so a longer one is left out.
+const LOGGED_ID: usize = 64;
+
 /// What the gateway keeps for `/mcp`: agentgateway's URL, each key's running tool calls, and each
 /// MCP session's key, so no other key uses the session.
 pub(crate) struct Tools {
@@ -363,7 +366,8 @@ impl Gateway {
         // Sessions don't record their caller's kind yet.
         upstream = upstream.header(CallerKind::HEADER, CallerKind::Unknown.as_str());
         let (body, id, held) = if method == Method::POST {
-            match self.message(&key, user, tools, request).await {
+            let taken = self.message(&key, user, tools, session.as_deref(), request);
+            match taken.await {
                 Ok(taken) => taken,
                 Err(refusal) => return *refusal,
             }
@@ -421,14 +425,15 @@ impl Gateway {
         out
     }
 
-    /// Reads and checks one message for `key`, held by `user`, decides its tool call, if it's
-    /// one, and admits it among `key`'s calls. Returns the body to send on, its id, and the call's
-    /// admission.
+    /// Reads and checks one message for `key`, held by `user`, in the MCP session `session`, decides
+    /// its tool call, if it's one, and admits it among `key`'s calls. Returns the body to send on,
+    /// its id, and the call's admission.
     async fn message<B>(
         &self,
         key: &KeyHash,
         user: &str,
         tools: &Tools,
+        session: Option<&str>,
         request: Request<B>,
     ) -> Result<(Bytes, Value, Option<OwnedSemaphorePermit>), Box<Response<super::Body>>>
     where
@@ -452,12 +457,23 @@ impl Gateway {
         let Some(tool) = &message.tool else {
             return Ok((received.body, message.id, None));
         };
+        let session = session.map(|id| String::from(KeyHash::of(id)));
+        let request = match &message.id {
+            Value::String(id) => Some(id.clone()),
+            Value::Number(id) => Some(id.to_string()),
+            _ => None,
+        }
+        .filter(|id| id.len() <= LOGGED_ID);
+        let call = ToolCall {
+            mcp_session: session.as_deref(),
+            request: request.as_deref(),
+        };
         let (prefix, name) = tool.split_once('_').unwrap_or((tool, ""));
         let decided = Name::new(prefix)
             .map_err(|_| invalid("a tool's name is letters, digits, and punctuation"))
             .and_then(|prefix| {
                 self.control
-                    .check_tool(key, &prefix, name)
+                    .check_tool(key, &prefix, name, call)
                     .map_err(Refusal::from)
             });
         if let Err(refusal) = decided {
@@ -481,11 +497,10 @@ impl Gateway {
             });
             let body = json!({"jsonrpc": "2.0", "id": message.id, "result": result});
             let mut busy = full(StatusCode::OK, "application/json", body.to_string());
-            busy.extensions_mut().insert(Refusal::new(
-                StatusCode::TOO_MANY_REQUESTS,
-                "too_many_tool_calls",
-                why,
-            ));
+            let refusal =
+                Refusal::new(StatusCode::TOO_MANY_REQUESTS, "too_many_tool_calls", why).audited();
+            self.control.refused_tool_call(key, call, refusal.code);
+            busy.extensions_mut().insert(refusal);
             return Err(Box::new(busy));
         };
         Ok((received.body, message.id, Some(held)))
@@ -1186,6 +1201,64 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = response.into_body().collect().await.unwrap().to_bytes();
         assert!(body.starts_with(b"data: "), "{body:?}");
+    }
+
+    #[test]
+    fn a_call_and_its_refusal_for_the_keys_load_name_it_alike_and_never_its_session() {
+        let logged = super::super::tests::Captured::default();
+        let seen = logged.clone();
+        let _logging = super::super::tests::log_json(move || seen.clone());
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let text = runtime.block_on(async {
+            let (gateway, _received) = gateway(StatusCode::OK).await;
+            gateway
+                .clone()
+                .handle(post(KEY, None, INITIALIZE))
+                .await
+                .unwrap();
+            let tools = gateway.tools.as_ref().unwrap();
+            let key = KeyHash::of(KEY);
+            let _running = [tools.admit(&key).unwrap(), tools.admit(&key).unwrap()];
+            let call = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"runner_run","arguments":{}}}"#;
+            let long = r#"{"jsonrpc":"2.0","id":"12345678901234567890123456789012345678901234567890123456789012345","method":"tools/call","params":{"name":"runner_run","arguments":{}}}"#;
+            for call in [call, long] {
+                gateway
+                    .clone()
+                    .handle(post(KEY, Some("session-1"), call))
+                    .await
+                    .unwrap();
+            }
+            String::from_utf8(logged.0.lock().unwrap().clone()).unwrap()
+        });
+        let audited: Vec<Value> = text
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|line| line["target"] == "audit")
+            .map(|line| {
+                let fields = &line["fields"];
+                json!([
+                    fields["l8s.action"],
+                    fields["l8s.reason"],
+                    fields["jsonrpc.request.id"],
+                    fields["mcp.session.id"],
+                ])
+            })
+            .collect();
+        let session = String::from(KeyHash::of("session-1"));
+        assert_eq!(
+            audited.last_chunk::<4>(),
+            Some(&[
+                json!(["tool_call", null, "7", session]),
+                json!(["request_refused", "too_many_tool_calls", "7", session]),
+                json!(["tool_call", null, null, session]),
+                json!(["request_refused", "too_many_tool_calls", null, session]),
+            ]),
+            "{text}"
+        );
+        assert!(!text.contains("session-1"), "{text}");
     }
 
     #[tokio::test]
