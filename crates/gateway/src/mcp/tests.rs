@@ -287,20 +287,27 @@ fn every_refusal_on_mcp_after_the_key_check_writes_one_audit_line_naming_its_cod
         let other = KeyHash::of(OTHER_KEY);
         let _running = [tools.admit(&other).unwrap(), tools.admit(&other).unwrap()];
         let (mut at, begun) = (0, Some("session-1"));
-        for (key, session, body, code) in [
-            (KEY, None, SEARCH, "internet_tool_public_only"),
-            (KEY, None, ABSENT, "unknown_tool"),
-            (KEY, None, BATCH, "batch_not_served"),
-            (KEY, None, READ, "method_not_served"),
-            (KEY, None, UNVERSIONED, "invalid_message"),
-            (KEY, Some("session-9"), INITIALIZE, "session_not_found"),
-            (OTHER_KEY, begun, INITIALIZE, "session_of_another_key"),
-            (NARROWED_KEY, None, INITIALIZE, "label_exceeds_clearance"),
+        for (key, session, body, status, code) in [
+            (KEY, None, SEARCH, 200, "internet_tool_public_only"),
+            (KEY, None, ABSENT, 200, "unknown_tool"),
+            (KEY, None, BATCH, 400, "batch_not_served"),
+            (KEY, None, READ, 400, "method_not_served"),
+            (KEY, None, UNVERSIONED, 400, "invalid_message"),
+            (KEY, Some("session-9"), INITIALIZE, 404, "session_not_found"),
+            (OTHER_KEY, begun, INITIALIZE, 403, "session_of_another_key"),
+            (
+                NARROWED_KEY,
+                None,
+                INITIALIZE,
+                403,
+                "label_exceeds_clearance",
+            ),
         ] {
             let response = gateway.clone().handle(mcp(key, session, body)).await;
-            let (_, error) = answer(response.unwrap()).await;
+            let (answered, error) = answer(response.unwrap()).await;
             let message = error["error"]["message"].as_str().unwrap();
             assert!(message.starts_with(code), "{message}");
+            assert_eq!(answered, status, "{code}");
             forbade_once(&log, &mut at, code);
         }
         let busy = mcp(OTHER_KEY, None, RUN);

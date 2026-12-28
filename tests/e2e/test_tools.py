@@ -44,10 +44,8 @@ class Mcp:
         self.session: str | None = None
         self.next_id = 1
 
-    def post(
-        self, message: dict | list, timeout: float = 180
-    ) -> tuple[int, dict, list[dict]]:
-        """Sends one message, or a batch, and returns the status, the headers, and every JSON-RPC message of the answer,
+    def post(self, message: dict, timeout: float = 180) -> tuple[int, dict, list[dict]]:
+        """Sends one message and returns the status, the headers, and every JSON-RPC message of the answer,
         from JSON or from each event of a stream."""
         request = self.gateway.request("/mcp", message, key=self.key)
         request.add_header("Accept", "application/json, text/event-stream")
@@ -525,24 +523,6 @@ def test_output_is_cut_to_its_first_64_kib_and_counted(gateway, keys):
 
     assert len(result["stdout"]) == 64 << 10, len(result["stdout"])
     assert result["stdoutBytes"] == 100001, result["stdoutBytes"]
-
-
-def test_a_batch_or_a_method_tools_dont_need_is_refused_and_unserved_lists_are_empty(
-    gateway, keys
-):
-    mcp = Mcp(gateway, keys["finance"]).start()
-    status, _, messages = mcp.post([{"jsonrpc": "2.0", "id": 1, "method": "ping"}])
-    assert status == 400 and messages[0]["error"]["message"].startswith(
-        "batch_not_served"
-    ), messages
-    refused = mcp.call("completion/complete")
-    assert refused["error"]["message"].startswith("method_not_served"), refused
-    for method, listed in [
-        ("prompts/list", "prompts"),
-        ("resources/list", "resources"),
-        ("resources/templates/list", "resourceTemplates"),
-    ]:
-        assert mcp.call(method)["result"] == {listed: []}, method
 
 
 def listed(gateway: Lemonade, key: str) -> list[str]:
