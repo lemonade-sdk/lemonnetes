@@ -147,6 +147,18 @@ class Lemonade:
         status, headers, answer = self.send(request, timeout=timeout)
         return status, json.loads(answer or b"{}"), dict(headers)
 
+    def retried(
+        self, path: str, body: dict, *, key: str, seconds: float, timeout: float = 300
+    ) -> tuple[int, dict, dict]:
+        """Sends one request each second until it's answered 200, or for `seconds`, and returns the last answer, as
+        `call` does."""
+        deadline = time.monotonic() + seconds
+        while True:
+            status, answer, headers = self.call(path, body, key=key, timeout=timeout)
+            if status == 200 or time.monotonic() > deadline:
+                return status, answer, headers
+            time.sleep(1)
+
     def gpu_gb_used(self) -> float | None:
         """Sums the memory in use on every GPU Lemonade sees.
 

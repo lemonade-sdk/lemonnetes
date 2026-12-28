@@ -39,6 +39,11 @@ SNAPSHOTS = "*/models--unsloth--Qwen3-0.6B-GGUF/snapshots/*"
 UPGRADE_TIMEOUT = 25 * 60 + 60
 BUSYBOX = pinned("docker.io/library/busybox")
 SLEEP = ["sleep", "600"]
+YES = {
+    "model": "Qwen3-0.6B",
+    "messages": [{"role": "user", "content": "Say yes."}],
+    "max_tokens": 4,
+}
 
 
 @pytest.fixture(scope="module")
@@ -445,21 +450,9 @@ def test_a_label_answers_while_one_of_its_hosts_is_stopped(gateway, keys):
     _, second_on = ask(gateway, second, "Say yes.")
     scale(second_on, 0)
     try:
-        deadline = time.monotonic() + 30
-        while True:
-            status, answer, _ = gateway.call(
-                "/v1/chat/completions",
-                {
-                    "model": "Qwen3-0.6B",
-                    "messages": [{"role": "user", "content": "Say yes."}],
-                    "max_tokens": 4,
-                },
-                key=second,
-                timeout=300,
-            )
-            if status == 200 or time.monotonic() > deadline:
-                break
-            time.sleep(1)
+        status, answer, _ = gateway.retried(
+            "/v1/chat/completions", YES, key=second, seconds=30
+        )
         assert status == 200, answer
         for key in [first, second]:
             assert ask(gateway, key, "Say yes.")[1] != second_on
@@ -1080,21 +1073,9 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
         upgrade("--set-json", f"engines={json.dumps([*installed['engines'], legal])}")
         assert placed()["legal"] == {TRUSTED, UNTRUSTED}
         # Control may not yet see the new engines ready just after the rollout.
-        deadline = time.monotonic() + 30
-        while True:
-            status, answer, _ = gateway.call(
-                "/v1/chat/completions",
-                {
-                    "model": "Qwen3-0.6B",
-                    "messages": [{"role": "user", "content": "Say yes."}],
-                    "max_tokens": 4,
-                },
-                key=os.environ["KEY_LEGAL"],
-                timeout=300,
-            )
-            if status == 200 or time.monotonic() > deadline:
-                break
-            time.sleep(1)
+        status, answer, _ = gateway.retried(
+            "/v1/chat/completions", YES, key=os.environ["KEY_LEGAL"], seconds=30
+        )
         assert status == 200, answer
         # Removing the label stops requests to the host at once, before the upgrade that removes its engine.
         kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}legal-")
@@ -1119,14 +1100,7 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
         since = datetime.datetime.now(datetime.UTC)
         for _ in range(4):
             status, answer, _ = gateway.call(
-                "/v1/chat/completions",
-                {
-                    "model": "Qwen3-0.6B",
-                    "messages": [{"role": "user", "content": "Say yes."}],
-                    "max_tokens": 4,
-                },
-                key=os.environ["KEY_LEGAL"],
-                timeout=300,
+                "/v1/chat/completions", YES, key=os.environ["KEY_LEGAL"], timeout=300
             )
             assert status == 200, answer
         granted = grants(since, "legal")

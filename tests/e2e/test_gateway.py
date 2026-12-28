@@ -1497,23 +1497,19 @@ def test_stable_diffusion_draws_an_image_of_the_requested_size(tmp_path, gateway
     try:
         assert upgraded.returncode == 0, upgraded.stderr
         kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
-        deadline = time.monotonic() + 300
-        while True:
-            status, body, headers = gateway.call(
-                "/v1/images/generations",
-                {
-                    "model": images["name"],
-                    "prompt": "a red apple on a white table",
-                    "size": "256x256",
-                    "steps": 1,
-                    "response_format": "b64_json",
-                },
-                key=keys["finance"],
-                timeout=1800,
-            )
-            if status != 503 or time.monotonic() > deadline:
-                break
-            time.sleep(2)
+        status, body, headers = gateway.retried(
+            "/v1/images/generations",
+            {
+                "model": images["name"],
+                "prompt": "a red apple on a white table",
+                "size": "256x256",
+                "steps": 1,
+                "response_format": "b64_json",
+            },
+            key=keys["finance"],
+            seconds=300,
+            timeout=1800,
+        )
         assert status == 200, body
         assert label(headers)["confidentiality"] == ["finance"]
         png = base64.b64decode(body["data"][0]["b64_json"])
@@ -1589,14 +1585,12 @@ def test_an_upgrade_that_changes_an_engines_tags_replaces_it_and_routing_follows
         }, (before, after)
         (replaced,) = [n for n, t in after.items() if t == ["legal"]]
         assert replaced not in before, (before, after)
-        deadline = time.monotonic() + 300
-        while True:
-            status, chat, headers = gateway.call(
-                "/v1/chat/completions", {"model": model, **ANSWER}, key=keys["legal"]
-            )
-            if status == 200 or time.monotonic() > deadline:
-                break
-            time.sleep(2)
+        status, chat, headers = gateway.retried(
+            "/v1/chat/completions",
+            {"model": model, **ANSWER},
+            key=keys["legal"],
+            seconds=300,
+        )
         assert status == 200, chat
         assert label(headers)["confidentiality"] == ["legal"]
         assert grants(label="legal")[-1]["l8s.deployment"] == replaced
