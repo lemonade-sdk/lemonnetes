@@ -224,7 +224,11 @@ impl App {
             Paragraph::new([engines, problems].concat()).block(block),
             top_area,
         );
-        let rows = self.request_lines(usize::from(trace_area.height.saturating_sub(2)), false);
+        let rows = self.request_lines(
+            usize::from(trace_area.height.saturating_sub(2)),
+            usize::from(trace_area.width.saturating_sub(2)),
+            false,
+        );
         let filtered = self.filtered();
         let heading = if filtered.is_empty() {
             " Requests ".to_owned()
@@ -275,7 +279,11 @@ impl App {
             .bold();
         frame.render_widget(Paragraph::new(bar), bar_area);
         frame.render_widget(Paragraph::new(engines), engines_area);
-        let rows = self.request_lines(usize::from(trace_area.height), true);
+        let rows = self.request_lines(
+            usize::from(trace_area.height),
+            usize::from(trace_area.width),
+            true,
+        );
         frame.render_widget(Paragraph::new(rows), trace_area);
         frame.render_widget(Paragraph::new(hosts), hosts_area);
         frame.render_widget(Paragraph::new(self.keys(true)), keys_area);
@@ -390,7 +398,7 @@ impl App {
     }
 
     /// The newest requests shown, as many as `height` holds, oldest first.
-    fn request_lines(&self, height: usize, compact: bool) -> Vec<Line<'static>> {
+    fn request_lines(&self, height: usize, width: usize, compact: bool) -> Vec<Line<'static>> {
         let mut shown: Vec<&Row> = self
             .trace
             .rows()
@@ -412,17 +420,18 @@ impl App {
         );
         shown
             .into_iter()
-            .map(|row| self.request_line(row, widths, compact))
+            .map(|row| self.request_line(row, widths, width, compact))
             .collect()
     }
 
     /// A request's line: who sent it, with which tags, through the gateway to which engine, and
     /// how it ended, or where it is; its person and its wire's label padded to `widths`, and in
-    /// a compact line, its route only by its model.
+    /// a compact line, its route only by its model, shortened to leave how it ended in `width`.
     fn request_line(
         &self,
         row: &Row,
         (person, label): (usize, usize),
+        width: usize,
         compact: bool,
     ) -> Line<'static> {
         let at = row
@@ -457,7 +466,27 @@ impl App {
         }
         let route = match (&row.asked, &row.engine) {
             (Asked::Model(model), Some(engine)) if compact => {
-                Some(format!(" {}", model.as_deref().unwrap_or(engine)))
+                let route = format!(" {}", model.as_deref().unwrap_or(engine));
+                let ended = row.ended.as_ref().map_or(0, |_| {
+                    self.progress(row, None, compact)
+                        .iter()
+                        .map(Span::width)
+                        .sum()
+                });
+                let room = width.saturating_sub(
+                    spans.iter().map(Span::width).sum::<usize>() + "━━━▶".chars().count() + ended,
+                );
+                if route.chars().count() > room {
+                    Some(
+                        route
+                            .chars()
+                            .take(room.saturating_sub(1))
+                            .collect::<String>()
+                            + "…",
+                    )
+                } else {
+                    Some(route)
+                }
             }
             (Asked::Model(model), Some(engine)) => Some(format!(
                 " {} @{}",
@@ -863,6 +892,25 @@ mod tests {
         assert!(
             host.contains(" ▃ ") && host.contains("GPU 40% busy"),
             "{host}"
+        );
+    }
+
+    #[test]
+    fn a_compact_line_shortens_a_long_model_to_keep_how_its_request_ended() {
+        let mut app = App::new(snapshot(0), TimeZone::UTC);
+        for line in LOG.lines().take(18) {
+            app.trace
+                .take(POD, &line.replace("Qwen3-0.6B", "Qwen3.6-35B-A3B-GGUF"));
+        }
+        let small = shown_at(&app, at("03:47:24"), (60, 18));
+        let failed = small
+            .lines()
+            .find(|line| line.contains(" 03:47:21 alice finance ━"));
+        assert!(
+            failed.is_some_and(
+                |line| line.contains(" Qwen3.6") && line.ends_with(" ✗ failed after 1.4s")
+            ),
+            "{small}"
         );
     }
 
