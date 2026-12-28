@@ -444,7 +444,7 @@
     "gateway": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["slotWaitSeconds", "headersTimeoutSeconds", "holdSeconds", "drainSeconds"],
+      "required": ["enabled", "slotWaitSeconds", "headersTimeoutSeconds", "holdSeconds", "drainSeconds"],
       "properties": {
         "enabled": {
           "type": "boolean"

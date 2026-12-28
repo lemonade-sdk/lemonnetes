@@ -170,3 +170,4 @@ at '/models/0/sampling/top_k'	{"models": [{"name": "m", "recipe": "llamacpp", "c
 at '/models/0/thinkingSampling/top_k'	{"models": [{"name": "m", "recipe": "llamacpp", "checkpoints": {"main": {"checkpoint": "example/m-GGUF:Q4_0"}}, "thinkingSampling": {"top_k": -1}}]}
 at '/resources/limits/memory': 'anyOf' failed	{"resources": {"limits": {"memory": "1e1.5"}}}
 at '/resources/limits/memory': 'anyOf' failed	{"resources": {"limits": {"memory": "1e.5"}}}
+at '/gateway': missing property 'enabled'	{"gateway": {"enabled": null}, "models": ["Qwen3-0.6B-GGUF"], "engines": [{"name": "q", "model": "Qwen3-0.6B-GGUF", "tags": []}]}
