@@ -1400,7 +1400,7 @@ mod tests {
         )
         .to_string();
         assert!(
-            elsewhere.contains("[helm]  helm uninstall lemonade --wait --cascade foreground --timeout 10m --ignore-not-found --namespace lemonade\n"),
+            elsewhere.contains("/helm-v4.3.3/helm uninstall lemonade --wait --cascade foreground --timeout 10m --ignore-not-found --namespace lemonade\n"),
             "{elsewhere}"
         );
         assert!(!elsewhere.contains("[sudo]"), "{elsewhere}");

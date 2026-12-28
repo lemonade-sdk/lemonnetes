@@ -136,7 +136,6 @@ pub struct Flags {
     pub chart_version: Option<String>,
     pub gateway_url: Option<String>,
     pub ca: Option<PathBuf>,
-    pub helm: Option<PathBuf>,
     pub as_user: Option<String>,
     pub as_groups: Vec<String>,
 }
@@ -185,10 +184,7 @@ impl Settings {
             chart_version: text(flags.chart_version, &file.chart_version),
             gateway_url: flags.gateway_url.filter(|v| !v.is_empty()),
             ca: flags.ca.filter(|v| !v.as_os_str().is_empty()),
-            helm: flags
-                .helm
-                .filter(|v| !v.as_os_str().is_empty())
-                .unwrap_or_else(|| PathBuf::from("helm")),
+            helm: crate::cluster::helm::helm_path(&dirs.cache),
             as_user: text(flags.as_user, &file.as_user),
             as_groups: if as_groups.is_empty() {
                 file.as_groups.clone()
@@ -459,7 +455,10 @@ mod tests {
             (defaults.namespace.as_str(), defaults.release.as_str()),
             (NAMESPACE, RELEASE)
         );
-        assert_eq!(defaults.helm, PathBuf::from("helm"));
+        assert_eq!(
+            defaults.helm,
+            crate::cluster::helm::helm_path(&defaults.dirs.cache)
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

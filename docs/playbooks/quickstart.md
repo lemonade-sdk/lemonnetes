@@ -10,16 +10,7 @@ Pick the computer that becomes the host, which runs Lemonade. `l8s`, the Lemonne
 
 ### On Linux
 
-You need Linux on x86-64, or on Arm with `--cpu`, with `sudo`, `curl`, Helm 3.14.0 or later, and WireGuard in the kernel, as in Linux 5.6 and later ([requirements](lemonade-on-kubernetes.md#requirements)). Without Helm, download its release for your computer's architecture, check its SHA-256, and install it:
-
-```bash
-arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o helm.tar.gz https://get.helm.sh/helm-v4.3.3-linux-$arch.tar.gz
-case $arch in amd64) sum=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 ;; arm64) sum=4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637 ;; esac
-echo "$sum  helm.tar.gz" | sha256sum -c
-tar -xzf helm.tar.gz --strip-components=1 linux-$arch/helm
-sudo install helm /usr/local/bin/
-```
+You need Linux on x86-64, or on Arm with `--cpu`, with `sudo`, `curl`, and WireGuard in the kernel, as in Linux 5.6 and later ([requirements](lemonade-on-kubernetes.md#requirements)).
 
 Put the CLI on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
 
@@ -34,7 +25,7 @@ Like any Kubernetes node, the computer then reboots about 10 s after a kernel pa
 
 ### On Windows
 
-You need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm. Engines run on the CPU. Rancher Desktop's Kubernetes runs in WSL, which gets half the computer's memory, and the install asks it for 6,704 MiB. So with 16 GB, first give WSL 10 GB: put `memory=10GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, and run `wsl --shutdown`. With too little, `l8s install` says so while it waits. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
+You need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/). Engines run on the CPU. Rancher Desktop's Kubernetes runs in WSL, which gets half the computer's memory, and the install asks it for 6,704 MiB. So with 16 GB, first give WSL 10 GB: put `memory=10GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, and run `wsl --shutdown`. With too little, `l8s install` says so while it waits. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
 
 ```powershell
 $bin = "$env:LOCALAPPDATA\Programs\l8s"

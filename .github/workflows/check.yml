@@ -23,6 +23,8 @@ concurrency:
 
 env:
   HELM_VERSION: v4.3.3
+  # The oldest Helm the chart takes, for people who run helm themselves: pulls by digest came in 3.17.0.
+  HELM3_MINIMUM: v3.17.0
   MODEL: Qwen3-0.6B-GGUF
   RUFF_VERSION: 0.17.6
   # git and cargo give up on a stalled transfer, and cargo retries more than its default 3 times.
@@ -242,20 +244,19 @@ jobs:
             echo "::error::preventative healthcare and MRI analysis run without --internet"; exit 1
           fi
 
-      - name: The agents workspace's Helm, and the Quickstart's, are the version CI runs, with the same SHA-256, and the Quickstart's arm64 Helm has Helm's own
+      - name: The agents workspace's Helm, and the one l8s fetches, are the version CI runs, with Helm's own SHA-256 for each archive
         run: |
-          for file in deploy/coder/claude-code/Dockerfile docs/playbooks/quickstart.md; do
-            helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-[^./]*\.tar\.gz.*|\1|p' "$file")
-            echo "Helm: $helm in $file, $HELM_VERSION in CI"
-            [ -n "$helm" ]
-            [ "$helm" = "$HELM_VERSION" ]
-            grep -q "$(sed -n 's/^  HELM_SHA256: //p' .github/workflows/release.yml)" "$file"
+          helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-[^./]*\.tar\.gz.*|\1|p' deploy/coder/claude-code/Dockerfile)
+          cli=crates/cli/src/cluster/helm.rs
+          pinned=$(sed -n 's/^pub const HELM_VERSION: &str = "\(v[0-9.]*\)";$/\1/p' "$cli")
+          echo "Helm: $helm in the workspace, $pinned in l8s, $HELM_VERSION in CI"
+          [ "$helm" = "$HELM_VERSION" ] && [ "$pinned" = "$HELM_VERSION" ]
+          grep -q "$(sed -n 's/^  HELM_SHA256: //p' .github/workflows/release.yml)" deploy/coder/claude-code/Dockerfile
+          for archive in linux-amd64.tar.gz linux-arm64.tar.gz darwin-amd64.tar.gz darwin-arm64.tar.gz windows-amd64.zip windows-arm64.zip; do
+            sum=$(curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 "https://get.helm.sh/helm-$HELM_VERSION-$archive.sha256sum" | cut -d' ' -f1)
+            tr -d '\n ' < "$cli" | grep -qF "\"$archive\",\"$sum\"" ||
+              { echo "::error file=$cli::l8s's $archive doesn't have Helm's SHA-256 for $HELM_VERSION, $sum"; exit 1; }
           done
-          # No job downloads the arm64 archive, so its SHA-256 is checked against the one Helm publishes.
-          arm64=$(curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 "https://get.helm.sh/helm-$HELM_VERSION-linux-arm64.tar.gz.sha256sum" | cut -d' ' -f1)
-          echo "Helm's arm64 SHA-256: $arm64"
-          grep -qF "arm64) sum=$arm64 " docs/playbooks/quickstart.md ||
-            { echo "::error file=docs/playbooks/quickstart.md::The Quickstart's arm64 Helm doesn't have Helm's SHA-256 for $HELM_VERSION, $arm64"; exit 1; }
 
       - name: Checks needs every other job, so a job that fails fails the required check
         run: |
@@ -443,23 +444,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: The oldest Helm l8s takes
-        id: minimum
-        run: |
-          version=$(tr -d '\r\n' < crates/cli/src/cmd/install.rs | grep -o 'const HELM_MINIMUM: (u64, u64, u64) = ([0-9, ]*)' | grep -o '([0-9, ]*)$' | tr -d '( )' | tr , .)
-          [ -n "$version" ]
-          echo "version=v$version" >> "$GITHUB_OUTPUT"
-
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: ${{ steps.minimum.outputs.version }}
+          version: ${{ env.HELM3_MINIMUM }}
           checksum-policy: required
 
       - name: Lint and render the chart with Helm 3
         env:
-          MINIMUM: ${{ steps.minimum.outputs.version }}
+          MINIMUM: ${{ env.HELM3_MINIMUM }}
         run: |
           [ "$(helm version --template '{{.Version}}')" = "$MINIMUM" ]
+          grep -qF "To run Helm yourself, use ${MINIMUM#v} or later" docs/playbooks/lemonade-on-kubernetes.md ||
+            { echo "::error file=docs/playbooks/lemonade-on-kubernetes.md::Name HELM3_MINIMUM, ${MINIMUM#v}, as the oldest Helm to run yourself"; exit 1; }
           upgrade=$(helm upgrade --help)
           for flag in reset-then-reuse-values set-json labels; do grep -q -- "--$flag " <<< "$upgrade"; done
           every=deploy/chart/lemonnetes/tests/all-values.yaml
@@ -1177,9 +1173,9 @@ jobs:
           source .github/scripts/annotate-failures.sh "The Quickstart's install and hello"
           script=$RUNNER_TEMP/try-it.sh
           # Helm's pinned download, the CLI and its install, and the hello.
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$RUNNER_TEMP/try-it" --language bash --containing 'curl -fsSL' --count 2
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$RUNNER_TEMP/try-it" --language bash --containing 'curl -fsSL' --count 1
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello" --language bash --containing 'l8s chat ' --count 1
-          cat "$RUNNER_TEMP/try-it/1.sh" "$RUNNER_TEMP/try-it/2.sh" > "$script"
+          cat "$RUNNER_TEMP/try-it/1.sh" > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           download="curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
           install="l8s install"
@@ -3326,7 +3322,7 @@ jobs:
           install="l8s install --chart $GITHUB_WORKSPACE/deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:dev --lemonade-image l8s-lemonade:dev "
           # l8s status exits 1 until every part is ready, as the walk-through says.
           status="timeout 900 bash -c 'until l8s status; do sleep 10; done'"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/try-it" --language bash --containing 'curl -fsSL' --count 2 --drop "$download" \
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/try-it" --language bash --containing 'curl -fsSL' --count 1 --drop "$download" \
             --replace 'l8s install' "${install}--model Qwen3-0.6B-GGUF"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$dir/try-it-hello" --language bash --containing 'l8s chat ' --count 1
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/install" --language bash --containing 'l8s status' --count 1 --replace 'l8s status' "$status"
@@ -3354,7 +3350,7 @@ jobs:
           cd "$work"
 
           # 1. Install, then check every part. The Helm install is setup-helm's, at the same version and SHA-256.
-          source "$dir/try-it/2.sh"
+          source "$dir/try-it/1.sh"
           source "$dir/install/1.sh" | tee status.txt
           grep -qE '^Download +done' status.txt
           grep -qE ' Qwen3-0.6B-GGUF +public ' status.txt

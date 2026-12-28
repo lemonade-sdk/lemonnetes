@@ -4,7 +4,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::process::Command;
 
 use control::crd::ModelDeployment;
 use k8s_openapi::api::apps::v1::Deployment;
@@ -17,7 +16,6 @@ use kube::api::{ListParams, LogParams};
 use kube::{Api, Client, ResourceExt};
 use serde_json::Value;
 
-use crate::cluster::helm::check_helm_version;
 use crate::cmd::status::why_not_ready;
 use crate::config::Settings;
 use crate::plan::is_ready;
@@ -145,7 +143,6 @@ pub async fn problems(client: Client, settings: &Settings, nodes: &[Node]) -> Ve
     found.extend(engines.unwrap_or_default());
     found.extend(skew.unwrap_or_default());
     found.extend(definitions.unwrap_or_default());
-    found.extend(helm_problem(settings));
     found
 }
 
@@ -714,18 +711,6 @@ async fn definition_problems(client: Client) -> Result<Vec<Problem>, String> {
         "The cluster's custom resource definitions are older than this l8s's chart: {}. Helm installs them only once; l8s install, run again, applies the chart's",
         stale.join(", ")
     ))])
-}
-
-/// Helm older than l8s needs, if it runs at all: `l8s status` itself doesn't need it.
-fn helm_problem(settings: &Settings) -> Option<Problem> {
-    let output = Command::new(&settings.helm)
-        .args(["version", "--short"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())?;
-    check_helm_version(String::from_utf8_lossy(&output.stdout).trim())
-        .err()
-        .map(Problem::new)
 }
 
 /// The gateway's certificate's problem at `now`: expired, which fails `l8s status`, or soon to,

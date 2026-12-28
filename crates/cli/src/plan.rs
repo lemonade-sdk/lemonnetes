@@ -24,9 +24,9 @@ use kube::{Api, Client};
 use serde_json::{Value, json};
 
 use crate::cluster::fits::{Fits, may_run_on};
-use crate::cluster::helm::{check_helm, check_release, helm_output};
+use crate::cluster::helm::{HELM_VERSION, check_release, fetch_helm, helm_output};
 use crate::cmd::install::{
-    CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, HELM_MINIMUM, Removals, device_plugin_runs,
+    CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, Removals, device_plugin_runs,
 };
 use crate::cmd::node::Admission;
 use crate::cmd::status::condition;
@@ -284,7 +284,7 @@ fn pass_on(from: impl Read + Send + 'static, waiting: &Waiting, stdout: bool) ->
 }
 
 /// The bytes of `path`, if their SHA-256 is `sha256`.
-fn checked_read(path: &Path, sha256: &str) -> Result<Vec<u8>, String> {
+pub fn checked_read(path: &Path, sha256: &str) -> Result<Vec<u8>, String> {
     let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let got = hex::encode(digest(&SHA256, &bytes));
     if got != sha256 {
@@ -832,10 +832,9 @@ impl fmt::Display for Plan {
         }
         writeln!(f, "\nPlan:")?;
         if let Some(helm) = self.helm() {
-            let (major, minor, patch) = HELM_MINIMUM;
             writeln!(
                 f,
-                "  [check] {} version --short is v{major}.{minor}.{patch} or later",
+                "  [you]   Helm {HELM_VERSION} at {}, unless it's there: from get.helm.sh, checked by SHA-256",
                 helm.display()
             )?;
         }
@@ -877,7 +876,7 @@ impl Plan {
     /// Runs each step in turn, saying which on standard error, and stops at the first that fails.
     pub async fn run(&self, settings: &Settings) -> Result<(), String> {
         if let Some(helm) = self.helm() {
-            check_helm(helm)?;
+            fetch_helm(helm)?;
         }
         let mut client: Option<Client> = None;
         for step in &self.0 {

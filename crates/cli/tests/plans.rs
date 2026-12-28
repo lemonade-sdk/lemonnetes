@@ -178,9 +178,9 @@ fn assert_chart_proxied(plan: &str) {
         "{plan}"
     );
     assert!(
-        plan.lines()
-            .any(|line| line.starts_with("  [helm]  helm upgrade --install ")
-                && line.contains(&format!(" -f {path} "))),
+        plan.lines().any(|line| line.starts_with("  [helm]  ")
+            && line.contains("/helm upgrade --install ")
+            && line.contains(&format!(" -f {path} "))),
         "{plan}"
     );
 }

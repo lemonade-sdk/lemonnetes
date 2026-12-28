@@ -13,3 +13,14 @@
 use std::sync::Mutex;
 
 pub(crate) static FORK: Mutex<()> = Mutex::new(());
+
+/// l8s's pinned Helm, in the user's own l8s cache, fetched there once, for tests that run real Helm.
+pub(crate) fn helm() -> std::path::PathBuf {
+    static FETCHED: Mutex<()> = Mutex::new(());
+    let _once = FETCHED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let path = crate::cluster::helm::helm_path(&crate::config::Dirs::of_user().unwrap().cache);
+    crate::cluster::helm::fetch_helm(&path).unwrap();
+    path
+}

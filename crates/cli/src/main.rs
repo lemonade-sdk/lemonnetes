@@ -98,9 +98,6 @@ struct ChartArgs {
     /// else this l8s's release's].
     #[arg(long, env = "L8S_CHART_VERSION")]
     version: Option<String>,
-    /// Helm [default: helm].
-    #[arg(long, env = "L8S_HELM")]
-    helm: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -721,7 +718,6 @@ impl Command {
             ) => {
                 flags.chart.clone_from(&chart.chart);
                 flags.chart_version.clone_from(&chart.version);
-                flags.helm.clone_from(&chart.helm);
             }
             Command::Env {
                 gateway_url, ca, ..

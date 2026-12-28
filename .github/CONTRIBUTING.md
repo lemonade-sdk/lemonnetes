@@ -391,7 +391,7 @@ Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) 
 - **By hand:**
   - **In [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml):** every version and commit but the actions', such as Helm, ruff, cargo-deny, and the schema catalog's.
   - **In [release.yml](workflows/release.yml):** Helm, Xcode, cargo-deny, nfpm, cosign, Artifact Hub's ah, and krew and Scoop's installer.
-  - **In [install.rs](../crates/cli/src/cmd/install.rs):** `HELM_MINIMUM`, the oldest Helm `l8s` takes, with the requirements in the [Quickstart](../docs/playbooks/quickstart.md) and [the playbook](../docs/playbooks/lemonade-on-kubernetes.md#requirements).
+  - **In [check.yml](workflows/check.yml):** `HELM3_MINIMUM`, the oldest Helm the chart takes, with [the playbook's requirements](../docs/playbooks/lemonade-on-kubernetes.md#requirements); and `HELM_VERSION` with [helm.rs](../crates/cli/src/cluster/helm.rs)'s pinned archives, which l8s fetches.
   - **In the gateway's [Dockerfile](../crates/Dockerfile):** Rust's version, with each bump of rust-toolchain.toml; zig, cargo-zigbuild, cargo-auditable, and cargo-about.
   - **In the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile):** Helm, typos, Claude Code, and the Debian snapshot, which the [test workspace's](../tests/e2e/workspace/Dockerfile) matches.
   - **In the slim Lemonade image's [Dockerfile](../deploy/lemonade/Dockerfile):** `SNAPSHOT`, Debian's archive date, once Debian fixes a HIGH or CRITICAL vulnerability; the Mesa source RADV is built from; and [its sources.txt](../deploy/lemonade/sources.txt). Dependabot moves its `FROM` images.

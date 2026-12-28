@@ -10,55 +10,113 @@ use kube::Api;
 use kube::api::ListParams;
 use serde_json::Value;
 
-use crate::cmd::install::HELM_MINIMUM;
 use crate::cmd::status;
 use crate::config::Settings;
+use crate::host::k3s::CURL_RETRY_FLAGS;
 use crate::host::k3s::K3S_KUBECONFIG;
-use crate::plan::Run;
+use crate::plan::{Run, checked_read};
 
-/// Refuses a plan whose Helm doesn't run, or is older than [`HELM_MINIMUM`], before any step
-/// changes the host: K3s and Rancher Desktop bring none of their own.
-pub fn check_helm(helm: &Path) -> Result<(), String> {
-    match Command::new(helm).args(["version", "--short"]).output() {
-        Ok(output) if output.status.success() => {
-            check_helm_version(String::from_utf8_lossy(&output.stdout).trim())
-        }
-        Ok(output) => Err(format!(
-            "{} version --short failed: {}",
-            helm.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        )),
-        Err(e) => Err(format!(
-            "l8s runs Helm, and {} doesn't start ({e}): install Helm, as https://helm.sh/docs/intro/install/ says, or name it with --helm or L8S_HELM",
-            helm.display()
-        )),
-    }
+/// The Helm l8s runs, which it fetches into its cache, whatever Helm is on `PATH`.
+pub const HELM_VERSION: &str = "v4.3.3";
+/// Each platform's archive of `HELM_VERSION` at get.helm.sh, by Rust's OS and architecture names,
+/// with the SHA-256 Helm publishes beside it.
+const HELM_ARCHIVES: [(&str, &str, &str, &str); 6] = [
+    (
+        "linux",
+        "x86_64",
+        "linux-amd64.tar.gz",
+        "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656",
+    ),
+    (
+        "linux",
+        "aarch64",
+        "linux-arm64.tar.gz",
+        "4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637",
+    ),
+    (
+        "macos",
+        "x86_64",
+        "darwin-amd64.tar.gz",
+        "5507653dc84c6df03802241446486777b421737ea15cf16f5bc59db8b31244fe",
+    ),
+    (
+        "macos",
+        "aarch64",
+        "darwin-arm64.tar.gz",
+        "f9159afca8952e25e7fd4f9b74b07cb402b11a6c38c5366f930cfd2ef27f5462",
+    ),
+    (
+        "windows",
+        "x86_64",
+        "windows-amd64.zip",
+        "ba71dfd72058f833fdbda342c8679afe934e5685b453c8adb5eea32ed56b8d18",
+    ),
+    (
+        "windows",
+        "aarch64",
+        "windows-arm64.zip",
+        "1ceedde39647d3ea2a06d1d2af3ef0e9133834400948339243c0032fb6b0a074",
+    ),
+];
+
+/// Where l8s keeps `HELM_VERSION` in its `cache` directory.
+pub fn helm_path(cache: &Path) -> PathBuf {
+    cache
+        .join(format!("helm-{HELM_VERSION}"))
+        .join(if cfg!(windows) { "helm.exe" } else { "helm" })
 }
 
-/// Refuses `short`, what `helm version --short` printed, below [`HELM_MINIMUM`] or not a version,
-/// as Helm 2's `Client: v2.17.0+ga690bad` isn't.
-pub fn check_helm_version(short: &str) -> Result<(), String> {
-    match helm_version(short) {
-        Some(version) if version >= HELM_MINIMUM => Ok(()),
-        _ => {
-            let (major, minor, patch) = HELM_MINIMUM;
-            Err(format!(
-                "l8s needs Helm {major}.{minor}.{patch} or later; you have {short}: install a newer one, as https://helm.sh/docs/intro/install/ says, or name it with --helm or L8S_HELM"
-            ))
-        }
+/// Makes sure Helm is at `path`: there already, as one an operator put there for an install with no
+/// internet, or fetched from get.helm.sh, checked against its pinned SHA-256, and unpacked.
+pub fn fetch_helm(path: &Path) -> Result<(), String> {
+    if path.exists() {
+        return Ok(());
     }
-}
-
-/// The major, minor, and patch of a Helm version, such as `v3.22.1+g1234abc` or `v4.0.0`.
-pub fn helm_version(short: &str) -> Option<(u64, u64, u64)> {
-    let core = short.strip_prefix('v')?.split(['+', '-']).next()?;
-    let mut parts = core.split('.').map(|part| part.parse().ok());
-    match (parts.next(), parts.next(), parts.next(), parts.next()) {
-        (Some(Some(major)), Some(Some(minor)), Some(Some(patch)), None) => {
-            Some((major, minor, patch))
-        }
-        _ => None,
-    }
+    let (archive, sha256) = HELM_ARCHIVES
+        .iter()
+        .find(|(os, arch, _, _)| *os == std::env::consts::OS && *arch == std::env::consts::ARCH)
+        .map(|(_, _, archive, sha256)| (*archive, *sha256))
+        .ok_or_else(|| {
+            format!(
+                "l8s has no Helm for {} on {}",
+                std::env::consts::OS,
+                std::env::consts::ARCH
+            )
+        })?;
+    let dir = path.parent().ok_or("no directory for Helm")?;
+    let downloaded = dir.join(archive);
+    let url = format!("https://get.helm.sh/helm-{HELM_VERSION}-{archive}");
+    let offline = format!(
+        "; without the internet, put Helm {HELM_VERSION}'s {} at {}",
+        path.file_name().unwrap_or_default().to_string_lossy(),
+        path.display()
+    );
+    Run::new(
+        ["curl", "-fsSL"]
+            .into_iter()
+            .chain(CURL_RETRY_FLAGS)
+            .chain(["--create-dirs", "-o"])
+            .map(str::to_owned)
+            .chain([downloaded.display().to_string(), url]),
+    )
+    .run(None)
+    .map_err(|e| format!("{e}{offline}"))?;
+    checked_read(&downloaded, sha256)?;
+    let inside = format!(
+        "{}/{}",
+        archive.split('.').next().unwrap_or_default(),
+        path.file_name().unwrap_or_default().to_string_lossy()
+    );
+    let unpacked = Run::new(["tar", "-xf"].into_iter().map(str::to_owned).chain([
+        downloaded.display().to_string(),
+        "-C".to_owned(),
+        dir.display().to_string(),
+        "--strip-components=1".to_owned(),
+        inside,
+    ]))
+    .run(None);
+    let _ = fs::remove_file(&downloaded);
+    unpacked
 }
 
 /// The label l8s puts on its `helm upgrade` of a release, with a value of its own for each upgrade.
@@ -285,12 +343,13 @@ pub fn release_advice(state: &str, history: &[Value], settings: &Settings, root:
 
 /// Runs helm and returns what it printed.
 pub fn helm_output(settings: &Settings, args: &[&str]) -> Result<String, String> {
+    fetch_helm(&settings.helm)?;
     let run = helm(settings, args.iter().copied(), &settings.namespace);
     let (program, rest) = run.argv.split_first().ok_or("no helm")?;
     let output = Command::new(program)
         .args(rest)
         .output()
-        .map_err(|e| format!("{program}: {e}; install Helm, or set L8S_HELM"))?;
+        .map_err(|e| format!("{program}: {e}"))?;
     if output.status.success() {
         String::from_utf8(output.stdout).map_err(|e| e.to_string())
     } else {
@@ -321,4 +380,54 @@ pub fn helm(
 /// Whether `chart` is a chart directory, as in a clone of the repository.
 pub fn is_local(chart: &str) -> bool {
     Path::new(chart).join("Chart.yaml").is_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Dirs, File, Flags};
+
+    fn cache(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("l8s-helm-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn the_pinned_helm_is_fetched_checked_and_runs() {
+        let dir = cache("fetched");
+        let path = helm_path(&dir);
+        fetch_helm(&path).unwrap();
+        let shown = Command::new(&path)
+            .args(["version", "--short"])
+            .output()
+            .unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(String::from_utf8_lossy(&shown.stdout).starts_with(HELM_VERSION));
+    }
+
+    // A placed Helm runs as it is, with no download, as for an install with no internet.
+    #[cfg(unix)]
+    #[test]
+    fn a_helm_put_in_place_runs_with_no_download() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = cache("placed");
+        let settings = Settings::resolve(
+            Flags::default(),
+            File::default(),
+            Dirs {
+                config: dir.join("config"),
+                cache: dir.clone(),
+            },
+        );
+        fs::create_dir_all(settings.helm.parent().unwrap()).unwrap();
+        let said = {
+            let _fork = crate::test_support::FORK.lock().unwrap();
+            fs::write(&settings.helm, "#!/bin/sh\necho placed \"$1\"\n").unwrap();
+            fs::set_permissions(&settings.helm, fs::Permissions::from_mode(0o755)).unwrap();
+            helm_output(&settings, &["version"])
+        };
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(said.unwrap(), "placed version\n");
+    }
 }

@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::cluster::fits::{Fits, K3S_STORAGE};
-use crate::cluster::helm::{check_helm, check_release, helm, helm_output, installed};
+use crate::cluster::helm::{check_release, fetch_helm, helm, helm_output, installed};
 use crate::cmd::join::registry_of;
 use crate::cmd::models;
 use crate::config::{Chart, File, K3sOrigin, OPERATORS, RELEASE_VERSION, Settings};
@@ -34,9 +34,6 @@ use crate::plan::{DevicePlugin, Input, Kube, Plan, Run, Step};
 
 /// Where `--image-archive` puts the gateway's image, for K3s to import as it starts.
 pub const GATEWAY_ARCHIVE: &str = "/var/lib/rancher/k3s/agent/images/l8s-gateway.tar";
-/// The oldest Helm with every flag l8s passes: `helm upgrade --reset-then-reuse-values` came in
-/// 3.14.0. CI's Helm 3 job runs this one.
-pub const HELM_MINIMUM: (u64, u64, u64) = (3, 14, 0);
 /// Each engine's slots on the CPU, where every slot holds its full `ctxSize` of KV cache: 2 serve a
 /// chat beside the title and tags requests a chat app sends with it, in 1,154 MiB less than the
 /// chart's 4 for the default model.
@@ -197,7 +194,7 @@ impl Options {
             return Ok(());
         }
         if upgrades(self, settings, k3s_server)? {
-            check_helm(&settings.helm)?;
+            fetch_helm(&settings.helm)?;
             let plan = upgrade(self, settings, RELEASE_VERSION)?;
             if self.values.is_empty() {
                 eprintln!(
@@ -1337,9 +1334,7 @@ pub fn next_steps(os: Os, model: Option<&str>, gateway: bool, notes: &str) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cluster::helm::{
-        Recovery, check_helm_version, helm_version, recovery, release_advice,
-    };
+    use crate::cluster::helm::{Recovery, recovery, release_advice};
     use crate::config::{Dirs, Flags, RELEASED_CHART};
     use crate::host::gpu::{
         GPU_ISOLATION_UDEV, GPU_ISOLATION_UDEV_EARLIER, Here, left_steps, local_node, running,
@@ -1384,7 +1379,9 @@ mod tests {
             .collect();
         assert_eq!(narrated.len(), 1, "{narrated:?}");
         assert!(
-            narrated[0].starts_with("helm upgrade --install --skip-crds lemonade "),
+            narrated[0].starts_with(
+                "/home/alice/.cache/l8s/helm-v4.3.3/helm upgrade --install --skip-crds lemonade "
+            ),
             "{narrated:?}"
         );
     }
@@ -3370,6 +3367,10 @@ mod tests {
                 cache: dir.join("cache"),
             },
         );
+        let installed = Settings {
+            helm: crate::test_support::helm(),
+            ..installed
+        };
         let options = Options {
             values: vec![PathBuf::from("upgrade.yaml")],
             ..Options::default()
@@ -3418,6 +3419,10 @@ mod tests {
                 cache: dir.join("cache"),
             },
         );
+        let installed = Settings {
+            helm: crate::test_support::helm(),
+            ..installed
+        };
         let options = Options {
             values: vec![PathBuf::from("engines.yaml")],
             ..Options::default()
@@ -3445,7 +3450,7 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(
-            upgraded.contains("[helm]  helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --hide-notes --timeout 30m -f /home/alice/tools.yaml -f /home/alice/docs-fetch.yaml --namespace lemonade "),
+            upgraded.contains("/helm-v4.3.3/helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --hide-notes --timeout 30m -f /home/alice/tools.yaml -f /home/alice/docs-fetch.yaml --namespace lemonade "),
             "{upgraded}"
         );
         let hang = Options {
@@ -3640,14 +3645,17 @@ mod tests {
         }
 
         fn settings(&self) -> Settings {
-            settings(
-                Flags {
-                    kubeconfig: Some(self.0.clone()),
-                    ..Flags::default()
-                },
-                "/home/alice/.config/l8s",
-                "/home/alice/.cache/l8s",
-            )
+            Settings {
+                helm: crate::test_support::helm(),
+                ..settings(
+                    Flags {
+                        kubeconfig: Some(self.0.clone()),
+                        ..Flags::default()
+                    },
+                    "/home/alice/.config/l8s",
+                    "/home/alice/.cache/l8s",
+                )
+            }
         }
     }
 
@@ -4006,7 +4014,7 @@ mod tests {
         .0
         .to_string();
         assert!(
-            planned.contains("helm upgrade --install --skip-crds lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha "),
+            planned.contains(" upgrade --install --skip-crds lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha "),
             "{planned}"
         );
     }
@@ -4042,7 +4050,7 @@ mod tests {
             .0
             .to_string();
         assert!(
-            planned.contains("helm upgrade --install --skip-crds lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha "),
+            planned.contains(" upgrade --install --skip-crds lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha "),
             "{planned}"
         );
     }
@@ -4203,16 +4211,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn an_install_without_helm_stops_before_it_starts() {
-        let refused = {
-            let _fork = FORK.lock().unwrap();
-            check_helm(Path::new("/nonexistent/l8s-test/helm"))
-        }
-        .unwrap_err();
-        golden("install-no-helm", &format!("{refused}\n"));
-    }
-
     #[test]
     fn a_device_plugin_found_is_left_as_it_is_even_when_l8s_can_t_read_kube_system_s_releases() {
         let rocm: DaemonSet = serde_json::from_value(json!({
@@ -4403,7 +4401,7 @@ mod tests {
         );
         assert!(
             advice.contains(&format!(
-                "revision 2, the last Helm deployed, with helm rollback lemonade 2 {},",
+                "revision 2, the last Helm deployed, with /home/alice/.cache/l8s/helm-v4.3.3/helm rollback lemonade 2 {},",
                 flags("lemonade")
             )),
             "{advice}"
@@ -4416,7 +4414,7 @@ mod tests {
         );
         assert!(
             advice.contains(&format!(
-                "from helm history lemonade {0}, with helm rollback lemonade {0} <revision>",
+                "from /home/alice/.cache/l8s/helm-v4.3.3/helm history lemonade {0}, with /home/alice/.cache/l8s/helm-v4.3.3/helm rollback lemonade {0} <revision>",
                 flags("lemonade")
             )),
             "{advice}"
@@ -4430,7 +4428,7 @@ mod tests {
         assert!(
             advice.contains("as uninstalling")
                 && advice.contains(&format!(
-                    "finish the uninstall with helm uninstall lemonade {}",
+                    "finish the uninstall with /home/alice/.cache/l8s/helm-v4.3.3/helm uninstall lemonade {}",
                     flags("ai")
                 )),
             "{advice}"
@@ -4443,7 +4441,7 @@ mod tests {
         );
         assert!(
             advice.contains(&format!(
-                "remove it with helm uninstall lemonade {}",
+                "remove it with /home/alice/.cache/l8s/helm-v4.3.3/helm uninstall lemonade {}",
                 flags("ai")
             )),
             "{advice}"
@@ -4461,7 +4459,7 @@ mod tests {
             true,
         );
         assert!(
-            advice.contains("with sudo helm rollback lemonade 1 --namespace lemonade --kubeconfig /etc/rancher/k3s/k3s.yaml,"),
+            advice.contains("with sudo /home/alice/.cache/l8s/helm-v4.3.3/helm rollback lemonade 1 --namespace lemonade --kubeconfig /etc/rancher/k3s/k3s.yaml,"),
             "{advice}"
         );
     }
@@ -4839,34 +4837,6 @@ mod tests {
             !copy_left,
             "the copy of the kubeconfig stayed after the refusal"
         );
-    }
-
-    #[test]
-    fn helm_versions_parse_from_helm_version_short() {
-        assert_eq!(helm_version("v3.22.1+g8cfa3c3"), Some((3, 22, 1)));
-        assert_eq!(helm_version("v4.3.2+g8346aaa"), Some((4, 3, 2)));
-        assert_eq!(helm_version("v3.14.0"), Some((3, 14, 0)));
-        assert_eq!(helm_version("v3.15.0-rc.1+gabc"), Some((3, 15, 0)));
-        assert_eq!(helm_version("3.14.0"), None);
-        assert_eq!(helm_version("v3.14"), None);
-        assert_eq!(helm_version("v3.14.0.1"), None);
-        assert_eq!(helm_version("v3.x.0"), None);
-        assert_eq!(helm_version(""), None);
-    }
-
-    #[test]
-    fn helm_below_the_minimum_stops_the_plan() {
-        for new_enough in ["v3.14.0+g3fc9f4b", "v3.22.1+g8cfa3c3", "v4.0.0+g99cd196"] {
-            assert_eq!(check_helm_version(new_enough), Ok(()));
-        }
-        let refused = [
-            "v3.13.3+gc8b9489",
-            "v3.0.0+ge29ce2a",
-            "Client: v2.17.0+ga690bad",
-        ]
-        .map(|old| check_helm_version(old).unwrap_err())
-        .join("\n");
-        golden("helm-too-old", &format!("{refused}\n"));
     }
 
     #[test]
