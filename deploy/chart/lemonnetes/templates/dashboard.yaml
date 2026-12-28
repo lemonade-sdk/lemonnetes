@@ -1,11 +1,7 @@
-{{- if and .Values.gateway.enabled ((.Values.metrics).dashboard) }}
+{{- if and .Values.gateway.enabled .Values.metrics.dashboard }}
 {{- $dashboards := dict }}
 {{- range $name := list "dashboard" "demo" }}
-{{- $dashboard := $.Files.Get (printf "files/%s.yaml" $name) | fromYaml }}
-{{- if hasKey $dashboard "Error" }}
-{{- fail (printf "files/%s.yaml doesn't parse: %s" $name $dashboard.Error) }}
-{{- end }}
-{{- $_ := set $dashboards $name $dashboard }}
+{{- $_ := set $dashboards $name ($.Files.Get (printf "files/%s.yaml" $name) | fromYaml) }}
 {{- end }}
 {{- $panels := dict }}
 {{- range $layout := $dashboards.demo.spec.layouts }}
@@ -19,7 +15,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ .Release.Name }}-dashboard
-  namespace: {{ required "metrics.dashboard needs metrics.namespace, where your Perses runs" .Values.metrics.namespace | quote }}
+  namespace: {{ .Values.metrics.namespace | quote }}
   labels:
     {{- include "l8s.chartLabels" . | nindent 4 }}
     app.kubernetes.io/name: l8s
