@@ -73,20 +73,14 @@ kubectl get node -o jsonpath='{.items[0].status.allocatable}'
 
 ### An install, upgrade, or rollback fails on a hook
 
-`l8s logs download` says why, and [Declare models](models.md#declare-models) covers each failure. `l8s install --values` and `l8s models add` print the Job's failing lines, then roll back to the last revision that deployed, or print the rollback to run. Lemonade keeps serving the previous models, unless the upgrade stopped it to install engine builds that need its devices.
-
-**Fix:** fix the values and upgrade again. Or roll back to the revision before the failed one, which downloads the previous models and starts Lemonade. With `3` before a failed `4`:
+`l8s logs download` says why, and [Declare models](models.md#declare-models) covers each failure. `l8s install --values` and `l8s models add` print the Job's failing lines, then roll back to the last revision that deployed, or print the rollback to run. Lemonade keeps serving the previous models, unless the upgrade stopped it to install engine builds that need its devices. **Fix:** fix the values and upgrade again. Or roll back to the revision before the failed one, which downloads the previous models and starts Lemonade. With `3` before a failed `4`:
 
 ```bash
 helm -n lemonade history lemonade
 helm -n lemonade rollback lemonade 3
 ```
 
-Good to know:
-
-- **Name the revision:** `helm rollback` without one fails after a failed upgrade on Helm 3, and on Helm 4 before 4.2.0.
-- **l8s rolls nothing back** with `HELM_DRIVER` set to `configmap` or `sql`, or once another operation has made a newer revision.
-- **A recipe that needs a device the Job lacks,** such as `flm` without an NPU, fails to import.
+Name the revision: `helm rollback` without one fails after a failed upgrade on Helm 3, and on Helm 4 before 4.2.0. l8s rolls nothing back with `HELM_DRIVER` set to `configmap` or `sql`, or once another operation has made a newer revision.
 
 ### `helm rollback --wait` times out with "Service lemonade-lemonade has no ready endpoint"
 
@@ -211,7 +205,7 @@ Without the archive's token, K3s stops with `bootstrap data already found and en
 
 ### Every upgrade and rollback fails after the Prometheus Operator's CRDs are removed
 
-The chart's PodMonitor needs them, so turn it off with `metrics: {podMonitor: {enabled: false}}` in an upgrade before you remove them. **Fix:** apply the PodMonitor CRD again, then upgrade with the monitor off.
+The chart's PodMonitor needs them. **Fix:** apply the PodMonitor CRD again, then upgrade with `metrics: {podMonitor: {enabled: false}}`.
 
 ### A model runs on the CPU, though the host has a GPU
 
@@ -255,14 +249,10 @@ K3s's certificates last a year, and K3s renews them only when it starts within 1
 
 ### The host's disk fills up
 
-K3s keeps the volume under `/var/lib/rancher/k3s/storage` by default, its size unenforced. Its audit log takes about 0.076 GB a day idle, at most 2.2 GB over its default 14 days; each day more that `l8s install --audit-days` keeps may take up to 0.15 GB.
-
-**Fix:** remove unneeded models from `models`, and upgrade. Or install K3s with `--default-local-storage-path` on a larger disk.
+K3s keeps the volume under `/var/lib/rancher/k3s/storage` by default, its size unenforced. Its audit log takes about 0.076 GB a day idle, at most 2.2 GB over its default 14 days; each day more that `l8s install --audit-days` keeps may take up to 0.15 GB. **Fix:** remove unneeded models from `models`, and upgrade. Or install K3s with `--default-local-storage-path` on a larger disk.
 
 ## Questions
 
 **How safe is it?** With the gateway, [security.md](../security.md) says what's protected, and what isn't. Without it, only the host reaches Lemonade, with no TLS and one shared key. That key can't change Lemonade's settings, but can load and delete models, read Lemonade's log and slots, and erase slots.
 
 **Does it work with other GPUs, or with NPUs?** The chart requests any device a device plugin offers, through `devices`. [The hardware](../design.md#the-hardware) lists what's tested. `flm` models on the NPU are accepted but untested ([why](../design.md#the-recipes-the-chart-accepts)).
-
-**Why Kubernetes instead of Lemonade on its own?** For one person on one host, Lemonade alone takes fewer steps. Lemonnetes adds HTTPS, a key per person, an engine per set of data tags, and several hosts behind one URL ([compared](lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own)).

@@ -13,7 +13,7 @@ Each workspace is a [hardened pod](../design.md#the-hardened-workspace-pod). It 
 
 ## Run the demo
 
-[demo.sh](../../deploy/coder/demo.sh) sets up Claude Code in a Coder workspace, answering through the gateway, on the distributions [Run it on other distributions](other-distributions.md) lists, k3d, or Windows with Rancher Desktop. CI runs it, with a small workspace, everywhere but Rancher Desktop, and on Windows in WSL2. You need:
+[demo.sh](../../deploy/coder/demo.sh) sets up Claude Code in a Coder workspace, answering through the gateway, on the distributions [Run it on other distributions](other-distributions.md) lists, k3d, or Windows with Rancher Desktop. You need:
 
 - **Tools:** `kubectl`, [Helm](https://helm.sh/docs/intro/install/) 3.17.0 or later, [jq](https://jqlang.org/download/), `curl`, `openssl`, and the [`l8s` CLI](quickstart.md#1-install).
 - **BuildKit,** for the Dockerfile's `COPY --chmod`: Docker 23.0 or later on Linux, or Rancher Desktop's `nerdctl` on Windows, with the script in Git Bash.
@@ -30,8 +30,7 @@ deploy/coder/demo.sh --distribution k3s
 Its flags:
 
 - **`--distribution`:** `k3s`, `rke2`, `kubeadm`, `k0s`, `kind`, `minikube`, `k3d`, or `rancher-desktop`.
-- **`--release`:** the release to install, or add its gateway and engine to, `lemonade` by default. Naming one the script didn't install, such as the Quickstart's, is your consent to change it.
-- **`--namespace`:** that release's namespace, `lemonade` by default.
+- **`--release` and `--namespace`:** the release to install, or add its gateway and engine to, and its namespace, both `lemonade` by default. Naming a release the script didn't install, such as the Quickstart's, is your consent to change it.
 - **`--build`:** builds the gateway's image and the `l8s` CLI from the clone, and installs the clone's chart with them.
 
 It keeps its files, including Coder's password, in `.demo`, so only you should read it. Run it again to continue after a failure, or at a new release's tag. It:
@@ -119,6 +118,7 @@ Good to know:
 - **From a terminal:** `coder ssh -t demo -- claude`, or for one answer, `coder ssh demo -- 'claude -p "<question>"'`.
 - **Fullscreen:** the image keeps the classic renderer, which always shows a permission prompt at the bottom. For fullscreen, run `CLAUDE_CODE_NO_FLICKER=1 claude`, where a prompt shows only as `Waiting for your answer (ctrl+End)` while you've scrolled up.
 - **Code in and out:** workspaces can't reach the internet, so [Work on a repository](#work-on-a-repository) moves code. For your own Git server, add its address to the egress in [agents.yaml](../../deploy/coder/agents.yaml), and its name to the template's `host_aliases`.
+- **Tools:** a minimal Debian, `git`, `curl`, `python3` with `pytest` but no `pip`, Helm, helm-unittest, and typos. A workspace can't install tools, so add yours, and a team's shell startup lines, to the [Dockerfile](../../deploy/coder/claude-code/Dockerfile).
 
 ### Permissions
 
@@ -138,10 +138,6 @@ Either way, nothing in the home folder or a repository loosens it ([settings](ht
 ### Git
 
 A repository's own config can name programs that Git runs, even on `git status`. The image's [Dockerfile](../../deploy/coder/claude-code/Dockerfile) overrides the one-value keys that name programs, such as `core.fsmonitor`, `core.hooksPath`, and `credential.helper`, and blanks every filter and textconv program. That can't cover `diff.external`, diff and merge drivers, a remote's `uploadpack`, `core.gitProxy`, or `!` aliases, so use repositories whose `.git` you made in the workspace, as [Work on a repository](#work-on-a-repository) does.
-
-### Tools
-
-The image has a minimal Debian, `git`, `curl`, `python3` with `pytest` but no `pip`, Helm, helm-unittest, and typos. A workspace can't install tools, so add yours, and a team's shell startup lines, to the [Dockerfile](../../deploy/coder/claude-code/Dockerfile).
 
 ## Work on a repository
 
@@ -189,8 +185,6 @@ Git over `coder ssh` moves your checkout into `demo` and the agent's commits out
 
 ## Add another agent
 
-An agent is an image, plus the variables that point it at the gateway.
-
 - **The image:** build it as [deploy/coder/claude-code](../../deploy/coder/claude-code/Dockerfile) does: uid 1000, home `/home/coder`, and `/etc/claude-code/ask.json` and `agentic.json`, which can hold `{}` for another agent. Coder's registry modules that install an agent at start need the internet.
 - **The API:** point an OpenAI-API agent at `https://lemonade.lemonade.svc:13308/v1`, for `/v1/chat/completions` or `/v1/responses`, with the key from the same Secret, trusting `/etc/l8s/ca.crt` for the gateway only. Responses takes only messages, function calls and their outputs, and reasoning, so not Codex's `custom_tool_call`.
 - **Update checks:** turn them off, such as OpenClaw's `update.checkOnStart`; the network blocks them.
@@ -202,8 +196,6 @@ Then copy [deploy/coder/template](../../deploy/coder/template) under another nam
 - **Anthropic doesn't support it:** Anthropic [doesn't support routing Claude Code to non-Claude models](https://code.claude.com/docs/en/llm-gateway), so a new release may break it, and the image pins one. Check its [terms for hosting Claude Code](https://code.claude.com/docs/en/legal-and-compliance) before offering it.
 - **Agents share the host's kernel, and the key is in the workspace** ([security.md](../security.md#threats)). Coder's owners can't open another person's workspace (`CODER_DISABLE_OWNER_WORKSPACE_ACCESS`), but Coder's control plane and template editors can mount any key. The template limits Coder's workspace token, so it can't fetch the person's Git SSH key or tokens.
 - **Keep Coder's MCP server off:** it acts in every workspace of the person whose login it holds. [values.yaml](../../deploy/coder/values.yaml) leaves it off; `coder exp mcp server` on a person's computer still uses their login.
-- **Claude Code's token counts read 0,** since Lemonade's Messages API reports no usage, so Claude Code estimates its context and compacts on its own, which some models handle better than others ([findings](../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)).
-- **Some models worked outside the project:** Qwen3-Coder-30B-A3B and Qwen3-30B-A3B-Instruct-2507 sometimes used files under the home folder instead of the repository, then reported success; Qwen3.6-35B-A3B never did.
 - **The home folder's size isn't enforced** on K3s's default storage, so an agent can fill the host's disk.
 
 ## Uninstall

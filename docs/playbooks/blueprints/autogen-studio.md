@@ -1,8 +1,6 @@
 # AutoGen Studio
 
-[AutoGen Studio](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/autogen-studio) is Microsoft's no-code studio for teams of AutoGen agents, version 0.4.2.2. You build a team from agents, models, tools, and stop rules in the browser, give it a task, and watch the agents work. AMD adds a gallery of ready teams.
-
-Checked with its chart 0.5.9, from the commit [Run AMD's solution blueprints](README.md) names.
+[AutoGen Studio](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/autogen-studio) is Microsoft's no-code studio for teams of AutoGen agents, version 0.4.2.2. You build a team from agents, models, tools, and stop rules in the browser, give it a task, and watch the agents work. AMD adds a gallery of ready teams. Checked with its chart 0.5.9, from the commit [Run AMD's solution blueprints](README.md) names.
 
 ## What it needs
 
@@ -58,9 +56,7 @@ Forward AutoGen Studio's port. On Windows, run it in a second PowerShell window,
 kubectl -n "$ns" port-forward svc/aimsb-autogenstudio-ag 8081:8081 >/dev/null &
 ```
 
-Open `http://localhost:8081`. **Gallery** holds AMD's teams, agents, models, and tools, **Team Builder** builds and edits teams, and **Playground** runs a team on a task and shows each agent's turn.
-
-Or run the gallery's first team, one assistant with a calculator, from the shell, through AutoGen Studio's own API in its pod, and print what each agent did:
+Open `http://localhost:8081`. **Gallery** holds AMD's teams, agents, models, and tools, **Team Builder** builds and edits teams, and **Playground** runs a team on a task and shows each agent's turn. Or run the gallery's first team, one assistant with a calculator, from the shell, through AutoGen Studio's own API in its pod, and print what each agent did:
 
 ```bash
 kubectl -n "$ns" exec -i deployment/aimsb-autogenstudio-ag -c aimsb-autogenstudio -- python3 - > team.json <<'EOF'
@@ -126,8 +122,6 @@ Each agent's turn is a request through the [key sidecar](README.md#point-a-bluep
 - **Code the model writes:** the gallery's Python tool runs it in AutoGen Studio's own container, as user 1000, in `/app/.coding`, with the pod's access: no internet, but the namespace, the gateway, and DNS. It's contained by Kubernetes, not sandboxed.
 - **The internet:** none, so the web-browsing and deep-research teams, and the webpage, Bing, and Google tools, can't reach the web.
 - **The teams, sessions, and messages:** in AutoGen Studio's database in `/app`, with no volume, so a restart of its pod loses them.
-
-[The kustomization](../../../deploy/blueprints/autogen-studio/chart/kustomization.yaml) runs the chart's start script without its installs, which fail as user 1000: the image step 3 builds holds them, pinned by hash.
 
 ## Remove it
 

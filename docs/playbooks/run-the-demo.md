@@ -26,9 +26,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
    engineParallel: 2
    ```
 
-   Each host's engine takes about 27.3 GiB of GPU memory, with a second slot for a subagent or another session ([why](agents-with-coder.md#run-the-demo)).
-
-   To issue keys as a cluster admin outside `l8s:operators`, act as a member:
+   Each host's engine takes about 27.3 GiB of GPU memory, with a second slot for a subagent or another session ([why](agents-with-coder.md#run-the-demo)). To issue keys as a cluster admin outside `l8s:operators`, act as a member:
 
    ```bash
    export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators
@@ -162,13 +160,7 @@ Do these steps in order:
 
 ### Watch the requests
 
-Run `l8s watch` on the K3s server, in a terminal beside the demo. It updates live:
-
-- **Engines:** each one's model, host, tags, busy ● and free ○ slots, and latest tokens per second and time to first token.
-- **Requests:** each request and tool call, from its person and tags through the gateway to its engine and host, ending with its outcome and time, or why it was refused.
-- **Hosts:** each host's GPU use and memory over time, or on a host with no GPU, the requests that ended there.
-
-Press **f**, **l**, or **h** for one person's, label's, or host's requests, again for the next, **p** to pause, and **q** to quit. `--compact`, or a terminal below 100 by 30, draws a small screen for a video's corner; `--plain`, or no terminal, prints a line as each request ends. It never shows a prompt, an answer, or a key.
+Run `l8s watch` on the K3s server, in a terminal beside the demo. It shows each engine's busy and free slots, each request and tool call from its person through the gateway to its engine and host, ending with its outcome, and each host's GPU use. Press **f**, **l**, or **h** for one person's, label's, or host's requests, again for the next, **p** to pause, and **q** to quit. `--plain`, or no terminal, prints a line as each request ends. It never shows a prompt, an answer, or a key.
 
 ## On one host
 

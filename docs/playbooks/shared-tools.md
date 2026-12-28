@@ -27,14 +27,11 @@ Turn on the gateway's shared tools, served as MCP at `/mcp`, and add them to Cla
    kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
    ```
 
-   - **The patch** lets the controller start under restricted Pod Security, as `l8s install`'s K3s enforces.
-   - **The ConfigMap** lets the code runner label each sandbox's pod. Without it, each call fails after a minute.
-   - **The label** keeps the controller on the K3s server of [several hosts](several-hosts.md).
-   - **Installed before the chart,** restart the controller again after the chart's install.
+   The patch lets the controller start under restricted Pod Security, as `l8s install`'s K3s enforces. The ConfigMap lets the code runner label each sandbox's pod; without it, each call fails after a minute. The label keeps the controller on the K3s server of [several hosts](several-hosts.md). Installed before the chart, restart the controller again after the chart's install.
 
    Sandboxes need user namespaces: Linux 6.3 or later and containerd 2.0 or later, as for [agents' workspaces](agents-with-coder.md#run-the-demo). On kind and minikube, also mount a whole sysfs on each node, as `deploy/coder/demo.sh` does.
 
-2. Turn tools on, with the tags whose data the code runner may receive; without tags, it serves only keys with no tags. Save this as `tools.yaml`:
+2. Turn tools on, with the tags whose data the code runner may receive; without tags, it serves only keys with no tags. Save this as `tools.yaml`, and install with it:
 
    ```yaml
    tools:
@@ -42,8 +39,6 @@ Turn on the gateway's shared tools, served as MCP at `/mcp`, and add them to Cla
      codeRunner:
        approvedFor: [finance]
    ```
-
-   Install with it:
 
    ```bash
    l8s install --no-k3s --values tools.yaml
@@ -61,15 +56,13 @@ Turn on the gateway's shared tools, served as MCP at `/mcp`, and add them to Cla
      claude mcp add --transport http -s user l8s "$L8S_MCP_URL" --header 'Authorization: Bearer ${L8S_KEY}'
      ```
 
-     On Windows, in PowerShell:
-
      ```powershell
      $env:L8S_KEY = '<the key>'
      l8s env | Invoke-Expression
      claude mcp add --transport http -s user l8s $env:L8S_MCP_URL --header 'Authorization: Bearer ${L8S_KEY}'
      ```
 
-     The single quotes leave `${L8S_KEY}` for Claude Code to expand, so its configuration holds no key. `claude mcp list` then shows the server connected, as with Claude Code 2.1.334. In a Coder workspace from the agents playbook's [template](../../deploy/coder/template/main.tf), `L8S_KEY` is already set, and the tools are at `$ANTHROPIC_BASE_URL/mcp`.
+     The single quotes leave `${L8S_KEY}` for Claude Code to expand, so its configuration holds no key. `claude mcp list` then shows the server connected. In a Coder workspace from the agents playbook's [template](../../deploy/coder/template/main.tf), `L8S_KEY` is already set, and the tools are at `$ANTHROPIC_BASE_URL/mcp`.
 
    - **Open WebUI,** 0.6.31 or newer: in Settings, Admin, Integrations, External Tool Servers, add a connection of type MCP (Streamable HTTP), with the ID `l8s`, the URL, and Bearer auth with the key. With [Connect apps](connect-apps.md#open-webui)' values, Open WebUI forgets the connection when it restarts, so add it again then. Everyone using it works at its key's tags, so limit it to the people cleared for them.
 

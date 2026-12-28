@@ -1,8 +1,6 @@
 # Deskside secure agent gateway
 
-AMD's [deskside secure agent gateway](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/platform-blueprints/deskside-secure-agent-gateway) lets you see, and contain, what a coding agent does. Claude Code's own tools are off, so it acts only through AMD's connector, whose one tool, `run`, runs each command in an [AXIS](https://github.com/ROCm/axis) sandbox: Landlock limits the files a command reaches, and seccomp its system calls and network. Its model calls go through AMD's proxy. Both write each call to one SQLite audit database.
-
-On Lemonnetes, it runs its local tier only: every model call goes through the gateway with bob's key, and nothing goes to a cloud model. Checked with the blueprint at the second commit [Run AMD's solution blueprints](README.md) names, and Claude Code 2.1.334, on kind, on the CPU.
+AMD's [deskside secure agent gateway](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/platform-blueprints/deskside-secure-agent-gateway) lets you see, and contain, what a coding agent does. Claude Code's own tools are off, so it acts only through AMD's connector, whose one tool, `run`, runs each command in an [AXIS](https://github.com/ROCm/axis) sandbox: Landlock limits the files a command reaches, and seccomp its system calls and network. Its model calls go through AMD's proxy. Both write each call to one SQLite audit database. On Lemonnetes, it runs its local tier only: every model call goes through the gateway with bob's key, and nothing goes to a cloud model. Checked with the blueprint at the second commit [Run AMD's solution blueprints](README.md) names, and Claude Code 2.1.334, on kind, on the CPU.
 
 ## Where it runs
 
@@ -12,9 +10,7 @@ It's one pod in the namespace `bp-deskside`, with three containers:
 - **`proxy`:** AMD's inference proxy, which Claude Code calls, and which audits each call.
 - **The [key sidecar](README.md#point-a-blueprint-at-the-gateway),** which the proxy calls, and which adds bob's key.
 
-So the gateway sees every model call under bob, and neither Claude Code nor the proxy holds his key. AXIS runs under restricted Pod Security, with no `/dev/kvm`, no capability, and no privilege escalation.
-
-**What reaches the model:** Claude Code's requests, on `/v1/messages`, with its system prompt, the connector's two tools, your prompts, and each command's output. The proxy forwards them unchanged, and records each one's model, size, time, and status, never its text.
+So the gateway sees every model call under bob, and neither Claude Code nor the proxy holds his key. AXIS runs under restricted Pod Security, with no `/dev/kvm`, no capability, and no privilege escalation. **What reaches the model:** Claude Code's requests, on `/v1/messages`, with its system prompt, the connector's two tools, your prompts, and each command's output. The proxy forwards them unchanged, and records each one's model, size, time, and status, never its text.
 
 ## Models
 
@@ -60,20 +56,11 @@ You need Docker with Buildx, and what [Set up a namespace](README.md#set-up-a-na
    kubectl -n "$ns" rollout status deployment/deskside --timeout=10m
    ```
 
-[The blueprint's folder](../../../deploy/blueprints/deskside-secure-agent-gateway) sets:
-
-- **The image** step 2 builds: AMD's proxy and connector, with [a patch](#check-that-the-audit-fails-closed) for `AUDIT_REQUIRED=1`, their npm packages with fixed versions of six that had high or critical vulnerabilities, AXIS, and Claude Code, checked by its SHA-256.
-- **Claude Code's tools:** managed settings, which the agent can't change, give it only the connector's tools, `run` and `session_info`, and deny every built-in one, such as Bash, Read, Write, and WebFetch. They also fix its environment and the connector's, so a project settings file a command writes into the workspace can't change them.
-- **AXIS's policy:** AMD's own for an unprivileged machine, [axis-policy-native.yaml](https://github.com/amd-enterprise-ai/solution-blueprints/blob/bb233d0cc997c3da39fd8f5d1263103f2140c466/platform-blueprints/deskside-secure-agent-gateway/stack/platforms/halo/axis-policy-native.yaml).
-- **The proxy's settings:** `LEMON_UPSTREAM` is the key sidecar; `LEMON_ROUTER=off`, so it consults no router; no frontier key; and `GPU_TELEMETRY=off`.
-- **One volume,** 5 GiB at `/data`: the audit database, Claude Code's home folder, and the workspace, `/data/work`.
-- **One session:** both planes take the pod's name as their session, and record the user as bob, in `AXIS_USER`.
+In [the blueprint's folder](../../../deploy/blueprints/deskside-secure-agent-gateway), managed settings, which the agent can't change, give Claude Code only the connector's tools, `run` and `session_info`, and deny every built-in one, such as Bash, Read, Write, and WebFetch. They also fix its environment and the connector's, so a project settings file a command writes into the workspace can't change them. AXIS runs AMD's own policy for an unprivileged machine, [axis-policy-native.yaml](https://github.com/amd-enterprise-ai/solution-blueprints/blob/bb233d0cc997c3da39fd8f5d1263103f2140c466/platform-blueprints/deskside-secure-agent-gateway/stack/platforms/halo/axis-policy-native.yaml). One 5 GiB volume at `/data` holds the audit database, Claude Code's home folder, and the workspace, `/data/work`.
 
 ## Run an agent
 
-Open Claude Code in the pod's workspace with `kubectl -n "$ns" exec -it deploy/deskside -c agent -- bash -c 'cd /data/work && claude'`, the same in either shell. The first time, it asks Claude Code's first-run questions, such as its theme.
-
-Or give it one task, AMD's own check, and print its answer and the file it wrote. bash prints `ROCM_OK` last:
+Open Claude Code in the pod's workspace with `kubectl -n "$ns" exec -it deploy/deskside -c agent -- bash -c 'cd /data/work && claude'`, the same in either shell. The first time, it asks Claude Code's first-run questions, such as its theme. Or give it one task, AMD's own check, and print its answer and the file it wrote. bash prints `ROCM_OK` last:
 
 ```bash
 kubectl -n "$ns" exec deploy/deskside -c agent -- bash -c 'cd /data/work && claude -p "Use the run tool to execute exactly: echo ROCM_OK > ok.txt && cat ok.txt. Then stop." --output-format json' > agent.json
@@ -184,9 +171,9 @@ $failclosed -replace "`r", "" | kubectl -n $ns exec -i deploy/deskside -c agent 
 
 - **Who it is:** the blueprint's audit user is asserted, not authenticated, as AMD's [own notes](https://github.com/amd-enterprise-ai/solution-blueprints/blob/bb233d0cc997c3da39fd8f5d1263103f2140c466/platform-blueprints/deskside-secure-agent-gateway/stack/README.md) say: `AXIS_USER=alice` before `claude` puts `alice` in it. Anyone who can `kubectl exec` into the pod acts as bob, at his key's tags. Trust the gateway's audit for who.
 - **The audit:** a file in the pod's volume. A command in the sandbox can't read or change it, but anyone who can exec into the pod can, and it isn't shipped anywhere. If the proxy or the connector can't open it as it starts, it refuses every call. A write that fails later, such as on a full disk, is only logged, and the call goes on.
-- **Claude Code itself** isn't in AXIS's sandbox, only the commands it runs, as in AMD's design. It runs under restricted Pod Security, with no key and no internet.
+- **Claude Code itself** isn't in AXIS's sandbox, only the commands it runs, as in AMD's design. It has no key and no internet.
 - **A command in the sandbox** reads `/usr`, `/lib`, `/bin`, and `/etc`, writes the workspace, and opens no network socket, so it reaches neither the key sidecar nor the proxy. It can still open Unix sockets, which AXIS allows; the pod has none.
-- **The pod's network:** the pod reaches only DNS, the gateway, and its own namespace. Claude Code and the proxy can make DNS lookups, which leave the cluster through its DNS server; the sandbox's commands can't.
+- **The pod's network:** the pod reaches only DNS, the gateway, and its own namespace. Claude Code's and the proxy's DNS lookups leave the cluster through its DNS server.
 - **The workspace:** your code, on the pod's volume. Bring it in with `kubectl cp` or `kubectl exec`, since the pod has no internet to clone from.
 
 ## Remove it

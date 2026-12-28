@@ -26,7 +26,7 @@ A values file can name catalog models:
 models: [Qwen3-4B-Instruct-2507-GGUF, Llama-3.2-3B-Instruct-GGUF]
 ```
 
-Or declare a model in full, with the SHA-256 of every file it loads. A full entry under a catalog name replaces the catalog's:
+Or declare a model in full, with the SHA-256 of every file it loads. A full entry under a catalog name replaces the catalog's. Then upgrade with the file:
 
 ```yaml
 # models.yaml
@@ -44,8 +44,6 @@ models:
         files:
           Qwen3-0.6B-Q4_0.gguf: "33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb"
 ```
-
-Upgrade with the file:
 
 ```bash
 l8s install --values models.yaml
@@ -181,11 +179,7 @@ kubectl -n lemonade port-forward svc/lemonade-lemonade 13305
 | Lemonade's web app | No: use [Open WebUI](connect-apps.md#open-webui) | Not tried |
 | Realtime transcription, image edits, and video | No | Not tried |
 
-To configure Lemonade, set these in values:
-
-- **`backend`:** the llama.cpp build: `auto`, `vulkan`, `rocm`, `cuda`, or `cpu`.
-- **`settings`:** Lemonade's settings, by their `config.json` names, such as `ctx_size` or `llamacpp.vulkan_args`.
-- **`recipeOptions`:** a model's own options, such as `ctx_size` or `llamacpp_args`.
+To configure Lemonade, set values: `backend`, the llama.cpp build (`auto`, `vulkan`, `rocm`, `cuda`, or `cpu`); `settings`, by their `config.json` names, such as `llamacpp.vulkan_args`; and a model's own `recipeOptions`, such as `llamacpp_args`.
 
 ### What the chart sets
 
@@ -203,13 +197,7 @@ The catalog marks whether each model thinks, and `l8s models show` says which:
 - **`thinking: optional`:** the chat template takes `enable_thinking`, as in Qwen3. Its engines start with thinking off ([why](../design.md#thinking-off-and-each-cards-sampling)).
 - **`thinking: always`:** the card says it always thinks, as for gpt-oss, or gives no reliable way off.
 
-A request turns thinking on with `{"chat_template_kwargs": {"enable_thinking": true}}`, or with a reasoning effort:
-
-| Route | Field | Thinking |
-| --- | --- | --- |
-| `/v1/chat/completions` | `reasoning_effort` | Off for `none`, `off`, or `minimal`, on for any other |
-| `/v1/responses` | `reasoning.effort` | The same |
-| `/v1/messages` | `thinking` | Stays off |
+A request turns thinking on with `{"chat_template_kwargs": {"enable_thinking": true}}`, or with a reasoning effort: `reasoning_effort` on `/v1/chat/completions`, or `reasoning.effort` on `/v1/responses`, is off for `none`, `off`, or `minimal`, and on for any other. `thinking` on `/v1/messages` leaves it off.
 
 The gateway then fills in the card's sampling for that mode, `thinkingSampling` or `sampling`, in each field the request leaves out.
 
@@ -222,7 +210,7 @@ The gateway then fills in the card's sampling for that mode, `thinkingSampling` 
 
 Each engine is a full copy of its model, with KV cache for `engineParallel` requests at once, each of `ctxSize` tokens. `engineParallel` is 4 by default, and 2 where `l8s install` runs engines on the CPU, unless a `--values` file sets it. A lower one fits more engines, with more requests waiting at the gateway. `l8s models show` gives a model's `ctxSize`, its KV cache per token, and an engine's memory on the CPU and a GPU.
 
-`ctxSize` sets a `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm` engine's context. Without one, an engine gets its model's `ctxSize` from the catalog on a device, or else 16,384, and 4,096 on the CPU. Agents need at least 16,384, since Claude Code's first request alone is 9,600 to 9,800 tokens ([findings](../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)).
+`ctxSize` sets a `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm` engine's context. Without one, an engine gets its model's `ctxSize` from the catalog on a device, or else 16,384, and 4,096 on the CPU. Agents need at least 16,384 ([findings](../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)).
 
 Changing an engine's tags makes new engines under new names, and the old ones' answers not yet streamed are withheld. Removing an engine, or changing its context or model, lets its open answers finish. Lemonade unloads each old engine once its answers end, so no engine holds data of two labels.
 
@@ -263,7 +251,7 @@ With the gateway, Lemonade's pod requests 512 MiB of host memory, plus its engin
   - its KV cache, counted as on a GPU;
   - a compute buffer: for llama.cpp, its batch times `computeKiBPerToken` and 2 bytes per token of `ctxSize`, plus 27 MiB, and a vision model's `computeMiB`; for other recipes, `computeMiB`.
 
-The catalog's larger models run on the CPU too, at about twice their files' size. On the CPU, 2 slots serve one person as fast as 4, in 1,154 MiB less for the default model. With 1 slot, Open WebUI's title and tags requests wait behind the chat. Each slot's KV cache is held from the engine's start, so memory doesn't vary with the load.
+Each slot's KV cache is held from the engine's start, so memory doesn't vary with the load. With 1 slot, Open WebUI's title and tags requests wait behind the chat.
 
 ### A model the catalog hasn't measured, on the CPU
 
@@ -281,9 +269,4 @@ python3 .github/scripts/measure-compute.py --cache ~/l8s-measure --logs ~/l8s-me
 
 It runs llama.cpp on the model at two contexts and prints the lines to add to the model's entry; add them, and install with the file again. The machine needs memory for the model's files, plus its KV cache for 4 slots of 8,192 tokens. With too little for llama.cpp's own copy of the weights, add `--no-repack`. It refuses a model with a draft model, or the `mtp` or `dflash` label.
 
-To measure a whisper.cpp, Kokoro, or stable-diffusion.cpp model:
-
-1. Serve it on the CPU with `resources.requests.memory` set, and restart Lemonade's pod.
-2. Read the container's `/sys/fs/cgroup/memory.current`.
-3. Send the model the largest request the gateway takes, and read `/sys/fs/cgroup/memory.peak`.
-4. Set `computeMiB` to the rise, minus `weightsMiB`, rounded up.
+To measure a whisper.cpp, Kokoro, or stable-diffusion.cpp model, serve it on the CPU with `resources.requests.memory` set, restart Lemonade's pod, and read the container's `/sys/fs/cgroup/memory.current`. Send the model the largest request the gateway takes, read `/sys/fs/cgroup/memory.peak`, and set `computeMiB` to the rise, minus `weightsMiB`, rounded up.

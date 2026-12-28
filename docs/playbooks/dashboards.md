@@ -73,8 +73,6 @@ kube-prometheus-stack runs the Prometheus Operator and one Prometheus, which rea
 
 Good to know:
 
-- **Nothing else runs:** [its values](../../deploy/monitoring/kube-prometheus-stack.yaml) leave out Alertmanager, Grafana, and the rest. [Perses's values](../../deploy/monitoring/perses.yaml) make Perses read-only.
-- **Network:** only Perses reaches Prometheus, and only Prometheus reaches node-exporter, kube-state-metrics, and the Operator. Prometheus's and kube-state-metrics' egress stays open, since the nodes' and API server's addresses differ by cluster.
 - **Storage:** 7 days, at most 2 GB, on the node's disk in Prometheus's pod, so a pod restart starts the graphs over.
 - **Another namespace:** if Lemonnetes, or its tools' sandboxes, run outside `lemonade` and `lemonade-sandboxes`, edit [kube-prometheus-stack.yaml](../../deploy/monitoring/kube-prometheus-stack.yaml) to match: kube-state-metrics' `namespaces` and relabeling, and the namespaces cAdvisor's relabeling keeps and blanks pod names in. kube-state-metrics reads its config only as it starts, so after the upgrade, run `kubectl -n monitoring rollout restart deploy/kube-prometheus-stack-kube-state-metrics`.
 
@@ -117,13 +115,7 @@ How to read them:
 - **Lines** are named for their node or ModelDeployment. Chat is blue, and agents amber. p50 over 5 minutes is solid, p95 dashed, and p95 over 24 hours dotted.
 - **Tables** in the Cluster section list only what's wrong, with one row reading None when all is well.
 
-Only the tiles with a limit turn yellow or red:
-
-- **Nodes not ready, Engines not ready:** red at 1 or more.
-- **Control, Lemonade reachable:** red when stale or unreachable.
-- **Longest wait:** yellow at 150 s; red at 300 s, `gateway.slotWaitSeconds`'s default, then `engine_busy`.
-- **GPU memory:** yellow at 85%; red at 95%, where the next model may not fit.
-- **Certificate expires in:** yellow under 30 days, when `L8sCertificateExpiring` fires; red once expired.
+Only the tiles with a limit turn yellow or red, such as **Longest wait** at 150 s and 300 s, where `engine_busy` starts, and **GPU memory** at 85% and 95%.
 
 The graphs whose titles need more:
 

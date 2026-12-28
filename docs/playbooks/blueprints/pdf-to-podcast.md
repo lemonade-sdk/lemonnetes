@@ -1,8 +1,6 @@
 # PDF to podcast
 
-[PDF to podcast](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/pdf-to-podcast) turns a PDF into a podcast: two hosts talk through the document, or one host reads a summary. You upload a PDF and pick the voices and a length, and the page shows the transcript and plays the MP3.
-
-Checked with its chart 0.3.0 and images 0.3.0, from the commit [Run AMD's solution blueprints](README.md) names.
+[PDF to podcast](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/pdf-to-podcast) turns a PDF into a podcast: two hosts talk through the document, or one host reads a summary. You upload a PDF and pick the voices and a length, and the page shows the transcript and plays the MP3. Checked with its chart 0.3.0 and images 0.3.0, from the commit [Run AMD's solution blueprints](README.md) names.
 
 ## What it needs
 
@@ -54,7 +52,7 @@ Checked with its chart 0.3.0 and images 0.3.0, from the commit [Run AMD's soluti
    kubectl -n "$ns" rollout status deployment/aimsb-pdf-to-podcast-pp-app deployment/aimsb-pdf-to-podcast-pp-celery-worker deployment/aimsb-pdf-to-podcast-pp-frontend deployment/aimsb-pdf-to-podcast-pp-redis --timeout=15m
    ```
 
-5. Download the models that convert PDFs to text, then close the internet: close the key, connect the namespace again without `--internet`, with `--label` if it holds tagged data, and restart the app, so its sidecar takes the new key at once. The same lines run in either shell:
+5. Download the models that convert PDFs to text, then close the internet: close the key, connect the namespace again without `--internet`, with `--label` if it holds tagged data, and restart the app, so its sidecar takes the new key at once. The first line puts docling's layout and table models, about 506 MiB, on the app's volume, where the offline worker reads them; without them, a PDF fails with `Cannot find an appropriate cached snapshot folder`. The same lines run in either shell:
 
    ```bash
    kubectl -n "$ns" exec deployment/aimsb-pdf-to-podcast-pp-celery-worker -- env HF_HUB_OFFLINE=0 python -c 'from docling.datamodel.base_models import InputFormat; from docling.datamodel.pipeline_options import PdfPipelineOptions; from docling.document_converter import DocumentConverter, PdfFormatOption; DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=PdfPipelineOptions(do_ocr=False))}).initialize_pipeline(InputFormat.PDF)'
@@ -64,8 +62,6 @@ Checked with its chart 0.3.0 and images 0.3.0, from the commit [Run AMD's soluti
    kubectl -n "$ns" rollout status deployment/aimsb-pdf-to-podcast-pp-app --timeout=15m
    ```
 
-   The first line puts docling's layout and table models, about 506 MiB, on the app's volume, where the offline worker reads them. Without them, a PDF fails with `Cannot find an appropriate cached snapshot folder`.
-
 ## Make a podcast
 
 Forward the page's port. On Windows, run it in a second PowerShell window, without `>/dev/null &`:
@@ -74,9 +70,7 @@ Forward the page's port. On Windows, run it in a second PowerShell window, witho
 kubectl -n "$ns" port-forward svc/aimsb-pdf-to-podcast-pp-frontend 7860:7860 >/dev/null &
 ```
 
-Open `http://localhost:7860`. Upload a PDF, or pick **Use example** and **Load example** for AMD's sample text, keep the voices, and press **Generate Podcast**. The page shows each step, then a player and the transcript.
-
-Or make one from the shell, through the app's API. Forward its port too, on Windows in another PowerShell window:
+Open `http://localhost:7860`. Upload a PDF, or pick **Use example** and **Load example** for AMD's sample text, keep the voices, and press **Generate Podcast**. The page shows each step, then a player and the transcript. Or make one from the shell, through the app's API. Forward its port too, on Windows in another PowerShell window:
 
 ```bash
 kubectl -n "$ns" port-forward svc/aimsb-pdf-to-podcast-pp-app 8000:8000 >/dev/null &
@@ -119,12 +113,6 @@ A worker converts each PDF to text with docling's models, outside the gateway. T
 - **Who reads a podcast:** anyone who reaches the app's ports and knows its ID and user name, which anyone can set; the page uses `test-userid`.
 - **Web pages:** while the port-forward runs, a page open in your browser can start a podcast, as bob, though the API's missing CORS headers keep it from reading answers. The page on port 7860 lets pages from any `localhost` port read it. Stop the port-forwards when you're done.
 - **The internet:** none after step 5. The page sends Gradio no usage data: the app turns it off.
-
-[The kustomization](../../../deploy/blueprints/pdf-to-podcast/chart/kustomization.yaml) and [its values](../../../deploy/blueprints/pdf-to-podcast/chart/values.yaml) set:
-
-- **The image** step 3 builds: AMD's, with its chat client's limit of 150 seconds a request raised to 900, and its packages past every HIGH or CRITICAL vulnerability with a fix, by Trivy.
-- **The app's volume** as `ReadWriteOnce` from `local-path`, so the app and the worker share one host, in place of AMD's NFS. The worker holds no key.
-- **Memory** near each container's peak, from a 4-page PDF: a longer one takes more.
 
 ## Remove it
 
