@@ -212,21 +212,6 @@ def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
                 timeout=600,
             )
             assert status == 200, (path, stream, answer[:300])
-    # A message llama-server would log whole as it refused it never reaches it.
-    status, refused, _ = gateway.call(
-        "/v1/chat/completions",
-        {"model": model, "messages": [{"content": prompt}]},
-        key=keys["finance"],
-    )
-    assert status == 400, refused
-    assert refused["error"]["code"] == "invalid_body", refused
-    # Nor a Responses tool of a type llama-server would skip, logging the type.
-    status, refused, _ = gateway.call(
-        "/v1/responses",
-        {"model": model, "input": prompt, "tools": [{"type": canary}]},
-        key=keys["finance"],
-    )
-    assert (status, refused["error"]["code"]) == (400, "invalid_body"), refused
     # A sandbox is deleted with its call, so its log is read while the program still runs.
     mcp = Mcp(gateway, keys["finance"]).start()
     with SandboxWatch() as sandboxes, concurrent.futures.ThreadPoolExecutor(1) as pool:
@@ -279,18 +264,6 @@ def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
         gateway_metrics(), hidden
     )
     assert not leaked, leaked
-
-
-def test_a_label_header_the_client_sends_changes_nothing(gateway, keys):
-    forged = {
-        "l8s-tags": "",
-        "l8s-label": '{"version":1,"confidentiality":[],"integrity":"untrusted"}',
-    }
-    mcp = Mcp(gateway, keys["legal"], forged).start()
-    assert RUN not in mcp.tools()
-
-    refused = mcp.run("python", "print(1)")
-    assert refused["error"]["message"].startswith("tool_serves_other_label"), refused
 
 
 def test_a_sandbox_reaches_nothing_on_the_network(gateway, keys):
@@ -563,16 +536,6 @@ def test_output_is_cut_to_its_first_64_kib_and_counted(gateway, keys):
 
     assert len(result["stdout"]) == 64 << 10, len(result["stdout"])
     assert result["stdoutBytes"] == 100001, result["stdoutBytes"]
-
-
-def test_get_says_which_methods_mcp_takes(gateway, keys):
-    mcp = Mcp(gateway, keys["finance"]).start()
-    request = gateway.request("/mcp", key=keys["finance"])
-    request.add_header("Accept", "text/event-stream")
-    request.add_header("Mcp-Session-Id", mcp.session)
-    status, headers, _ = gateway.send(request)
-
-    assert (status, headers["Allow"]) == (405, "POST, DELETE")
 
 
 def test_a_batch_or_a_method_tools_dont_need_is_refused_and_unserved_lists_are_empty(

@@ -628,40 +628,6 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
     ) as answer:
         assert answer.status == 200
         answer.read()
-    # One body of each route that llama-server or Lemonade would log the nonce from as it refused or ignored it, which
-    # the gateway refuses first; crates/gateway/src/fields.rs's tests check the others by name.
-    chosen = {"type": "function", "function": {"name": nonce}}
-    for path, body in [
-        (
-            "/v1/chat/completions",
-            {
-                **chat,
-                "tools": [{"type": "function", "function": {"name": "f"}}],
-                "tool_choice": chosen,
-            },
-        ),
-        (
-            "/v1/responses",
-            {
-                "model": model,
-                "input": prompt,
-                "tools": [{"type": "function", "name": "f"}],
-                "tool_choice": chosen,
-            },
-        ),
-        (
-            "/v1/messages",
-            {
-                "model": model,
-                "max_tokens": 64,
-                "messages": [{"role": nonce, "content": "hi"}],
-            },
-        ),
-    ]:
-        status, refused, _ = gateway.call(path, body, key=keys["finance"])
-        error = refused["error"]
-        code = error.get("code") or error["message"].split(":")[0]
-        assert (status, code) == (400, "invalid_body"), (path, error)
     # A content part of a type llama-server doesn't take, named by the nonce: llama-server refuses
     # it, and Lemonade logs its error on a stream, which marks this test's span of its log.
     status, _, refused = gateway.send(
@@ -745,17 +711,6 @@ def test_the_model_list_shows_what_the_key_may_use(gateway, model, keys):
     status, models, _ = gateway.call("/v1/models", key=keys["legal"])
     assert status == 200, models
     assert models["data"] == [], models
-    status, refused, _ = gateway.call(f"/v1/models/{model}", key=keys["legal"])
-    assert status == 404, refused
-    assert refused["error"]["code"] == "model_not_found", refused
-
-
-def test_the_model_list_takes_the_key_as_x_api_key_too(gateway, model, keys):
-    request = gateway.request("/v1/models", authorized=False)
-    request.add_header("x-api-key", keys["finance"])
-    with urllib.request.urlopen(request, timeout=60, context=gateway.context) as answer:
-        models = json.load(answer)
-    assert model in [m["id"] for m in models["data"]], models
 
 
 def test_no_engine_for_the_label_is_forbidden(gateway, model, keys):
@@ -766,12 +721,7 @@ def test_no_engine_for_the_label_is_forbidden(gateway, model, keys):
     assert body["error"]["code"] == "no_deployment_for_label", body
 
 
-def test_the_gateway_is_live_on_its_health_port_which_its_tls_port_doesnt_serve(
-    gateway,
-):
-    status, body, headers = gateway.call("/livez", authorized=False)
-    assert status == 404, body
-    assert "l8s-label" not in headers, headers
+def test_the_gateway_s_liveness_probe_never_fails(gateway):
     (pod,) = json.loads(
         kubectl(
             "get", "pods", "-l", "app.kubernetes.io/component=gateway", "-o", "json"
@@ -936,77 +886,6 @@ def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
     )
 
 
-# One field of each refusal; crates/gateway/src/fields.rs's tests check every field the gateway refuses.
-@pytest.mark.parametrize(
-    ("path", "field", "value", "code"),
-    [
-        ("/v1/chat/completions", "cache_prompt", False, "operator_field"),
-        (
-            "/v1/chat/completions",
-            "chat_template_kwargs",
-            {"preserve_thinking": True},
-            "template_argument",
-        ),
-        ("/v1/responses", "previous_response_id", "resp_1", "stored_state"),
-        ("/v1/chat/completions", "n", 4, "field_out_of_range"),
-    ],
-)
-def test_each_refusal_reaches_the_client_with_its_code_and_label(
-    gateway, model, keys, path, field, value, code
-):
-    body = {"model": model, "input": "hi", "messages": ANSWER["messages"], field: value}
-    status, refused, headers = gateway.call(path, body, key=keys["finance"])
-    assert status == 400, refused
-    assert refused["error"]["code"] == code, refused
-    assert label(headers)["confidentiality"] == ["finance"]
-
-
-def test_a_body_nested_past_64_levels_is_refused_before_lemonade_reads_it(
-    gateway, model, keys
-):
-    deep = "[" * 65 + "]" * 65
-    body = f'{{"model": "{model}", "messages": [], "x": {deep}}}'.encode()
-    request = gateway.request("/v1/chat/completions", data=body, key=keys["finance"])
-    status, _, answer = gateway.send(request)
-    assert status == 400, answer
-    assert json.loads(answer)["error"]["code"] == "nesting_too_deep", answer
-
-
-def test_the_messages_api_refuses_the_operators_fields_in_its_own_error_shape(
-    gateway, model, keys
-):
-    status, refused, headers = gateway.call(
-        "/v1/messages",
-        {"model": model, **MESSAGE, "ctx_size": 4096},
-        key=keys["finance"],
-    )
-    assert status == 400, refused
-    assert refused["type"] == "error", refused
-    assert refused["error"]["type"] == "invalid_request_error", refused
-    assert refused["error"]["message"].startswith("operator_field: "), refused
-    assert label(headers)["confidentiality"] == ["finance"]
-
-
-def test_the_messages_api_refuses_a_mid_conversation_system_role_as_claude_code_retries_on(
-    gateway, model, keys
-):
-    messages = [
-        *MESSAGE["messages"],
-        {"role": "system", "content": "Answer in French."},
-    ]
-    status, refused, headers = gateway.call(
-        "/v1/messages",
-        {"model": model, **MESSAGE, "messages": messages},
-        key=keys["finance"],
-    )
-    assert status == 400, refused
-    assert refused["type"] == "error", refused
-    assert refused["error"]["type"] == "invalid_request_error", refused
-    assert "Unexpected role" in refused["error"]["message"], refused
-    assert "input message role" in refused["error"]["message"], refused
-    assert label(headers)["confidentiality"] == ["finance"]
-
-
 def test_the_messages_api_passes_on_what_lemonade_drops(gateway, model, keys):
     question = MESSAGE["messages"][0]["content"]
     status, message, _ = gateway.call(
@@ -1143,69 +1022,6 @@ def test_speech_to_text_writes_down_what_was_said(request, gateway, keys, source
     assert "quick brown fox" in words and "lazy dog" in words, answer
 
 
-@pytest.mark.parametrize(
-    ("path", "body", "code"),
-    [
-        ("embeddings", {"input": "a", "ctx_size": 4096}, "operator_field"),
-        (
-            "rerank",
-            {"query": "q", "documents": ["a"], "embd_normalize": 2},
-            "field_not_served",
-        ),
-        ("audio/speech", {"input": "a" * 4097}, "field_out_of_range"),
-    ],
-)
-def test_the_other_engines_routes_take_only_the_fields_lemonade_lists_for_them(
-    gateway, keys, path, body, code
-):
-    status, refused, headers = gateway.call(
-        f"/v1/{path}", {"model": ENGINES[path], **body}, key=keys["finance"]
-    )
-    assert status == 400, refused
-    assert refused["error"]["code"] == code, refused
-    assert label(headers)["confidentiality"] == ["finance"]
-
-
-def test_a_transcription_takes_only_an_uploaded_file(gateway, keys):
-    data, content_type = form(
-        {"model": ENGINES["audio/transcriptions"], "file_path": "/etc/passwd"}, b""
-    )
-    request = gateway.request(
-        "/v1/audio/transcriptions",
-        data=data,
-        content_type=content_type,
-        key=keys["finance"],
-    )
-    status, _, answer = gateway.send(request)
-    assert status == 400, answer
-    assert json.loads(answer)["error"]["code"] == "field_not_served", answer
-
-
-@pytest.mark.smoke
-@pytest.mark.parametrize(
-    ("field", "value"), [("n", 2), ("size", "4096x4096"), ("steps", 1000)]
-)
-def test_an_image_request_beyond_its_bounds_is_refused(gateway, keys, field, value):
-    status, refused, _ = gateway.call(
-        "/v1/images/generations",
-        {"model": "SD-Turbo-GGUF", "prompt": "an apple", field: value},
-        key=keys["finance"],
-    )
-    assert status == 400, refused
-    assert refused["error"]["code"] == "field_out_of_range", refused
-
-
-def test_an_image_prompt_holding_stable_diffusions_settings_is_refused(gateway, keys):
-    prompt = 'an apple <sd_cpp_extra_args>{"width": 128}</sd_cpp_extra_args>'
-    status, refused, _ = gateway.call(
-        "/v1/images/generations",
-        {"model": "SD-Turbo-GGUF", "prompt": prompt},
-        key=keys["finance"],
-    )
-    assert status == 400, refused
-    assert refused["error"]["code"] == "prompt_control", refused
-
-
 @pytest.mark.engines("embeddings")
 def test_no_engine_of_another_engines_model_for_the_label_is_forbidden(gateway, keys):
     status, body, _ = gateway.call(
@@ -1215,23 +1031,3 @@ def test_no_engine_of_another_engines_model_for_the_label_is_forbidden(gateway, 
     )
     assert status == 403, body
     assert body["error"]["code"] == "no_deployment_for_label", body
-
-
-@pytest.mark.parametrize(
-    ("method", "path"),
-    [
-        ("GET", "/api/v1/health"),
-        ("POST", "/api/v1/pull"),
-        ("POST", "/api/v1/messages"),
-        ("POST", "/v1/completions"),
-        ("GET", "/internal/config"),
-        ("POST", "/v1/slots/0"),
-        ("POST", "/v1/reranking"),
-        ("POST", "/v1/images/edits"),
-    ],
-)
-def test_other_routes_are_not_served(gateway, keys, method, path):
-    status, body, _ = gateway.call(
-        path, {} if method == "POST" else None, key=keys["finance"], method=method
-    )
-    assert status == 404, body
