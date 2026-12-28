@@ -6,7 +6,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use control::policy::Label;
 use control::{ErrorCode, ErrorReply};
-use http::header::{ALLOW, AUTHORIZATION, CONNECTION, RETRY_AFTER};
+use http::header::{ALLOW, AUTHORIZATION, CONNECTION, RETRY_AFTER, WWW_AUTHENTICATE};
 use http::{HeaderValue, Method, Request, StatusCode};
 use http_body_util::{BodyExt, Empty, Full};
 use serde_json::{Value, json};
@@ -224,6 +224,40 @@ async fn an_unknown_key_is_refused_before_its_body_is_read_unlabeled_and_closing
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let refusal: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(refusal["error"]["code"], "invalid_api_key");
+}
+
+#[tokio::test]
+async fn a_bearer_key_is_read_whatever_the_schemes_case_and_every_401_asks_for_one() {
+    let gateway = World::alice().0.gateway(config());
+    let models = |authorization: &str| {
+        Request::get("/v1/models")
+            .header(AUTHORIZATION, authorization)
+            .body(Full::new(Bytes::new()))
+            .unwrap()
+    };
+    for scheme in ["Bearer", "bearer", "BEARER", "bEaReR"] {
+        let (status, _) = called(&gateway, models(&format!("{scheme} {KEY}"))).await;
+        assert_eq!(status, StatusCode::OK, "{scheme}");
+    }
+    let keyless = Request::post(CHAT_PATH)
+        .body(Full::new(Bytes::from_static(CHAT.as_bytes())))
+        .unwrap();
+    for request in [
+        keyless,
+        models("Basic l8s-unknown"),
+        post(CHAT_PATH, "l8s-unknown", CHAT),
+        post(MESSAGES, "l8s-unknown", CHAT),
+        post("/mcp", "l8s-unknown", "{}"),
+    ] {
+        let shown = format!("{request:?}");
+        let response = gateway.clone().handle(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{shown}");
+        assert_eq!(
+            response.headers()[WWW_AUTHENTICATE],
+            r#"Bearer realm="l8s""#,
+            "{shown}"
+        );
+    }
 }
 
 #[test]
