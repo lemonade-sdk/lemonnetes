@@ -738,21 +738,39 @@ def test_lemonade_can_change_nothing_on_its_volume():
     assert any("/.config/probe" in line for line in refusals), evidence
 
 
-def until_ready(engines: list[str], reason: str = "EngineReady") -> None:
-    """Waits up to 5 minutes until the ModelDeployments of `engines` in values, but those going, are Ready for
-    `reason`, as control writes it."""
+def until_ready(
+    engines: list[str], reason: str = "EngineReady", seconds: float = 300
+) -> None:
+    """Waits up to `seconds` until each of `engines` in values has a ModelDeployment, and those not being deleted, as a
+    changed engine's old one is while it drains, are Ready for `reason`, as control writes it."""
+    deadline = time.monotonic() + seconds
     selector = f"l8s.lemonade-server.ai/engine in ({','.join(engines)})"
-    items = json.loads(
-        kubectl("get", "modeldeployments", "-l", selector, "-o", "json")
-    )["items"]
-    staying = [
-        f"modeldeployment/{i['metadata']['name']}"
-        for i in items
-        if "deletionTimestamp" not in i["metadata"]
-    ]
-    assert staying, engines
+    while True:
+        items = json.loads(
+            kubectl("get", "modeldeployments", "-l", selector, "-o", "json")
+        )["items"]
+        staying = {
+            item["metadata"]["name"]: item["metadata"]["labels"][
+                "l8s.lemonade-server.ai/engine"
+            ]
+            for item in items
+            if "deletionTimestamp" not in item["metadata"]
+        }
+        missing = set(engines) - set(staying.values())
+        if not missing:
+            break
+        assert time.monotonic() < deadline, (
+            f"no ModelDeployment of {sorted(missing)} in {seconds:.0f} s"
+        )
+        time.sleep(2)
     ready = '{.status.conditions[?(@.type=="Ready")].reason}'
-    kubectl("wait", *staying, f"--for=jsonpath={ready}={reason}", "--timeout=5m")
+    left = max(1, round(deadline - time.monotonic()))
+    kubectl(
+        "wait",
+        *(f"modeldeployment/{name}" for name in staying),
+        f"--for=jsonpath={ready}={reason}",
+        f"--timeout={left}s",
+    )
 
 
 @pytest.mark.download_files
