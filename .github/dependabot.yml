@@ -1,12 +1,16 @@
 version: 2
-# One weekly pull request for each group, and one for each of the last three entries. The Rust toolchain and the image
-# that builds with it move in one pull request of their own, since CI requires they agree, and a new Rust's image comes
-# out days after it.
+# One weekly pull request for each group, and one for each of the last three entries. Updates that can wait on another
+# change keep a group of their own, so `dependencies` never waits: the Rust toolchain and the image that builds with
+# it, since CI requires they agree, and a new Rust's image comes out days after it; and the docs fetcher's wheels and
+# images, since the Release dry run requires sources.txt to list its lxml's and Debian packages' sources.
 multi-ecosystem-groups:
   dependencies:
     schedule:
       interval: weekly
   rust:
+    schedule:
+      interval: weekly
+  docs-fetch:
     schedule:
       interval: weekly
 
@@ -24,10 +28,24 @@ updates:
       default-days: 7
 
   - package-ecosystem: pip
-    directories:
-      - /tests
-      - /deploy/docs-fetch
+    directory: /tests
     multi-ecosystem-group: dependencies
+    patterns: ["*"]
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: pip
+    directory: /deploy/docs-fetch
+    multi-ecosystem-group: docs-fetch
+    patterns: ["*"]
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: docker
+    directory: /deploy/docs-fetch
+    multi-ecosystem-group: docs-fetch
     patterns: ["*"]
     rebase-strategy: disabled
     cooldown:
@@ -63,7 +81,6 @@ updates:
     directories:
       - /deploy/coder
       - /deploy/coder/claude-code
-      - /deploy/docs-fetch
       - /deploy/open-webui
       - /tests/e2e/workspace
       - /.github/pins
