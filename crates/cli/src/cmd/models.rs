@@ -222,7 +222,18 @@ fn chart_dir(settings: &Settings) -> Result<PathBuf, String> {
     if is_local(&chart.reference) {
         return Ok(PathBuf::from(&chart.reference));
     }
-    let dir = settings.dirs.cache.join("chart");
+    // A released version never changes, so its pull serves later runs, offline too.
+    let released = chart
+        .version
+        .as_ref()
+        .filter(|_| !Path::new(&chart.reference).is_file());
+    let dir = settings
+        .dirs
+        .cache
+        .join(released.map_or_else(|| "chart".to_owned(), |version| format!("chart-{version}")));
+    if released.is_some() && dir.join("lemonnetes").join("catalog.yaml").is_file() {
+        return Ok(dir.join("lemonnetes"));
+    }
     if dir.exists() {
         fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
