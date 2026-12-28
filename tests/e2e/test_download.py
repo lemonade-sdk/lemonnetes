@@ -25,6 +25,7 @@ from conftest import (
     kubectl,
     lemonade_api,
     release,
+    restricted,
     values,
 )
 
@@ -242,40 +243,19 @@ def on_the_volume(program: str, *args: str) -> None:
         "-o",
         "jsonpath={.spec.template.spec.containers[0].image}",
     )
-    flip = {
-        "apiVersion": "v1",
-        "kind": "Pod",
-        # A name of its own, so one left by a run cut short never stops the next.
-        "metadata": {"generateName": "lemonade-on-the-volume-"},
-        "spec": {
-            "restartPolicy": "Never",
-            "securityContext": {
-                "runAsNonRoot": True,
-                "runAsUser": 10001,
-                "seccompProfile": {"type": "RuntimeDefault"},
-            },
-            "containers": [
-                {
-                    "name": "on-the-volume",
-                    "image": image,
-                    "command": ["python3", "-I", "-c", program, *args],
-                    "securityContext": {
-                        "allowPrivilegeEscalation": False,
-                        "capabilities": {"drop": ["ALL"]},
-                    },
-                    "volumeMounts": [
-                        {"name": "data", "mountPath": "/var/lib/lemonade"}
-                    ],
-                }
-            ],
-            "volumes": [
-                {
-                    "name": "data",
-                    "persistentVolumeClaim": {"claimName": "lemonade-models"},
-                }
-            ],
+    # A name of its own, so one left by a run cut short never stops the next.
+    flip = restricted(
+        {"generateName": "lemonade-on-the-volume-"},
+        image,
+        ["python3", "-I", "-c", program, *args],
+        user=10001,
+        container={
+            "volumeMounts": [{"name": "data", "mountPath": "/var/lib/lemonade"}]
         },
-    }
+        volumes=[
+            {"name": "data", "persistentVolumeClaim": {"claimName": "lemonade-models"}}
+        ],
+    )
     pod = kubectl("create", "-f", "-", "-o", "name", stdin=json.dumps(flip)).strip()
     try:
         terminated = "{.status.containerStatuses[0].state.terminated}"

@@ -12,7 +12,15 @@ import urllib.parse
 from typing import Self
 
 import pytest
-from conftest import Lemonade, forwarded, gateway_metrics, kubectl, masked, pinned
+from conftest import (
+    Lemonade,
+    forwarded,
+    gateway_metrics,
+    kubectl,
+    masked,
+    pinned,
+    restricted,
+)
 
 # The code runner's tool, as agentgateway names it: the Tool's name, then the server's own.
 RUN = "code-runner_run"
@@ -840,34 +848,17 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
         "jsonpath={.spec.template.spec.containers[0].image}",
     )
     selector = {"app.kubernetes.io/name": "l8s-canary"}
-    pod = {
-        "apiVersion": "v1",
-        "kind": "Pod",
-        "metadata": {
+    pod = restricted(
+        {
             "name": "lemonade-canary",
             "labels": selector | {"l8s.lemonade-server.ai/tool-server": "true"},
         },
-        "spec": {
-            "automountServiceAccountToken": False,
-            "securityContext": {
-                "runAsNonRoot": True,
-                "runAsUser": 65532,
-                "seccompProfile": {"type": "RuntimeDefault"},
-            },
-            "containers": [
-                {
-                    "name": "canary",
-                    "image": image,
-                    "command": ["python3", "-c", server, canary],
-                    "readinessProbe": {"tcpSocket": {"port": 8080}, "periodSeconds": 2},
-                    "securityContext": {
-                        "allowPrivilegeEscalation": False,
-                        "capabilities": {"drop": ["ALL"]},
-                    },
-                }
-            ],
-        },
-    }
+        image,
+        ["python3", "-c", server, canary],
+        user=65532,
+        container={"readinessProbe": {"tcpSocket": {"port": 8080}, "periodSeconds": 2}},
+        automountServiceAccountToken=False,
+    )
     service = {
         "apiVersion": "v1",
         "kind": "Service",
@@ -1025,37 +1016,17 @@ def test_a_key_with_tags_neither_lists_nor_calls_the_docs_fetcher(gateway, keys,
 
 @pytest.mark.usefixtures("gateway")
 def test_a_pod_with_the_docs_fetchers_labels_reaches_only_listed_hosts_through_the_proxy():
-    pod = {
-        "apiVersion": "v1",
-        "kind": "Pod",
-        "metadata": {
+    labels = {"app.kubernetes.io/name": "l8s", "app.kubernetes.io/instance": "lemonade"}
+    pod = restricted(
+        {
             "name": "as-docs-fetch",
-            "labels": {
-                "app.kubernetes.io/name": "l8s",
-                "app.kubernetes.io/instance": "lemonade",
-                "app.kubernetes.io/component": "docs-fetch",
-            },
+            "labels": labels | {"app.kubernetes.io/component": "docs-fetch"},
         },
-        "spec": {
-            "automountServiceAccountToken": False,
-            "securityContext": {
-                "runAsNonRoot": True,
-                "runAsUser": 65532,
-                "seccompProfile": {"type": "RuntimeDefault"},
-            },
-            "containers": [
-                {
-                    "name": "curl",
-                    "image": CURL,
-                    "command": ["sleep", "600"],
-                    "securityContext": {
-                        "allowPrivilegeEscalation": False,
-                        "capabilities": {"drop": ["ALL"]},
-                    },
-                }
-            ],
-        },
-    }
+        CURL,
+        ["sleep", "600"],
+        user=65532,
+        automountServiceAccountToken=False,
+    )
     kubectl("apply", "-f", "-", stdin=json.dumps(pod))
     try:
         kubectl("wait", "pod/as-docs-fetch", "--for=condition=Ready", "--timeout=3m")

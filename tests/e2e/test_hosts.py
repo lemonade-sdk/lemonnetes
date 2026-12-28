@@ -21,6 +21,7 @@ from conftest import (
     lemonade_api,
     pinned,
     release,
+    restricted,
     values,
 )
 
@@ -35,6 +36,8 @@ GGUF = "Qwen3-0.6B-Q4_0.gguf"
 SNAPSHOTS = "*/models--unsloth--Qwen3-0.6B-GGUF/snapshots/*"
 # Seconds a test with one upgrade may take: Helm's 15 minutes, then 10 for every host's Lemonade.
 UPGRADE_TIMEOUT = 25 * 60 + 60
+BUSYBOX = pinned("docker.io/library/busybox")
+SLEEP = ["sleep", "600"]
 
 
 @pytest.fixture(scope="module")
@@ -323,7 +326,7 @@ spec:
     seccompProfile: {{type: RuntimeDefault}}
   containers:
     - name: probe
-      image: {pinned("docker.io/library/busybox")}
+      image: {BUSYBOX}
       command: [sh, -c, "while true; do wget -q -T 5 -O /dev/null http://{lemonade}:13305/live && echo REACHED || echo BLOCKED; sleep 2; done"]
       securityContext:
         allowPrivilegeEscalation: false
@@ -584,32 +587,6 @@ def test_a_host_whose_model_differs_from_its_pins_registers_none_of_its_engines_
     )
 
 
-def restricted(name: str, spec: dict) -> str:
-    """kubectl run's override for a pod `name` that restricted Pod Security, which K3s enforces in a
-    namespace with no level of its own, admits, with `spec`'s fields too."""
-    return json.dumps(
-        {
-            "spec": {
-                **spec,
-                "securityContext": {
-                    "runAsNonRoot": True,
-                    "runAsUser": 65534,
-                    "seccompProfile": {"type": "RuntimeDefault"},
-                },
-                "containers": [
-                    {
-                        "name": name,
-                        "securityContext": {
-                            "allowPrivilegeEscalation": False,
-                            "capabilities": {"drop": ["ALL"]},
-                        },
-                    }
-                ],
-            }
-        }
-    )
-
-
 # Pods that would land on the untrusted host but for a pin, such as one a spoofed label satisfies.
 PREFER_UNTRUSTED = {
     "affinity": {
@@ -673,24 +650,10 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
             check=True,
         )
         for n in range(6):
-            subprocess.run(
-                [
-                    "kubectl",
-                    "-n",
-                    namespace,
-                    "run",
-                    f"holder-{n}",
-                    "--restart=Never",
-                    f"--image={pinned('docker.io/library/busybox')}",
-                    "--override-type=strategic",
-                    f"--overrides={restricted(f'holder-{n}', PREFER_UNTRUSTED)}",
-                    "--",
-                    "sleep",
-                    "600",
-                ],
-                check=True,
-                capture_output=True,
+            holder = restricted(
+                {"name": f"holder-{n}"}, BUSYBOX, SLEEP, **PREFER_UNTRUSTED
             )
+            kubectl("-n", namespace, "create", "-f", "-", stdin=json.dumps(holder))
         kubectl(
             "-n",
             namespace,
@@ -705,46 +668,15 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
         ).split()
         assert placed_on == [SERVER] * 6, placed_on
         # A pod that names its Node skips the scheduler, and the kubelet there reads its Secrets.
-        named = subprocess.run(
-            [
-                "kubectl",
-                "-n",
-                namespace,
-                "run",
-                "named",
-                "--restart=Never",
-                f"--image={pinned('docker.io/library/busybox')}",
-                "--override-type=strategic",
-                f"--overrides={restricted('named', {'nodeName': UNTRUSTED})}",
-                "--",
-                "sleep",
-                "600",
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert named.returncode != 0, named.stdout
-        assert "names or is bound to no other Node" in named.stderr, named.stderr
+        named = restricted({"name": "named"}, BUSYBOX, SLEEP, nodeName=UNTRUSTED)
+        with pytest.raises(subprocess.CalledProcessError) as refused:
+            kubectl("-n", namespace, "create", "-f", "-", stdin=json.dumps(named))
+        assert "names or is bound to no other Node" in refused.value.stderr
         # Nor may anyone bind one to another Node, as a scheduler does; to the server, they may.
-        subprocess.run(
-            [
-                "kubectl",
-                "-n",
-                namespace,
-                "run",
-                "unscheduled",
-                "--restart=Never",
-                f"--image={pinned('docker.io/library/busybox')}",
-                "--override-type=strategic",
-                f"--overrides={restricted('unscheduled', {'schedulerName': 'l8s-none'})}",
-                "--",
-                "sleep",
-                "600",
-            ],
-            check=True,
-            capture_output=True,
+        unscheduled = restricted(
+            {"name": "unscheduled"}, BUSYBOX, SLEEP, schedulerName="l8s-none"
         )
+        kubectl("-n", namespace, "create", "-f", "-", stdin=json.dumps(unscheduled))
         for node, refused in [(UNTRUSTED, True), (SERVER, False)]:
             bound = subprocess.run(
                 [
@@ -795,31 +727,12 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
                 }
             }
         }
-        subprocess.run(
-            [
-                "kubectl",
-                "-n",
-                namespace,
-                "run",
-                "unmatched",
-                "--restart=Never",
-                f"--image={pinned('docker.io/library/busybox')}",
-                "--override-type=strategic",
-                f"--overrides={restricted('unmatched', windows_or_nothing)}",
-                "--",
-                "sleep",
-                "600",
-            ],
-            check=True,
-            capture_output=True,
+        unmatched = restricted(
+            {"name": "unmatched"}, BUSYBOX, SLEEP, **windows_or_nothing
         )
+        kubectl("-n", namespace, "create", "-f", "-", stdin=json.dumps(unmatched))
         terms = json.loads(
-            subprocess.run(
-                ["kubectl", "-n", namespace, "get", "pod", "unmatched", "-o", "json"],
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout
+            kubectl("-n", namespace, "get", "pod", "unmatched", "-o", "json")
         )["spec"]["affinity"]["nodeAffinity"][
             "requiredDuringSchedulingIgnoredDuringExecution"
         ]["nodeSelectorTerms"]
@@ -855,47 +768,18 @@ def test_a_pod_where_l8s_connect_put_a_key_runs_on_the_server_and_trusts_the_gat
             check=True,
             capture_output=True,
         )
-        subprocess.run(
-            [
-                "kubectl",
-                "-n",
-                namespace,
-                "run",
-                "app",
-                "--restart=Never",
-                f"--image={pinned('docker.io/library/busybox')}",
-                "--override-type=strategic",
-                f"--overrides={restricted('app', PREFER_UNTRUSTED)}",
-                "--",
-                "sleep",
-                "600",
-            ],
-            check=True,
-            capture_output=True,
+        app = restricted({"name": "app"}, BUSYBOX, SLEEP, **PREFER_UNTRUSTED)
+        kubectl("-n", namespace, "create", "-f", "-", stdin=json.dumps(app))
+        kubectl(
+            "-n", namespace, "wait", "--for=condition=Ready", "pod/app", "--timeout=2m"
         )
-        app = ["kubectl", "-n", namespace]
-        subprocess.run(
-            [*app, "wait", "--for=condition=Ready", "pod/app", "--timeout=2m"],
-            check=True,
-            capture_output=True,
-        )
-        pod = json.loads(
-            subprocess.run(
-                [*app, "get", "pod", "app", "-o", "json"],
-                check=True,
-                capture_output=True,
-                text=True,
-            ).stdout
-        )
+        pod = json.loads(kubectl("-n", namespace, "get", "pod", "app", "-o", "json"))
         assert pod["spec"]["nodeName"] == SERVER, pod["spec"]["nodeName"]
         env = {e["name"]: e["value"] for e in pod["spec"]["containers"][0]["env"]}
         assert env["SSL_CERT_FILE"] == "/etc/l8s-ca-bundle/ca-certificates.crt", env
-        mounted = subprocess.run(
-            [*app, "exec", "app", "--", "cat", "/etc/l8s-ca-bundle/ca.crt"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
+        mounted = kubectl(
+            "-n", namespace, "exec", "app", "--", "cat", "/etc/l8s-ca-bundle/ca.crt"
+        )
         assert (
             mounted.strip()
             == pathlib.Path(os.environ["GATEWAY_CA"]).read_text().strip()
@@ -932,23 +816,13 @@ def test_a_provisioner_pod_no_scheduler_takes_is_on_the_server_and_binds_to_no_h
     name = f"provisioner-{os.urandom(3).hex()}"
     pod = ["kubectl", "-n", "kube-system"]
     try:
-        subprocess.run(
-            [
-                *pod,
-                "run",
-                name,
-                "--restart=Never",
-                "--labels=app=local-path-provisioner",
-                f"--image={pinned('docker.io/library/busybox')}",
-                "--override-type=strategic",
-                '--overrides={"spec": {"schedulerName": "l8s-none"}}',
-                "--",
-                "sleep",
-                "600",
-            ],
-            check=True,
-            capture_output=True,
+        provisioner = restricted(
+            {"name": name, "labels": {"app": "local-path-provisioner"}},
+            BUSYBOX,
+            SLEEP,
+            schedulerName="l8s-none",
         )
+        kubectl("-n", "kube-system", "create", "-f", "-", stdin=json.dumps(provisioner))
         bound = subprocess.run(
             [
                 "kubectl",
@@ -970,12 +844,9 @@ def test_a_provisioner_pod_no_scheduler_takes_is_on_the_server_and_binds_to_no_h
             text=True,
             check=False,
         )
-        node = subprocess.run(
-            [*pod, "get", "pod", name, "-o", "jsonpath={.spec.nodeName}"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
+        node = kubectl(
+            "-n", "kube-system", "get", "pod", name, "-o", "jsonpath={.spec.nodeName}"
+        )
         assert bound.returncode != 0, bound.stdout
         assert node == SERVER, node
     finally:
@@ -1014,45 +885,11 @@ def test_the_registry_lets_anyone_it_admits_pull_the_jobs_push_and_a_rocm_builde
     name = f"reach-{os.urandom(3).hex()}"
     pod = ["kubectl", "-n", "default"]
     try:
-        subprocess.run(
-            [
-                *pod,
-                "run",
-                name,
-                "--restart=Never",
-                f"--image={pinned('docker.io/library/busybox')}",
-                # The restricted Pod Security K3s enforces in default.
-                "--overrides="
-                + json.dumps(
-                    {
-                        "spec": {
-                            "securityContext": {
-                                "runAsNonRoot": True,
-                                "runAsUser": 65534,
-                                "seccompProfile": {"type": "RuntimeDefault"},
-                            },
-                            "containers": [
-                                {
-                                    "name": name,
-                                    "image": pinned("docker.io/library/busybox"),
-                                    "args": [
-                                        "sh",
-                                        "-c",
-                                        "nc -z -w 5 l8s-registry.lemonade.svc 5000 && echo reached || echo blocked",
-                                    ],
-                                    "securityContext": {
-                                        "allowPrivilegeEscalation": False,
-                                        "capabilities": {"drop": ["ALL"]},
-                                    },
-                                }
-                            ],
-                        }
-                    }
-                ),
-            ],
-            check=True,
-            capture_output=True,
+        probe = (
+            "nc -z -w 5 l8s-registry.lemonade.svc 5000 && echo reached || echo blocked"
         )
+        reach = restricted({"name": name}, BUSYBOX, ["sh", "-c", probe])
+        kubectl("-n", "default", "create", "-f", "-", stdin=json.dumps(reach))
         subprocess.run(
             [
                 *pod,

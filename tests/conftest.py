@@ -416,6 +416,43 @@ def kubectl(*args: str, stdin: str | None = None) -> str:
         raise
 
 
+def restricted(
+    metadata: dict,
+    image: str,
+    command: list[str],
+    user: int = 65534,
+    container: dict | None = None,
+    **spec: object,
+) -> dict:
+    """A Pod that restricted Pod Security admits, which runs `command` once in one container, with `spec`'s fields."""
+    return {
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": metadata,
+        "spec": {
+            "restartPolicy": "Never",
+            **spec,
+            "securityContext": {
+                "runAsNonRoot": True,
+                "runAsUser": user,
+                "seccompProfile": {"type": "RuntimeDefault"},
+            },
+            "containers": [
+                {
+                    "name": "main",
+                    "image": image,
+                    "command": command,
+                    "securityContext": {
+                        "allowPrivilegeEscalation": False,
+                        "capabilities": {"drop": ["ALL"]},
+                    },
+                    **(container or {}),
+                }
+            ],
+        },
+    }
+
+
 def lemonade_api(
     path: str, body: dict | None = None, target: str = "deploy/lemonade"
 ) -> tuple[int, dict]:
