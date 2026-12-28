@@ -75,7 +75,7 @@ CI runs every check, but run the ones that cover your change first. You need Doc
 ### Spelling, Python, the docs' blocks, Markdown, and links
 
 ```bash
-pin() { grep -om1 -- "$1[^ \"']*" "${2:-.github/pins/Dockerfile}"; }
+pin() { grep -om1 -- "$1[^ ]*" .github/pins/Dockerfile; }
 python3 -m venv .venv
 .venv/bin/pip install --require-hashes -r tests/requirements.txt
 ruff=$(sed -n 's/^  RUFF_VERSION: //p' .github/workflows/check.yml)
@@ -112,11 +112,8 @@ helm lint --strict deploy/chart/lemonnetes --set gateway.enabled=false --set sli
   helm template lemonade deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
 } > "$out/chart.yaml"
 helm template lemonade deploy/chart/lemonnetes -f "$every" | diff "$out/every.yaml" -
-crds=$(pin https://raw.githubusercontent.com/datreeio/ .github/workflows/check.yml)
-kubeconform=$(pin ghcr.io/yannh/kubeconform:)
-skip=Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool
 for kubernetes in 1.36.0 "${k3s#v}"; do
-  docker run --rm -i "$kubeconform" -strict -summary -kubernetes-version "$kubernetes" -schema-location default -schema-location "$crds" -skip "$skip" - < "$out/chart.yaml"
+  bash .github/scripts/kubeconform.sh "$kubernetes" Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool < "$out/chart.yaml"
 done
 docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart l8s-workspace-tools helm unittest lemonnetes
@@ -375,7 +372,7 @@ Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) 
   - **In the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile):** Helm, typos, Claude Code, and the Debian snapshot, which the [test workspace's](../tests/e2e/workspace/Dockerfile) matches.
   - **In the slim Lemonade image's [Dockerfile](../deploy/lemonade/Dockerfile):** `SNAPSHOT`, Debian's archive date, once Debian fixes a HIGH or CRITICAL vulnerability; the Mesa source RADV is built from; and [its sources.txt](../deploy/lemonade/sources.txt). Dependabot moves its `FROM` images.
   - **In [sources.txt](../deploy/docs-fetch/sources.txt):** the sources of the docs fetcher's copyleft code, with each change of its lxml or base image.
-  - **Elsewhere:** the versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), [install.rs](../crates/cli/src/install.rs), the README, and the playbooks, and the images in [deploy/monitoring](../deploy/monitoring) and [deploy/blueprints](../deploy/blueprints).
+  - **Elsewhere:** the versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), [install.rs](../crates/cli/src/install.rs), the README, and the playbooks; the images in [deploy/monitoring](../deploy/monitoring) and [deploy/blueprints](../deploy/blueprints); and the schemas' commits in [kubeconform.sh](scripts/kubeconform.sh), which must hold each Kubernetes the schema check runs.
 
 A pin by hand changes with its checksum or digest. A new Rust or zig also updates [about.hbs](../crates/about.hbs). Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
 
