@@ -180,25 +180,6 @@ def test_a_key_with_a_tag_the_tool_isnt_approved_for_neither_lists_nor_calls_it(
     assert refused["error"]["message"].startswith("tool_serves_other_label"), refused
 
 
-def test_the_tools_logs_and_the_gateways_metrics_hold_no_code_output_or_key(
-    gateway, keys
-):
-    nonce = secrets.token_hex(16)
-    code = f"print('{nonce}')"
-    result = ran(Mcp(gateway, keys["finance"]).start().run("python", code))
-    assert result["stdout"] == f"{nonce}\n", result
-    refused = Mcp(gateway, keys["legal"]).start().run("python", code)
-    assert refused["error"]["message"].startswith("tool_serves_other_label"), refused
-
-    hidden = {"nonce": nonce} | {f"KEY_{n.upper()}": key for n, key in keys.items()}
-    for deployment in ["gateway", "agentgateway", "code-runner"]:
-        logs = kubectl("logs", f"deploy/lemonade-{deployment}", "--all-containers")
-        leaked = masked(logs, hidden)
-        assert not leaked, (deployment, leaked)
-    leaked = masked(gateway_metrics(), hidden)
-    assert not leaked, leaked
-
-
 def every_log(namespace: str, pods: list[str] | None = None) -> dict[str, str]:
     """Each pod's log in a namespace, every container's, init containers' too, current and previous.
 
@@ -297,6 +278,8 @@ def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
         sandbox_logs = every_log(SANDBOXES, [f"pod/{name}" for name in ours])
         result = ran(running.result())
     assert result["stdout"] == f"{canary}\n", result
+    refused = Mcp(gateway, keys["legal"]).start().run("python", f"print('{canary}')")
+    assert refused["error"]["message"].startswith("tool_serves_other_label"), refused
     fetch(
         Mcp(gateway, keys["public"]).start(), f"https://kubernetes.io/docs/?q={canary}"
     )
@@ -331,7 +314,9 @@ def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
             component,
             named,
         )
-    leaked = masked("\n".join(logs.values()), hidden)
+    leaked = masked("\n".join(logs.values()), hidden) + masked(
+        gateway_metrics(), hidden
+    )
     assert not leaked, leaked
 
 
