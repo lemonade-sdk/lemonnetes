@@ -363,7 +363,7 @@ Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) 
 ## Pinned versions
 
 - **Dependabot:** the actions; the test requirements and the docs fetcher's; the Rust crates and toolchain; the base images in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; [Open WebUI's](../deploy/open-webui/values.yaml) image; Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), with [the catalog](#the-catalogs-push); [the pins file](pins/Dockerfile), with kind, K3s, and k0s held to patch releases; and the agents template's Terraform providers.
-- **Dependabot, then by hand:** zot's chart, in [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml): run `helm dependency update deploy/chart/lemonnetes`, and update [about.hbs](../crates/about.hbs). Coder's image, in the pins file: copy its tag and digest to [deploy/coder/values.yaml](../deploy/coder/values.yaml), and its chart's version to [demo.sh](../deploy/coder/demo.sh).
+- **Dependabot, then by hand:** zot's chart, in [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml): run `helm dependency update deploy/chart/lemonnetes`, and update [about.hbs](../crates/about.hbs). Coder's image, in the pins file: copy its tag and digest to [deploy/coder/values.yaml](../deploy/coder/values.yaml), and its chart's version to [demo.sh](../deploy/coder/demo.sh). The blueprints' base images: a bump changes the blueprint's image digest, so Blueprint images fails, with an annotation naming the new digest; set it in both of the playbook's build steps, bash and PowerShell, and push to Dependabot's branch.
 - **By hand:**
   - **In [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml):** every version and commit but the actions', such as Helm, ruff, cargo-deny, and the schema catalog's.
   - **In [release.yml](workflows/release.yml):** Helm, Xcode, cargo-deny, and Scoop's installer.
@@ -371,8 +371,9 @@ Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) 
   - **In the gateway's [Dockerfile](../crates/Dockerfile):** Rust's version, with each bump of rust-toolchain.toml; zig, cargo-zigbuild, cargo-auditable, and cargo-about.
   - **In the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile):** Helm, typos, Claude Code, and the Debian snapshot, which the [test workspace's](../tests/e2e/workspace/Dockerfile) matches.
   - **In the slim Lemonade image's [Dockerfile](../deploy/lemonade/Dockerfile):** `SNAPSHOT`, Debian's archive date, once Debian fixes a HIGH or CRITICAL vulnerability; the Mesa source RADV is built from; and [its sources.txt](../deploy/lemonade/sources.txt). Dependabot moves its `FROM` images.
+  - **In each blueprint's image folder, under [deploy/blueprints](../deploy/blueprints):** the base images' tags; the Debian snapshot, once Debian fixes a HIGH or CRITICAL vulnerability; and the Python requirements and npm lockfiles, made as each Dockerfile's comment says. Dependabot moves the base images' digests.
   - **In [sources.txt](../deploy/docs-fetch/sources.txt):** the sources of the docs fetcher's copyleft code, with each change of its lxml or base image.
-  - **Elsewhere:** the versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), [install.rs](../crates/cli/src/install.rs), the README, and the playbooks; the images in [deploy/monitoring](../deploy/monitoring) and [deploy/blueprints](../deploy/blueprints); and the schemas' commits in [kubeconform.sh](scripts/kubeconform.sh), which must hold each Kubernetes the schema check runs.
+  - **Elsewhere:** the versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), [install.rs](../crates/cli/src/install.rs), the README, and the playbooks; the images in [deploy/monitoring](../deploy/monitoring) and the blueprints' manifests and chart values; and the schemas' commits in [kubeconform.sh](scripts/kubeconform.sh), which must hold each Kubernetes the schema check runs.
 
 A pin by hand changes with its checksum or digest. A new Rust or zig also updates [about.hbs](../crates/about.hbs). Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
 
@@ -390,7 +391,7 @@ Issues are labeled as Lemonade's are.
 
 - **Kind and area:** `bug`, `enhancement`, or `documentation` from the issue forms; `area::chart`, `area::gateway`, `area::cli`, `area::control`, `area::tools`, `area::agents`, or `area::ci` from a pull request's files.
 - **Size:** `size::small`, 4 hours or less; `size::medium`, 1 to 2 days; or `size::large`, 2 to 5 days.
-- **`good first issue`** needs no GPU, and its mentoring note names the files, the check, and the maintainer to ask. **`rfc:open-for-comment`** marks a design in [docs/proposals](../docs/proposals), open for discussion. **`help wanted`** asks for outside experience or hardware, and **`blocked`** waits on upstream.
+- **`good first issue`** needs no GPU, and its mentoring note names the files, the check, and the maintainer to ask. **`rfc:open-for-comment`** marks a design issue, open for discussion. **`help wanted`** asks for outside experience or hardware, and **`blocked`** waits on upstream.
 - **`breaking`,** when an upgrade needs a step, and **`security`** place a pull request in the release notes.
 
 ## License

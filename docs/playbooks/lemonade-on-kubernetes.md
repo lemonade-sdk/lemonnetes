@@ -15,17 +15,17 @@ This playbook runs Lemonnetes day to day: its settings, people's keys, backups, 
 
 - **Linux on x86-64, or on Arm with `--cpu`,** with `curl`, Helm, WireGuard in the kernel (Linux 5.6 and later), and an AMD GPU with the kernel's amdgpu driver, or `--cpu`. Lemonade's GPU builds are x86-64 only, so the chart runs Lemonade on x86-64 nodes for models that need one, as every recipe but `llamacpp` does.
 - **`kernel.yama.ptrace_scope` of 1 or more,** Ubuntu's default, so an engine can't read another engine's memory through ptrace. `l8s install` stops at 0.
-- **Helm 3.17.0 or later, or Helm 4.** `l8s` stops at an older one, which can't pull the charts the playbooks pin by digest. Prefer 3.22.2 or 4.3.3 and later, past Helm's [advisories](https://github.com/helm/helm/security/advisories).
+- **Helm 3.17.0 or later, or Helm 4.** `l8s` stops at an older one.
 - **Port 13308,** so a Lemonade already on the host keeps its 13305. The two then share the GPU's memory with nothing dividing it.
-- **Windows:** an x64 computer with 16 GB of memory, Windows 11 or Windows Server 2025, WSL (`wsl --install` in a PowerShell opened as administrator, then restart), and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm; then open a new PowerShell to find its `kubectl` and `helm`. Give WSL 10 GB of memory, as the [Quickstart](quickstart.md#on-windows) does. Its install asks for 6,672 MiB: 6,544 for Lemonade, as [Size engines](models.md#size-engines) counts it, and 128 for the gateway. Engines run on the CPU, since WSL2 offers the GPU only as `/dev/dxg`, which doesn't work in pods.
-- **Disk for the audit log:** K3s's API server logs each request's metadata, about 0.076 GB a day on an idle install, and keeps 14 days of it, in at most 2.2 GB. To keep more, run `l8s install --audit-days 30`, or any number of days, each of which may take up to 0.15 GB; reruns keep the number.
+- **Windows:** Windows 11 or Windows Server 2025 on x64, with WSL (`wsl --install`) and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), set up as the [Quickstart](quickstart.md#on-windows) says. Engines run on the CPU: pods can't use WSL2's `/dev/dxg`.
+- **Disk for the audit log:** `l8s install --audit-days` sets how long K3s keeps its audit log, 14 days by default ([disk use](troubleshooting.md#the-hosts-disk-fills-up)).
 - **The CLI alone** runs on Linux, macOS, and Windows, on x86-64 or Arm, and manages a cluster elsewhere with `l8s install --no-k3s` and its other commands, as on Windows on Arm, where Rancher Desktop doesn't run. `l8s join` joins only Linux hosts.
 
 ### What `l8s install` sets on the host
 
 - **K3s,** with WireGuard between hosts and K3s's embedded registry, and AMD's GPU device plugin.
-- **Reboot after a kernel panic.** Like any kubelet, K3s's sets the kernel to reboot about 10 s after a panic or oops ([why](../security.md#the-clusters-own-hardening)). On a shared machine, pass `--no-panic-reboot` to `l8s install` and `l8s join`, so the host hangs instead until someone resets it.
-- **GPU isolation:** amdgpu's `enforce_isolation`, with the cleaner shader, on each GPU that offers it, and at each boot. A GPU then runs one process at a time and clears its local memory between them ([why](../security.md#threats)). Two engines at once decoded 13.6% less in total on ROCm, and 8.1% less on Vulkan. A Lemonade given a GPU serves more than one label on a host only with it on. `--no-gpu-isolation` turns it off, and removes l8s's udev rule.
+- **Reboot after a kernel panic,** as every kubelet sets; on a shared machine, pass `--no-panic-reboot` to `l8s install` and `l8s join` ([why](../security.md#the-clusters-own-hardening)).
+- **GPU isolation:** amdgpu's `enforce_isolation` on each GPU that offers it and its cleaner shader (`run_cleaner_shader`), so GPU processes there take turns and the shader clears local memory between them. On a GPU without either, Lemonade won't start engines of more than one label ([why, and its cost](../design.md#the-back-end-and-gpu-local-memory-cleared)). `--no-gpu-isolation` turns it off.
 
 ## Behind a corporate proxy
 
@@ -119,13 +119,11 @@ backend: rocm
 l8s install --values rocm.yaml
 ```
 
-On ROCm, an engine leaves its GPU local memory for the next process on the GPU to read. On Vulkan, the chart's `radv_clear_lds=true` clears it ([security.md](../security.md#threats)).
-
 Other common settings:
 
 | Setting | Example | Good to know |
 | --- | --- | --- |
-| Devices, by resource name | CPU only: `backend: cpu` and `devices: {amd.com/gpu: 0}`. A GPU under the device plugin's product naming: `devices: {amd.com/gpu-pro-w7900: 1}` | Yours replace `amd.com/gpu`. A count of 0 leaves one out, in later upgrades too. Back to the GPU after `--cpu`: run `l8s install` without `--cpu`, then set `backend: auto` and `devices: {amd.com/gpu: 1}` |
+| Devices, by resource name | CPU only: `backend: cpu` and `devices: {amd.com/gpu: 0}`. A GPU under the device plugin's product naming: `devices: {amd.com/gpu-pro-w7900: 1}` | Yours replace `amd.com/gpu`. A count of 0 leaves one out, in later upgrades too. Back to the GPU after `--cpu`: [A model runs on the CPU](troubleshooting.md#a-model-runs-on-the-cpu-though-the-host-has-a-gpu) |
 | Another Service port | `service: {port: 13310}` | Use it in the URL. For a port-forward's local port, see [The port-forward fails](troubleshooting.md#the-port-forward-fails) |
 | Lemonade's settings, by their names in its `config.json` | `settings: {ctx_size: 8192}`; the llama.cpp backend is `backend` | Set what the download Job needs, such as `backend`, here: a change made through Lemonade reaches only its pod. [What the chart sets](models.md#what-lemonade-features-work-and-how-to-set-them) lists the ones it refuses or drops |
 | The pod's CPU and memory, on a shared host | `resources: {requests: {cpu: 2, memory: 8Gi}}` | A memory limit needs room for models held in host memory, and `settings.ctx_size`, or Lemonade sizes the context past it |
@@ -135,7 +133,6 @@ Other common settings:
 Good to know:
 
 - **Leaving out models or engines:** a file's `models` and `engines` replace the release's. `l8s install` refuses a file that leaves out one the release has, and names it, unless you add `--allow-removal`.
-- **With Helm,** `--reset-then-reuse-values` also keeps your settings and takes the new defaults, but removes a left-out model or engine without asking. Plain `--reuse-values` keeps every old value, so a newer chart refuses one it renamed, and changes nothing.
 - **The volume's size and storage class** can't change in an upgrade. Set them at install.
 
 ## Give each person a key
@@ -230,23 +227,17 @@ A namespace admin without cluster-wide rights follows [Install as a namespace ad
 
 - **Who issues keys:** members of the `l8s:operators` group, which `l8s key` acts as; `--as` and `--as-group` change that. A cluster admin can act as the group, so can issue keys for any User in any namespace. To let someone else issue keys, add them to the group in your cluster's authentication.
 - **One gateway per namespace,** since control, the policy inside it, reads every engine there, so a second release there refuses to install.
-- **Address:** the gateway's Service is a [LoadBalancer](other-distributions.md#a-loadbalancer). Its certificate names `localhost`, `tls.ipAddresses`, and `tls.dnsNames`, or with neither set, the node's InternalIP and ExternalIP, where K3s's ServiceLB serves it. When they change, apps must trust the new CA or certificate.
+- **Address:** the gateway's Service is a [LoadBalancer](other-distributions.md#a-loadbalancer). Its certificate names the gateway's Service names, `localhost`, 127.0.0.1, `tls.ipAddresses`, and `tls.dnsNames`, or with neither set, the node's InternalIP and ExternalIP, where K3s's ServiceLB serves it. A certificate of your own must name `localhost` for `l8s forward`. When they change, apps must trust the new CA or certificate.
 - **Certificate:** from cert-manager if it's installed, otherwise from the chart; `tls.source: cert-manager` or `chart` fixes the choice. `tls.existingSecret` takes your own `kubernetes.io/tls` Secret with `ca.crt`.
-  - **The chart's own** is self-signed and lasts 825 days. The `lemonade-gateway-tls` Secret keeps it across upgrades and uninstalls. Only an install or upgrade from its day 795 on replaces it, so upgrade between days 795 and 825. A rollback reapplies the old one.
+  - **The chart's own** is self-signed and lasts 825 days. The `lemonade-gateway-tls` Secret keeps it across upgrades and uninstalls. A rollback reapplies the old one.
   - **cert-manager's** is signed by the install's own CA and renewed by cert-manager, so apps notice only a new CA.
   - **Expiry:** `l8s status` shows when it expires, and for the chart's own, when an upgrade starts replacing it.
-- **Priority:** the gateway and Lemonade share the chart's PriorityClass, which keeps them on a node short of memory and never preempts other pods. To make them Guaranteed, set `gateway.resources.requests` to its limits, and for Lemonade, `resources.requests` and `resources.limits` to the same CPU and memory, with `settings.ctx_size`.
+- **Priority:** the gateway and Lemonade share the chart's PriorityClass, which keeps them on a node short of memory and never preempts other pods.
 - **What the gateway does with each request** is in [design.md](../design.md#the-gateway). It adds the `L8s-Label` header to every answer to a valid key, as [label.schema.json](../../deploy/chart/lemonnetes/label.schema.json) describes, and shares its prompt cache within the same tags, never across them ([a stated risk](../security.md#threats)). [Errors from the gateway](troubleshooting.md#errors-from-the-gateway) lists each refusal.
 
 ### Tune the gateway
 
-Five of the gateway's [bounds](../design.md#bounds-before-and-after-the-key) are settings, each with its default:
-
-- `gateway.connectionsPerSource`, 64: one address's share of the gateway's 512 connections. Behind a LoadBalancer that rewrites clients' addresses, all clients share it; `service: {externalTrafficPolicy: Local}` keeps them apart, where your distribution supports it.
-- `gateway.idleTimeoutSeconds`, 60: how long a stream may be silent, or a client read nothing, before the gateway cuts it off.
-- `gateway.slotWaitSeconds`, 300: how long a request waits for a slot before 429 `engine_busy`.
-- `gateway.holdSeconds`, 120: how long a request waits for its engine to be ready, as while Lemonade restarts, before 503 `not_ready`.
-- `gateway.headersTimeoutSeconds`, 600: how long an answer that isn't streamed gets, and `/v1/messages` may be silent. Raise it on the CPU.
+Five of the gateway's [bounds](../design.md#bounds-before-and-after-the-key) are settings, with their defaults there. Behind a LoadBalancer that rewrites clients' addresses, all clients share `gateway.connectionsPerSource`; `service: {externalTrafficPolicy: Local}` keeps them apart, where your distribution supports it. On the CPU, raise `gateway.headersTimeoutSeconds`, which also bounds a `/v1/messages` stream's silence.
 
 ## Run it without the gateway
 
@@ -289,9 +280,6 @@ kubectl -n lemonade rollout restart deploy/lemonade
 
 The old keys stop working once the pod restarts. With the gateway, also run `kubectl -n lemonade rollout restart deploy/lemonade-gateway`; until then, apps get `engine_misconfigured`. With your own Secret, replace its keys and run only the restarts.
 
-> [!NOTE]
-> Helm's `sh.helm.release.v1.lemonade.*` Secrets keep the old keys for up to `--history-max` revisions, readable by anyone who reads the namespace's Secrets.
-
 ## Back up and restore
 
 What to keep, and what losing it costs:
@@ -327,7 +315,7 @@ sudo tar -C /var/lib/rancher/k3s/server -xzf k3s-server-2026-12-16.tgz
 sudo systemctl start k3s
 ```
 
-K3s remakes its certificates and the Secrets' key from the datastore and token. Without the token, it stops with `bootstrap data already found and encrypted with different token`; over a folder a server already ran from, it stops, naming files "newer than datastore". These steps are untested with systemd, but in a K3s v1.37.2 container with `--secrets-encryption`, a Secret came back readable this way.
+K3s remakes its certificates and the Secrets' key from the datastore and token. If it doesn't start, see [K3s stops after a restore](troubleshooting.md#k3s-stops-after-a-restore). These steps are untested with systemd, but in a K3s v1.37.2 container with `--secrets-encryption`, a Secret came back readable this way.
 
 **Then close every key,** since keys closed after the backup work again:
 
@@ -340,8 +328,6 @@ Between K3s's start and that line, the old keys work, so run it before anyone us
 ### Volumes
 
 On K3s's local-path storage, each volume is a folder under `/var/lib/rancher/k3s/storage` on its host. Copy it while its pods are stopped, such as with Open WebUI's StatefulSet scaled to 0. For Coder, dump its database: `kubectl -n coder exec deploy/postgres -- pg_dump -U coder coder > coder.sql`.
-
-[Velero](https://velero.io/docs/main/file-system-backup/) is untested with Lemonnetes. Its file-system backup skips `hostPath` volumes, which local-path makes unless its StorageClass's volume type is `local`.
 
 ## Collect its metrics
 
@@ -401,8 +387,6 @@ l8s install --values podmonitor.yaml
 Prometheus's Targets page then lists `podMonitor/lemonade/lemonade/0` as up, and `lemonade_server_up` returns 1.
 
 **Without the Prometheus Operator,** admit your scraper the same way, and scrape `lemonade.lemonade.svc:13308` with the `api-key` as bearer token.
-
-**Before you remove the Prometheus Operator's CRDs,** turn the monitor off with `metrics: {podMonitor: {enabled: false}}` in an upgrade, or every later upgrade and rollback fails. If they're already gone, apply the PodMonitor CRD again, then upgrade with the monitor off.
 
 ## Uninstall
 
