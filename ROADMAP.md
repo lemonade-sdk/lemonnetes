@@ -94,6 +94,7 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 - **Rights after their policy,** when the chart can grant them after the policy loads. At an install, Helm creates control's rights to patch pods before the admission policy that limits them to Lemonade's, so for seconds they reach every pod in the namespace.
 - **A DNS allowlist,** with cloud models, or when a review requires it ([proposal](docs/proposals/dns-allowlist.md)).
 - **An outside security review,** before Lemonnetes is more than a prototype.
+- **Tests and internals,** for contributors: fewer copies and more tests ([#177](https://github.com/lemonade-sdk/lemonnetes/issues/177)).
 
 ## Docs
 
