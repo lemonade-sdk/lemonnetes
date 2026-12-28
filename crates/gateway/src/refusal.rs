@@ -65,6 +65,14 @@ impl Refusal {
         )
     }
 
+    pub fn not_ready() -> Self {
+        Self::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "not_ready",
+            "the model's engine for this key isn't ready; try again shortly",
+        )
+    }
+
     /// The refusal for control's `reply`.
     fn decided(reply: &ErrorReply) -> Self {
         let reason = reply.denial.as_ref().map(Denial::reason);
@@ -116,11 +124,10 @@ impl Refusal {
                     _ => "this key may not use that model: use a model that /v1/models lists",
                 },
             ),
-            ErrorCode::NotReady => Self::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                reason.unwrap_or("not_ready"),
-                "the model's engine for this key isn't ready; try again shortly",
-            ),
+            ErrorCode::NotReady => Self {
+                code: reason.unwrap_or("not_ready"),
+                ..Self::not_ready()
+            },
             ErrorCode::Unavailable => Self::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "unavailable",

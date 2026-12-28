@@ -1134,13 +1134,6 @@ impl Gateway {
         opened: &mut RequestOpened,
         guard: Opened,
     ) -> Result<Dispatched, Refusal> {
-        let not_ready = || {
-            Refusal::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "not_ready",
-                "the model's engine for this key isn't ready; try again shortly",
-            )
-        };
         let busy =
             |message: String| Refusal::new(StatusCode::TOO_MANY_REQUESTS, "engine_busy", message);
         let until = Instant::now() + self.slot_wait;
@@ -1154,7 +1147,7 @@ impl Gateway {
             let changes = self.control.updates();
             let (candidate, place, running) = match self.admit(&opened.session, &opened.candidates)
             {
-                Placed::Nowhere => return Err(guard.refuse(not_ready())),
+                Placed::Nowhere => return Err(guard.refuse(Refusal::not_ready())),
                 Placed::Busy => {
                     return Err(guard.refuse(busy(format!(
                         "every engine serving {model} at this key's label is full: each runs {} requests and has {ENGINE_WAITING} more waiting; try again shortly",
@@ -1194,7 +1187,7 @@ impl Gateway {
                 Waited::Full => return Err(guard.refuse(self.stayed_full(model))),
             };
             let Ok(deployment) = Name::new(candidate.deployment.as_str()) else {
-                return Err(guard.refuse(not_ready()));
+                return Err(guard.refuse(Refusal::not_ready()));
             };
             // The engine as dispatch authorized it, which may have changed since the request opened.
             match self.control.dispatch(key, guard.request, &deployment) {
@@ -1293,13 +1286,6 @@ impl Gateway {
             request: opened.request,
             open: true,
         };
-        let not_ready = || {
-            Refusal::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "not_ready",
-                "the model's engine for this key isn't ready; try again shortly",
-            )
-        };
         let Dispatched {
             guard,
             engine,
@@ -1345,7 +1331,7 @@ impl Gateway {
                     })
                     .boxed(),
             )
-            .map_err(|_| not_ready().audited())?;
+            .map_err(|_| Refusal::not_ready().audited())?;
         let unreachable = |code, message: &str| {
             tracing::warn!(
                 deployment = engine.deployment,
