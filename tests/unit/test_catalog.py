@@ -2,9 +2,10 @@
 
 import importlib.util
 import json
-import pathlib
 
-SCRIPTS = pathlib.Path(__file__).parent.parent / ".github" / "scripts"
+from conftest import ROOT
+
+SCRIPTS = ROOT / ".github" / "scripts"
 SPEC = importlib.util.spec_from_file_location("catalog", SCRIPTS / "catalog.py")
 catalog = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(catalog)
