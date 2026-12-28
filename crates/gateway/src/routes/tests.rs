@@ -6,7 +6,9 @@ use std::time::Duration;
 use bytes::Bytes;
 use control::policy::Label;
 use control::{ErrorCode, ErrorReply};
-use http::header::{ALLOW, AUTHORIZATION, CONNECTION, RETRY_AFTER, WWW_AUTHENTICATE};
+use http::header::{
+    ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, RETRY_AFTER, WWW_AUTHENTICATE,
+};
 use http::{HeaderValue, Method, Request, StatusCode};
 use http_body_util::{BodyExt, Empty, Full};
 use serde_json::{Value, json};
@@ -202,6 +204,36 @@ async fn every_answer_carries_the_label_once_the_session_is_known_and_none_befor
     let unserved = send("/api/v1/pull", "{}").await.unwrap();
     assert_eq!(unserved.status(), StatusCode::NOT_FOUND);
     assert!(unserved.headers().get(LABEL_HEADER).is_none());
+}
+
+#[tokio::test]
+async fn the_gateways_own_answers_are_never_stored_and_an_engines_pass_as_it_sent_them() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
+    let models = Request::get("/v1/models")
+        .header("x-api-key", KEY)
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let ready = Request::get("/readyz")
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    for request in [
+        models,
+        ready,
+        post(CHAT_PATH, "l8s-unknown", CHAT),
+        post(CHAT_PATH, KEY, "not json"),
+        post("/v1/nowhere", KEY, CHAT),
+    ] {
+        let shown = format!("{request:?}");
+        let response = gateway.clone().handle(request).await.unwrap();
+        assert_eq!(response.headers()[CACHE_CONTROL], "no-store", "{shown}");
+    }
+    let answered = tokio::spawn(gateway.clone().handle(post(CHAT_PATH, KEY, CHAT)));
+    let answer = r#"{"model": "x", "choices": [{"message": {"content": "42"}}]}"#;
+    engine.take().await.json(answer).await;
+    let response = answered.await.unwrap().unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers().get(CACHE_CONTROL).is_none());
 }
 
 #[tokio::test]
