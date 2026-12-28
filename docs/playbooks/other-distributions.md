@@ -52,6 +52,8 @@ The namespace admin then installs with `--skip-crds --set clusterResources=false
 
 To remove the cluster-scoped objects after an uninstall, the cluster admin pipes the same `helm template` command into `kubectl delete -f -`.
 
+`helm uninstall` leaves the objects the chart's hooks made, as Helm always does. `kubectl delete namespace lemonade` removes those in the namespace, and `kubectl delete validatingadmissionpolicy,validatingadmissionpolicybinding l8s-lemonade-lemonade-lemonade-pods-first` the one cluster-scoped pair, named `l8s-<namespace>-<release>-lemonade-pods-first`.
+
 ## The custom resource definitions as a chart
 
 Helm never upgrades a chart's `crds/`, so `l8s install` applies the custom resource definitions itself. With Helm alone, or a GitOps tool, install them from their own chart, at the main chart's version, first. `helm upgrade` updates them, and `helm uninstall` keeps them, since removing one removes every object of its kind, Users and Sessions among them:
