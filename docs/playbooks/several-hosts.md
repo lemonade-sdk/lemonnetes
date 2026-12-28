@@ -411,6 +411,8 @@ zot:
     nodePort: 30500
 ```
 
+Every kind in `hostKinds` now names its own `backend`, rather than take the top-level one. Until each does, the chart refuses with `at '/hostKinds/w7900': missing property 'backend'` (Helm 3: `hostKinds.w7900: backend is required`), so add `backend` to each kind in that values file.
+
 **Good to know:**
 
 - **Static pods:** a host's static pod mirrored before the chart's policy keeps labels NetworkPolicy trusts, so the chart refuses an upgrade until you delete it; Helm lists each.
