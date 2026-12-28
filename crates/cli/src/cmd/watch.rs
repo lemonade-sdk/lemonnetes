@@ -38,7 +38,7 @@ const SAMPLES: usize = 120;
 /// that starts at the whole second, as the API server takes `sinceTime`.
 const REPLAYED: Duration = Duration::from_secs(2);
 
-/// One line of the gateway's JSON log; only its audit lines and its refused keys are read.
+/// One line of the gateway's JSON log; only its audit lines and its start are read.
 #[derive(Deserialize)]
 struct Logged {
     timestamp: Timestamp,
@@ -51,7 +51,6 @@ struct Logged {
 #[derive(Deserialize)]
 struct Fields {
     message: Option<String>,
-    reason: Option<String>,
     #[serde(rename = "l8s.action")]
     action: Option<String>,
     #[serde(rename = "l8s.decision")]
@@ -96,8 +95,6 @@ pub enum Asked {
     Unmatched,
     /// The list of tools.
     Tools,
-    /// Anything, with a key the gateway didn't take.
-    Key,
 }
 
 /// How a request ended.
@@ -214,7 +211,6 @@ impl Row {
             Asked::Tool(tool) => format!("tool {tool}"),
             Asked::Unmatched => "an unmatched tool call".to_owned(),
             Asked::Tools => "the tools".to_owned(),
-            Asked::Key => "a key".to_owned(),
         }
     }
 
@@ -248,7 +244,6 @@ fn words(code: &str) -> String {
     match code {
         "session_closed" => "closed key".to_owned(),
         "session_expired" => "expired key".to_owned(),
-        "unknown_key" => "unknown key".to_owned(),
         "user_revoked" => "the key's person was removed".to_owned(),
         "no_deployment_for_label" => "no engine at the key's tags".to_owned(),
         "label_exceeds_clearance" => "the key's tags pass its person's clearance".to_owned(),
@@ -294,15 +289,7 @@ impl Trace {
         let at = logged.timestamp;
         let fields = &logged.fields;
         if logged.target != "audit" {
-            return (fields.message.as_deref() == Some("refused a key")).then(|| {
-                let reason = fields
-                    .reason
-                    .clone()
-                    .unwrap_or_else(|| "unknown_key".to_owned());
-                self.push(
-                    Row::new(pod, at, fields, Asked::Key).settled(at, Outcome::Refused(reason)),
-                )
-            });
+            return None;
         }
         let forbidden = fields.decision.as_deref() == Some("forbid");
         let refused = || Outcome::Refused(fields.denial.clone().unwrap_or_default());
@@ -890,8 +877,8 @@ mod tests {
     use crate::config::{Dirs, File, Flags};
 
     /// A kind cluster's gateway's log, from `l8s watch`'s own run: alice's requests at finance, one
-    /// cut by its client, three at once; bob's at legal, which no engine serves; a closed key; and
-    /// alice's public key, which no engine serves either.
+    /// cut by its client, three at once; bob's at legal, which no engine serves; and alice's
+    /// public key, which no engine serves either.
     pub(super) const LOG: &str = include_str!("../../tests/fixtures/gateway-audit.log");
 
     pub(super) fn people() -> BTreeMap<String, String> {
@@ -1323,7 +1310,7 @@ mod tests {
 
     #[test]
     fn a_request_granted_again_after_its_engine_went_fails_as_it_failed() {
-        let lines: Vec<&str> = LOG.lines().skip(15).take(3).collect();
+        let lines: Vec<&str> = LOG.lines().skip(14).take(3).collect();
         let mut refused: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
         refused["timestamp"] = "2026-12-19T03:47:21.821620Z".into();
         let fields = &mut refused["fields"];
@@ -1351,14 +1338,17 @@ mod tests {
     #[test]
     fn a_request_still_running_outlasts_the_ended_ones_the_trace_lets_go() {
         let lines: Vec<&str> = LOG.lines().take(3).collect();
-        let key = LOG.lines().nth(13).unwrap();
+        let forbidden = LOG.lines().nth(12).unwrap();
         let mut trace = Trace::default();
         for line in &lines[..2] {
             trace.take("lemonade-gateway-0", line);
         }
         for refused in 0..KEPT {
             let at = format!("03:47:{:02}.{:06}Z", 21 + refused / 100, refused % 100);
-            trace.take("lemonade-gateway-0", &key.replace("03:47:21.604836Z", &at));
+            trace.take(
+                "lemonade-gateway-0",
+                &forbidden.replace("03:47:21.499606Z", &at),
+            );
         }
         let ended: Vec<String> = trace
             .take("lemonade-gateway-0", lines[2])

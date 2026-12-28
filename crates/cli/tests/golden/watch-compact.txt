@@ -6,9 +6,9 @@
  03:47:20 alice finance ━━━▶ Qwen3-0.6B ✓ 0.4s
  03:47:20 alice finance ━━━▶ Qwen3-0.6B ✓ 0.4s
  03:47:21 bob   legal    ✗ no engine at the key's tags
- 03:47:21 ?     key      ✗ unknown key
  03:47:21 alice public   ✗ no engine at the key's tags
  03:47:21 alice finance ━●━▶ Qwen3-0.6B
+
 
 
 

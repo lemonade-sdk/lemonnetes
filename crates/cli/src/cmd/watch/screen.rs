@@ -647,7 +647,6 @@ impl App {
 /// What a request's wire is labeled with: its key's tags, through `/mcp` for a tool.
 fn wire_label(row: &Row) -> String {
     match (&row.asked, row.tags()) {
-        (Asked::Key, _) => "key".to_owned(),
         (Asked::Tool(_) | Asked::Tools | Asked::Unmatched, Some(tags)) => format!("/mcp {tags}"),
         (_, Some(tags)) => tags.to_owned(),
         (_, None) => "?".to_owned(),
@@ -830,7 +829,7 @@ mod tests {
     #[test]
     fn a_small_terminal_or_compact_gets_the_requests_first_with_short_lines() {
         let mut app = App::new(snapshot(0), TimeZone::UTC);
-        for line in LOG.lines().take(17) {
+        for line in LOG.lines().take(16) {
             app.trace.take(POD, line);
         }
         app.refresh(snapshot(1));
@@ -901,7 +900,7 @@ mod tests {
     #[test]
     fn a_compact_line_shortens_a_long_model_to_keep_how_its_request_ended() {
         let mut app = App::new(snapshot(0), TimeZone::UTC);
-        for line in LOG.lines().take(18) {
+        for line in LOG.lines().take(17) {
             app.trace
                 .take(POD, &line.replace("Qwen3-0.6B", "Qwen3.6-35B-A3B-GGUF"));
         }
