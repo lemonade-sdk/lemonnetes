@@ -941,6 +941,33 @@ mod tests {
     }
 
     #[test]
+    fn an_engine_s_requests_are_every_gateway_pod_s_and_its_slots_count_once() {
+        let pod = |running, waiting, longest| {
+            format!(
+                "l8s_gateway_engine_requests{{engine=\"lemonade-finance-1\",state=\"running\"}} {running}\n\
+                 l8s_gateway_engine_requests{{engine=\"lemonade-finance-1\",state=\"waiting\"}} {waiting}\n\
+                 l8s_gateway_engine_slots{{engine=\"lemonade-finance-1\"}} 4\n\
+                 l8s_gateway_engine_longest_wait_seconds{{engine=\"lemonade-finance-1\"}} {longest}\n"
+            )
+        };
+        let draining = pod(3, 1, 2.5);
+        let new = pod(1, 0, 0.5);
+        let queues = live::parse_queues(&[draining, new].join("\n"));
+        let engine = Engine::of(
+            deployment(&["finance"]),
+            &BTreeMap::new(),
+            (&queues, &BTreeMap::new()),
+        );
+        let queue = Queue {
+            slots: Some(4),
+            running: 4,
+            waiting: 1,
+            longest_wait: Some(Duration::from_millis(2500)),
+        };
+        assert_eq!(engine.queue, Some(queue));
+    }
+
+    #[test]
     fn an_engine_s_slots_are_the_gateway_s_whatever_its_recipe() {
         let queues = live::parse_queues(concat!(
             "l8s_gateway_engine_requests{engine=\"lemonade-finance-1\",state=\"running\"} 1\n",

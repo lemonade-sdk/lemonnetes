@@ -336,7 +336,8 @@ fn label<'a>(labels: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-/// Each engine's slots, requests, and longest wait, from the gateway's metrics `text`.
+/// Each engine's slots, requests, and longest wait, from the gateway's metrics `text`, one pod's or
+/// several's: their requests add up, and their slots and longest waits are the most any gives.
 pub fn parse_queues(text: &str) -> BTreeMap<String, Queue> {
     let mut queues: BTreeMap<String, Queue> = BTreeMap::new();
     for (labels, value) in samples(text, "l8s_gateway_engine_requests") {
@@ -345,22 +346,25 @@ pub fn parse_queues(text: &str) -> BTreeMap<String, Queue> {
         };
         let queue = queues.entry(engine.to_owned()).or_default();
         match label(labels, "state") {
-            Some("running") => queue.running = value.parse().unwrap_or_default(),
-            Some("waiting") => queue.waiting = value.parse().unwrap_or_default(),
+            Some("running") => queue.running += value.parse::<u64>().unwrap_or_default(),
+            Some("waiting") => queue.waiting += value.parse::<u64>().unwrap_or_default(),
             _ => {}
         }
     }
     for (labels, value) in samples(text, "l8s_gateway_engine_slots") {
         if let Some(engine) = label(labels, "engine") {
-            queues.entry(engine.to_owned()).or_default().slots = value.parse().ok();
+            let queue = queues.entry(engine.to_owned()).or_default();
+            queue.slots = queue.slots.max(value.parse().ok());
         }
     }
     for (labels, value) in samples(text, "l8s_gateway_engine_longest_wait_seconds") {
         if let Some(engine) = label(labels, "engine") {
-            queues.entry(engine.to_owned()).or_default().longest_wait = value
+            let queue = queues.entry(engine.to_owned()).or_default();
+            let waited = value
                 .parse()
                 .ok()
                 .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
+            queue.longest_wait = queue.longest_wait.max(waited);
         }
     }
     queues
@@ -474,14 +478,21 @@ pub async fn node_exporter(client: Client, node: &str) -> Result<Vec<Card>, Stri
     Ok(parse_node_exporter(&text))
 }
 
-/// Each engine's slots, requests, and longest wait, from a running gateway pod's metrics.
+/// Each engine's slots, requests, and longest wait, from every running gateway pod's metrics: a
+/// rollout runs the new pod beside the old one while it drains.
 pub async fn queues(
     client: Client,
     settings: &Settings,
 ) -> Result<BTreeMap<String, Queue>, String> {
-    gateway_metrics(client, settings, "/metrics")
-        .await
-        .map(|text| parse_queues(&text))
+    let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
+    let running = gateway_pods(&pods, settings).await?;
+    let texts = futures::future::try_join_all(
+        running
+            .iter()
+            .map(|pod| get(&pods, pod, GATEWAY_METRICS, "/metrics")),
+    )
+    .await?;
+    Ok(parse_queues(&texts.join("\n")))
 }
 
 /// The answer at `path` on a running gateway pod's metrics port.
@@ -491,6 +502,13 @@ pub async fn gateway_metrics(
     path: &str,
 ) -> Result<String, String> {
     let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
+    let running = gateway_pods(&pods, settings).await?;
+    let pod = running.first().ok_or("the gateway isn't running")?;
+    get(&pods, pod, GATEWAY_METRICS, path).await
+}
+
+/// The gateway's running pods' names, or why there are none.
+async fn gateway_pods(pods: &Api<Pod>, settings: &Settings) -> Result<Vec<String>, String> {
     let listed = pods
         .list(
             &ListParams::default()
@@ -499,12 +517,15 @@ pub async fn gateway_metrics(
         )
         .await
         .map_err(|e| format!("listing the gateway's pods: {e}"))?;
-    let pod = listed
+    let running: Vec<String> = listed
         .items
-        .first()
-        .and_then(|p| p.metadata.name.clone())
-        .ok_or("the gateway isn't running")?;
-    get(&pods, &pod, GATEWAY_METRICS, path).await
+        .into_iter()
+        .filter_map(|pod| pod.metadata.name)
+        .collect();
+    if running.is_empty() {
+        return Err("the gateway isn't running".to_owned());
+    }
+    Ok(running)
 }
 
 /// Runs `script` in `pod`'s Lemonade container, and returns what it printed.
