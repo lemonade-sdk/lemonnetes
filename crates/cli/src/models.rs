@@ -336,7 +336,7 @@ fn thousands(n: u64) -> String {
 
 /// The catalog's models with `recipe`, if given, and every one of Lemonade's `labels`, with their size and
 /// the memory one engine of each takes.
-pub fn catalog_table(catalog: &Catalog, recipe: Option<&str>, labels: &[String]) -> String {
+pub fn catalog_table(catalog: &Catalog, labels: &[String]) -> String {
     let mut rows = vec![
         [
             "NAME",
@@ -349,9 +349,7 @@ pub fn catalog_table(catalog: &Catalog, recipe: Option<&str>, labels: &[String])
         .map(str::to_owned),
     ];
     for model in &catalog.models {
-        if recipe.is_some_and(|r| r != model.recipe)
-            || !labels.iter().all(|l| model.labels.contains(l))
-        {
+        if !labels.iter().all(|l| model.labels.contains(l)) {
             continue;
         }
         let cpu = model
@@ -1424,9 +1422,9 @@ mod tests {
     }
 
     #[test]
-    fn the_catalog_filters_by_recipe_and_labels() {
+    fn the_catalog_filters_by_labels() {
         let catalog = repository_s();
-        let text = catalog_table(&catalog, Some("whispercpp"), &["hot".to_owned()]);
+        let text = catalog_table(&catalog, &["transcription".to_owned(), "hot".to_owned()]);
         let rows: Vec<Vec<&str>> = text
             .lines()
             .take_while(|l| !l.is_empty())
@@ -1450,13 +1448,13 @@ mod tests {
             "{text}"
         );
         // A GPU engine at the model's own ctxSize, 65,536 for Qwen3.6, as engine_fit_test.yaml counts it: 29,095 MiB.
-        let chat = catalog_table(&catalog, Some("llamacpp"), &[]);
+        let chat = catalog_table(&catalog, &[]);
         let qwen = chat
             .lines()
             .find(|l| l.starts_with("Qwen3.6-35B-A3B-GGUF "))
             .unwrap();
         assert!(qwen.contains("  28.5 GiB  "), "{qwen}");
-        let all = catalog_table(&catalog, None, &[]);
+        let all = catalog_table(&catalog, &[]);
         assert_eq!(
             all.lines().take_while(|l| !l.is_empty()).count(),
             catalog.models.len() + 1
@@ -1518,7 +1516,7 @@ mod tests {
         let (memory, _) = memory.split_once('"').unwrap();
         // Lemonade's own 512 MiB, which the column leaves out.
         let engine = memory.parse::<u64>().unwrap() - 512;
-        let table = catalog_table(&catalog, Some("llamacpp"), &[]);
+        let table = catalog_table(&catalog, &[]);
         let row = table
             .lines()
             .find(|l| l.starts_with("Qwen3-4B-Instruct-2507-GGUF "))

@@ -397,9 +397,6 @@ enum ModelsCommand {
     Catalog {
         #[command(flatten)]
         chart: ChartArgs,
-        /// Only models of this Lemonade recipe, such as llamacpp or whispercpp.
-        #[arg(long)]
-        recipe: Option<String>,
         /// Only models with this label, one of Lemonade's model labels, such as vision,
         /// tool-calling, or embeddings; comma-separated for several, which models must all have.
         #[arg(long, value_delimiter = ',')]
@@ -751,17 +748,9 @@ impl Join {
 impl ModelsCommand {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         match self {
-            ModelsCommand::Catalog {
-                recipe,
-                lemonade_label,
-                ..
-            } => print!(
+            ModelsCommand::Catalog { lemonade_label, .. } => print!(
                 "{}",
-                models::catalog_table(
-                    &models::catalog(settings)?,
-                    recipe.as_deref(),
-                    &lemonade_label
-                )
+                models::catalog_table(&models::catalog(settings)?, &lemonade_label)
             ),
             ModelsCommand::Show { name, .. } => {
                 print!("{}", models::show(&models::catalog(settings)?, &name)?);
