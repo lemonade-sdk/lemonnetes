@@ -168,3 +168,5 @@ at '/models/0/sampling'	{"models": [{"name": "m", "recipe": "llamacpp", "checkpo
 at '/models/0/thinkingSampling'	{"models": [{"name": "m", "recipe": "llamacpp", "checkpoints": {"main": {"checkpoint": "example/m-GGUF:Q4_0"}}, "thinkingSampling": {"repeat_penalty": 1.1}}]}
 at '/models/0/sampling/top_k'	{"models": [{"name": "m", "recipe": "llamacpp", "checkpoints": {"main": {"checkpoint": "example/m-GGUF:Q4_0"}}, "sampling": {"top_k": -1}}]}
 at '/models/0/thinkingSampling/top_k'	{"models": [{"name": "m", "recipe": "llamacpp", "checkpoints": {"main": {"checkpoint": "example/m-GGUF:Q4_0"}}, "thinkingSampling": {"top_k": -1}}]}
+at '/resources/limits/memory': 'anyOf' failed	{"resources": {"limits": {"memory": "1e1.5"}}}
+at '/resources/limits/memory': 'anyOf' failed	{"resources": {"limits": {"memory": "1e.5"}}}
