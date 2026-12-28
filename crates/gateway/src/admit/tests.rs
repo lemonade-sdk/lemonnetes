@@ -181,6 +181,7 @@ async fn a_session_stays_on_its_engine_while_it_has_room_and_admission_takes_onl
         (stuck, [(2, 0), (1, 0)], 1, "none free: its cache"),
         (stuck, [(2, 0), (0, 0)], 0, "it admits no more"),
         (stuck, [(0, 0), (0, 0)], 0, "all full: one, to refuse"),
+        (new, [(2, 0), idle], 1, "free slots over fewer sessions"),
         (new, [(0, PARALLEL), (1, 0)], 0, "free slots, no place"),
     ] {
         rooms(room);
