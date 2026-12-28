@@ -124,7 +124,7 @@ Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`).
 
 **Fix:** upgrade K3s one minor version at a time, the server first, then each other host to the server's version. Give K3s's install script each host's settings, or it drops them, the [hardening](../security.md#the-clusters-own-hardening) among them:
 
-- **Where `l8s install` installed K3s,** run a newer release's `l8s install` with the options you installed with. On a server with [several hosts](several-hosts.md), give it at least one install option, such as `--cpu` or `--device-groups`: with none, it leaves K3s as it is.
+- **Where `l8s install` installed K3s,** run a newer release's `l8s install` with the options you installed with. On a server with [several hosts](several-hosts.md), give it at least one install option, such as `--cpu` or `--audit-days`: with none, it leaves K3s as it is.
 - **Where the several-hosts playbook installed it,** rerun K3s's install script with a newer `INSTALL_K3S_VERSION` ([Set up the hosts](several-hosts.md#set-up-the-hosts) step 3).
 - **On a host `l8s join` added,** rerun the script with the agent's command line and environment file:
 

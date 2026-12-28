@@ -836,8 +836,6 @@ pub struct Options {
     pub gateway_image: Option<String>,
     pub lemonade_image: Option<String>,
     pub image_archive: Option<PathBuf>,
-    /// The groups that may open the GPU's device files on the cluster's node.
-    pub device_groups: Vec<u32>,
     /// Values files for the chart, in Helm's order.
     pub values: Vec<PathBuf>,
     pub panic: Panic,
@@ -882,7 +880,6 @@ impl Options {
             && self.gateway_image.is_none()
             && self.lemonade_image.is_none()
             && self.image_archive.is_none()
-            && self.device_groups.is_empty()
             && self.audit_days.is_none()
     }
 
@@ -1128,11 +1125,7 @@ impl Host {
             check_ptrace_scope()?;
             check_panic(options.panic, systemd())?;
         }
-        let render_gid = if local_gpu && options.device_groups.is_empty() {
-            Some(render_gid()?)
-        } else {
-            None
-        };
+        let render_gid = if local_gpu { Some(render_gid()?) } else { None };
         let address = if os == Os::Linux && !options.no_k3s && options.registry_host.is_none() {
             Some(route_source()?)
         } else {
@@ -1684,10 +1677,7 @@ pub fn plan(
         chart,
         options,
         proxy.as_ref().map(|(path, proxy)| (path.as_path(), *proxy)),
-        (!cpu).then(|| match options.device_groups.as_slice() {
-            [] => host.render_gid.filter(|_| k3s).into_iter().collect(),
-            groups => groups.to_vec(),
-        }),
+        (!cpu).then(|| host.render_gid.filter(|_| k3s).into_iter().collect()),
         host.gpu_memory_mib.filter(|_| k3s && !cpu),
     ));
     Ok((Plan(steps), installed))
@@ -2048,7 +2038,6 @@ pub fn upgrade(
         || options.gateway_image.is_some()
         || options.lemonade_image.is_some()
         || options.image_archive.is_some()
-        || !options.device_groups.is_empty()
     {
         return Err(format!(
             "release {} exists, so l8s install {flag} {does}; give its other settings in a values file, or run l8s install without {flag}",
@@ -5102,17 +5091,15 @@ mod tests {
     }
 
     /// This host's own checks, on a Strix Halo's KFD files: a K3s install on its GPU reads them,
-    /// with its device groups given or not, and one on the CPU doesn't.
+    /// and one on the CPU doesn't.
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_gpu_install_here_reads_the_gpu_memory_with_or_without_device_groups_given() {
+    fn a_gpu_install_here_reads_the_gpu_memory() {
         let sysfs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sysfs-strix-halo");
-        let given = Options {
-            device_groups: vec![992],
-            ..Options::default()
-        };
         assert_eq!(
-            Host::this(&given, &sysfs).unwrap().gpu_memory_mib,
+            Host::this(&Options::default(), &sysfs)
+                .unwrap()
+                .gpu_memory_mib,
             Some(64_042)
         );
         let cpu = Options {
@@ -5122,7 +5109,6 @@ mod tests {
         assert_eq!(Host::this(&cpu, &sysfs).unwrap().gpu_memory_mib, None);
         let elsewhere = Options {
             no_k3s: true,
-            device_groups: vec![992],
             ..Options::default()
         };
         assert_eq!(Host::this(&elsewhere, &sysfs).unwrap().gpu_memory_mib, None);
@@ -5377,10 +5363,9 @@ mod tests {
     }
 
     #[test]
-    fn a_remote_cluster_gets_the_groups_given_and_the_kubeconfig_s_full_path() {
+    fn a_remote_cluster_gets_no_groups_of_this_host_s_and_the_kubeconfig_s_full_path() {
         let options = Options {
             no_k3s: true,
-            device_groups: vec![44],
             ..Options::default()
         };
         let relative = Flags {
@@ -5388,8 +5373,7 @@ mod tests {
             ..local_chart()
         };
         let (plan, installed) = plan(&linux(), &options, &linux_settings(relative), None).unwrap();
-        assert!(plan.to_string().contains("--set-json 'deviceGroups=[44]'"));
-        assert!(!plan.to_string().contains("992"));
+        assert!(!plan.to_string().contains("deviceGroups"));
         let recorded = installed.file.kubeconfig.unwrap();
         assert!(recorded.is_absolute() && recorded.ends_with("kind.yaml"));
     }

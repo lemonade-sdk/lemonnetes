@@ -139,10 +139,6 @@ enum Command {
         /// save.
         #[arg(long)]
         image_archive: Option<PathBuf>,
-        /// A group that may open the GPU's device files on the node; give it again for more
-        /// [default: this host's render group, when l8s installs K3s here].
-        #[arg(long = "device-group", value_name = "GID")]
-        device_groups: Vec<u32>,
         /// A values file for the chart, as Helm's -f; give it again for more. On an existing
         /// release, l8s only upgrades it with these files, keeping its other settings.
         #[arg(long = "values", value_name = "FILE")]
@@ -613,7 +609,6 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             gateway_image,
             lemonade_image,
             image_archive,
-            device_groups,
             values,
             registry_host,
             several_hosts,
@@ -630,7 +625,6 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 gateway_image,
                 lemonade_image,
                 image_archive,
-                device_groups,
                 values,
                 registry_host,
                 several_hosts: SeveralHosts::of(several_hosts, yes),
