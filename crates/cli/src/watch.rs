@@ -28,7 +28,7 @@ const REFRESH: Duration = Duration::from_secs(2);
 /// How often the screen is drawn, which moves the requests in flight along.
 const FRAME: Duration = Duration::from_millis(150);
 
-/// The requests kept, oldest dropped first.
+/// The requests kept: the oldest that ended dropped first, so one still running keeps its start.
 const KEPT: usize = 500;
 
 /// The samples each host's sparkline keeps, one a refresh.
@@ -377,7 +377,8 @@ impl Trace {
 
     fn push(&mut self, row: Row) -> Row {
         if self.rows.len() == KEPT {
-            self.rows.pop_front();
+            let oldest = self.rows.iter().position(|row| row.ended.is_some());
+            self.rows.remove(oldest.unwrap_or(0));
         }
         self.rows.push_back(row.clone());
         row
@@ -1315,6 +1316,32 @@ mod tests {
                 "03:47:23  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  failed in 1.4s"
             ]
         );
+    }
+
+    #[test]
+    fn a_request_still_running_outlasts_the_ended_ones_the_trace_lets_go() {
+        let lines: Vec<&str> = LOG.lines().take(3).collect();
+        let key = LOG.lines().nth(13).unwrap();
+        let mut trace = Trace::default();
+        for line in &lines[..2] {
+            trace.take("lemonade-gateway-0", line);
+        }
+        for refused in 0..KEPT {
+            let at = format!("03:47:{:02}.{:06}Z", 21 + refused / 100, refused % 100);
+            trace.take("lemonade-gateway-0", &key.replace("03:47:21.604836Z", &at));
+        }
+        let ended: Vec<String> = trace
+            .take("lemonade-gateway-0", lines[2])
+            .iter()
+            .map(|row| row.plain(&people(), &TimeZone::UTC))
+            .collect();
+        assert_eq!(
+            ended,
+            [
+                "03:47:20  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  completed in 0.1s"
+            ]
+        );
+        assert_eq!(trace.rows().count(), KEPT);
     }
 
     #[test]
