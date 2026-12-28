@@ -40,6 +40,7 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tracing::Level;
 use tracing_subscriber::filter::Targets;
+use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -225,19 +226,29 @@ async fn run() -> Result<(), String> {
     Ok(())
 }
 
-fn main() -> ExitCode {
-    // The runner's own lines at info; rmcp's at info repeat each request's client details.
+/// The runner's log, as JSON lines to `writer`: its own lines at info; rmcp's at info repeat each
+/// request's client details, and kube's below error quote what the API server sent.
+fn log<W>(writer: W) -> impl tracing::Subscriber + Send + Sync + 'static
+where
+    W: for<'w> MakeWriter<'w> + Send + Sync + 'static,
+{
     tracing_subscriber::fmt()
         .json()
         .with_current_span(false)
         .with_span_list(false)
+        .with_writer(writer)
         .finish()
         .with(
             Targets::new()
                 .with_target(env!("CARGO_CRATE_NAME"), Level::INFO)
+                .with_target("kube_client", Level::ERROR)
+                .with_target("kube_runtime", Level::ERROR)
                 .with_default(Level::WARN),
         )
-        .init();
+}
+
+fn main() -> ExitCode {
+    log(std::io::stdout).init();
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -251,5 +262,73 @@ fn main() -> ExitCode {
             tracing::error!(error, "stopped");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::sync::{Arc, Mutex};
+
+    use kube::api::{ApiResource, DynamicObject, ListParams};
+    use kube::core::GroupVersionKind;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tracing_subscriber::fmt::MakeWriter;
+
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for Captured {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl MakeWriter<'_> for Captured {
+        type Writer = Self;
+
+        fn make_writer(&self) -> Self {
+            self.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_list_that_doesnt_parse_stays_out_of_the_log() {
+        let canary = format!("keyhash-{}", std::process::id());
+        let list = format!(
+            r#"{{"kind":"List","metadata":{{}},"items":[{{"metadata":{{"name":"{canary}"}}}}],"items":7}}"#
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut read = Vec::new();
+            while !read.ends_with(b"\r\n\r\n") {
+                let mut byte = [0u8; 1];
+                if socket.read(&mut byte).await.unwrap() == 0 {
+                    break;
+                }
+                read.push(byte[0]);
+            }
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{list}",
+                list.len()
+            );
+            socket.write_all(answer.as_bytes()).await.unwrap();
+        });
+        let logged = Captured::default();
+        let _logging = tracing::subscriber::set_default(super::log(logged.clone()));
+        let client = kube::Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap();
+        let resource = ApiResource::from_gvk(&GroupVersionKind::gvk("", "v1", "ConfigMap"));
+        let configs = kube::Api::<DynamicObject>::namespaced_with(client, "lemonade", &resource);
+        assert!(configs.list(&ListParams::default()).await.is_err());
+        let text = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
+        assert!(!text.contains(&canary), "{text}");
     }
 }
