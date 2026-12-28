@@ -920,3 +920,60 @@ async fn lists_come_in_the_definitions_printer_columns() {
         "{keys}"
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+async fn env_on_l8s_s_k3s_waits_for_the_load_balancer_s_address() {
+    let (path, client) = test_cluster().await;
+    let namespace = format!("l8s-cli-publishing-{}", std::process::id());
+    let namespaces = make_namespace(&client, &namespace).await;
+    let services = Api::<Service>::namespaced(client, &namespace);
+    services
+        .patch(
+            "lemonade",
+            &PatchParams::apply("l8s-cli-test").force(),
+            &Patch::Apply(json!({
+                "apiVersion": "v1", "kind": "Service", "metadata": {"name": "lemonade"},
+                "spec": {"type": "LoadBalancer", "ports": [{"name": "https", "port": 13310}]}
+            })),
+        )
+        .await
+        .unwrap();
+    let dir = std::env::temp_dir().join(&namespace);
+    fs::create_dir_all(dir.join("l8s")).unwrap();
+    fs::write(dir.join("l8s/config.json"), r#"{"k3s": "created"}"#).unwrap();
+    let env = Command::new(env!("CARGO_BIN_EXE_l8s"))
+        .args(["env", "--shell", "sh", "--ca", "ca.pem", "-n", &namespace])
+        .env("L8S_KUBECONFIG", &path)
+        .env("XDG_CONFIG_HOME", &dir)
+        .env_remove("L8S_GATEWAY_URL")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // As ServiceLB does, a few seconds after the install.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    services
+        .patch_status(
+            "lemonade",
+            &PatchParams::default(),
+            &Patch::Merge(json!({"status": {"loadBalancer": {"ingress": [{"ip": "192.0.2.10"}]}}})),
+        )
+        .await
+        .unwrap();
+    let output = env.wait_with_output().unwrap();
+    namespaces
+        .delete(&namespace, &DeleteParams::default())
+        .await
+        .unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stdout.contains("localhost"), "{stdout}");
+    // The address arrived, so l8s env goes on to check it against the gateway's certificate.
+    assert!(
+        stderr.contains("reading Deployment lemonade-gateway"),
+        "{stderr}"
+    );
+}

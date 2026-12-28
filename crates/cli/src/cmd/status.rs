@@ -809,16 +809,32 @@ pub fn saved_key(settings: &Settings, user: Option<&str>) -> Result<Option<Strin
     }
 }
 
+/// How long apps wait for K3s's load balancer to publish the gateway's address.
+const LOAD_BALANCER_WAIT: std::time::Duration = std::time::Duration::from_mins(2);
+
 /// The gateway's URL as apps reach it, and whether that's at localhost only through `l8s forward`.
 pub async fn app_url(settings: &Settings) -> Result<(String, bool), String> {
     if let Some(url) = &settings.gateway_url {
         return Ok((url.clone(), url.contains("://localhost:")));
     }
     let client = settings.client(false).await?;
-    let service = Api::<Service>::namespaced(client.clone(), &settings.namespace)
-        .get(&settings.release)
-        .await
-        .map_err(|e| format!("reading Service {}: {e}", settings.release))?;
+    let services = Api::<Service>::namespaced(client.clone(), &settings.namespace);
+    let read = || async {
+        services
+            .get(&settings.release)
+            .await
+            .map_err(|e| format!("reading Service {}: {e}", settings.release))
+    };
+    let mut service = read().await?;
+    // K3s's ServiceLB, on the K3s l8s set up, publishes the address a little after the install.
+    let deadline = std::time::Instant::now() + LOAD_BALANCER_WAIT;
+    while ingress_addresses(&service).is_empty()
+        && settings.file.k3s.is_some()
+        && std::time::Instant::now() < deadline
+    {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        service = read().await?;
+    }
     let addresses = ingress_addresses(&service);
     let port = service_port(&service);
     if addresses.is_empty() {
