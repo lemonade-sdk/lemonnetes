@@ -143,17 +143,17 @@ AMD's device plugin gives every GPU pod `/dev/kfd`, a risk [security.md](securit
 
 ### Lemonade's image
 
-By default, Lemonade's pods and Jobs run Lemonnetes's slim image, for amd64 and arm64, built from [deploy/lemonade](../deploy/lemonade/Dockerfile): Lemonade's own `lemond` on Debian 13, with no compiler or apt. It's smaller, 67 MB compressed against 268 for Lemonade's amd64 image on v2026.50.10, and carries far fewer known vulnerabilities ([counts](security.md#the-supply-chain)). Its Mesa Vulkan driver is built at Lemonade's image's version, 25.2.8, since Debian 13's own 25.0.7 was 5% slower at prefill. Each pull request builds it twice, to the same digest.
+By default, Lemonade's pods and Jobs run Lemonnetes's slim image, for amd64 and arm64, built from [deploy/lemonade](../deploy/lemonade/Dockerfile): Lemonade's own `lemond` on Debian 13, with no compiler or apt. It's smaller, 67 MB compressed against 272 for Lemonade's amd64 image on v2026.52.0, and carries far fewer known vulnerabilities ([counts](security.md#the-supply-chain)). Its Mesa Vulkan driver is built at Lemonade's image's version, 25.2.8, since Debian 13's own 25.0.7 was 5% slower at prefill. Each pull request builds it twice, to the same digest.
 
 A pod with a vLLM engine runs Lemonade's own image, since vLLM's Triton compiles at runtime, and with `slim: false` every pod does. That image is amd64 only, as are Lemonade's builds for every recipe but `llamacpp`, and its ROCm llama.cpp, so the chart pins those pods to amd64 nodes.
 
 ### The recipes the chart accepts
 
-The chart accepts seven of the recipes in Lemonade v2026.50.10's backend table, the checked and untested ones below:
+The chart accepts seven of the recipes in Lemonade v2026.52.0's backend table, the checked and untested ones below:
 
-- **Checked:** `llamacpp`, in CI on the CPU and on a Strix Halo with Vulkan and ROCm; `vllm` on ROCm on a Strix Halo, with Lemonade 2026.48.3's vLLM, not yet v2026.50.10's ([findings](findings.md#on-a-strix-halo-llamacpp-and-vllm-on-rocm-ran-in-a-restricted-pod-and-a-rocm-process-left-all-of-its-gpu-local-memory-for-the-next-process-to-read)); and `whispercpp`, `kokoro`, `sd-cpp`, embeddings, and reranking, in CI on the CPU, all but `sd-cpp` on several hosts too.
+- **Checked:** `llamacpp`, in CI on the CPU and on a Strix Halo with Vulkan and ROCm; `vllm` on ROCm on a Strix Halo, with Lemonade 2026.48.3's vLLM, not yet v2026.52.0's ([findings](findings.md#on-a-strix-halo-llamacpp-and-vllm-on-rocm-ran-in-a-restricted-pod-and-a-rocm-process-left-all-of-its-gpu-local-memory-for-the-next-process-to-read)); and `whispercpp`, `kokoro`, `sd-cpp`, embeddings, and reranking, in CI on the CPU, all but `sd-cpp` on several hosts too.
 - **Accepted, untested:** `llamacpp-hrx`, and `flm`, which also needs the NPU in the pod.
-- **Refused:** `acestep`, `loom`, `onnxruntime`, `openmoss`, `thenoise`, `thinksound`, and `trellis`.
+- **Refused:** `acestep`, `loom`, `onnxruntime`, `openmoss`, `strata`, `thenoise`, `thinksound`, and `trellis`.
 - **Not supported yet:** Lemonade's container back ends (`ds4`, `gufo`, `halogen`, `rocmfpx`, and `llamacpp`'s nathanw and halobox), which need Podman or Docker; restricted Pod Security refuses both rootless Podman and the host's ([lemonade#4388](https://github.com/lemonade-sdk/lemonade/pull/4388)).
 - **Excluded:** Ryzen AI LLM, which is Windows-only; and `moonshine`, which writes beside its model on the read-only volume.
 
@@ -161,9 +161,9 @@ A recipe passes once each registered name runs in its own process (measured for 
 
 ### Models pinned file by file
 
-Operators declare models with the SHA-256 of every file, hidden ones included ([how](playbooks/models.md#declare-models)), or name them from the chart's catalog. The download Job checks each file, and Lemonade's pod checks them again at every start, before Lemonade runs. Lemonade alone checks only against Hugging Face's listing, with no fixed revision ([its source](https://github.com/lemonade-sdk/lemonade/blob/v2026.50.10/src/cpp/server/model_registry.cpp#L408-L470)).
+Operators declare models with the SHA-256 of every file, hidden ones included ([how](playbooks/models.md#declare-models)), or name them from the chart's catalog. The download Job checks each file, and Lemonade's pod checks them again at every start, before Lemonade runs. Lemonade alone checks only against Hugging Face's listing, with no fixed revision ([its source](https://github.com/lemonade-sdk/lemonade/blob/v2026.52.0/src/cpp/server/model_registry.cpp#L408-L470)).
 
-A script writes the catalog from the models Lemonade suggests, pinned from Hugging Face's listing; a nightly check, and Dependabot's Lemonade bump, write it again. Lemonade's unsigned image and unpinned engine builds are a risk [security.md](security.md) states.
+A script writes the catalog from the models Lemonade suggests, pinned from Hugging Face's listing; a nightly check, and Dependabot's Lemonade bump, write it again. The slim image pins the engine builds the chart's backends select, by SHA-256; Lemonade's unsigned image is a risk [security.md](security.md) states.
 
 ### Lemonade's keys, and no internet
 
