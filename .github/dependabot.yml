@@ -1,8 +1,12 @@
 version: 2
-# One weekly pull request for each group, and one for each of the last three entries. Updates that can wait on another
-# change keep a group of their own, so `dependencies` never waits: the Rust toolchain and the image that builds with
-# it, since CI requires they agree, and a new Rust's image comes out days after it; and the docs fetcher's wheels and
-# images, since the Release dry run requires sources.txt to list its lxml's and Debian packages' sources.
+# One weekly pull request for each group and for each of the last four entries. `dependencies` takes the updates that
+# need nothing more; the others can wait on a person or on another release, so they move apart and it never waits:
+# - rust: a new Rust's image comes out days after it, and CI requires the toolchain and the image to agree.
+# - docs-fetch: the Release dry run requires sources.txt to list a new lxml's or Debian package's sources.
+# - pins: CI requires the troubleshooting playbook to name the pinned BusyBox, which Dependabot can't edit.
+# - chart-images: a new Lemonade rewrites the model catalog, whose changes get a review of their own.
+# - blueprint-images: a new base changes its blueprint's image digest, which its playbook names.
+# - zot's chart: CI requires charts/ to hold the new archive, which `helm dependency update` writes.
 multi-ecosystem-groups:
   dependencies:
     schedule:
@@ -83,24 +87,15 @@ updates:
       - /deploy/coder/claude-code
       - /deploy/open-webui
       - /tests/e2e/workspace
-      - /.github/pins
     multi-ecosystem-group: dependencies
     patterns: ["*"]
     rebase-strategy: disabled
     cooldown:
       default-days: 7
+    # A Postgres major version can't read the previous one's data directory, so Coder's database moves by hand.
     ignore:
-      # A Postgres major version can't read the previous one's data directory, so Coder's database moves by hand.
       - dependency-name: library/postgres
         update-types: ["version-update:semver-major"]
-      # kind stays on the oldest Kubernetes the chart supports, and K3s and k0s on the minor version the
-      # CLI installs; a K3s patch bump goes into the CLI's K3S_VERSION and the playbooks too, by hand.
-      - dependency-name: kindest/node
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
-      - dependency-name: rancher/k3s
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
-      - dependency-name: k0sproject/k0s
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: terraform
     directory: /deploy/coder/template
@@ -109,6 +104,26 @@ updates:
     rebase-strategy: disabled
     cooldown:
       default-days: 7
+
+  - package-ecosystem: docker
+    directory: /.github/pins
+    schedule:
+      interval: weekly
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
+    groups:
+      pins:
+        patterns: ["*"]
+    ignore:
+      # kind stays on the oldest Kubernetes the chart supports, and K3s and k0s on the minor version the
+      # CLI installs; a K3s patch bump goes into the CLI's K3S_VERSION and the playbooks too, by hand.
+      - dependency-name: kindest/node
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: rancher/k3s
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: k0sproject/k0s
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   # Lemonade's image in values.yaml and the one deploy/lemonade builds from, in one pull request, as CI requires.
   - package-ecosystem: docker
