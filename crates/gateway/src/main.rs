@@ -103,6 +103,7 @@ struct Settings {
     max_session: Duration,
     per_source: usize,
     drain: Duration,
+    pod: String,
 }
 
 impl Settings {
@@ -123,6 +124,7 @@ impl Settings {
             max_session: Duration::from_secs(max_days.saturating_mul(86_400)),
             per_source: setting("L8S_CONNECTIONS_PER_SOURCE")?,
             drain: seconds("L8S_DRAIN_SECONDS")?,
+            pod: setting("L8S_POD_NAME")?,
         })
     }
 }
@@ -150,7 +152,7 @@ async fn run() -> Result<(), String> {
         &namespace,
         settings.max_session,
         agentgateway()?,
-        std::env::var("HOSTNAME").ok(),
+        Some(settings.pod),
     )
     .map_err(|e| e.to_string())?;
     let writer = control.clone();

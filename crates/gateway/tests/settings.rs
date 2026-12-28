@@ -16,6 +16,7 @@ fn started_with(changed: (&str, &str)) -> String {
             ("L8S_DRAIN_SECONDS", "600"),
             ("L8S_CONNECTIONS_PER_SOURCE", "64"),
             ("L8S_ENGINE_PARALLEL", "4"),
+            ("L8S_POD_NAME", "l8s-gateway-0"),
         ])
         .env(changed.0, changed.1)
         .output()
@@ -32,6 +33,7 @@ fn an_empty_or_malformed_setting_stops_the_gateway_naming_it() {
             "L8S_SLOT_WAIT_SECONDS is unset",
         ),
         (("L8S_ENGINE_PARALLEL", ""), "L8S_ENGINE_PARALLEL is unset"),
+        (("L8S_POD_NAME", ""), "L8S_POD_NAME is unset"),
         (
             ("L8S_HEADERS_TIMEOUT_SECONDS", "ten"),
             "L8S_HEADERS_TIMEOUT_SECONDS: invalid digit",

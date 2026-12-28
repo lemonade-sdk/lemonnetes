@@ -198,6 +198,9 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: L8S_DRAIN_SECONDS, value: "600"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
 
   - it: gives the gateway its default timeouts when an upgrade's reused values lack them
     template: gateway.yaml

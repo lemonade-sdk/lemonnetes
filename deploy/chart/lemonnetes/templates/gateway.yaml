@@ -124,6 +124,11 @@ spec:
               value: {{ .Values.gateway.connectionsPerSource | quote }}
             - name: L8S_ENGINE_PARALLEL
               value: {{ .Values.engineParallel | quote }}
+            # Not HOSTNAME, which Kubernetes cuts to 63 characters.
+            - name: L8S_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
             {{- if .Values.tools.enabled }}
             - name: L8S_TOOLS_CONFIGMAP
               value: {{ .Release.Name }}-agentgateway
