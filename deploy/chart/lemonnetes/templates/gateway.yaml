@@ -85,7 +85,7 @@ spec:
     spec:
       serviceAccountName: {{ .Release.Name }}-gateway
       enableServiceLinks: false
-      terminationGracePeriodSeconds: {{ add (.Values.gateway.drainSeconds | default 600) 10 }}
+      terminationGracePeriodSeconds: {{ add .Values.gateway.drainSeconds 10 }}
       {{- if .Values.priority }}
       priorityClassName: {{ include "l8s.priorityClass" . }}
       {{- end }}
@@ -108,13 +108,13 @@ spec:
             - name: L8S_IDLE_TIMEOUT_SECONDS
               value: {{ .Values.gateway.idleTimeoutSeconds | quote }}
             - name: L8S_SLOT_WAIT_SECONDS
-              value: {{ .Values.gateway.slotWaitSeconds | default 300 | quote }}
+              value: {{ .Values.gateway.slotWaitSeconds | quote }}
             - name: L8S_HEADERS_TIMEOUT_SECONDS
-              value: {{ .Values.gateway.headersTimeoutSeconds | default 600 | quote }}
+              value: {{ .Values.gateway.headersTimeoutSeconds | quote }}
             - name: L8S_HOLD_SECONDS
-              value: {{ .Values.gateway.holdSeconds | default 120 | quote }}
+              value: {{ .Values.gateway.holdSeconds | quote }}
             - name: L8S_DRAIN_SECONDS
-              value: {{ .Values.gateway.drainSeconds | default 600 | quote }}
+              value: {{ .Values.gateway.drainSeconds | quote }}
             - name: L8S_CONNECTIONS_PER_SOURCE
               value: {{ .Values.gateway.connectionsPerSource | quote }}
             - name: L8S_ENGINE_PARALLEL

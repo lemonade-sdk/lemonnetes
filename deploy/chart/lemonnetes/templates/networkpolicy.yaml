@@ -40,7 +40,7 @@ spec:
   ingress:
     - ports:
         - port: https
-    {{- with (.Values.metrics).namespace }}
+    {{- with .Values.metrics.namespace }}
     - from:
         - namespaceSelector:
             matchLabels:

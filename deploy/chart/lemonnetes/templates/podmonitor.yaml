@@ -1,4 +1,4 @@
-{{- if ((.Values.metrics).podMonitor).enabled }}
+{{- if .Values.metrics.podMonitor.enabled }}
 {{- if .Values.gateway.enabled }}
 {{- fail "metrics.podMonitor.enabled scrapes Lemonade's pod with its api-key, which only the gateway reaches: with the gateway, set metrics.gatewayPodMonitor=true, which reads Lemonade's metrics through it with no key, and metrics.podMonitor.enabled=false" }}
 {{- end }}
@@ -7,7 +7,7 @@ kind: PodMonitor
 metadata:
   name: {{ .Release.Name }}
   labels:
-    {{- merge (deepCopy (((.Values.metrics).podMonitor).labels | default (dict))) (include "l8s.labels" . | fromYaml) | toYaml | nindent 4 }}
+    {{- merge (deepCopy (.Values.metrics.podMonitor.labels | default (dict))) (include "l8s.labels" . | fromYaml) | toYaml | nindent 4 }}
 spec:
   selector:
     matchLabels:
@@ -19,7 +19,7 @@ spec:
           name: {{ .Values.apiKey.existingSecret | default (printf "%s-api-key" .Release.Name) }}
           key: api-key
 {{- end }}
-{{- if and .Values.gateway.enabled ((.Values.metrics).gatewayPodMonitor) }}
+{{- if and .Values.gateway.enabled .Values.metrics.gatewayPodMonitor }}
 {{- if not .Values.metrics.namespace }}
 {{- fail "metrics.gatewayPodMonitor needs metrics.namespace, your Prometheus's namespace, whose pods alone reach the gateway's metrics" }}
 {{- end }}
@@ -33,7 +33,7 @@ kind: PodMonitor
 metadata:
   name: {{ .Release.Name }}-gateway
   labels:
-    {{- merge (deepCopy (((.Values.metrics).podMonitor).labels | default (dict))) (include "l8s.gatewayLabels" . | fromYaml) | toYaml | nindent 4 }}
+    {{- merge (deepCopy (.Values.metrics.podMonitor.labels | default (dict))) (include "l8s.gatewayLabels" . | fromYaml) | toYaml | nindent 4 }}
 spec:
   selector:
     matchLabels:
@@ -52,7 +52,7 @@ kind: PrometheusRule
 metadata:
   name: {{ .Release.Name }}-gateway
   labels:
-    {{- merge (deepCopy (((.Values.metrics).podMonitor).labels | default (dict))) (include "l8s.gatewayLabels" . | fromYaml) | toYaml | nindent 4 }}
+    {{- merge (deepCopy (.Values.metrics.podMonitor.labels | default (dict))) (include "l8s.gatewayLabels" . | fromYaml) | toYaml | nindent 4 }}
 spec:
   {{- .Files.Get "files/alerts.yaml" | fromYaml | toYaml | nindent 2 }}
 {{- end }}

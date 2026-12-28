@@ -27,6 +27,7 @@
   },
   "type": "object",
   "additionalProperties": false,
+  "required": ["drainSeconds", "metrics"],
   "properties": {
     "image": {
       "type": "string"
@@ -306,6 +307,7 @@
     "gateway": {
       "type": "object",
       "additionalProperties": false,
+      "required": ["slotWaitSeconds", "headersTimeoutSeconds", "holdSeconds", "drainSeconds"],
       "properties": {
         "enabled": {
           "type": "boolean"
@@ -656,6 +658,7 @@
     "metrics": {
       "type": "object",
       "additionalProperties": false,
+      "required": ["podMonitor"],
       "properties": {
         "podMonitor": {
           "type": "object",

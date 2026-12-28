@@ -165,31 +165,6 @@ tests:
           path: spec.template.spec.containers[0].env
           content: {name: L8S_DRAIN_SECONDS, value: "600"}
 
-  - it: gives the gateway its default timeouts when an upgrade's reused values lack them
-    template: gateway.yaml
-    documentIndex: 3
-    set:
-      gateway.slotWaitSeconds: null
-      gateway.headersTimeoutSeconds: null
-      gateway.holdSeconds: null
-      gateway.drainSeconds: null
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: L8S_SLOT_WAIT_SECONDS, value: "300"}
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: L8S_HEADERS_TIMEOUT_SECONDS, value: "600"}
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: L8S_HOLD_SECONDS, value: "120"}
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: L8S_DRAIN_SECONDS, value: "600"}
-      - equal:
-          path: spec.template.spec.terminationGracePeriodSeconds
-          value: 610
-
   - it: rolls the gateway out new pod first, and lets the old one leave its Services, then drain its answers
     template: gateway.yaml
     documentIndex: 3

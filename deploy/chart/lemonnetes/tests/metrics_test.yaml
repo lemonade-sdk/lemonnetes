@@ -10,13 +10,6 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: renders with values from a release that had no metrics, as --reuse-values keeps them
-    set:
-      metrics: null
-    asserts:
-      - hasDocuments:
-          count: 0
-
   - it: scrapes /metrics on the pod's port with the api-key, never the admin key
     set:
       gateway.enabled: false

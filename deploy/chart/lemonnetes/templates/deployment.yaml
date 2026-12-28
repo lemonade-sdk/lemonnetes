@@ -127,7 +127,7 @@ spec:
       enableServiceLinks: false
       {{- /* The drain, then Lemonade's unload of each idle engine at SIGTERM, about 2.2 s each; fixed, since the
       pod's spec can't follow its engines without restarting it. */}}
-      terminationGracePeriodSeconds: {{ add (.Values.drainSeconds | default 60) 30 }}
+      terminationGracePeriodSeconds: {{ add .Values.drainSeconds 30 }}
       securityContext:
         {{- include "l8s.podSecurityContext" . | nindent 8 }}
         {{- if $lemonade.host }}
@@ -331,7 +331,7 @@ spec:
                   - -c
                   - |
                     sleep 2
-                    end=$(($(date +%s) + {{ .Values.drainSeconds | default 60 }}))
+                    end=$(($(date +%s) + {{ .Values.drainSeconds }}))
                     while [ "$(date +%s)" -lt "$end" ]; do
                       health=$(curl -q -sf -H "Authorization: Bearer $LEMONADE_API_KEY" http://127.0.0.1:13305/api/v1/health) || break
                       printf '%s' "$health" | perl -MJSON::PP -0777 -ne 'exit !!grep { $_->{is_busy} } @{decode_json($_)->{all_models_loaded} // []}' &&

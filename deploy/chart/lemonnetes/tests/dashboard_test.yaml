@@ -12,13 +12,6 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: renders with values from a release that had no metrics, as --reuse-values keeps them
-    set:
-      metrics: null
-    asserts:
-      - hasDocuments:
-          count: 0
-
   - it: makes no dashboard without the gateway, whose metrics it shows
     set:
       gateway.enabled: false
