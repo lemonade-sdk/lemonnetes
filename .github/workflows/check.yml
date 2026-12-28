@@ -468,11 +468,11 @@ jobs:
         run: |
           rustup toolchain install
           mkdir -p "$RUNNER_TEMP/bin"
-          bash .github/scripts/fetch.sh https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz \
+          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz \
             13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d "$RUNNER_TEMP/cargo-deny.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-deny.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 \
             cargo-deny-0.22.1-x86_64-unknown-linux-musl/cargo-deny
-          bash .github/scripts/fetch.sh https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz \
+          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz \
             3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4 "$RUNNER_TEMP/cargo-about.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-about.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 \
             cargo-about-0.9.3-x86_64-unknown-linux-musl/cargo-about
@@ -547,7 +547,7 @@ jobs:
         run: |
           rustup toolchain install
           mkdir -p "$RUNNER_TEMP/bin"
-          bash .github/scripts/fetch.sh https://github.com/sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz \
+          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz \
             dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e "$RUNNER_TEMP/cargo-mutants.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-mutants.tar.gz" -C "$RUNNER_TEMP/bin" cargo-mutants
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
@@ -3240,7 +3240,7 @@ jobs:
         run: |
           rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
           mkdir -p "$RUNNER_TEMP/bin"
-          bash .github/scripts/fetch.sh https://github.com/rust-fuzz/cargo-fuzz/releases/download/0.13.2/cargo-fuzz-0.13.2-x86_64-unknown-linux-musl.tar.gz \
+          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/rust-fuzz/cargo-fuzz/releases/download/0.13.2/cargo-fuzz-0.13.2-x86_64-unknown-linux-musl.tar.gz \
             b5b704018b63e0f151c17a057ac53b5111e1db545d1b9f72fee79f08a545931c "$RUNNER_TEMP/cargo-fuzz.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-fuzz.tar.gz" -C "$RUNNER_TEMP/bin" cargo-fuzz
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
