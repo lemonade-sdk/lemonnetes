@@ -89,12 +89,12 @@ The same command checks `ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha.1`, `gh
 **Without a GitHub account,** [cosign](https://docs.sigstore.dev/cosign/) 3 checks the same attestations, with jq in bash. The chart, by the digest `helm pull` prints, then installed with `--chart` as above:
 
 ```bash
-digest=$(helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 | sed -n 's/^Digest: //p')
+digest=$(helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 2>&1 | sed -n 's/^Digest: //p')
 cosign verify-attestation --type slsaprovenance1 "ghcr.io/lemonade-sdk/charts/lemonnetes@$digest" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha.1
 ```
 
 ```powershell
-$digest = (helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 | Select-String '^Digest: (.+)$').Matches[0].Groups[1].Value
+$digest = (helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 2>&1 | ForEach-Object { "$_" } | Select-String '^Digest: (.+)$').Matches[0].Groups[1].Value
 cosign verify-attestation --type slsaprovenance1 "ghcr.io/lemonade-sdk/charts/lemonnetes@$digest" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha.1
 ```
 
