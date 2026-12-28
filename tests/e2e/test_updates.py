@@ -981,29 +981,6 @@ def until_registered_as(name: str, checkpoint: str, seconds: float = 300) -> Non
 
 
 @pytest.mark.download_change
-def test_adding_a_model_downloads_it_and_lemonade_registers_it_without_restarting(
-    declared,
-):
-    before = lemonade_pod()["metadata"]["uid"]
-    again = {**declared[0], "name": f"{declared[0]['name']}-Again"}
-    upgraded = upgrade(models=[*declared, again])
-    try:
-        assert upgraded.returncode == 0, upgraded.stderr
-        deadline = time.monotonic() + 180
-        while not registered(again["name"]):
-            assert time.monotonic() < deadline, (
-                "Lemonade's pod never registered the model"
-            )
-            time.sleep(2)
-        assert downloaded(again["name"])
-        assert lemonade_pod()["metadata"]["uid"] == before
-    finally:
-        roll_back()
-    assert lemonade_pod()["metadata"]["uid"] == before
-    assert downloaded(declared[0]["name"])
-
-
-@pytest.mark.download_change
 def test_an_offline_an_older_lemonade_saved_on_the_volume_doesnt_stop_the_download(
     declared,
 ):
@@ -1262,6 +1239,10 @@ def test_a_change_drops_no_request_and_restarts_lemonade_only_for_settings_and_b
             assert version.strip() == "b12972", version
     finally:
         roll_back(revision)
+    if not restarts:
+        assert lemonade_pod()["metadata"]["uid"] == before["metadata"]["uid"], (
+            "the rollback restarted Lemonade"
+        )
 
 
 # An answer not streamed gets 600 s, from Lemonade's global_timeout and the gateway's headers timeout. llama.cpp's
