@@ -3886,4 +3886,6 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
-          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$RESULTS" >/dev/null
+          failed=$(jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key) (\(.value.result))"]
+            | join(", ")' <<< "$RESULTS")
+          [ -z "$failed" ] || { echo "::error title=Failed jobs::$failed"; exit 1; }
