@@ -40,3 +40,15 @@ fn every_integer_has_a_format_the_api_server_checks() {
         "{formats:?}"
     );
 }
+
+#[test]
+fn every_kind_is_in_category_l8s_for_kubectl_get_l8s() {
+    for definition in definitions() {
+        assert_eq!(
+            definition.spec.names.categories,
+            Some(vec!["l8s".to_owned()]),
+            "{}",
+            definition.spec.names.kind
+        );
+    }
+}

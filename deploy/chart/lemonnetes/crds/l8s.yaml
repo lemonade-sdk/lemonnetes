@@ -11,6 +11,9 @@
   "spec": {
     "group": "l8s.lemonade-server.ai",
     "names": {
+      "categories": [
+        "l8s"
+      ],
       "kind": "User",
       "plural": "users",
       "shortNames": [
@@ -86,6 +89,9 @@
   "spec": {
     "group": "l8s.lemonade-server.ai",
     "names": {
+      "categories": [
+        "l8s"
+      ],
       "kind": "Session",
       "plural": "sessions",
       "singular": "session"
@@ -180,6 +186,9 @@
   "spec": {
     "group": "l8s.lemonade-server.ai",
     "names": {
+      "categories": [
+        "l8s"
+      ],
       "kind": "ModelDeployment",
       "plural": "modeldeployments",
       "shortNames": [
@@ -384,6 +393,9 @@
   "spec": {
     "group": "l8s.lemonade-server.ai",
     "names": {
+      "categories": [
+        "l8s"
+      ],
       "kind": "Model",
       "plural": "models",
       "shortNames": [
@@ -732,6 +744,9 @@
   "spec": {
     "group": "l8s.lemonade-server.ai",
     "names": {
+      "categories": [
+        "l8s"
+      ],
       "kind": "Tool",
       "plural": "tools",
       "shortNames": [
