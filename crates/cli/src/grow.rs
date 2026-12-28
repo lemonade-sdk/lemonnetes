@@ -297,8 +297,8 @@ fn registry_values(registry: &str, clients: Option<&Value>) -> Result<Value, Str
     Ok(json!({"address": registry, "clients": clients}))
 }
 
-/// The kind the server takes as it switches to several hosts: `--server-kind`, or the one kind
-/// the values `named`, else one of its hardware, the same as one of `added` if one is, else made
+/// The kind the server takes as it switches to several hosts: the one kind the values `named`,
+/// else one of its hardware, the same as one of `added` if one is, else made
 /// from its one-host values, `current` and `given`, which it returns too.
 fn server_kind(
     options: &Options,
@@ -307,21 +307,6 @@ fn server_kind(
     given: &Value,
     added: &Map<String, Value>,
 ) -> Result<(String, Option<(String, Value)>), String> {
-    if let Some(kind) = &options.server_kind {
-        return if named.contains_key(kind) || added.contains_key(kind) {
-            Ok((kind.clone(), None))
-        } else {
-            Err(format!(
-                "--server-kind is {kind}, which no host kind is: {}",
-                named
-                    .keys()
-                    .chain(added.keys())
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ))
-        };
-    }
     if named.len() == 1 {
         return Ok((named.keys().next().cloned().unwrap_or_default(), None));
     }

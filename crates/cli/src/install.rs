@@ -846,8 +846,6 @@ pub struct Options {
     pub allow_removal: bool,
     /// The registry's host, as other hosts reach the K3s server, in place of its address.
     pub registry_host: Option<String>,
-    /// The host kind the K3s server takes when values first give a one-host install `hostKinds`.
-    pub server_kind: Option<String>,
     /// Run as several hosts, this one the first, from a fresh install, or from now on.
     pub several_hosts: SeveralHosts,
     /// The days the K3s server keeps its API server's audit log; none keeps the last install's.

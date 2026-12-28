@@ -151,10 +151,6 @@ enum Command {
         /// this host's address on its default route].
         #[arg(long, value_name = "HOST")]
         registry_host: Option<String>,
-        /// The host kind this K3s server takes when values first add hosts to a one-host install
-        /// [default: hostKinds' one kind].
-        #[arg(long, value_name = "KIND")]
-        server_kind: Option<String>,
         /// Run as several hosts from the start, this host the first, so hosts join later with no
         /// pause in serving. It costs: a second copy of the models, in the registry, the
         /// registry's memory, its port, 30050, open to the LAN, and its certificate, which lasts
@@ -620,7 +616,6 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             device_groups,
             values,
             registry_host,
-            server_kind,
             several_hosts,
             yes,
             host,
@@ -638,7 +633,6 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 device_groups,
                 values,
                 registry_host,
-                server_kind,
                 several_hosts: SeveralHosts::of(several_hosts, yes),
                 panic: host.panic(),
                 gpu_isolation: host.gpu_isolation(),
