@@ -299,24 +299,12 @@ spec:
 
 @pytest.mark.smoke
 def test_a_host_mounts_each_recipes_build_from_the_registry_and_lemonade_finds_it_installed():
-    """Each host's Lemonade finds the builds of its engines' recipes installed, from the registry's
-    images, and no others."""
+    """Each host's Lemonade finds the builds of its engines' recipes installed, from the registry's images, and no others.
+    hosts_test.yaml checks which images each host's Deployment mounts."""
     for node, mounted in [
         (TRUSTED, {"kokoro", "llamacpp", "whispercpp"}),
         (UNTRUSTED, {"llamacpp"}),
     ]:
-        deployment = json.loads(
-            kubectl("get", "deploy", f"lemonade-{node}", "-o", "json")
-        )
-        builds = {
-            volume["name"]: volume["image"]["reference"].rsplit(":", 1)[0]
-            for volume in deployment["spec"]["template"]["spec"]["volumes"]
-            if volume["name"].startswith("build-")
-        }
-        assert builds == {
-            f"build-{recipe}": f"{REGISTRY}/l8s/builds/{recipe}/cpu"
-            for recipe in mounted
-        }
         status, info = lemonade_api(
             "/api/v1/system-info", target=f"deploy/lemonade-{node}"
         )
