@@ -10,7 +10,7 @@ use crate::{Body, Gateway};
 
 /// The labels of Lemonade's metrics the relay keeps. It drops every other, such as `checkpoint`,
 /// whose repository path can name a person, and any a later Lemonade adds.
-const LEMONADE_LABELS: [&str; 7] = [
+pub const LEMONADE_LABELS: [&str; 7] = [
     "model_name",
     "device",
     "recipe",

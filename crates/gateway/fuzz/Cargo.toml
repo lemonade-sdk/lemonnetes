@@ -48,3 +48,17 @@ path = "fuzz_targets/mcp.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "relay"
+path = "fuzz_targets/relay.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lemonade"
+path = "fuzz_targets/lemonade.rs"
+test = false
+doc = false
+bench = false

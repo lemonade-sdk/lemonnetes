@@ -38,6 +38,35 @@ struct ListedModel {
     id: String,
 }
 
+/// The models a Lemonade's `/v1/models` answer lists.
+pub fn registered(answer: &[u8]) -> Option<BTreeSet<String>> {
+    let listed: Listed = serde_json::from_slice(answer).ok()?;
+    // Lemonade lists a registered model without its `user.` prefix, unless another model has
+    // that name.
+    Some(
+        listed
+            .data
+            .into_iter()
+            .map(|m| {
+                m.id.strip_prefix("user.")
+                    .map_or_else(|| m.id.clone(), str::to_owned)
+            })
+            .collect(),
+    )
+}
+
+/// The models a Lemonade's `/api/v1/health` answer says it has loaded.
+pub fn loaded(answer: &[u8]) -> Option<HashSet<String>> {
+    let health: Health = serde_json::from_slice(answer).ok()?;
+    Some(
+        health
+            .all_models_loaded
+            .into_iter()
+            .map(|m| m.model_name)
+            .collect(),
+    )
+}
+
 impl Gateway {
     pub async fn preload(self: Arc<Self>) {
         let mut every = tokio::time::interval(PRELOAD_EVERY);
@@ -105,32 +134,11 @@ impl Gateway {
     }
 
     async fn registered_at(&self, endpoint: &str) -> Option<BTreeSet<String>> {
-        let listed: Listed =
-            serde_json::from_slice(&self.ask(endpoint, "/v1/models").await?).ok()?;
-        // Lemonade lists a registered model without its `user.` prefix, unless another model
-        // has that name.
-        Some(
-            listed
-                .data
-                .into_iter()
-                .map(|m| {
-                    m.id.strip_prefix("user.")
-                        .map_or_else(|| m.id.clone(), str::to_owned)
-                })
-                .collect(),
-        )
+        registered(&self.ask(endpoint, "/v1/models").await?)
     }
 
     async fn loaded_at(&self, endpoint: &str) -> Option<HashSet<String>> {
-        let health: Health =
-            serde_json::from_slice(&self.ask(endpoint, "/api/v1/health").await?).ok()?;
-        Some(
-            health
-                .all_models_loaded
-                .into_iter()
-                .map(|m| m.model_name)
-                .collect(),
-        )
+        loaded(&self.ask(endpoint, "/api/v1/health").await?)
     }
 
     pub(super) async fn ask(&self, endpoint: &str, path: &str) -> Option<Bytes> {
