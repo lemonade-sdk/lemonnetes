@@ -29,6 +29,33 @@
       "minLength": 1,
       "maxLength": 255,
       "pattern": "^[A-Za-z0-9._:/-]+$"
+    },
+    "quantities": {
+      "type": ["object", "null"],
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "number",
+            "minimum": 0
+          },
+          {
+            "type": "string",
+            "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$"
+          }
+        ]
+      }
+    },
+    "resources": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "requests": {
+          "$ref": "#/definitions/quantities"
+        },
+        "limits": {
+          "$ref": "#/definitions/quantities"
+        }
+      }
     }
   },
   "type": "object",
@@ -426,7 +453,7 @@
           "type": "string"
         },
         "resources": {
-          "type": ["object", "null"]
+          "$ref": "#/definitions/resources"
         },
         "idleTimeoutSeconds": {
           "type": "integer",
@@ -499,7 +526,7 @@
               "type": "string"
             },
             "resources": {
-              "type": ["object", "null"]
+              "$ref": "#/definitions/resources"
             }
           }
         },
@@ -534,7 +561,7 @@
               "maximum": 64
             },
             "resources": {
-              "type": ["object", "null"]
+              "$ref": "#/definitions/resources"
             },
             "sandbox": {
               "type": "object",
@@ -547,7 +574,7 @@
                   "type": "string"
                 },
                 "resources": {
-                  "type": ["object", "null"]
+                  "$ref": "#/definitions/resources"
                 }
               }
             }
@@ -569,7 +596,7 @@
               "type": "string"
             },
             "resources": {
-              "type": ["object", "null"]
+              "$ref": "#/definitions/resources"
             },
             "proxy": {
               "type": "object",
@@ -579,7 +606,7 @@
                   "type": "string"
                 },
                 "resources": {
-                  "type": ["object", "null"]
+                  "$ref": "#/definitions/resources"
                 }
               }
             }
@@ -748,10 +775,13 @@
       }
     },
     "resources": {
-      "type": ["object", "null"]
+      "$ref": "#/definitions/resources"
     },
     "nodeSelector": {
-      "type": ["object", "null"]
+      "type": ["object", "null"],
+      "additionalProperties": {
+        "type": "string"
+      }
     },
     "tolerations": {
       "type": ["array", "null"]
