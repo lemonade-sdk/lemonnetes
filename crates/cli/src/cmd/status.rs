@@ -7,14 +7,16 @@ use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex};
 
 use control::crd::{Model, ModelDeployment, ResourceStatus};
-use futures::{AsyncBufReadExt, TryStreamExt};
+use futures::{AsyncBufReadExt, StreamExt, TryStreamExt};
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::{ConfigMap, Node, Pod, Secret, Service};
 use k8s_openapi::jiff::Timestamp;
 use kube::api::{ListParams, LogParams};
+use kube::runtime::{WatchStreamExt, watcher};
 use kube::{Api, Client, ResourceExt};
 use policy::Label;
 use tokio::net::TcpListener;
@@ -31,6 +33,7 @@ use crate::cmd::people::table;
 use crate::config::Settings;
 use crate::host::rancher_desktop::RANCHER_DESKTOP_CONTEXT;
 use crate::plan::{is_ready, is_rolled_out, write_private};
+use crate::progress;
 
 /// The `Ready` condition's message when it isn't `True`.
 pub fn condition(status: Option<&ResourceStatus>, kind: &str) -> Result<(), String> {
@@ -986,50 +989,48 @@ pub async fn logs(
     Ok(())
 }
 
-/// Why the download Job failed, if it's revision `revision`'s and failed: its files that differ
-/// from their pins, and l8s's own lines, from its log.
-pub async fn download_failure(
+/// Keeps in `failure` why the latest download pod not among `ended` failed: its files that differ
+/// from their pins, and l8s's own lines, from its log. It watches rather than polls, since Helm's
+/// rollback deletes a failed download Job's pods moments after they fail.
+pub async fn download_failures(
     client: Client,
-    settings: &Settings,
-    revision: i64,
-) -> Option<String> {
-    let job = Api::<Job>::namespaced(client.clone(), &settings.namespace)
-        .get_opt(&format!("{}-download", settings.release))
-        .await
-        .ok()??;
-    let failed = job
-        .status
-        .as_ref()?
-        .conditions
-        .iter()
-        .flatten()
-        .any(|c| c.type_ == "Failed" && c.status == "True");
-    let its = job
-        .labels()
-        .get("l8s.lemonade-server.ai/revision")
-        .is_some_and(|r| *r == revision.to_string());
-    if !failed || !its {
-        return None;
-    }
-    let (selector, container) = Part::Download.pods(settings);
+    settings: Settings,
+    ended: BTreeSet<String>,
+    failure: Arc<Mutex<Option<String>>>,
+) {
+    let (selector, container) = Part::Download.pods(&settings);
     let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
-    let listed = pods
-        .list(&ListParams::default().labels(&selector))
-        .await
-        .ok()?
-        .items;
-    let pod = newest(&listed)?;
-    let params = LogParams {
-        container: Some(container.to_owned()),
-        ..LogParams::default()
-    };
-    let log = pods.logs(&pod, &params).await.ok()?;
-    // Lemonade's download progress rewrites its line with carriage returns.
-    let lines: Vec<&str> = log
-        .split(['\n', '\r'])
-        .filter(|l| l.ends_with(": FAILED") || l.starts_with("l8s: "))
-        .collect();
-    (!lines.is_empty()).then(|| format!("  {}\n", lines.join("\n  ")))
+    let failed = watcher(pods.clone(), watcher::Config::default().labels(&selector))
+        .default_backoff()
+        .applied_objects()
+        .filter_map(|pod| async move { pod.ok() })
+        .filter(|pod| {
+            let failed = pod.status.as_ref().and_then(|s| s.phase.as_deref()) == Some("Failed");
+            let new = pod
+                .metadata
+                .name
+                .as_ref()
+                .is_some_and(|n| !ended.contains(n));
+            std::future::ready(failed && new)
+        });
+    let mut failed = std::pin::pin!(failed);
+    while let Some(pod) = failed.next().await {
+        let params = LogParams {
+            container: Some(container.to_owned()),
+            ..LogParams::default()
+        };
+        let Ok(log) = pods.logs(&pod.name_any(), &params).await else {
+            continue;
+        };
+        // Lemonade's download progress rewrites its line with carriage returns.
+        let lines: Vec<&str> = log
+            .split(['\n', '\r'])
+            .filter(|l| l.ends_with(": FAILED") || l.starts_with("l8s: "))
+            .collect();
+        if !lines.is_empty() {
+            *progress::lock(&failure) = Some(format!("  {}\n", lines.join("\n  ")));
+        }
+    }
 }
 
 /// Serves the gateway on localhost's `port`, through the API server, until interrupted.

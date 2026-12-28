@@ -7,7 +7,6 @@ import datetime
 import json
 import os
 import pathlib
-import re
 import socket
 import struct
 import subprocess
@@ -316,25 +315,9 @@ def test_l8s_install_says_why_a_wrong_pin_failed_and_rolls_back_to_the_last_good
     try:
         assert installed.returncode != 0, installed.stderr
         assert f"{next(iter(pinned))}: FAILED" in installed.stderr, installed.stderr
-        assert re.search(
-            rf"rolled lemonade back to revision {revision}\b", installed.stderr
-        ), installed.stderr
-        serving()
-    finally:
-        if release()["info"]["status"] != "deployed":
-            roll_back(revision)
-    on_its_builds()
-
-
-@pytest.mark.download_upgrade
-def test_helm_s_rollback_on_failure_after_a_wrong_pin_ends_deployed_with_lemonade_serving(
-    wrong_pin,
-):
-    revision = release()["version"]
-    upgraded = upgrade("--rollback-on-failure", models=wrong_pin)
-    try:
-        assert upgraded.returncode != 0, upgraded.stdout
-        assert "has been rolled back" in upgraded.stderr, upgraded.stderr
+        assert "has been rolled back" in installed.stderr, installed.stderr
+        rolled = release()
+        assert rolled["info"]["description"] == f"Rollback to {revision}", rolled
         serving()
     finally:
         if release()["info"]["status"] != "deployed":

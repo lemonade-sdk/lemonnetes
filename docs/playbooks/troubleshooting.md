@@ -77,7 +77,7 @@ kubectl get node -o jsonpath='{.items[0].status.allocatable}'
 
 `l8s logs download` says why, and [Declare models](models.md#declare-models) covers each failure. Lemonade keeps serving the previous models, unless the upgrade stopped it to install engine builds that need its devices.
 
-`l8s install --values` and `l8s models add` print the download Job's failing lines, then roll back to the last revision that deployed. If that rollback fails too, l8s prints the one to run.
+`l8s install --values` and `l8s models add` run Helm with `--rollback-on-failure`, so Helm rolls back to the last revision that deployed, and l8s prints the download Job's failing lines.
 
 **Fix:** fix the values and upgrade again. Or roll back to the revision before the failed one, which downloads the previous models and starts Lemonade. With `3` before a failed `4`:
 
@@ -89,7 +89,6 @@ helm -n lemonade rollback lemonade 3
 Good to know:
 
 - **Name the revision:** `helm rollback` without one fails after a failed upgrade on Helm 3, and on Helm 4 before 4.2.0.
-- **l8s rolls nothing back** with `HELM_DRIVER` set to `configmap` or `sql`, or once another operation has made a newer revision.
 - **The Job retries** failures twice, within Helm's `--timeout`, except a pin's.
 - **A recipe that needs a device the Job lacks,** such as `flm` without an NPU, fails to import.
 - **A failed `lemonade-stop` Job's** log says why.

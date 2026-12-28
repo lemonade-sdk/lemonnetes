@@ -8,11 +8,11 @@ use std::io::Write as _;
 use std::io::{BufRead as _, BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
-use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use control::crd::{ModelDeployment, Session, Tool};
 use k8s_openapi::ByteString;
 use k8s_openapi::api::apps::v1::{DaemonSet, Deployment, StatefulSet};
@@ -30,7 +30,7 @@ use crate::cmd::install::{
     CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, Removals, device_plugin_runs,
 };
 use crate::cmd::node::Admission;
-use crate::cmd::status::condition;
+use crate::cmd::status::{self, condition};
 use crate::cmd::uninstall::{
     delete_join_firewall_rules, delete_keys, delete_leftovers, delete_service_lb_label, pods_first,
     restore_kernel,
@@ -670,8 +670,7 @@ pub enum Step {
     Run(Run),
     Helm(Run),
     /// The `helm upgrade` of an existing release with values files, which the removal check reruns
-    /// as a dry run. If it fails, l8s says why the download Job failed, then rolls back to the last
-    /// revision Helm deployed, so Lemonade serves that revision's models again.
+    /// as a dry run.
     HelmUpgrade(Run),
     /// Stops unless the file at `path`, which the next step reads, has SHA-256 `sha256`.
     Check {
@@ -731,9 +730,14 @@ impl Step {
     /// Whether this is Helm's install or upgrade of `release`, which waits on the chart's hooks,
     /// such as the model download, so l8s narrates its pods meanwhile.
     pub fn upgrades(&self, release: &str) -> bool {
-        matches!(self, Step::Helm(run)
-            if run.argv.get(1).is_some_and(|a| a == "upgrade")
-                && run.argv.iter().any(|a| a == release))
+        match self {
+            Step::HelmUpgrade(_) => true,
+            Step::Helm(run) => {
+                run.argv.get(1).is_some_and(|a| a == "upgrade")
+                    && run.argv.iter().any(|a| a == release)
+            }
+            _ => false,
+        }
     }
 
     fn tag(&self) -> &'static str {
@@ -762,15 +766,10 @@ impl Step {
 impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Step::Run(run) | Step::Helm(run) => match run.deadline {
+            Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) => match run.deadline {
                 Some((limit, _)) => write!(f, "{run}, stopped after {}", spoken(limit)),
                 None => write!(f, "{run}"),
             },
-            Step::HelmUpgrade(run) => write!(
-                f,
-                "{run} --labels {}=<random>, and if it fails, the download Job's reasons, then, if it made a revision, helm rollback to the last revision deployed",
-                crate::cluster::helm::ATTEMPT
-            ),
             Step::Check { path, sha256 } => write!(f, "sha256 {} == {sha256}", path.display()),
             Step::Save { path, input } => match input {
                 Input::Bytes { shown, .. } => write!(f, "{}: {shown}", path.display()),
@@ -917,22 +916,7 @@ impl Plan {
         for step in &self.0 {
             eprintln!("l8s: [{}] {step}", step.tag());
             match step {
-                Step::HelmUpgrade(run) => {
-                    let mut bytes = [0u8; 8];
-                    SystemRandom::new()
-                        .fill(&mut bytes)
-                        .map_err(|_| "the system's random source failed".to_owned())?;
-                    let attempt = hex::encode(bytes);
-                    let mut labeled = run.clone();
-                    labeled.argv.extend([
-                        "--labels".to_owned(),
-                        format!("{}={attempt}", crate::cluster::helm::ATTEMPT),
-                    ]);
-                    if let Err(failed) = helm_upgrade(&labeled, settings, client.clone()).await {
-                        return Err(crate::cluster::helm::recover(settings, failed, &attempt).await);
-                    }
-                }
-                Step::Helm(run) if step.upgrades(&settings.release) => {
+                Step::Helm(run) | Step::HelmUpgrade(run) if step.upgrades(&settings.release) => {
                     helm_upgrade(run, settings, client.clone()).await?;
                 }
                 // K3s's install script, which root reads checked, and which can run for minutes.
@@ -947,7 +931,7 @@ impl Plan {
                     run.run(Some(&waiting))?;
                     waiting.done(&format!("{} returned", command.join(" ")));
                 }
-                Step::Run(run) | Step::Helm(run) => run.run(None)?,
+                Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) => run.run(None)?,
                 Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),
                 Step::Write { path, file } => file.write(path)?,
                 Step::Save { path, input } => save(path, input)?,
@@ -1074,9 +1058,16 @@ async fn helm_upgrade(
         Some(client) => progress::ended_pods(client, &settings.namespace, &settings.release).await,
         None => BTreeSet::new(),
     };
+    let failure = Arc::new(Mutex::new(None));
     let narrating = client.map(|client| {
         let (namespace, release) = (settings.namespace.clone(), settings.release.clone());
         let (waiting, narrator, ended) = (waiting.clone(), client.clone(), ended.clone());
+        let failures = tokio::spawn(status::download_failures(
+            client.clone(),
+            settings.clone(),
+            ended.clone(),
+            failure.clone(),
+        ));
         let task = tokio::spawn(async move {
             loop {
                 if let Some(state) =
@@ -1087,15 +1078,16 @@ async fn helm_upgrade(
                 tokio::time::sleep(progress::POLL).await;
             }
         });
-        (task, client)
+        (task, failures, client)
     });
     let helm = {
         let (run, waiting) = (run.clone(), waiting.clone());
         tokio::task::spawn_blocking(move || run.run(Some(&waiting)))
     };
     let ran = helm.await.map_err(|e| e.to_string()).and_then(|ran| ran);
-    if let Some((narrating, client)) = narrating {
+    if let Some((narrating, failures, client)) = narrating {
         narrating.abort();
+        failures.abort();
         // A hook that failed as Helm returned says why in its log's last lines.
         if ran.is_err()
             && let Some(state) =
@@ -1106,7 +1098,13 @@ async fn helm_upgrade(
         }
     }
     ran.map(|()| waiting.done(&format!("Helm upgraded release {}", settings.release)))
-        .map_err(|e| format!("{e}{}", last_seen(&waiting)))
+        .map_err(|e| {
+            let failure = progress::lock(&failure).take();
+            let failure = failure.map_or_else(String::new, |lines| {
+                format!("\nThe download Job failed:\n{lines}")
+            });
+            format!("{e}{}{failure}", last_seen(&waiting))
+        })
 }
 
 /// Where a wait that failed stood, as the cluster last said.
@@ -2827,6 +2825,107 @@ mod tests {
         .client(false)
         .await
         .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG, Helm, and the internet"]
+    async fn a_failed_upgrade_says_why_its_download_failed_though_helm_s_rollback_deleted_it() {
+        let kubeconfig = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let dir = std::env::temp_dir().join(format!("l8s-rollback-{}", std::process::id()));
+        let settings = Settings {
+            helm: crate::test_support::helm(),
+            ..Settings::resolve(
+                crate::config::Flags {
+                    kubeconfig: Some(PathBuf::from(kubeconfig)),
+                    namespace: Some("l8s-plan-test-rollback".to_owned()),
+                    release: Some(format!("l8s-rollback-{}", std::process::id())),
+                    ..crate::config::Flags::default()
+                },
+                File::default(),
+                crate::config::Dirs {
+                    config: dir.join("config"),
+                    cache: dir.join("cache"),
+                },
+            )
+        };
+        let chart = dir.join("chart");
+        fs::create_dir_all(chart.join("templates")).unwrap();
+        fs::write(
+            chart.join("Chart.yaml"),
+            "apiVersion: v2\nname: rollback\nversion: 0.1.0\n",
+        )
+        .unwrap();
+        // As the chart's download: a hook at each upgrade and rollback, under one name, so the
+        // rollback's deletes the upgrade's.
+        fs::write(
+            chart.join("templates/download.yaml"),
+            r#"apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-download
+  annotations:
+    helm.sh/hook: pre-upgrade,pre-rollback
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: download
+          image: docker.io/library/busybox:1.37
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          command: [sh, -c, '{{ if .Values.fail }}echo "model.gguf: FAILED"; exit 2{{ end }}']
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}
+"#,
+        )
+        .unwrap();
+        let (release, chart) = (settings.release.clone(), chart.display().to_string());
+        let namespace = Step::Kube(Kube::Namespace(settings.namespace.clone()));
+        Plan(vec![namespace.clone()]).run(&settings).await.unwrap();
+        helm_output(&settings, &["install", &release, &chart]).unwrap();
+        let upgrade = Plan(vec![
+            namespace,
+            Step::HelmUpgrade(crate::cluster::helm::helm(
+                &settings,
+                [
+                    "upgrade",
+                    &release,
+                    &chart,
+                    "--rollback-on-failure",
+                    "--timeout",
+                    "5m",
+                    "--set",
+                    "fail=true",
+                ],
+                &settings.namespace,
+            )),
+        ]);
+        let failed = upgrade.run(&settings).await;
+        let history = helm_output(&settings, &["history", &release, "-o", "json"]);
+        helm_output(&settings, &["uninstall", &release]).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        let failed = failed.unwrap_err();
+        assert!(
+            failed.contains("The download Job failed:\n  model.gguf: FAILED\n"),
+            "{failed}"
+        );
+        let history: Vec<Value> = serde_json::from_str(&history.unwrap()).unwrap();
+        let rolled_back = &history.last().unwrap()["description"];
+        assert_eq!(rolled_back, "Rollback to 1", "{history:?}");
     }
 
     #[tokio::test(flavor = "current_thread")]

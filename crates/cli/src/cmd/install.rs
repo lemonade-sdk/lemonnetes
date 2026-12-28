@@ -1094,6 +1094,7 @@ pub fn upgrade_with(
         [
             "--reset-then-reuse-values",
             "--hide-notes",
+            "--rollback-on-failure",
             "--timeout",
             "30m",
         ]
@@ -1334,7 +1335,7 @@ pub fn next_steps(os: Os, model: Option<&str>, gateway: bool, notes: &str) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cluster::helm::{Recovery, recovery, release_advice};
+    use crate::cluster::helm::release_advice;
     use crate::config::{Dirs, Flags, RELEASED_CHART};
     use crate::host::gpu::{
         GPU_ISOLATION_UDEV, GPU_ISOLATION_UDEV_EARLIER, Here, left_steps, local_node, running,
@@ -1556,33 +1557,6 @@ mod tests {
         assert_eq!(
             beta.1,
             "app.kubernetes.io/name=l8s,app.kubernetes.io/instance=beta,app.kubernetes.io/component=lemonade"
-        );
-    }
-
-    #[test]
-    fn a_failed_upgrade_that_made_a_revision_rolls_back_to_the_last_deployed() {
-        let history = |rows: &[(i64, &str)]| -> Vec<Value> {
-            rows.iter()
-                .map(|(revision, status)| serde_json::json!({"revision": revision, "status": status}))
-                .collect()
-        };
-        let made_and_failed = history(&[(1, "superseded"), (2, "deployed"), (3, "failed")]);
-        assert_eq!(recovery(None, &made_and_failed), Recovery::NoRevision);
-        assert_eq!(
-            recovery(Some(3), &made_and_failed),
-            Recovery::RollBack { to: 2 }
-        );
-        // The last deployed, not the newest, nor one only superseded.
-        let several = history(&[
-            (1, "superseded"),
-            (2, "deployed"),
-            (3, "failed"),
-            (4, "failed"),
-        ]);
-        assert_eq!(recovery(Some(4), &several), Recovery::RollBack { to: 2 });
-        assert_eq!(
-            recovery(Some(1), &history(&[(1, "failed")])),
-            Recovery::NoneDeployed
         );
     }
 
@@ -3448,7 +3422,7 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(
-            upgraded.contains("/helm-v4.3.3/helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --hide-notes --timeout 30m -f /home/alice/tools.yaml -f /home/alice/docs-fetch.yaml --namespace lemonade "),
+            upgraded.contains("/helm-v4.3.3/helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --hide-notes --rollback-on-failure --timeout 30m -f /home/alice/tools.yaml -f /home/alice/docs-fetch.yaml --namespace lemonade "),
             "{upgraded}"
         );
         let hang = Options {
