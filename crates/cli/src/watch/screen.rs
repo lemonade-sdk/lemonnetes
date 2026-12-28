@@ -25,6 +25,14 @@ struct Filter {
     host: Option<String>,
 }
 
+/// What a host's sparkline samples.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Measure {
+    Busy,
+    Memory,
+    Ended,
+}
+
 /// What the screen shows, and what it's kept to show next.
 #[derive(Debug, Clone)]
 pub struct App {
@@ -35,9 +43,10 @@ pub struct App {
     /// Whether to draw the compact screen at any size.
     pub compact: bool,
     zone: TimeZone,
-    /// Each host's samples, oldest first: its GPU use in percent, or its GPU memory in use, in
-    /// bytes, or with no GPU, the requests there whose ends were read since the refresh before.
-    history: BTreeMap<String, VecDeque<u64>>,
+    /// Each host's samples, oldest first, and what they are: its GPU use in percent, or its GPU
+    /// memory in use, in bytes, or with no GPU, the requests there whose ends were read since the
+    /// refresh before.
+    history: BTreeMap<String, (Measure, VecDeque<u64>)>,
     filter: Filter,
     /// The screen as it was when paused, drawn until unpaused.
     paused: Option<Box<(App, Timestamp)>>,
@@ -69,17 +78,29 @@ impl App {
     )]
     pub fn refresh(&mut self, snapshot: Snapshot) {
         for host in &snapshot.hosts {
-            let sample = match (&host.cards, host.busy) {
-                (Ok(cards), Some(busy)) if !cards.is_empty() => busy.round() as u64,
-                (Ok(cards), None) if !cards.is_empty() => memory(cards).0,
-                _ => self
-                    .trace
-                    .rows()
-                    .filter(|row| row.host.as_deref() == Some(host.name.as_str()))
-                    .filter(|row| row.ended.is_some() && !row.sampled)
-                    .count() as u64,
+            let (measure, sample) = match (&host.cards, host.busy) {
+                (Ok(cards), Some(busy)) if !cards.is_empty() => {
+                    (Measure::Busy, busy.round() as u64)
+                }
+                (Ok(cards), None) if !cards.is_empty() => (Measure::Memory, memory(cards).0),
+                _ => {
+                    let ended = self
+                        .trace
+                        .rows()
+                        .filter(|row| row.host.as_deref() == Some(host.name.as_str()))
+                        .filter(|row| row.ended.is_some() && !row.sampled)
+                        .count();
+                    (Measure::Ended, ended as u64)
+                }
             };
-            let samples = self.history.entry(host.name.clone()).or_default();
+            let (was, samples) = self
+                .history
+                .entry(host.name.clone())
+                .or_insert((measure, VecDeque::new()));
+            if *was != measure {
+                *was = measure;
+                samples.clear();
+            }
             if samples.len() == SAMPLES {
                 samples.pop_front();
             }
@@ -549,7 +570,10 @@ impl App {
             .filter(|h| self.filter.host.as_ref().is_none_or(|f| h.name == *f))
             .take(6)
             .map(|host| {
-                let samples = self.history.get(&host.name).cloned().unwrap_or_default();
+                let samples = self
+                    .history
+                    .get(&host.name)
+                    .map_or_default(|(_, samples)| samples.clone());
                 let most = samples.iter().copied().max().unwrap_or(0);
                 let (label, top) = match (&host.cards, host.busy) {
                     (Ok(cards), busy) if !cards.is_empty() => {
@@ -818,6 +842,27 @@ mod tests {
             host(&app).ends_with("no GPU; 0 requests ended in 2 s"),
             "{}",
             host(&app)
+        );
+    }
+
+    #[test]
+    fn a_host_s_sparkline_starts_again_when_what_it_samples_changes() {
+        let busy = |busy| {
+            let mut snapshot = snapshot(0);
+            snapshot.hosts[0].busy = busy;
+            snapshot
+        };
+        let mut app = App::new(busy(Some(37.0)), TimeZone::UTC);
+        app.refresh(busy(None));
+        app.refresh(busy(Some(40.0)));
+        let host = shown(&app, at("03:47:40"))
+            .lines()
+            .find(|line| line.starts_with("│ host-1 "))
+            .unwrap()
+            .to_owned();
+        assert!(
+            host.contains(" ▃ ") && host.contains("GPU 40% busy"),
+            "{host}"
         );
     }
 
