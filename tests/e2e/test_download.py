@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 
 import pytest
-from conftest import Lemonade, Load, ended_as_a_removal_allows, endings, kubectl
+from conftest import Lemonade, Load, ended_as_a_removal_allows, kubectl
 
 pytestmark = pytest.mark.upgrades
 
@@ -447,7 +447,7 @@ def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollba
         assert kubectl(*served) == inodes, (
             "the failed download didn't put back the served files"
         )
-        assert_whole(load.between(started, ended), declared[0]["name"])
+        load.whole(started, ended)
     finally:
         # As the troubleshooting playbook's first rollback, with no revision named, where Helm can.
         if plain:
@@ -1114,7 +1114,7 @@ def test_a_served_repository_moved_aside_whole_keeps_its_engines_serving(
     after = kubectl("logs", "deploy/lemonade", "-c", "register")
     assert after.count(missing) > log.count(missing), after
     assert after.count(unloaded) == log.count(unloaded), after
-    assert_whole(load.between(started, ended), name)
+    load.whole(started, ended)
     assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
 
 
@@ -1139,7 +1139,7 @@ def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines
     after = kubectl("logs", "deploy/lemonade", "-c", "register")
     assert after.count(gone) > log.count(gone), after
     assert after.count(unloaded) == log.count(unloaded), after
-    assert_whole(load.between(started, ended), name)
+    load.whole(started, ended)
     assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
 
 
@@ -1434,21 +1434,6 @@ def asked(gateway: Lemonade, key: str, model: str, *, seconds: float = 300) -> f
     return time.monotonic() - started
 
 
-def assert_whole(answered: list, model: str) -> None:
-    """Checks that every request to `model` in a window was whole.
-
-    Args:
-        answered: From `Load.between`.
-        model: The model the requests asked.
-    """
-    counted = endings(answered)
-    assert answered and counted == {"whole": len(answered)}, (
-        model,
-        counted,
-        [a for a in answered if a.ending != "whole"][:5],
-    )
-
-
 @pytest.mark.download_change
 def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
     tmp_path, gateway, finance_key, legal_key, settled
@@ -1484,8 +1469,7 @@ def test_adding_a_model_and_an_engine_restarts_nothing_and_drops_no_request(
             print(f"adding an engine took {time.monotonic() - started_second:.1f} s")
             print(f"e3 answered {asked(gateway, legal_key, model['name']):.1f} s later")
             ended = time.monotonic()
-        window = load.between(started, ended)
-        assert_whole(window, model["name"])
+        window = load.whole(started, ended)
         longest = max(a.first_event - a.started for a in window)
         print(f"the longest wait to a first event was {longest:.1f} s")
         assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
@@ -1735,7 +1719,7 @@ def test_removing_an_engine_waits_for_its_answers(
                 )
                 time.sleep(1)
             ended = time.monotonic()
-        assert_whole(load.between(started, ended), model)
+        load.whole(started, ended)
         assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
     finally:
         roll_back(revision)
@@ -1770,8 +1754,7 @@ def test_changing_an_engine_drops_no_request(tmp_path, gateway, finance_key, set
             until_ready({e["name"]: ("True", "EngineReady") for e in changed})
             time.sleep(10)
             ended = time.monotonic()
-        window = streamed.between(started, ended) + unstreamed.between(started, ended)
-        assert_whole(window, model)
+        window = streamed.whole(started, ended) + unstreamed.whole(started, ended)
         held = max(a.first_event - a.started for a in window)
         print(f"the longest wait to a first event was {held:.1f} s")
         assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
@@ -1893,8 +1876,7 @@ def test_a_settings_change_drains_and_drops_no_request(tmp_path, gateway, financ
             )
             time.sleep(10)
             ended = time.monotonic()
-        window = load.between(started, ended)
-        assert_whole(window, model)
+        window = load.whole(started, ended)
         gap = max(a.first_event - a.started for a in window)
         print(f"the restart's longest wait to a first event was {gap:.1f} s")
         assert after != before, "a settings change didn't restart Lemonade"
@@ -1937,7 +1919,7 @@ def test_a_build_change_restarts_lemonade_once_onto_its_new_builds_with_no_stop(
             )
             time.sleep(10)
             ended = time.monotonic()
-        assert_whole(load.between(started, ended), model)
+        load.whole(started, ended)
         after = lemonade_pod()
         assert after["metadata"]["uid"] != before["metadata"]["uid"], (
             "new builds didn't restart Lemonade"

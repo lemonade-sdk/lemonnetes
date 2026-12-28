@@ -24,7 +24,6 @@ import pytest
 from conftest import (
     Lemonade,
     Load,
-    endings,
     engine_cache,
     gateway_metrics,
     kubectl,
@@ -1743,9 +1742,4 @@ def test_a_gateway_rollout_drops_nothing(gateway, model, keys):
         assert len(old) == 1, "the old gateway's pod was still there after 700 s"
         ended = time.monotonic()
         time.sleep(10)
-    answered = load.between(started, ended)
-    counted = endings(answered)
-    assert answered and counted == {"whole": len(answered)}, (
-        counted,
-        [a for a in answered if a.ending != "whole"][:5],
-    )
+    load.whole(started, ended)

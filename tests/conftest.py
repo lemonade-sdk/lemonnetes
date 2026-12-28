@@ -1,5 +1,6 @@
 """Fixtures for the end-to-end tests, which run against a live Lemonnetes install."""
 
+import collections
 import contextlib
 import dataclasses
 import email.message
@@ -307,33 +308,19 @@ class Load:
         ending = "whole" if finished and done else "truncated"
         return Answered(started, status, first, time.monotonic(), ending, "")
 
-    def between(self, start: float, end: float) -> list[Answered]:
-        """The requests that were open at any time from `start` to `end`.
-
-        Args:
-            start: A monotonic time.
-            end: A later one.
-
-        Returns:
-            Those requests, in the order they ended.
-        """
+    def whole(self, start: float, end: float) -> list[Answered]:
+        """The requests open at any time from monotonic `start` to `end`, in the order they ended, checked all whole."""
         with self.lock:
-            return [a for a in self.answered if a.started <= end and a.ended >= start]
-
-
-def endings(answered: list[Answered]) -> dict[str, int]:
-    """Counts requests by how they ended.
-
-    Args:
-        answered: From `Load.between`.
-
-    Returns:
-        The count of each ending.
-    """
-    counted: dict[str, int] = {}
-    for a in answered:
-        counted[a.ending] = counted.get(a.ending, 0) + 1
-    return counted
+            answered = [
+                a for a in self.answered if a.started <= end and a.ended >= start
+            ]
+        broken = [a for a in answered if a.ending != "whole"]
+        assert answered and not broken, (
+            self.model,
+            collections.Counter(a.ending for a in answered),
+            broken[:5],
+        )
+        return answered
 
 
 # How the gateway refuses a request whose only engine is going: not ready while Lemonade's list has dropped the engine

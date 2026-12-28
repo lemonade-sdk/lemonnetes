@@ -13,7 +13,7 @@ import time
 import urllib.request
 
 import pytest
-from conftest import Lemonade, Load, endings, engine_cache, kubectl, pinned
+from conftest import Lemonade, Load, engine_cache, kubectl, pinned
 
 CHART = pathlib.Path(__file__).parents[2] / "deploy/chart/lemonnetes"
 SERVER = "k3d-l8s-server-0"
@@ -1454,12 +1454,7 @@ def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
             after = lemonades()
             rolled_back(revision)
     assert after == before, "an engine of a model its host has restarted a Lemonade"
-    answered = load.between(started, ended)
-    counted = endings(answered)
-    assert answered and counted == {"whole": len(answered)}, (
-        counted,
-        [a for a in answered if a.ending != "whole"][:5],
-    )
+    load.whole(started, ended)
 
 
 @pytest.mark.upgrades
@@ -1496,12 +1491,7 @@ def test_a_model_new_to_a_host_restarts_only_that_host_and_drops_no_request(
     assert after["k3d-l8s-agent-1"] != before["k3d-l8s-agent-1"], (
         "a model new to its host left its Lemonade running, so its volumes lack the model"
     )
-    answered = load.between(started, ended)
-    counted = endings(answered)
-    assert answered and counted == {"whole": len(answered)}, (
-        counted,
-        [a for a in answered if a.ending != "whole"][:5],
-    )
+    answered = load.whole(started, ended)
     print(
         "the longest wait to a first event was "
         f"{max(a.first_event - a.started for a in answered):.1f} s"
