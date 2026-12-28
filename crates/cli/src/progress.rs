@@ -558,6 +558,7 @@ pub async fn release_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_cluster;
 
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
@@ -566,15 +567,7 @@ mod tests {
         use k8s_openapi::api::core::v1::Namespace;
         use kube::api::{DeleteParams, Patch, PatchParams};
 
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        let client = Client::try_from(config).unwrap();
+        let client = test_cluster().await;
         let namespace = "l8s-progress-test-release";
         let apply = PatchParams::apply("l8s-progress-test").force();
         let ns: Namespace =

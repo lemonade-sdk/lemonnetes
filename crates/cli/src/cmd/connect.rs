@@ -484,7 +484,7 @@ mod tests {
 
     use kube::api::DeleteParams;
 
-    use crate::config::{Dirs, File, Flags};
+    use crate::config::Flags;
 
     #[test]
     fn the_bundle_holds_the_gateway_s_ca_then_every_public_one() {
@@ -505,14 +505,7 @@ mod tests {
 
     #[test]
     fn pods_reach_dns_the_gateway_and_each_other_and_the_internet_only_when_asked() {
-        let settings = Settings::resolve(
-            Flags::default(),
-            File::default(),
-            Dirs {
-                config: "config".into(),
-                cache: "cache".into(),
-            },
-        );
+        let settings = crate::test_support::settings(Flags::default(), "config", "cache");
         let closed = network_policy(&settings, None);
         assert_eq!(closed["spec"]["policyTypes"], json!(["Egress"]));
         assert_eq!(closed["metadata"]["annotations"], json!({}));
@@ -543,14 +536,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn the_internet_is_refused_to_a_tagged_key_before_anything_is_applied() {
-        let settings = Settings::resolve(
-            Flags::default(),
-            File::default(),
-            Dirs {
-                config: "config".into(),
-                cache: "cache".into(),
-            },
-        );
+        let settings = crate::test_support::settings(Flags::default(), "config", "cache");
         let request = Request {
             namespace: "demo-app".to_owned(),
             user: "alice".to_owned(),
@@ -568,14 +554,7 @@ mod tests {
 
     #[test]
     fn a_key_is_kept_or_replaced_only_when_this_install_can_check_it() {
-        let settings = Settings::resolve(
-            Flags::default(),
-            File::default(),
-            Dirs {
-                config: "config".into(),
-                cache: "cache".into(),
-            },
-        );
+        let settings = crate::test_support::settings(Flags::default(), "config", "cache");
         let request = Request {
             namespace: "demo-app".to_owned(),
             user: "alice".to_owned(),
@@ -656,16 +635,13 @@ mod tests {
     async fn a_close_from_a_stale_read_leaves_the_policy_an_internet_run_opened_since() {
         let kubeconfig = std::env::var("L8S_KUBECONFIG")
             .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let settings = Settings::resolve(
+        let settings = crate::test_support::settings(
             Flags {
                 kubeconfig: Some(kubeconfig.into()),
                 ..Flags::default()
             },
-            File::default(),
-            Dirs {
-                config: "config".into(),
-                cache: "cache".into(),
-            },
+            "config",
+            "cache",
         );
         let client = settings.client(false).await.unwrap();
         let namespace = format!("l8s-cli-close-{}", std::process::id());

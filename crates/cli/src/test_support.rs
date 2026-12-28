@@ -24,3 +24,34 @@ pub(crate) fn helm() -> std::path::PathBuf {
     crate::cluster::helm::fetch_helm(&path).unwrap();
     path
 }
+
+/// A client of the test cluster `L8S_KUBECONFIG` names.
+pub(crate) async fn test_cluster() -> kube::Client {
+    let path = std::env::var("L8S_KUBECONFIG")
+        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+    let config = kube::Config::from_custom_kubeconfig(
+        kube::config::Kubeconfig::read_from(&path).unwrap(),
+        &kube::config::KubeConfigOptions::default(),
+    )
+    .await
+    .unwrap();
+    kube::Client::try_from(config).unwrap()
+}
+
+/// Settings from `flags` alone, with l8s's directories at `config` and `cache`.
+pub(crate) fn settings(
+    flags: crate::config::Flags,
+    config: impl Into<std::path::PathBuf>,
+    cache: impl Into<std::path::PathBuf>,
+) -> crate::config::Settings {
+    let dirs = crate::config::Dirs {
+        config: config.into(),
+        cache: cache.into(),
+    };
+    crate::config::Settings::resolve(flags, crate::config::File::default(), dirs)
+}
+
+/// Settings from `flags` alone, with alice's directories.
+pub(crate) fn alice(flags: crate::config::Flags) -> crate::config::Settings {
+    settings(flags, "/home/alice/.config/l8s", "/home/alice/.cache/l8s")
+}

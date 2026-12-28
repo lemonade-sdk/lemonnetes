@@ -599,23 +599,16 @@ fn stop_before_helm(upgrade: &mut Vec<Step>, settings: &Settings) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Dirs, File, Flags};
+    use crate::config::Flags;
     #[cfg(unix)]
     #[cfg(unix)]
     #[test]
     fn growing_upgrades_with_the_registry_on_one_host_then_labels_the_server_then_adds_the_hosts() {
-        let settings = Settings::resolve(
-            Flags {
-                chart: Some("oci://ghcr.io/lemonade-sdk/charts/lemonnetes".to_owned()),
-                chart_version: Some("0.1.0".to_owned()),
-                ..Flags::default()
-            },
-            File::default(),
-            Dirs {
-                config: PathBuf::from("/home/alice/.config/l8s"),
-                cache: PathBuf::from("/home/alice/.cache/l8s"),
-            },
-        );
+        let settings = crate::test_support::alice(Flags {
+            chart: Some("oci://ghcr.io/lemonade-sdk/charts/lemonnetes".to_owned()),
+            chart_version: Some("0.1.0".to_owned()),
+            ..Flags::default()
+        });
         let options = Options {
             values: vec![PathBuf::from("/home/alice/hosts.yaml")],
             ..Options::default()
@@ -701,17 +694,14 @@ mod tests {
     /// macOS's BSD install takes otherwise.
     #[test]
     fn growing_writes_its_files_with_no_command() {
-        let settings = Settings::resolve(
+        let settings = crate::test_support::settings(
             Flags {
                 chart: Some("oci://ghcr.io/lemonade-sdk/charts/lemonnetes".to_owned()),
                 chart_version: Some("0.1.0".to_owned()),
                 ..Flags::default()
             },
-            File::default(),
-            Dirs {
-                config: PathBuf::from("config"),
-                cache: PathBuf::from("cache"),
-            },
+            "config",
+            "cache",
         );
         let grow = Grow {
             server: "host-1".to_owned(),

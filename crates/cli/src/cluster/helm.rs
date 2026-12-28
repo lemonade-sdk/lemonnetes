@@ -277,7 +277,7 @@ pub fn is_local(chart: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Dirs, File, Flags};
+    use crate::config::Flags;
 
     fn cache(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("l8s-helm-{name}-{}", std::process::id()));
@@ -304,14 +304,8 @@ mod tests {
     fn a_helm_put_in_place_runs_with_no_download() {
         use std::os::unix::fs::PermissionsExt;
         let dir = cache("placed");
-        let settings = Settings::resolve(
-            Flags::default(),
-            File::default(),
-            Dirs {
-                config: dir.join("config"),
-                cache: dir.clone(),
-            },
-        );
+        let settings =
+            crate::test_support::settings(Flags::default(), dir.join("config"), dir.clone());
         fs::create_dir_all(settings.helm.parent().unwrap()).unwrap();
         let said = {
             let _fork = crate::test_support::FORK.lock().unwrap();

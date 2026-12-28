@@ -879,7 +879,7 @@ mod tests {
     use tokio::io::AsyncReadExt;
 
     use super::*;
-    use crate::config::{Dirs, File, Flags};
+    use crate::config::Flags;
 
     /// A kind cluster's gateway's log, from `l8s watch`'s own run: alice's requests at finance, one
     /// cut by its client, three at once; bob's at legal, which no engine serves; and alice's
@@ -1022,14 +1022,7 @@ mod tests {
         let pod = "lemonade-gateway-0";
         let unreachable = kube::Config::new("http://127.0.0.1:1".parse().unwrap());
         let client = Client::try_from(unreachable).unwrap();
-        let settings = Settings::resolve(
-            Flags::default(),
-            File::default(),
-            Dirs {
-                config: "/home/alice/.config/l8s".into(),
-                cache: "/home/alice/.cache/l8s".into(),
-            },
-        );
+        let settings = crate::test_support::alice(Flags::default());
         let started = Timestamp::from_second(1_797_652_000).unwrap();
         let first = Snapshot {
             hosts: Vec::new(),

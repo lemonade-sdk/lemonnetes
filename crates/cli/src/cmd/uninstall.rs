@@ -898,6 +898,7 @@ mod tests {
     use crate::config::{Dirs, File, Flags};
     use crate::host::gpu::{GPU_ISOLATION_RULE, GPU_ISOLATION_UDEV};
     use crate::plan::golden;
+    use crate::test_support::test_cluster;
 
     use crate::host::registry::registries_yaml;
 
@@ -1083,15 +1084,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn helm_test_s_kept_pod_and_network_policy_go_with_the_leftovers() {
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        let client = Client::try_from(config).unwrap();
+        let client = test_cluster().await;
         let name = format!("l8s-uninstall-test-kept-{}", std::process::id());
         let namespaces: Api<Namespace> = Api::all(client.clone());
         namespaces
@@ -1157,15 +1150,7 @@ mod tests {
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn the_gateway_s_certificate_goes_with_cert_manager_s_kept_ca_certificate_or_without_cert_manager()
      {
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        let client = Client::try_from(config).unwrap();
+        let client = test_cluster().await;
         let name = format!("l8s-certificate-test-{}", std::process::id());
         let namespaces: Api<Namespace> = Api::all(client.clone());
         namespaces
@@ -1696,17 +1681,10 @@ mod tests {
             ..Options::default()
         };
         for namespace in ["default", "kube-system", "lemonade"] {
-            let settings = Settings::resolve(
-                Flags {
-                    namespace: Some(namespace.to_owned()),
-                    ..Flags::default()
-                },
-                File::default(),
-                Dirs {
-                    config: PathBuf::from("/home/alice/.config/l8s"),
-                    cache: PathBuf::from("/home/alice/.cache/l8s"),
-                },
-            );
+            let settings = crate::test_support::alice(Flags {
+                namespace: Some(namespace.to_owned()),
+                ..Flags::default()
+            });
             let plan = plan(&host(K3s::Elsewhere, false), all, &settings).to_string();
             assert!(!plan.contains("delete Namespace"), "{plan}");
             let said = kept(&host(K3s::Elsewhere, false), all, &settings, false);

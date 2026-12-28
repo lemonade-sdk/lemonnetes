@@ -1351,6 +1351,7 @@ mod tests {
     use crate::host::registry::registries_yaml;
     use crate::plan::{golden, quote};
     use crate::test_support::FORK;
+    use crate::test_support::{alice, settings, test_cluster};
     use k8s_openapi::api::core::v1::Pod;
     use k8s_openapi::api::networking::v1::ServiceCIDR;
     use kube::Client;
@@ -1365,13 +1366,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_first_install_narrates_helm_s_install_of_the_release_alone() {
-        let (planned, installed) = plan(
-            &linux(),
-            &Options::default(),
-            &linux_settings(local_chart()),
-            None,
-        )
-        .unwrap();
+        let (planned, installed) =
+            plan(&linux(), &Options::default(), &alice(local_chart()), None).unwrap();
         let narrated: Vec<String> = planned
             .0
             .iter()
@@ -1414,19 +1410,10 @@ mod tests {
             Step::Helm(run) => run.argv.get(1).is_some_and(|a| a == "upgrade"),
             _ => false,
         };
-        let (installing, _) = plan(
-            &linux(),
-            &Options::default(),
-            &linux_settings(local_chart()),
-            None,
-        )
-        .unwrap();
-        let upgrading = upgrade_with(
-            &linux_settings(released()),
-            None,
-            std::iter::empty::<String>(),
-        )
-        .unwrap();
+        let (installing, _) =
+            plan(&linux(), &Options::default(), &alice(local_chart()), None).unwrap();
+        let upgrading =
+            upgrade_with(&alice(released()), None, std::iter::empty::<String>()).unwrap();
         for planned in [&installing, &upgrading] {
             let release = planned.0.iter().position(|s| matches!(s, Step::Release(_)));
             let change = planned.0.iter().position(changes);
@@ -1447,7 +1434,7 @@ mod tests {
                 no_k3s,
                 ..Options::default()
             };
-            let (planned, _) = plan(&host, &options, &linux_settings(local_chart()), None).unwrap();
+            let (planned, _) = plan(&host, &options, &alice(local_chart()), None).unwrap();
             let at = |found: &dyn Fn(&Step) -> bool| planned.0.iter().position(found);
             let fits = at(&|s| matches!(s, Step::Fits(_)));
             // The dry run renders into the namespace, with the chart's kinds defined.
@@ -1531,7 +1518,7 @@ mod tests {
     #[test]
     fn the_wait_for_engines_selects_only_this_release_s_in_a_namespace_two_share() {
         let engines = |release: &str| {
-            let installed = linux_settings(Flags {
+            let installed = alice(Flags {
                 namespace: Some("shared".to_owned()),
                 release: Some(release.to_owned()),
                 ..local_chart()
@@ -1558,17 +1545,6 @@ mod tests {
             beta.1,
             "app.kubernetes.io/name=l8s,app.kubernetes.io/instance=beta,app.kubernetes.io/component=lemonade"
         );
-    }
-
-    fn settings(flags: Flags, config: &str, cache: &str) -> Settings {
-        Settings::resolve(
-            flags,
-            File::default(),
-            Dirs {
-                config: PathBuf::from(config),
-                cache: PathBuf::from(cache),
-            },
-        )
     }
 
     #[test]
@@ -1673,13 +1649,9 @@ mod tests {
         }
     }
 
-    fn linux_settings(flags: Flags) -> Settings {
-        settings(flags, "/home/alice/.config/l8s", "/home/alice/.cache/l8s")
-    }
-
     /// Settings on a host whose K3s an earlier l8s install created.
     fn rerun_settings() -> Settings {
-        let mut settings = linux_settings(local_chart());
+        let mut settings = alice(local_chart());
         settings.file.k3s = Some(K3sOrigin::Created);
         settings
     }
@@ -1697,7 +1669,7 @@ mod tests {
         };
         golden(
             "install-linux",
-            &plan(&linux(), &options, &linux_settings(local_chart()), None)
+            &plan(&linux(), &options, &alice(local_chart()), None)
                 .unwrap()
                 .0,
         );
@@ -1722,7 +1694,7 @@ mod tests {
             cpu: true,
             ..Options::default()
         };
-        let planned = plan(&host, &options, &linux_settings(local_chart()), None)
+        let planned = plan(&host, &options, &alice(local_chart()), None)
             .unwrap()
             .0;
         assert!(
@@ -1741,7 +1713,7 @@ mod tests {
                 gpu_isolation: GpuIsolation::Off,
                 ..options
             },
-            &linux_settings(local_chart()),
+            &alice(local_chart()),
             None,
         )
         .unwrap()
@@ -1813,7 +1785,7 @@ mod tests {
             panic: Panic::Hang,
             ..Options::default()
         };
-        let hang = plan(&linux(), &options, &linux_settings(local_chart()), None)
+        let hang = plan(&linux(), &options, &alice(local_chart()), None)
             .unwrap()
             .0;
         assert!(
@@ -1826,7 +1798,7 @@ mod tests {
                 panic: Panic::Reboot,
                 ..options
             },
-            &linux_settings(local_chart()),
+            &alice(local_chart()),
             None,
         )
         .unwrap()
@@ -1858,7 +1830,7 @@ mod tests {
             cpu: true,
             ..Options::default()
         };
-        let undone = plan(&host, &options, &linux_settings(local_chart()), None)
+        let undone = plan(&host, &options, &alice(local_chart()), None)
             .unwrap()
             .0;
         let undone = undone.to_string();
@@ -1878,7 +1850,7 @@ mod tests {
                 panic: Panic::Hang,
                 ..options
             },
-            &linux_settings(local_chart()),
+            &alice(local_chart()),
             None,
         )
         .unwrap()
@@ -2061,19 +2033,6 @@ mod tests {
             ]),
             ["lemonade/a", "lemonade/c"]
         );
-    }
-
-    /// A client of the test cluster `L8S_KUBECONFIG` names.
-    async fn test_cluster() -> Client {
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        Client::try_from(config).unwrap()
     }
 
     /// A pod in `namespace` on Node `node`, labeled as the chart labels Lemonade's.
@@ -2397,7 +2356,7 @@ mod tests {
             cpu: true,
             ..Options::default()
         };
-        let planned = plan(&host, &options, &linux_settings(local_chart()), None)
+        let planned = plan(&host, &options, &alice(local_chart()), None)
             .unwrap()
             .0;
         assert!(!planned.to_string().contains("s3cret"), "{planned}");
@@ -2436,14 +2395,7 @@ mod tests {
         let server = std::thread::spawn(move || serve(listener));
         let dir = std::env::temp_dir().join(format!("l8s-curl-home-{}-{port}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        let steps = k3s_steps(
-            &linux_settings(local_chart()),
-            K3S_VERSION,
-            [],
-            &[],
-            None,
-            None,
-        );
+        let steps = k3s_steps(&alice(local_chart()), K3S_VERSION, [], &[], None, None);
         let runs: Vec<&Run> = steps
             .iter()
             .filter_map(|step| match step {
@@ -2541,7 +2493,7 @@ mod tests {
             }
         });
         let dir = std::env::temp_dir().join(format!("l8s-plugin-fetch-{}", std::process::id()));
-        let installed = linux_settings(local_chart());
+        let installed = alice(local_chart());
         let Some(Step::Kube(Kube::DevicePlugin(plugin))) =
             device_plugin_steps(&installed, true).into_iter().next()
         else {
@@ -2603,7 +2555,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let file = dir.join("l8s-proxy.env");
         let steps = k3s_steps(
-            &linux_settings(local_chart()),
+            &alice(local_chart()),
             K3S_VERSION,
             [],
             &[],
@@ -2836,8 +2788,7 @@ mod tests {
             audit_days: Some(30),
             ..Options::default()
         };
-        let (thirty_days, installed) =
-            plan(&linux(), &given, &linux_settings(local_chart()), None).unwrap();
+        let (thirty_days, installed) = plan(&linux(), &given, &alice(local_chart()), None).unwrap();
         assert!(
             thirty_days
                 .to_string()
@@ -2849,7 +2800,7 @@ mod tests {
                 audit_days: Some(30),
                 ..File::default()
             },
-            ..linux_settings(local_chart())
+            ..alice(local_chart())
         };
         let (kept, _) = plan(&linux(), &Options::default(), &rerun, None).unwrap();
         assert!(kept.to_string().contains("audit-log-maxage=30 "), "{kept}");
@@ -2858,12 +2809,12 @@ mod tests {
             no_k3s: true,
             ..Options::default()
         };
-        let refused = plan(&linux(), &elsewhere, &linux_settings(local_chart()), None).unwrap_err();
+        let refused = plan(&linux(), &elsewhere, &alice(local_chart()), None).unwrap_err();
         assert!(
             refused.starts_with("--audit-days sets the audit log"),
             "{refused}"
         );
-        let upgrading = upgrade(&given, &linux_settings(released()), None).unwrap_err();
+        let upgrading = upgrade(&given, &alice(released()), None).unwrap_err();
         assert!(
             upgrading.contains("l8s install --audit-days without --values"),
             "{upgrading}"
@@ -2877,7 +2828,7 @@ mod tests {
         let settings = Settings {
             namespace: "ai".to_owned(),
             release: "team".to_owned(),
-            ..linux_settings(released())
+            ..alice(released())
         };
         let policy: Value = serde_saphyr::from_str(&audit_policy(&settings)).unwrap();
         let gateway = policy["rules"]
@@ -2923,15 +2874,10 @@ mod tests {
 
     #[test]
     fn the_api_server_reads_the_files_the_install_writes_before_k3s_starts() {
-        let steps = plan(
-            &linux(),
-            &Options::default(),
-            &linux_settings(local_chart()),
-            None,
-        )
-        .unwrap()
-        .0
-        .0;
+        let steps = plan(&linux(), &Options::default(), &alice(local_chart()), None)
+            .unwrap()
+            .0
+            .0;
         let k3s = steps
             .iter()
             .position(|step| matches!(step, Step::Run(run) if run.stdin_sha256.is_some()))
@@ -2988,15 +2934,10 @@ mod tests {
             "printf '%s\\n' {} |",
             KUBELET_SYSCTLS.trim_end().replace('\n', " ")
         )));
-        let installed = plan(
-            &linux(),
-            &Options::default(),
-            &linux_settings(local_chart()),
-            None,
-        )
-        .unwrap()
-        .0
-        .to_string();
+        let installed = plan(&linux(), &Options::default(), &alice(local_chart()), None)
+            .unwrap()
+            .0
+            .to_string();
         let (_, exec) = installed.split_once("'INSTALL_K3S_EXEC=").unwrap();
         let (exec, _) = exec.split_once('\'').unwrap();
         let mut installed: Vec<String> = exec.split(' ').map(str::to_owned).collect();
@@ -3171,10 +3112,7 @@ mod tests {
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
         copy.stdout = Some(here.clone());
         assert_eq!(steps[..2], [Step::Run(copy), Step::Release(Some(here))]);
-        let fresh = plan_on(K3sHere::None, &linux_settings(local_chart()))
-            .unwrap()
-            .0
-            .0;
+        let fresh = plan_on(K3sHere::None, &alice(local_chart())).unwrap().0.0;
         assert!(
             !fresh
                 .iter()
@@ -3189,7 +3127,7 @@ mod tests {
         assert_eq!(recorded(&fresh), Some(Some(K3sOrigin::Created)));
         assert_eq!(recorded(&steps), Some(Some(K3sOrigin::Created)));
         for k3s in [K3sHere::Server(None), K3sHere::NoServer] {
-            let refused = plan_on(k3s, &linux_settings(local_chart())).unwrap_err();
+            let refused = plan_on(k3s, &alice(local_chart())).unwrap_err();
             assert!(refused.contains("l8s install --no-k3s"), "{refused}");
         }
     }
@@ -3236,7 +3174,7 @@ mod tests {
             ],
             ..Options::default()
         };
-        let planned = plan(&linux(), &options, &linux_settings(released()), None)
+        let planned = plan(&linux(), &options, &alice(released()), None)
             .unwrap()
             .0
             .to_string();
@@ -3253,7 +3191,7 @@ mod tests {
             values: vec![PathBuf::from("/home/alice/tools.yaml")],
             ..Options::default()
         };
-        let settings = linux_settings(released());
+        let settings = alice(released());
         let steps = plan(&linux(), &options, &settings, None).unwrap().0.0;
         let cpu = settings
             .dirs
@@ -3309,7 +3247,7 @@ mod tests {
             values: vec![PathBuf::from("tools.yaml")],
             ..Options::default()
         };
-        let first = linux_settings(released());
+        let first = alice(released());
         assert!(!first.dirs.file().exists());
         assert!(!upgrades(&options, &first, Path::new(K3S_SERVER)).unwrap());
     }
@@ -3418,7 +3356,7 @@ mod tests {
             ],
             ..Options::default()
         };
-        let upgraded = upgrade(&options, &linux_settings(released()), None)
+        let upgraded = upgrade(&options, &alice(released()), None)
             .unwrap()
             .to_string();
         assert!(
@@ -3431,7 +3369,7 @@ mod tests {
             ..Options::default()
         };
         assert_eq!(
-            upgrade(&hang, &linux_settings(released()), None).unwrap_err(),
+            upgrade(&hang, &alice(released()), None).unwrap_err(),
             "release lemonade exists, so l8s install --values only upgrades it with those files and leaves K3s as it is; run l8s install --no-panic-reboot without --values to keep the host from rebooting on a kernel panic"
         );
         let several = Options {
@@ -3440,7 +3378,7 @@ mod tests {
             ..Options::default()
         };
         assert_eq!(
-            upgrade(&several, &linux_settings(released()), None).unwrap_err(),
+            upgrade(&several, &alice(released()), None).unwrap_err(),
             "release lemonade exists, so l8s install --several-hosts only switches it to several hosts and leaves K3s as it is; run l8s install --no-panic-reboot without --several-hosts to keep the host from rebooting on a kernel panic"
         );
         let with_model = Options {
@@ -3448,7 +3386,7 @@ mod tests {
             ..options
         };
         assert_eq!(
-            upgrade(&with_model, &linux_settings(released()), None).unwrap_err(),
+            upgrade(&with_model, &alice(released()), None).unwrap_err(),
             "release lemonade exists, so l8s install --values only upgrades it with those files; give its other settings in a values file, or run l8s install without --values"
         );
     }
@@ -3493,7 +3431,7 @@ mod tests {
             values: vec![PathBuf::from("upgrade.yaml")],
             ..Options::default()
         };
-        let upgraded = upgrade(&options, &linux_settings(released()), None).unwrap();
+        let upgraded = upgrade(&options, &alice(released()), None).unwrap();
         let read = upgraded.upgrade().unwrap();
         assert_eq!(read.argv[1..3], ["upgrade", "lemonade"]);
         assert!(read.argv.contains(&"upgrade.yaml".to_owned()), "{read}");
@@ -3506,8 +3444,7 @@ mod tests {
             models: vec!["Qwen3-0.6B-GGUF".to_owned()],
             ..Options::default()
         };
-        let (installed, _) =
-            plan(&linux(), &installing, &linux_settings(released()), None).unwrap();
+        let (installed, _) = plan(&linux(), &installing, &alice(released()), None).unwrap();
         assert!(installed.upgrade().is_none());
     }
 
@@ -3541,19 +3478,15 @@ mod tests {
             values: vec![PathBuf::from("tools.yaml")],
             ..Options::default()
         };
-        let named = upgrade(&options, &linux_settings(released()), None)
+        let named = upgrade(&options, &alice(released()), None)
             .unwrap()
             .to_string();
         assert!(named.contains(
             r#"config.json: {"namespace":"lemonade","release":"lemonade","chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0-alpha"}"#
         ), "{named}");
-        let unnamed = upgrade(
-            &options,
-            &linux_settings(Flags::default()),
-            Some("0.1.0-alpha"),
-        )
-        .unwrap()
-        .to_string();
+        let unnamed = upgrade(&options, &alice(Flags::default()), Some("0.1.0-alpha"))
+            .unwrap()
+            .to_string();
         assert!(
             unnamed.contains(r#"config.json: {"namespace":"lemonade","release":"lemonade"}"#),
             "{unnamed}"
@@ -3573,7 +3506,7 @@ mod tests {
             release: Some("custom".to_owned()),
             ..released()
         };
-        let plan = upgrade(&options, &linux_settings(elsewhere), None)
+        let plan = upgrade(&options, &alice(elsewhere), None)
             .unwrap()
             .to_string();
         assert!(
@@ -3676,7 +3609,7 @@ mod tests {
             chart_version: Some("0.1.0-alpha".to_owned()),
             ..Flags::default()
         };
-        let planned = plan(&host, &options, &linux_settings(released), None)
+        let planned = plan(&host, &options, &alice(released), None)
             .unwrap()
             .0
             .to_string();
@@ -3699,9 +3632,7 @@ mod tests {
             namespace: Some("ai".to_owned()),
             ..local_chart()
         };
-        let planned = plan(&linux(), &options, &linux_settings(flags), None)
-            .unwrap()
-            .0;
+        let planned = plan(&linux(), &options, &alice(flags), None).unwrap().0;
         golden("install-no-k3s", &planned);
         // Where a plugin already runs, l8s neither downloads nor checks the chart of its own.
         let fetches = planned.0.iter().any(|step| match step {
@@ -3754,13 +3685,7 @@ mod tests {
             context: Some("kind-other".to_owned()),
             ..local_chart()
         };
-        let (_, installed) = plan(
-            &linux(),
-            &Options::default(),
-            &linux_settings(elsewhere),
-            None,
-        )
-        .unwrap();
+        let (_, installed) = plan(&linux(), &Options::default(), &alice(elsewhere), None).unwrap();
         assert_eq!(
             installed.kubeconfig,
             Some(Path::new("/home/alice/.config/l8s").join("kubeconfig"))
@@ -3778,7 +3703,7 @@ mod tests {
             kubeconfig: Some(PathBuf::from("kind.yaml")),
             ..local_chart()
         };
-        let (plan, installed) = plan(&linux(), &options, &linux_settings(relative), None).unwrap();
+        let (plan, installed) = plan(&linux(), &options, &alice(relative), None).unwrap();
         assert!(!plan.to_string().contains("deviceGroups"));
         let recorded = installed.file.kubeconfig.unwrap();
         assert!(recorded.is_absolute() && recorded.ends_with("kind.yaml"));
@@ -3816,22 +3741,17 @@ mod tests {
     fn a_gpu_install_leaves_the_release_s_devices_and_backend_as_they_are() {
         // With devices: {amd.com/gpu-pro-w7900: 1} and backend: rocm kept by Helm, or an earlier
         // --cpu install's, a rerun without --cpu must set neither; a values file can.
-        let gpu = plan(
-            &linux(),
-            &Options::default(),
-            &linux_settings(local_chart()),
-            None,
-        )
-        .unwrap()
-        .0
-        .to_string();
+        let gpu = plan(&linux(), &Options::default(), &alice(local_chart()), None)
+            .unwrap()
+            .0
+            .to_string();
         assert!(!gpu.contains("devices"), "{gpu}");
         assert!(!gpu.contains("'backend="), "{gpu}");
         let cpu = Options {
             cpu: true,
             ..Options::default()
         };
-        let cpu = plan(&linux(), &cpu, &linux_settings(local_chart()), None)
+        let cpu = plan(&linux(), &cpu, &alice(local_chart()), None)
             .unwrap()
             .0
             .to_string();
@@ -3857,21 +3777,15 @@ mod tests {
                 arch: "aarch64",
                 ..linux()
             };
-            let refused = plan(
-                &arm,
-                &Options::default(),
-                &linux_settings(local_chart()),
-                None,
-            )
-            .unwrap_err();
+            let refused = plan(&arm, &Options::default(), &alice(local_chart()), None).unwrap_err();
             assert!(
                 refused.contains("x86-64 only")
                     && refused.contains("--cpu")
                     && refused.contains("--no-k3s"),
                 "{refused}"
             );
-            assert!(plan(&arm, &elsewhere, &linux_settings(local_chart()), None).is_ok());
-            let cpu = plan(&arm, &on_cpu, &linux_settings(local_chart()), None);
+            assert!(plan(&arm, &elsewhere, &alice(local_chart()), None).is_ok());
+            let cpu = plan(&arm, &on_cpu, &alice(local_chart()), None);
             assert_eq!(cpu.is_ok(), os == Os::Linux, "{os:?}: {:?}", cpu.err());
         }
     }
@@ -3888,10 +3802,10 @@ mod tests {
             ..linux()
         };
         for (host, options) in [(linux(), hang(true)), (windows.clone(), hang(false))] {
-            let refused = plan(&host, &options, &linux_settings(local_chart()), None).unwrap_err();
+            let refused = plan(&host, &options, &alice(local_chart()), None).unwrap_err();
             assert!(refused.contains("--no-panic-reboot"), "{refused}");
         }
-        assert!(plan(&linux(), &hang(false), &linux_settings(local_chart()), None).is_ok());
+        assert!(plan(&linux(), &hang(false), &alice(local_chart()), None).is_ok());
         let open = |no_k3s| Options {
             gpu_isolation: GpuIsolation::Off,
             no_k3s,
@@ -3899,11 +3813,11 @@ mod tests {
         };
         for (host, options) in [(linux(), open(true)), (windows, open(false))] {
             assert_eq!(
-                plan(&host, &options, &linux_settings(local_chart()), None).unwrap_err(),
+                plan(&host, &options, &alice(local_chart()), None).unwrap_err(),
                 NOT_HERE
             );
         }
-        assert!(plan(&linux(), &open(false), &linux_settings(local_chart()), None).is_ok());
+        assert!(plan(&linux(), &open(false), &alice(local_chart()), None).is_ok());
     }
 
     #[test]
@@ -3917,7 +3831,7 @@ mod tests {
             proxy: Some(proxy()),
             ..linux()
         };
-        let settings = linux_settings(local_chart());
+        let settings = alice(local_chart());
         let elsewhere = plan(&behind(Os::Linux), &options, &settings, None)
             .unwrap()
             .0
@@ -3934,7 +3848,7 @@ mod tests {
         let rancher_desktop = plan(
             &behind(Os::Windows),
             &Options::default(),
-            &linux_settings(local_chart()),
+            &alice(local_chart()),
             None,
         )
         .unwrap()
@@ -3953,20 +3867,12 @@ mod tests {
             no_k3s: true,
             ..Options::default()
         };
-        assert!(plan(&linux(), &archive, &linux_settings(local_chart()), None).is_err());
+        assert!(plan(&linux(), &archive, &alice(local_chart()), None).is_err());
         let mac = Host {
             os: Os::Other,
             ..linux()
         };
-        assert!(
-            plan(
-                &mac,
-                &Options::default(),
-                &linux_settings(local_chart()),
-                None
-            )
-            .is_err()
-        );
+        assert!(plan(&mac, &Options::default(), &alice(local_chart()), None).is_err());
     }
 
     #[cfg(unix)]
@@ -3979,7 +3885,7 @@ mod tests {
         let planned = plan(
             &linux(),
             &options,
-            &linux_settings(Flags::default()),
+            &alice(Flags::default()),
             Some("0.1.0-alpha"),
         )
         .unwrap()
@@ -4030,15 +3936,10 @@ mod tests {
     #[test]
     fn config_json_keeps_a_named_chart_and_a_given_version_but_not_the_defaults() {
         let kept = |flags: Flags, release: &str| {
-            let file = plan(
-                &linux(),
-                &Options::default(),
-                &linux_settings(flags),
-                Some(release),
-            )
-            .unwrap()
-            .1
-            .file;
+            let file = plan(&linux(), &Options::default(), &alice(flags), Some(release))
+                .unwrap()
+                .1
+                .file;
             (file.chart, file.chart_version)
         };
         assert_eq!(kept(Flags::default(), "0.1.0-alpha"), (None, None));
@@ -4352,7 +4253,7 @@ mod tests {
         };
         // l8s's own kubeconfig, which plain helm doesn't read, and a context it pinned.
         let pinned = |namespace: &str| {
-            linux_settings(Flags {
+            alice(Flags {
                 kubeconfig: Some(PathBuf::from("/home/alice/.config/l8s/kubeconfig")),
                 context: Some("l8s's cluster".to_owned()),
                 namespace: Some(namespace.to_owned()),
@@ -4420,7 +4321,7 @@ mod tests {
         );
         // On a rerun over K3s, through K3s's own kubeconfig, which only root reads, not the copy l8s
         // checked through, which it deletes.
-        let k3s = linux_settings(Flags {
+        let k3s = alice(Flags {
             kubeconfig: Some(PathBuf::from(K3S_KUBECONFIG)),
             ..Flags::default()
         });
@@ -4449,8 +4350,8 @@ mod tests {
                 release: Some(format!("l8s-slots-{}", std::process::id())),
                 ..local_chart()
             },
-            &dir.join("config").display().to_string(),
-            &dir.join("cache").display().to_string(),
+            dir.join("config"),
+            dir.join("cache"),
         );
         let options = Options {
             no_k3s: true,
@@ -4511,8 +4412,8 @@ mod tests {
                 kubeconfig: Some(PathBuf::from(&kubeconfig)),
                 ..local_chart()
             },
-            &dir.join("config").display().to_string(),
-            &dir.join("cache").display().to_string(),
+            dir.join("config"),
+            dir.join("cache"),
         );
         let client = admin.client(false).await.unwrap();
         // A user who may list Nodes and Helm's releases in kube-system, but not DaemonSets.
@@ -4616,11 +4517,7 @@ mod tests {
         };
         let settings = Settings {
             helm: crate::test_support::helm(),
-            ..settings(
-                flags,
-                &dir.join("config").display().to_string(),
-                &dir.join("cache").display().to_string(),
-            )
+            ..settings(flags, dir.join("config"), dir.join("cache"))
         };
         let options = Options {
             no_k3s: true,
@@ -4744,8 +4641,8 @@ mod tests {
                     chart: Some(chart.display().to_string()),
                     ..Flags::default()
                 },
-                &dir.join("config").display().to_string(),
-                &dir.join("cache").display().to_string(),
+                dir.join("config"),
+                dir.join("cache"),
             )
         };
         let mut install = Command::new(&settings.helm)
@@ -4821,7 +4718,7 @@ mod tests {
         let refused = plan(
             &linux(),
             &Options::default(),
-            &linux_settings(Flags::default()),
+            &alice(Flags::default()),
             None,
         )
         .unwrap_err();

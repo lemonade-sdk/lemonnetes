@@ -1984,6 +1984,7 @@ pub fn golden(name: &str, output: &impl fmt::Display) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_cluster;
 
     #[test]
     fn a_tool_in_a_shape_this_version_can_t_read_stops_the_upgrade() {
@@ -2048,15 +2049,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn a_node_made_again_under_its_name_takes_no_label_meant_for_the_one_before() {
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        let client = Client::try_from(config).unwrap();
+        let client = test_cluster().await;
         let nodes: Api<Node> = Api::all(client.clone());
         let name = format!("l8s-plan-test-uid-{}", std::process::id());
         // Tainted, so no other test's pod is scheduled to it.
@@ -2111,15 +2104,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn a_rollout_past_every_node_s_memory_stops_within_a_minute_on_a_real_cluster() {
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        let client = Client::try_from(config).unwrap();
+        let client = test_cluster().await;
         let namespace = "l8s-plan-test-memory";
         Kube::Namespace(namespace.to_owned())
             .run(client.clone())
@@ -2182,15 +2167,7 @@ mod tests {
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn a_namespace_another_tool_set_to_another_pod_security_level_is_named_and_left_as_it_is()
     {
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        let client = Client::try_from(config).unwrap();
+        let client = test_cluster().await;
         let name = "l8s-plan-test-privileged";
         let namespaces = Api::<Namespace>::all(client.clone());
         let labeled = serde_json::json!({"metadata": {"labels": {PSA_ENFORCE: "privileged"}}});
@@ -2245,15 +2222,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn an_engine_wait_off_a_terminal_says_again_once_a_minute_while_nothing_changes() {
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        let client = Client::try_from(config).unwrap();
+        let client = test_cluster().await;
         let crds = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
         apply_definitions(
@@ -2318,15 +2287,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn a_rollout_off_a_terminal_says_why_its_pod_waits_then_that_it_rolled_out() {
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        let client = Client::try_from(config).unwrap();
+        let client = test_cluster().await;
         let namespace = "l8s-plan-test-narrate";
         Kube::Namespace(namespace.to_owned())
             .run(client.clone())
@@ -2597,14 +2558,7 @@ mod tests {
         let chart = dir.join("amd-gpu.tgz");
         fs::write(&chart, "echo k3s\n").unwrap();
         let read = dir.join("read");
-        let settings = Settings::resolve(
-            crate::config::Flags::default(),
-            File::default(),
-            crate::config::Dirs {
-                config: dir.clone(),
-                cache: dir.clone(),
-            },
-        );
+        let settings = crate::test_support::settings(crate::config::Flags::default(), &dir, &dir);
         let plan = |sha256| {
             Plan(vec![
                 Step::Check {
@@ -2807,26 +2761,6 @@ mod tests {
         assert!(!is_rolled_out(&old));
     }
 
-    /// A client of the test cluster in `L8S_KUBECONFIG`.
-    async fn test_cluster() -> Client {
-        let kubeconfig = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        Settings::resolve(
-            crate::config::Flags {
-                kubeconfig: Some(PathBuf::from(kubeconfig)),
-                ..crate::config::Flags::default()
-            },
-            File::default(),
-            crate::config::Dirs {
-                config: PathBuf::new(),
-                cache: PathBuf::new(),
-            },
-        )
-        .client(false)
-        .await
-        .unwrap()
-    }
-
     #[tokio::test]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG, Helm, and the internet"]
     async fn a_failed_upgrade_says_why_its_download_failed_though_helm_s_rollback_deleted_it() {
@@ -2835,18 +2769,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("l8s-rollback-{}", std::process::id()));
         let settings = Settings {
             helm: crate::test_support::helm(),
-            ..Settings::resolve(
+            ..crate::test_support::settings(
                 crate::config::Flags {
                     kubeconfig: Some(PathBuf::from(kubeconfig)),
                     namespace: Some("l8s-plan-test-rollback".to_owned()),
                     release: Some(format!("l8s-rollback-{}", std::process::id())),
                     ..crate::config::Flags::default()
                 },
-                File::default(),
-                crate::config::Dirs {
-                    config: dir.join("config"),
-                    cache: dir.join("cache"),
-                },
+                dir.join("config"),
+                dir.join("cache"),
             )
         };
         let chart = dir.join("chart");

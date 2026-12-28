@@ -1220,14 +1220,7 @@ mod tests {
 
     #[test]
     fn the_download_s_log_is_its_job_s_own_pod_s_not_a_rocm_build_s() {
-        let settings = Settings::resolve(
-            crate::config::Flags::default(),
-            crate::config::File::default(),
-            crate::config::Dirs {
-                config: PathBuf::new(),
-                cache: PathBuf::new(),
-            },
-        );
+        let settings = crate::test_support::settings(crate::config::Flags::default(), "", "");
         assert_eq!(
             Part::Download.pods(&settings),
             (

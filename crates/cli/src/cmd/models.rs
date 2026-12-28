@@ -704,26 +704,18 @@ pub fn llama_server_slots(text: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
 
     use super::*;
-    use crate::config::{Dirs, File, Flags};
+    use crate::config::Flags;
     use crate::plan::golden;
     use crate::test_support::FORK;
 
     fn released() -> Settings {
-        Settings::resolve(
-            Flags {
-                chart: Some("oci://ghcr.io/lemonade-sdk/charts/lemonnetes".to_owned()),
-                chart_version: Some("0.1.0-alpha".to_owned()),
-                ..Flags::default()
-            },
-            File::default(),
-            Dirs {
-                config: PathBuf::from("/home/alice/.config/l8s"),
-                cache: PathBuf::from("/home/alice/.cache/l8s"),
-            },
-        )
+        crate::test_support::alice(Flags {
+            chart: Some("oci://ghcr.io/lemonade-sdk/charts/lemonnetes".to_owned()),
+            chart_version: Some("0.1.0-alpha".to_owned()),
+            ..Flags::default()
+        })
     }
 
     /// The chart's values.yaml and catalog.yaml, which the chart's authors and catalog.py write: a
@@ -774,16 +766,13 @@ mod tests {
 
     fn repository_s() -> Catalog {
         let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
-        let settings = Settings::resolve(
+        let settings = crate::test_support::settings(
             Flags {
                 chart: Some(chart.display().to_string()),
                 ..Flags::default()
             },
-            File::default(),
-            Dirs {
-                config: PathBuf::new(),
-                cache: PathBuf::new(),
-            },
+            "",
+            "",
         );
         catalog(&settings).unwrap()
     }
@@ -1198,16 +1187,13 @@ mod tests {
                 .unwrap()
         };
         assert!(packaged.success());
-        let settings = Settings::resolve(
+        let settings = crate::test_support::settings(
             Flags {
                 chart: Some(archive.display().to_string()),
                 ..Flags::default()
             },
-            File::default(),
-            Dirs {
-                config: dir.join("config"),
-                cache: dir.join("cache"),
-            },
+            dir.join("config"),
+            dir.join("cache"),
         );
         let catalog = catalog(&settings).unwrap();
         assert!(

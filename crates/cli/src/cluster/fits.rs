@@ -1043,7 +1043,7 @@ async fn provisioner(client: Client, class: Option<&str>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Dirs, File, Flags};
+    use crate::config::Flags;
     use crate::test_support::FORK;
     use std::fs;
     use std::process::Stdio;
@@ -1053,16 +1053,13 @@ mod tests {
     }
 
     fn catalog() -> models::Catalog {
-        let settings = Settings::resolve(
+        let settings = crate::test_support::settings(
             Flags {
                 chart: Some(chart().display().to_string()),
                 ..Flags::default()
             },
-            File::default(),
-            Dirs {
-                config: PathBuf::new(),
-                cache: PathBuf::new(),
-            },
+            "",
+            "",
         );
         models::catalog(&settings).unwrap()
     }
@@ -2220,18 +2217,15 @@ mod tests {
         .unwrap();
         let refused = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: Not_A_Name\n";
         fs::write(dir.join("chart/templates/refused.yaml"), refused).unwrap();
-        let settings = Settings::resolve(
+        let settings = crate::test_support::settings(
             Flags {
                 kubeconfig: Some(PathBuf::from(kubeconfig)),
                 namespace: Some("default".to_owned()),
                 release: Some(format!("l8s-never-{}", std::process::id())),
                 ..Flags::default()
             },
-            File::default(),
-            Dirs {
-                config: dir.join("config"),
-                cache: dir.join("cache"),
-            },
+            dir.join("config"),
+            dir.join("cache"),
         );
         let chart = dir.join("chart").display().to_string();
         let installed = helm_output(&settings, &["install", &settings.release, &chart]);

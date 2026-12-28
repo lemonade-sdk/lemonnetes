@@ -839,7 +839,7 @@ fn joined(name: &str, report: &Report, added: bool) -> String {
 mod tests {
     use super::*;
 
-    use crate::config::{Dirs, File, Flags};
+    use crate::config::Flags;
     use crate::host::k3s::KERNEL_DEFAULTS;
     use crate::plan::{Input, golden};
     use std::path::PathBuf;
@@ -898,14 +898,7 @@ mod tests {
     const CA: &str = include_str!("../../tests/fixtures/gateway.pem");
 
     fn settings(flags: Flags) -> Settings {
-        Settings::resolve(
-            flags,
-            File::default(),
-            Dirs {
-                config: PathBuf::from("/home/alice/.config/l8s"),
-                cache: PathBuf::from("/home/alice/.cache/l8s"),
-            },
-        )
+        crate::test_support::alice(flags)
     }
 
     fn token() -> JoinToken {
