@@ -991,7 +991,17 @@ impl Options {
     /// or not.
     async fn next_steps(&self, installed: &Settings) -> String {
         let model = self.models.first().map(String::as_str);
-        next_steps(Os::this(), model, has_gateway(installed).await)
+        let notes = helm(
+            installed,
+            ["get", "notes", &installed.release],
+            &installed.namespace,
+        );
+        next_steps(
+            Os::this(),
+            model,
+            has_gateway(installed).await,
+            &notes.to_string(),
+        )
     }
 
     /// The K3s server's flags, with its audit log kept `--audit-days`, else the last install's in
@@ -1867,9 +1877,14 @@ fn chart_steps(
         chart_args.extend(["--version".to_owned(), version.clone()]);
     }
     chart_args.extend(
-        ["--reset-then-reuse-values", "--timeout", "30m"]
-            .into_iter()
-            .map(str::to_owned),
+        [
+            "--reset-then-reuse-values",
+            "--hide-notes",
+            "--timeout",
+            "30m",
+        ]
+        .into_iter()
+        .map(str::to_owned),
     );
     let mut set = |key: &str, value: serde_json::Value| {
         chart_args.extend(["--set-json".to_owned(), format!("{key}={value}")]);
@@ -2104,9 +2119,14 @@ pub fn upgrade_with(
         args.extend(["--version".to_owned(), version.clone()]);
     }
     args.extend(
-        ["--reset-then-reuse-values", "--timeout", "30m"]
-            .into_iter()
-            .map(str::to_owned),
+        [
+            "--reset-then-reuse-values",
+            "--hide-notes",
+            "--timeout",
+            "30m",
+        ]
+        .into_iter()
+        .map(str::to_owned),
     );
     args.extend(values);
     let upgrade = helm(settings, args, &settings.namespace);
@@ -2829,16 +2849,16 @@ async fn has_gateway(installed: &Settings) -> bool {
 }
 
 /// What to do once l8s installed the release on `os`: with the gateway, give alice a key and say
-/// hello to `model`, as the Quickstart's Say hello does, and connect an app; without it, as Helm's
-/// notes say.
-pub fn next_steps(os: Os, model: Option<&str>, gateway: bool) -> String {
+/// hello to `model`, as the Quickstart's Say hello does, and connect an app; without it, as the
+/// chart's notes, which `notes` prints, say.
+pub fn next_steps(os: Os, model: Option<&str>, gateway: bool, notes: &str) -> String {
     let docs = format!(
         "https://github.com/lemonade-sdk/lemonnetes/blob/{}/docs/playbooks",
         RELEASE_VERSION.map_or_else(|| "main".to_owned(), |v| format!("v{v}"))
     );
     if !gateway {
         return format!(
-            "l8s: installed, without the gateway. Helm's notes above say how to reach Lemonade through a port-forward with its API key: {docs}/lemonade-on-kubernetes.md#run-it-without-the-gateway\n"
+            "l8s: installed, without the gateway. The chart's notes, which {notes} prints, say how to reach Lemonade through a port-forward with its API key: {docs}/lemonade-on-kubernetes.md#run-it-without-the-gateway\n"
         );
     }
     let hello = |model: &str| {
@@ -3005,7 +3025,7 @@ mod tests {
     fn an_install_ends_with_the_quickstart_s_commands_for_a_key_and_a_hello() {
         let quickstart = include_str!("../../../docs/playbooks/quickstart.md");
         for os in [Os::Linux, Os::Windows] {
-            let text = next_steps(os, Some("Qwen3-4B-Instruct-2507-GGUF"), true);
+            let text = next_steps(os, Some("Qwen3-4B-Instruct-2507-GGUF"), true, "");
             let commands: Vec<&str> = text
                 .lines()
                 .filter_map(|line| line.strip_prefix("  "))
@@ -3022,14 +3042,15 @@ mod tests {
                 "{text}"
             );
         }
-        let unmodeled = next_steps(Os::Linux, None, true);
+        let unmodeled = next_steps(Os::Linux, None, true, "");
         assert!(
             unmodeled.contains("\n  eval \"$(l8s env)\"\nl8s: Lemonade serves only declared models: l8s models catalog lists them"),
             "{unmodeled}"
         );
         assert!(
-            next_steps(Os::Linux, None, false)
-                .contains("Helm's notes above say how to reach Lemonade through a port-forward")
+            next_steps(Os::Linux, None, false, "helm -n lemonade get notes lemonade").contains(
+                "The chart's notes, which helm -n lemonade get notes lemonade prints, say how to reach Lemonade"
+            )
         );
     }
 

@@ -61,7 +61,7 @@ Homebrew, Scoop, and krew update it with each release.
 
 ### Check every part
 
-Along the way, `l8s install` prints Helm's notes, a summary for administrators whose commands this walk-through covers, so skip them. While the model downloads, the terminal may sit quiet for several minutes. It's done when the install prints its last line:
+While the model downloads, the terminal may sit quiet for several minutes. It's done when the install prints its last line:
 
 ```text
 l8s: installed. Add a person with l8s user add <name>, give that person a key with l8s key create --user <name>, and connect apps with l8s env.
