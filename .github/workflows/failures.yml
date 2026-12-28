@@ -7,10 +7,11 @@ on:
 
 permissions: {}
 
-# One run at a time reads and writes a workflow's issue, so two can't open two or undo each other.
+# One run at a time reads and writes a workflow's issue, so two can't open two or undo each other. Each waits its
+# turn, so no Check run's flaky jobs go uncounted.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.workflow_run.workflow_id }}
-  cancel-in-progress: false
+  queue: max
 
 defaults:
   run:
