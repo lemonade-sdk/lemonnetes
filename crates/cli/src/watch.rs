@@ -651,20 +651,19 @@ enum Message {
     Key(ratatui::crossterm::event::KeyEvent),
 }
 
-/// Follows `pod`'s gateway log from `since`, or from now, sending each line, then a `Followed` once
-/// it ends; `opened` once the API server streams it, or refused to.
+/// Follows `pod`'s gateway log from `since`, sending each line, then a `Followed` once it ends;
+/// `opened` once the API server streams it, or refused to.
 async fn follow(
     pods: Api<Pod>,
     pod: String,
-    since: Option<Timestamp>,
+    since: Timestamp,
     sender: mpsc::UnboundedSender<Message>,
     opened: oneshot::Sender<()>,
 ) {
     let params = LogParams {
         container: Some("gateway".to_owned()),
         follow: true,
-        since_time: since,
-        tail_lines: since.is_none().then_some(0),
+        since_time: Some(since),
         ..LogParams::default()
     };
     let stream = pods.log_stream(&pod, &params).await;
@@ -705,13 +704,13 @@ struct Watcher {
 }
 
 impl Watcher {
-    /// Follows `pod`'s log, from where it was last read, or from `since`, unless it follows it
-    /// already; the receiver hears once its log streams.
-    fn follow(&mut self, pod: &str, since: Option<Timestamp>) -> oneshot::Receiver<()> {
+    /// Follows `pod`'s log, from where it was last read, or from when the watch began, unless it
+    /// follows it already; the receiver hears once its log streams.
+    fn follow(&mut self, pod: &str) -> oneshot::Receiver<()> {
         let (opened, streams) = oneshot::channel();
         if self.following.insert(pod.to_owned()) {
             let newest = self.app.trace.seen.get(pod).and_then(BTreeSet::last);
-            let since = newest.map(|(at, _)| *at).or(since);
+            let since = newest.map_or(self.started, |(at, _)| *at);
             let follow = follow(
                 self.pods.clone(),
                 pod.to_owned(),
@@ -753,7 +752,7 @@ impl Watcher {
                         .collect();
                     ended.extend(self.app.trace.lose(|pod| !live.contains(pod), now));
                     for pod in gateways {
-                        drop(self.follow(pod, Some(self.started)));
+                        drop(self.follow(pod));
                     }
                 }
                 if self.plain {
@@ -807,10 +806,7 @@ pub async fn watch(client: Client, settings: &Settings, look: Look) -> Result<()
         zone,
     };
     watcher.app.compact = look == Look::Compact;
-    let streams: Vec<_> = gateways
-        .iter()
-        .map(|pod| watcher.follow(pod, None))
-        .collect();
+    let streams: Vec<_> = gateways.iter().map(|pod| watcher.follow(pod)).collect();
     futures::future::join_all(streams).await;
     let refresher = {
         let sender = sender.clone();
@@ -871,6 +867,8 @@ pub async fn watch(client: Client, settings: &Settings, look: Look) -> Result<()
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::AsyncReadExt;
+
     use super::*;
     use crate::config::{Dirs, File, Flags};
 
@@ -1342,6 +1340,41 @@ mod tests {
             ]
         );
         assert_eq!(trace.rows().count(), KEPT);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_gateway_s_log_is_followed_from_when_the_watch_began() {
+        let api = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", api.local_addr().unwrap());
+        let client = Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap();
+        let started = Timestamp::from_second(1_797_652_000).unwrap();
+        let snapshot = Snapshot {
+            hosts: Vec::new(),
+            engines: Vec::new(),
+            people: people(),
+            problems: Vec::new(),
+            gateways: Ok(BTreeSet::new()),
+        };
+        let mut watcher = Watcher {
+            pods: Api::namespaced(client, "lemonade"),
+            sender: mpsc::unbounded_channel().0,
+            following: BTreeSet::new(),
+            started,
+            plain: false,
+            zone: TimeZone::UTC,
+            app: screen::App::new(snapshot, TimeZone::UTC),
+        };
+        drop(watcher.follow("lemonade-gateway-0"));
+        let (mut asked, _) = api.accept().await.unwrap();
+        let mut head = vec![0; 4096];
+        let read = asked.read(&mut head).await.unwrap();
+        let head = String::from_utf8_lossy(&head[..read]);
+        let line = head.lines().next().unwrap_or_default();
+        let since = started.to_string().replace(':', "%3A");
+        assert!(
+            line.contains(&format!("sinceTime={since}")) && !line.contains("tailLines"),
+            "{line}"
+        );
     }
 
     #[test]
