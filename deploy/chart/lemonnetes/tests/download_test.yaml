@@ -348,6 +348,7 @@ tests:
           path: spec.template.spec.containers[0].resources
           value:
             requests:
+              cpu: 250m
               memory: 4Gi
             limits:
               amd.com/gpu: 1
@@ -905,8 +906,9 @@ tests:
       deviceGroups: [992]
       backend: vulkan
     asserts:
-      - notExists:
+      - equal:
           path: spec.template.spec.containers[0].resources
+          value: {requests: {cpu: 250m, memory: 512Mi}}
         template: download.yaml
         documentIndex: 2
       - matchRegex:
@@ -965,8 +967,9 @@ tests:
               metadata:
                 annotations: {checksum/builds: 078febcd74933751}
     asserts:
-      - notExists:
+      - equal:
           path: spec.template.spec.containers[0].resources
+          value: {requests: {cpu: 250m, memory: 512Mi}}
         template: download.yaml
         documentIndex: 2
       - notExists:
@@ -1021,6 +1024,16 @@ tests:
         matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\nfinished=\$\( \{ ls -t /var/lib/lemonade/builds/\*/l8s-downloaded 2>/dev/null \| sed ''s\|/l8s-downloaded\$\|\|; s\|\.\*/\|\|''; ls -t /var/lib/lemonade/builds 2>/dev/null; \} \|\n  grep -vxF [0-9a-f]{16} \| head -n 1\)\nls /var/lib/lemonade/builds 2>/dev/null \| grep -vxF -e [0-9a-f]{16} -e 078febcd74933751 -e "\$finished" \|\n  while read -r old; do rm -rf "/var/lib/lemonade/builds/\$old"; done\n'
+
+  - it: leaves the download Job's memory to a limit that's set, as Kubernetes makes it the request
+    template: download.yaml
+    documentIndex: 2
+    set:
+      resources: {limits: {memory: 256Mi}}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value: {requests: {cpu: 250m}, limits: {memory: 256Mi}}
 
   - it: labels the download Job with the revision whose hook it is, which l8s reads a failed upgrade's download by
     template: download.yaml

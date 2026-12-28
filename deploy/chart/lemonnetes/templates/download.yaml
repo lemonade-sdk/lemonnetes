@@ -14,7 +14,14 @@ on one host, it installs the builds under their key beside a serving Lemonade, h
 stopped, only for builds that Lemonade picks by the devices it sees. */}}
 {{- $devices := ternary (include "l8s.devices" . | fromJson) (dict) (and (not .Values.hostKinds) $builds.changed) }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $devices }}
-{{- $requests := (.Values.resources).requests | default dict }}
+{{- $requests := deepCopy ((.Values.resources).requests | default dict) }}
+{{- /* Measured peaks: a core, and about 330 MiB the kernel can't reclaim. No limit, as the page cache it fills is
+reclaimable; a limit set alone is its request, and a larger default request would be refused. */}}
+{{- range $resource, $quantity := dict "cpu" "250m" "memory" "512Mi" }}
+{{- if not (or (hasKey $requests $resource) (hasKey $limits $resource)) }}
+{{- $_ := set $requests $resource $quantity }}
+{{- end }}
+{{- end }}
 {{- /* Argo CD runs these once per sync, in wave 1: after zot, with the models' volume, and before Lemonade. */}}
 apiVersion: v1
 kind: ConfigMap
@@ -320,7 +327,6 @@ spec:
             {{- end }}
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
-          {{- if or $requests $limits }}
           resources:
             {{- with $requests }}
             requests:
@@ -330,7 +336,6 @@ spec:
             limits:
               {{- toYaml . | nindent 14 }}
             {{- end }}
-          {{- end }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
             {{- if .Values.huggingFace.existingSecret }}

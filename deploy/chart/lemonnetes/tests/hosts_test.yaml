@@ -710,8 +710,9 @@ tests:
       path: kind
       value: Job
     asserts:
-      - notExists:
+      - equal:
           path: spec.template.spec.initContainers[0].resources
+          value: {requests: {cpu: 250m, memory: 512Mi}}
       - notExists:
           path: spec.template.spec.securityContext.supplementalGroups
       - equal:
