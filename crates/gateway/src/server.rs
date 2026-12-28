@@ -165,11 +165,11 @@ fn key(headers: &HeaderMap) -> Option<KeyHash> {
         .map(KeyHash::of)
 }
 
-/// Told once how an engine's streamed answer ended.
-type End = Box<dyn FnOnce(Ended) + Send + Sync>;
+/// Told once how an answer ended; an error it gives takes the place of the answer's last frame.
+type End = Box<dyn FnOnce(Ended) -> Result<(), BoxError> + Send + Sync>;
 
-/// Whether a streamed answer was whole, when its first output went on, and the kind of error it
-/// reported, if any.
+/// Whether an answer was whole, and for an event stream, when its first output went on and the kind
+/// of error it reported, if any.
 struct Ended {
     whole: bool,
     first_output: Option<Instant>,
@@ -1388,24 +1388,17 @@ impl Gateway {
                 } else {
                     (self.idle_timeout, false)
                 };
-                let end: End = Box::new(move |ended| _ = end(ended));
-                Response::new(pumped(
-                    Tracked::new(incoming, end, silence, pings, requested),
-                    held,
-                ))
-            } else {
-                let settle: Settle = Box::new(move |whole| {
-                    end(Ended {
-                        whole,
-                        first_output: None,
-                        error: None,
-                    })
-                    .map_err(BoxError::from)
+                // Sent already, so an answer whose request no longer passes is only counted.
+                let end: End = Box::new(move |ended| {
+                    _ = end(ended);
+                    Ok(())
                 });
-                Response::new(pumped(
-                    Passed::new(incoming, self.idle_timeout, None, Some(settle)),
-                    held,
-                ))
+                let body = Passed::new(incoming, silence, None, Some(end)).events(requested, pings);
+                Response::new(pumped(body, held))
+            } else {
+                let end: End = Box::new(move |ended| end(ended).map_err(BoxError::from));
+                let body = Passed::new(incoming, self.idle_timeout, None, Some(end));
+                Response::new(pumped(body, held))
             }
         } else {
             let answer = Limited::new(
@@ -1642,152 +1635,23 @@ impl Events {
     }
 }
 
-/// An engine's streamed answer, passed on line by line as each is whole, naming only the model the
-/// client asked for. `end` learns, once, when its first output went on, the kind of error it
-/// reported, and whether it was whole: yes at its end if its last event ends an answer and none
-/// reported an error; no otherwise, on an error, after `idle_timeout` of silence, or if the client
-/// went away first. An answer that ends without that last event ends in an error, so its client sees
-/// it cut off rather than whole. With `ping`, a ping event goes out each `PING_EVERY` the engine is
-/// silent between events, though not as the engine's output.
-struct Tracked<B> {
-    inner: B,
-    end: Option<End>,
-    idle_timeout: Duration,
-    idle: Pin<Box<Sleep>>,
-    ping: Option<Pin<Box<Sleep>>>,
-    events: Events,
-}
-
-impl<B> Tracked<B> {
-    fn new(inner: B, end: End, idle_timeout: Duration, pings: bool, model: String) -> Self {
-        Self {
-            inner,
-            end: Some(end),
-            idle_timeout,
-            idle: Box::pin(tokio::time::sleep(idle_timeout)),
-            ping: pings.then(|| Box::pin(tokio::time::sleep(PING_EVERY))),
-            events: Events::new(model),
-        }
-    }
-
-    fn finish(&mut self, whole: bool) {
-        if let Some(end) = self.end.take() {
-            end(Ended {
-                whole: whole && self.events.ended && self.events.error.is_none(),
-                first_output: self.events.first_output,
-                error: self.events.error.take(),
-            });
-        }
-    }
-}
-
-impl<B> http_body::Body for Tracked<B>
-where
-    B: http_body::Body<Data = Bytes> + Unpin,
-    B::Error: Into<BoxError>,
-{
-    type Data = Bytes;
-    type Error = BoxError;
-
-    fn poll_frame(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
-        loop {
-            match Pin::new(&mut self.inner).poll_frame(cx) {
-                Poll::Ready(None) => {
-                    self.finish(true);
-                    let rest = self.events.rest();
-                    if !rest.is_empty() {
-                        return Poll::Ready(Some(Ok(Frame::data(Bytes::from(rest)))));
-                    }
-                    return Poll::Ready(
-                        (!self.events.ended).then(|| {
-                            Err("the engine ended its answer before its last event".into())
-                        }),
-                    );
-                }
-                Poll::Ready(Some(Ok(frame))) => {
-                    let data = match frame.into_data() {
-                        Ok(data) => data,
-                        Err(frame) => return Poll::Ready(Some(Ok(frame))),
-                    };
-                    let mut out = match self.events.read(&data) {
-                        Ok(out) => out,
-                        Err(why) => {
-                            self.finish(false);
-                            return Poll::Ready(Some(Err(why.into())));
-                        }
-                    };
-                    // hyper may stop polling once the body says it's at its end, so the last frame counts too.
-                    if self.inner.is_end_stream() {
-                        self.finish(true);
-                        out.extend(self.events.rest());
-                    } else {
-                        let deadline = Instant::now() + self.idle_timeout;
-                        self.idle.as_mut().reset(deadline);
-                    }
-                    if let Some(ping) = self.ping.as_mut() {
-                        ping.as_mut().reset(Instant::now() + PING_EVERY);
-                    }
-                    if !out.is_empty() {
-                        return Poll::Ready(Some(Ok(Frame::data(Bytes::from(out)))));
-                    }
-                }
-                Poll::Ready(Some(Err(error))) => {
-                    self.finish(false);
-                    return Poll::Ready(Some(Err(error.into())));
-                }
-                Poll::Pending => {
-                    if self.end.is_some() && self.idle.as_mut().poll(cx).is_ready() {
-                        self.finish(false);
-                        return Poll::Ready(Some(Err("the engine went silent".into())));
-                    }
-                    let this = &mut *self;
-                    if this.end.is_some()
-                        && let Some(ping) = this.ping.as_mut()
-                        && ping.as_mut().poll(cx).is_ready()
-                    {
-                        ping.as_mut().reset(Instant::now() + PING_EVERY);
-                        // Polled once more, so the next ping wakes this body.
-                        _ = ping.as_mut().poll(cx);
-                        // Between a carriage return and its line feed, the line has ended, and the line
-                        // feed that may follow the ping is a blank line, which dispatches no event.
-                        if this.events.line.is_empty() && this.events.event.is_none() {
-                            return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(PING)))));
-                        }
-                    }
-                    return Poll::Pending;
-                }
-            }
-        }
-    }
-
-    fn is_end_stream(&self) -> bool {
-        // An unfinished answer is polled once more, for its error.
-        self.end.is_none() && self.inner.is_end_stream() && self.events.ended
-    }
-}
-
-impl<B> Drop for Tracked<B> {
-    fn drop(&mut self) {
-        self.finish(false);
-    }
-}
-
-/// Told once whether a passed-on answer was whole; an error it gives ends the answer instead.
-type Settle = Box<dyn FnOnce(bool) -> Result<(), BoxError> + Send + Sync>;
-
 /// An answer passed on as it comes, ended with an error after `timeout` of silence. `end` learns,
 /// once, whether it was whole: yes at its end; no on an error, after the silence, or if the client
 /// went away first. At the end, an error from `end` takes the place of the last frame.
+///
+/// With `events`, it's an event stream, passed on line by line as each is whole, naming only the
+/// model the client asked for. It's whole only if its last event ends an answer and none reported
+/// an error, and one that ends without that last event ends in an error, so its client sees it cut
+/// off. With pings, a ping event goes out each `PING_EVERY` the engine is silent between events.
 struct Passed<B> {
     inner: B,
     timeout: Duration,
     silence: Pin<Box<Sleep>>,
+    events: Option<Events>,
+    ping: Option<Pin<Box<Sleep>>>,
     /// A tool call's admission, given back when its answer ends.
     _held: Option<OwnedSemaphorePermit>,
-    end: Option<Settle>,
+    end: Option<End>,
 }
 
 impl<B> Passed<B> {
@@ -1795,19 +1659,43 @@ impl<B> Passed<B> {
         inner: B,
         timeout: Duration,
         held: Option<OwnedSemaphorePermit>,
-        end: Option<Settle>,
+        end: Option<End>,
     ) -> Self {
         Self {
             inner,
             timeout,
             silence: Box::pin(tokio::time::sleep(timeout)),
+            events: None,
+            ping: None,
             _held: held,
             end,
         }
     }
 
+    /// Reads the answer as an event stream, for a client that asked for `model`.
+    fn events(mut self, model: String, pings: bool) -> Self {
+        self.events = Some(Events::new(model));
+        self.ping = pings.then(|| Box::pin(tokio::time::sleep(PING_EVERY)));
+        self
+    }
+
     fn settle(&mut self, whole: bool) -> Result<(), BoxError> {
-        self.end.take().map_or(Ok(()), |end| end(whole))
+        let Some(end) = self.end.take() else {
+            return Ok(());
+        };
+        let ended = match self.events.as_mut() {
+            Some(events) => Ended {
+                whole: whole && events.ended && events.error.is_none(),
+                first_output: events.first_output,
+                error: events.error.take(),
+            },
+            None => Ended {
+                whole,
+                first_output: None,
+                error: None,
+            },
+        };
+        end(ended)
     }
 }
 
@@ -1823,33 +1711,90 @@ where
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
-        match Pin::new(&mut self.inner).poll_frame(cx) {
-            Poll::Ready(None) => Poll::Ready(self.settle(true).err().map(Err)),
-            Poll::Ready(Some(Ok(frame))) => {
-                // hyper may stop polling once the body says it's at its end, so the last frame counts too.
-                if self.inner.is_end_stream()
-                    && let Err(error) = self.settle(true)
-                {
-                    return Poll::Ready(Some(Err(error)));
+        loop {
+            match Pin::new(&mut self.inner).poll_frame(cx) {
+                Poll::Ready(None) => {
+                    let settled = self.settle(true);
+                    let Some(events) = self.events.as_mut() else {
+                        return Poll::Ready(settled.err().map(Err));
+                    };
+                    let rest = events.rest();
+                    if !rest.is_empty() {
+                        return Poll::Ready(Some(Ok(Frame::data(Bytes::from(rest)))));
+                    }
+                    return Poll::Ready(
+                        (!events.ended).then(|| {
+                            Err("the engine ended its answer before its last event".into())
+                        }),
+                    );
                 }
-                let deadline = Instant::now() + self.timeout;
-                self.silence.as_mut().reset(deadline);
-                Poll::Ready(Some(Ok(frame)))
+                Poll::Ready(Some(Ok(frame))) => {
+                    let data = match frame.into_data() {
+                        Ok(data) => data,
+                        Err(frame) => return Poll::Ready(Some(Ok(frame))),
+                    };
+                    let mut out = match self.events.as_mut().map(|events| events.read(&data)) {
+                        None => data,
+                        Some(Ok(out)) => Bytes::from(out),
+                        Some(Err(why)) => {
+                            _ = self.settle(false);
+                            return Poll::Ready(Some(Err(why.into())));
+                        }
+                    };
+                    // hyper may stop polling once the body says it's at its end, so the last frame counts too.
+                    if self.inner.is_end_stream() {
+                        let settled = self.settle(true);
+                        let rest = self.events.as_mut().map_or_default(Events::rest);
+                        if !rest.is_empty() {
+                            out = [&out[..], &rest].concat().into();
+                        }
+                        settled?;
+                    } else {
+                        let deadline = Instant::now() + self.timeout;
+                        self.silence.as_mut().reset(deadline);
+                    }
+                    if let Some(ping) = self.ping.as_mut() {
+                        ping.as_mut().reset(Instant::now() + PING_EVERY);
+                    }
+                    if !out.is_empty() {
+                        return Poll::Ready(Some(Ok(Frame::data(out))));
+                    }
+                }
+                Poll::Ready(Some(Err(error))) => {
+                    _ = self.settle(false);
+                    return Poll::Ready(Some(Err(error.into())));
+                }
+                Poll::Pending => {
+                    if self.silence.as_mut().poll(cx).is_ready() {
+                        _ = self.settle(false);
+                        return Poll::Ready(Some(Err("the answer went silent".into())));
+                    }
+                    let this = &mut *self;
+                    if this.end.is_some()
+                        && let (Some(ping), Some(events)) =
+                            (this.ping.as_mut(), this.events.as_ref())
+                        && ping.as_mut().poll(cx).is_ready()
+                    {
+                        ping.as_mut().reset(Instant::now() + PING_EVERY);
+                        // Polled once more, so the next ping wakes this body.
+                        _ = ping.as_mut().poll(cx);
+                        // Between a carriage return and its line feed, the line has ended, and the line
+                        // feed that may follow the ping is a blank line, which dispatches no event.
+                        if events.line.is_empty() && events.event.is_none() {
+                            return Poll::Ready(Some(Ok(Frame::data(Bytes::from_static(PING)))));
+                        }
+                    }
+                    return Poll::Pending;
+                }
             }
-            Poll::Ready(Some(Err(error))) => {
-                _ = self.settle(false);
-                Poll::Ready(Some(Err(error.into())))
-            }
-            Poll::Pending if self.silence.as_mut().poll(cx).is_ready() => {
-                _ = self.settle(false);
-                Poll::Ready(Some(Err("the answer went silent".into())))
-            }
-            Poll::Pending => Poll::Pending,
         }
     }
 
     fn is_end_stream(&self) -> bool {
-        self.end.is_none() && self.inner.is_end_stream()
+        // An unfinished event stream is polled once more, for its error.
+        self.end.is_none()
+            && self.inner.is_end_stream()
+            && self.events.as_ref().is_none_or(|events| events.ended)
     }
 }
 
@@ -1929,16 +1874,25 @@ mod tests {
         }
     }
 
-    fn tracked<B>(inner: B) -> (Tracked<B>, Arc<StdMutex<Vec<bool>>>) {
+    fn tracked<B>(inner: B) -> (Passed<B>, Arc<StdMutex<Vec<bool>>>) {
+        streamed(inner, IDLE, false)
+    }
+
+    /// An event stream read from `inner`, silent at most `timeout`, with pings if `pings`, and
+    /// whether each end was whole.
+    fn streamed<B>(
+        inner: B,
+        timeout: Duration,
+        pings: bool,
+    ) -> (Passed<B>, Arc<StdMutex<Vec<bool>>>) {
         let ends = Arc::new(StdMutex::new(Vec::new()));
         let seen = Arc::clone(&ends);
-        let body = Tracked::new(
-            inner,
-            Box::new(move |ended: Ended| seen.lock().unwrap().push(ended.whole)),
-            IDLE,
-            false,
-            "Qwen3-0.6B".to_owned(),
-        );
+        let end: End = Box::new(move |ended| {
+            seen.lock().unwrap().push(ended.whole);
+            Ok(())
+        });
+        let body =
+            Passed::new(inner, timeout, None, Some(end)).events("Qwen3-0.6B".to_owned(), pings);
         (body, ends)
     }
 
@@ -6992,15 +6946,7 @@ data: {"type":"message_start","message":{"content":[]}}
                 b"data: {}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
             )))
         }));
-        let ends = Arc::new(StdMutex::new(Vec::new()));
-        let seen = Arc::clone(&ends);
-        let mut body = Tracked::new(
-            StreamBody::new(Box::pin(frames)),
-            Box::new(move |ended: Ended| seen.lock().unwrap().push(ended.whole)),
-            IDLE,
-            true,
-            "Qwen3-0.6B".to_owned(),
-        );
+        let (mut body, ends) = streamed(StreamBody::new(Box::pin(frames)), IDLE, true);
         let mut received = Vec::new();
         while let Some(frame) = body.frame().await {
             let data = frame.unwrap().into_data().unwrap();
@@ -7041,15 +6987,7 @@ data: {"type":"message_start","message":{"content":[]}}
                 tokio::time::sleep(Duration::from_millis(2500)).await;
                 Ok(Frame::data(Bytes::from_static(rest.as_bytes())))
             }));
-            let ends = Arc::new(StdMutex::new(Vec::new()));
-            let seen = Arc::clone(&ends);
-            let mut body = Tracked::new(
-                StreamBody::new(Box::pin(frames)),
-                Box::new(move |ended: Ended| seen.lock().unwrap().push(ended.whole)),
-                IDLE,
-                true,
-                "Qwen3-0.6B".to_owned(),
-            );
+            let (mut body, ends) = streamed(StreamBody::new(Box::pin(frames)), IDLE, true);
             let (mut pinged, mut engine) = (0, Vec::new());
             while let Some(frame) = body.frame().await {
                 let data = frame.unwrap().into_data().unwrap();
@@ -7093,13 +7031,12 @@ data: {"type":"message_start","message":{"content":[]}}
             let firsts = Arc::new(StdMutex::new(Vec::new()));
             let seen = Arc::clone(&firsts);
             let started = Instant::now();
-            let mut body = Tracked::new(
-                StreamBody::new(Box::pin(frames)),
-                Box::new(move |ended: Ended| seen.lock().unwrap().push(ended.first_output)),
-                IDLE,
-                true,
-                "Qwen3-0.6B".to_owned(),
-            );
+            let end: End = Box::new(move |ended| {
+                seen.lock().unwrap().push(ended.first_output);
+                Ok(())
+            });
+            let mut body = Passed::new(StreamBody::new(Box::pin(frames)), IDLE, None, Some(end))
+                .events("Qwen3-0.6B".to_owned(), true);
             let mut pings = 0;
             while let Some(frame) = body.frame().await {
                 pings += usize::from(frame.unwrap().into_data().unwrap().as_ref() == PING);
@@ -7115,16 +7052,8 @@ data: {"type":"message_start","message":{"content":[]}}
 
     #[tokio::test(start_paused = true)]
     async fn a_messages_stream_ends_as_not_whole_after_its_silence_bound_despite_pings() {
-        let ends = Arc::new(StdMutex::new(Vec::new()));
-        let seen = Arc::clone(&ends);
         let frames = stream::pending::<Result<Frame<Bytes>, Infallible>>();
-        let mut body = Tracked::new(
-            StreamBody::new(frames),
-            Box::new(move |ended: Ended| seen.lock().unwrap().push(ended.whole)),
-            Duration::from_secs(5),
-            true,
-            "Qwen3-0.6B".to_owned(),
-        );
+        let (mut body, ends) = streamed(StreamBody::new(frames), Duration::from_secs(5), true);
         let started = Instant::now();
         let mut pings = 0;
         while let Some(Ok(frame)) = body.frame().await {
@@ -7151,15 +7080,15 @@ data: {"type":"message_start","message":{"content":[]}}
     fn passed<B>(inner: B, refuse: bool) -> (Passed<B>, Arc<StdMutex<Vec<bool>>>) {
         let ends = Arc::new(StdMutex::new(Vec::new()));
         let seen = Arc::clone(&ends);
-        let settle: Settle = Box::new(move |whole| {
-            seen.lock().unwrap().push(whole);
+        let end: End = Box::new(move |ended| {
+            seen.lock().unwrap().push(ended.whole);
             if refuse {
                 Err("refused".into())
             } else {
                 Ok(())
             }
         });
-        (Passed::new(inner, IDLE, None, Some(settle)), ends)
+        (Passed::new(inner, IDLE, None, Some(end)), ends)
     }
 
     #[tokio::test(start_paused = true)]
