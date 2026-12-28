@@ -658,26 +658,6 @@ pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node
     (alice, session, model, deployment, node, slice)
 }
 
-pub(crate) async fn answer(
-    call: tokio::task::JoinHandle<Result<Response<Body>, Infallible>>,
-    mut socket: tokio::net::TcpStream,
-) {
-    let answer = r#"{"model": "x", "choices": [{"message": {"content": "42"}}]}"#;
-    socket
-        .write_all(
-            format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{answer}",
-                answer.len()
-            )
-            .as_bytes(),
-        )
-        .await
-        .unwrap();
-    let response = call.await.unwrap().unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    response.into_body().collect().await.unwrap();
-}
-
 /// Sends a speech request, and returns the call and the engine's socket once the engine has
 /// read it.
 pub(crate) async fn speak(
@@ -781,21 +761,6 @@ pub(crate) fn waiting(gateway: &Gateway, engine: &str) -> usize {
         .lock()
         .get(engine)
         .map_or(0, |w| w.waiting.values().sum())
-}
-
-/// Answers a request `engine` takes, and returns its client's status.
-pub(crate) async fn answered(
-    call: tokio::task::JoinHandle<Result<Response<Body>, Infallible>>,
-    engine: &tokio::net::TcpListener,
-) -> StatusCode {
-    let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), engine.accept())
-        .await
-        .expect("the request never reached its engine")
-        .unwrap();
-    received(&mut socket).await;
-    let response = tokio::spawn(answer(call, socket));
-    response.await.unwrap();
-    StatusCode::OK
 }
 
 /// Asserts that what `logged` holds past its first `at` bytes has one audit line that
@@ -984,3 +949,14 @@ pub(crate) async fn form_refused(content_type: Option<&str>, body: Bytes) -> &'s
 /// llama-server's timings, as it adds them to an answer's last event or, with
 /// `timings_per_token`, to every event.
 pub(crate) const TIMINGS: &str = r#"{"cache_n":2092,"prompt_n":1,"prompt_ms":17.0,"prompt_per_token_ms":17.0,"prompt_per_second":58.8,"predicted_n":3,"predicted_ms":30.1,"predicted_per_token_ms":10.0,"predicted_per_second":99.7}"#;
+
+/// Returns once a request waits for a slot of `engine`, or fails after 5 s.
+pub(crate) async fn waits_at(gateway: &Gateway, engine: &str) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while waiting(gateway, engine) < 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no request waited for a slot of {engine}"));
+}

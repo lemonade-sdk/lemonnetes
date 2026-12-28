@@ -4,16 +4,44 @@ use std::time::Duration;
 
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair};
-use base64::Engine;
+use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use hyper_util::server::graceful::GracefulShutdown;
 use rustls::pki_types::pem::PemObject;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::time::Instant;
+use tokio_rustls::client::TlsStream;
 
 use super::*;
 use crate::Config;
 use crate::harness::*;
+
+/// A client of the gateway's front door, with a small receive buffer, that has sent a chat
+/// request with the header lines `head` and `body`.
+async fn client(
+    gateway: &Arc<Gateway>,
+    stall: Duration,
+    head: &str,
+    body: &str,
+) -> (TlsStream<TcpStream>, GracefulShutdown) {
+    let (address, connector, graceful) = front_door(gateway, stall).await;
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let mut client = connector
+        .connect(
+            rustls::pki_types::ServerName::try_from("localhost").unwrap(),
+            socket.connect(address).await.unwrap(),
+        )
+        .await
+        .unwrap();
+    let length = body.len();
+    let request = format!(
+        "POST /v1/chat/completions HTTP/1.1\r\n{head}Content-Length: {length}\r\n\r\n{body}"
+    );
+    client.write_all(request.as_bytes()).await.unwrap();
+    (client, graceful)
+}
 
 #[test]
 fn a_certificates_expiry_is_its_not_after() {
@@ -109,31 +137,15 @@ fn one_source_using_up_its_share_leaves_others_theirs() {
 
 #[tokio::test(start_paused = true)]
 async fn the_readmes_hello_is_answered_after_a_slow_load_in_many_small_writes() {
-    let (control, _sessions, engine) = control();
-    let engine = tokio::net::TcpListener::from_std(engine).unwrap();
-    let gateway = Arc::new(Gateway::new(control, config()));
-    let (address, connector, _graceful) = front_door(&gateway, IDLE).await;
-    let mut client = connector
-        .connect(
-            rustls::pki_types::ServerName::try_from("localhost").unwrap(),
-            tokio::net::TcpStream::connect(address).await.unwrap(),
-        )
-        .await
-        .unwrap();
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
     // As Windows PowerShell's Set-Content writes hello.json, with CRLF, and curl.exe sends it.
+    let head = format!(
+        "Host: localhost:13308\r\nUser-Agent: curl/8.13.0\r\nAccept: */*\r\nAuthorization: Bearer {KEY}\r\nContent-Type: application/json\r\n"
+    );
     let body = "{\"model\": \"Qwen3-0.6B\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}]}\r\n";
-    client
-        .write_all(
-            format!(
-                "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost:13308\r\nUser-Agent: curl/8.13.0\r\nAccept: */*\r\nAuthorization: Bearer {KEY}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .as_bytes(),
-        )
-        .await
-        .unwrap();
-    let (mut socket, _) = engine.accept().await.unwrap();
-    received(&mut socket).await;
+    let (mut client, _graceful) = client(&gateway, IDLE, &head, body).await;
+    let mut sent = engine.take().await;
     // Lemonade loads the model before it answers, then sends its answer a few bytes at a time.
     tokio::time::sleep(Duration::from_secs(300)).await;
     let answer = r#"{"model":"x","object":"chat.completion","choices":[{"message":{"role":"assistant","content":"Hello!"}}],"timings":{"cache_n":0}}"#;
@@ -142,7 +154,7 @@ async fn the_readmes_hello_is_answered_after_a_slow_load_in_many_small_writes() 
         answer.len()
     );
     for piece in whole.as_bytes().chunks(7) {
-        socket.write_all(piece).await.unwrap();
+        sent.socket.write_all(piece).await.unwrap();
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     let mut given = Vec::new();
@@ -162,43 +174,19 @@ async fn the_readmes_hello_is_answered_after_a_slow_load_in_many_small_writes() 
 
 #[test]
 fn a_header_line_that_isnt_http_is_answered_with_an_empty_400_and_logged_at_warn_with_why() {
-    let logged = Captured::default();
-    let seen = logged.clone();
-    let _logging = log_json(move || seen.clone());
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    runtime.block_on(async {
+    let lines = logged(|log| async move {
         // A carriage return left at the key's end, and a UTF-8 byte order mark before the line.
         for header in [
             format!("Authorization: Bearer {KEY}\r\r\n"),
             format!("\u{feff}Authorization: Bearer {KEY}\r\n"),
         ] {
-            let (control, _sessions, _engine) = control();
-            let gateway = Arc::new(Gateway::new(control, config()));
-            let (address, connector, _graceful) = front_door(&gateway, IDLE).await;
-            let mut client = connector
-                .connect(
-                    rustls::pki_types::ServerName::try_from("localhost").unwrap(),
-                    tokio::net::TcpStream::connect(address).await.unwrap(),
-                )
-                .await
-                .unwrap();
-            let body = r#"{"model": "Qwen3-0.6B", "messages": []}"#;
-            client
-                .write_all(
-                    format!(
-                        "POST /v1/chat/completions HTTP/1.1\r\nHost: localhost:13308\r\n{header}Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-                        body.len()
-                    )
-                    .as_bytes(),
-                )
-                .await
-                .unwrap();
-            let mut given = Vec::new();
-            client.read_to_end(&mut given).await.unwrap();
-            let given = String::from_utf8(given).unwrap();
+            let (world, _engine) = World::alice();
+            let gateway = world.gateway(config());
+            let head =
+                format!("Host: localhost:13308\r\n{header}Content-Type: application/json\r\n");
+            let (mut client, _graceful) = client(&gateway, IDLE, &head, CHAT).await;
+            let mut given = String::new();
+            client.read_to_string(&mut given).await.unwrap();
             assert!(
                 given.starts_with("HTTP/1.1 400 Bad Request\r\n")
                     && given.contains("\r\nconnection: close\r\n")
@@ -207,15 +195,18 @@ fn a_header_line_that_isnt_http_is_answered_with_an_empty_400_and_logged_at_warn
                 "{given}"
             );
         }
+        let lines = || {
+            String::from_utf8_lossy(&log.0.lock().unwrap())
+                .lines()
+                .count()
+        };
         for _ in 0..100 {
-            let lines = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
-            if lines.lines().count() >= 2 {
+            if lines() >= 2 {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     });
-    let lines = String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
     assert!(!lines.contains(KEY), "{lines}");
     let warned: Vec<Value> = lines
         .lines()
@@ -233,40 +224,19 @@ fn a_header_line_that_isnt_http_is_answered_with_an_empty_400_and_logged_at_warn
 
 #[tokio::test]
 async fn a_client_that_stops_reading_a_stream_loses_its_connection_and_its_engines_slot() {
-    let (control, _sessions, engine) = control();
-    let engine = tokio::net::TcpListener::from_std(engine).unwrap();
-    let gateway = Arc::new(Gateway::new(
-        control,
-        Config {
-            engine_parallel: 1,
-            ..config()
-        },
-    ));
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
     let stall = Duration::from_secs(1);
-    let (address, connector, graceful) = front_door(&gateway, stall).await;
-    let socket = tokio::net::TcpSocket::new_v4().unwrap();
-    socket.set_recv_buffer_size(4096).unwrap();
-    let mut client = connector
-        .connect(
-            rustls::pki_types::ServerName::try_from("localhost").unwrap(),
-            socket.connect(address).await.unwrap(),
-        )
-        .await
-        .unwrap();
+    let head = format!(
+        "host: gateway\r\nauthorization: Bearer {KEY}\r\ncontent-type: application/json\r\n"
+    );
     let body = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
-    client
-        .write_all(
-            format!(
-                "POST /v1/chat/completions HTTP/1.1\r\nhost: gateway\r\nauthorization: Bearer {KEY}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
-                body.len()
-            )
-            .as_bytes(),
-        )
-        .await
-        .unwrap();
+    let (mut client, graceful) = client(&gateway, stall, &head, body).await;
     // The engine streams without end, far past every buffer; the client reads none of it.
-    let (mut streaming, _) = engine.accept().await.unwrap();
-    received(&mut streaming).await;
+    let mut streaming = engine.take().await.socket;
     let engine_wrote = tokio::spawn(async move {
         let event = format!(
             "data: {{\"choices\": [{{\"delta\": {{\"content\": \"{}\"}}}}]}}\n\n",
@@ -274,30 +244,24 @@ async fn a_client_that_stops_reading_a_stream_loses_its_connection_and_its_engin
         );
         let mut written = streaming
             .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n")
-            .await
-            .map(|()| 0usize);
-        while let Ok(bytes) = written {
-            written = streaming
-                .write_all(event.as_bytes())
-                .await
-                .map(|()| bytes + event.len());
+            .await;
+        while written.is_ok() {
+            written = streaming.write_all(event.as_bytes()).await;
         }
         written.unwrap_err()
     });
     let started = Instant::now();
-    let next = tokio::spawn(
-        gateway
-            .clone()
-            .handle(chat(KEY, "/v1/chat/completions", CHAT)),
+    let ((status, _), ()) = tokio::join!(
+        called(&gateway, post("/v1/chat/completions", KEY, CHAT)),
+        async {
+            let sent = engine.take().await;
+            let waited = started.elapsed();
+            assert!(waited >= stall && waited < stall * 5, "{waited:?}");
+            sent.json(r#"{"model": "x", "choices": [{"message": {"content": "42"}}]}"#)
+                .await;
+        }
     );
-    let (mut socket, _) = tokio::time::timeout(Duration::from_secs(10), engine.accept())
-        .await
-        .expect("the engine's one slot never freed")
-        .unwrap();
-    let waited = started.elapsed();
-    assert!(waited >= stall && waited < stall * 5, "{waited:?}");
-    received(&mut socket).await;
-    answer(next, socket).await;
+    assert_eq!(status, http::StatusCode::OK);
     let mut rest = Vec::new();
     let read = tokio::time::timeout(Duration::from_secs(5), client.read_to_end(&mut rest)).await;
     assert!(read.is_ok(), "the gateway closed the connection");
