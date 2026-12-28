@@ -804,9 +804,10 @@ mod tests {
             app.trace.take(POD, line);
         }
         let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
-        while app.filter.person.as_deref() != Some("bob") {
-            assert!(!app.press(key('f')));
-        }
+        assert!(!app.press(key('f')));
+        assert_eq!(app.filter.person.as_deref(), Some("alice"));
+        assert!(!app.press(key('f')));
+        assert_eq!(app.filter.person.as_deref(), Some("bob"));
         crate::plan::golden("watch-bob", &shown(&app, at("03:47:24")));
         assert!(!app.press(key('f')));
         assert_eq!(app.filter.person, None);
