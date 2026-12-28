@@ -147,7 +147,14 @@ fn refused(refusal: &Refusal, anthropic: bool) -> Response<Body> {
         let message = format!("{}: {}", refusal.code, refusal.message);
         json!({"type": "error", "error": {"type": kind, "message": message}})
     } else {
-        json!({"error": {"message": refusal.message, "type": "l8s", "code": refusal.code}})
+        let kind = match refusal.status {
+            StatusCode::NOT_FOUND => "not_found_error",
+            StatusCode::TOO_MANY_REQUESTS => "rate_limit_error",
+            StatusCode::SERVICE_UNAVAILABLE => "service_unavailable_error",
+            status if status.is_server_error() => "server_error",
+            _ => "invalid_request_error",
+        };
+        json!({"error": {"message": refusal.message, "type": kind, "param": refusal.param, "code": refusal.code}})
     };
     let mut response = full(refusal.status, "application/json", body.to_string());
     if let Some(seconds) = refusal.retry_after() {

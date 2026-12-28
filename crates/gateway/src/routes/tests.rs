@@ -423,25 +423,73 @@ async fn the_messages_api_refuses_in_anthropics_shape_with_the_code_in_its_messa
 }
 
 #[tokio::test]
-async fn the_messages_api_names_each_status_by_anthropics_error_type() {
-    for (status, kind) in [
-        (400, "invalid_request_error"),
-        (401, "authentication_error"),
-        (403, "permission_error"),
-        (404, "not_found_error"),
-        (408, "invalid_request_error"),
-        (413, "request_too_large"),
-        (429, "rate_limit_error"),
-        (500, "api_error"),
-        (502, "api_error"),
-        (503, "overloaded_error"),
-        (504, "timeout_error"),
+async fn each_shape_names_each_status_by_its_vendors_error_type() {
+    for (status, anthropic, openai) in [
+        (400, "invalid_request_error", "invalid_request_error"),
+        (401, "authentication_error", "invalid_request_error"),
+        (403, "permission_error", "invalid_request_error"),
+        (404, "not_found_error", "not_found_error"),
+        (408, "invalid_request_error", "invalid_request_error"),
+        (413, "request_too_large", "invalid_request_error"),
+        (429, "rate_limit_error", "rate_limit_error"),
+        (500, "api_error", "server_error"),
+        (502, "api_error", "server_error"),
+        (503, "overloaded_error", "service_unavailable_error"),
+        (504, "timeout_error", "server_error"),
     ] {
         let refusal = Refusal::new(StatusCode::from_u16(status).unwrap(), "x", "m");
-        let response = refused(&refusal, true);
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        let error: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(error["error"]["type"], kind, "{status}");
+        for (shape, kind) in [(true, anthropic), (false, openai)] {
+            let response = refused(&refusal, shape);
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let error: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(error["error"]["type"], kind, "{status} {shape}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_openai_shape_refusal_names_the_field_it_refuses_as_its_param() {
+    let gateway = World::alice().0.gateway(config());
+    let responses = "/v1/responses";
+    for (path, body, param) in [
+        (
+            CHAT_PATH,
+            r#"{"model": "Qwen3-0.6B", "messages": [], "id_slot": 0}"#,
+            json!("id_slot"),
+        ),
+        (CHAT_PATH, r#"{"messages": []}"#, json!("model")),
+        (
+            CHAT_PATH,
+            r#"{"model": "Qwen 3", "messages": []}"#,
+            json!("model"),
+        ),
+        (
+            CHAT_PATH,
+            r#"{"model": "Qwen3-0.6B", "model": "Qwen3-0.6B"}"#,
+            json!("model"),
+        ),
+        (
+            CHAT_PATH,
+            r#"{"model": "Qwen3-0.6B", "messages": [], "chat_template_kwargs": {"x": 1}}"#,
+            json!("chat_template_kwargs"),
+        ),
+        (
+            "/v1/embeddings",
+            r#"{"model": "Qwen3-0.6B", "input": "hi", "user": "alice"}"#,
+            json!("user"),
+        ),
+        (
+            responses,
+            r#"{"model": "Qwen3-0.6B", "input": "hi", "previous_response_id": "r"}"#,
+            json!("previous_response_id"),
+        ),
+        (CHAT_PATH, r#"{"model": "#, Value::Null),
+    ] {
+        let (status, answer) = called(&gateway, post(path, KEY, body)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        let refusal: Value = serde_json::from_str(&answer).unwrap();
+        let error = refusal["error"].as_object().unwrap();
+        assert_eq!(error.get("param"), Some(&param), "{refusal}");
     }
 }
 

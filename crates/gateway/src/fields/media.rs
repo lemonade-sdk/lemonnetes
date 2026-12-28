@@ -49,7 +49,8 @@ pub(crate) fn within_bounds(route: Route, fields: &[(String, &RawValue)]) -> Res
                     format!(
                         "the prompt holds {SD_CPP_CONTROL}, which stable-diffusion.cpp reads as its settings"
                     ),
-                ));
+                )
+                .param("prompt"));
             }
             Ok(_) => {}
             Err(_) => {
@@ -167,7 +168,8 @@ pub async fn check_form(
                 StatusCode::BAD_REQUEST,
                 "duplicate_field",
                 format!("{name} appears twice"),
-            ));
+            )
+            .param(name));
         }
         // Only the extension, which is how Lemonade tells the audio's format, goes on.
         let file = part.file_name().map(|given| {
@@ -192,6 +194,7 @@ pub async fn check_form(
                 "missing_model",
                 "the form names no model",
             )
+            .param("model")
         })?;
     Ok(Checked {
         route,

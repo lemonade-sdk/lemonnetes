@@ -52,11 +52,14 @@ impl<'de, const MOST: usize> Deserialize<'de> for TopLevel<'de, MOST> {
                         ));
                         map.next_value::<IgnoredAny>()?;
                     } else if fields.iter().any(|(k, _)| *k == key) {
-                        refused = Some(Refusal::new(
-                            StatusCode::BAD_REQUEST,
-                            "duplicate_field",
-                            format!("{key} appears twice"),
-                        ));
+                        refused = Some(
+                            Refusal::new(
+                                StatusCode::BAD_REQUEST,
+                                "duplicate_field",
+                                format!("{key} appears twice"),
+                            )
+                            .param(key.as_str()),
+                        );
                         map.next_value::<IgnoredAny>()?;
                     } else {
                         fields.push((key, map.next_value()?));

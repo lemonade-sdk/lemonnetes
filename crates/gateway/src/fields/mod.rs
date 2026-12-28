@@ -147,6 +147,7 @@ fn field_not_served(field: &str, served: &[&str]) -> Refusal {
             served.join(", ")
         ),
     )
+    .param(field)
 }
 
 #[derive(Deserialize)]
@@ -170,7 +171,8 @@ fn within_request_rules(route: Route, checked: &[(String, &RawValue)]) -> Result
             StatusCode::BAD_REQUEST,
             "operator_field",
             format!("{field} is set by the operator, not in a request"),
-        ));
+        )
+        .param(field.as_str()));
     }
     // llama-server prints a grammar it can't parse, whole, to its log, with no level to quiet it.
     if checked.iter().any(|(k, _)| k == "grammar") {
@@ -222,6 +224,7 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
                 "missing_model",
                 "the body names no model",
             )
+            .param("model")
         })?;
     // llama-server merges `extra_params`' fields into a Responses or Messages request it
     // converts, so they meet the same rules.
@@ -249,7 +252,8 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
             StatusCode::BAD_REQUEST,
             "template_argument",
             "chat_template_kwargs goes only at the top level, and takes only enable_thinking, true or false: the operator sets a model's other chat template arguments with --chat-template-kwargs in its llamacpp_args",
-        ));
+        )
+        .param("chat_template_kwargs"));
     }
     if let Some(served) = route.served()
         && let Some((field, _)) = fields.iter().find(|(k, _)| !served.contains(&k.as_str()))
@@ -262,7 +266,8 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
                 StatusCode::BAD_REQUEST,
                 "stored_state",
                 format!("{field} reaches a stored response, which this server doesn't keep"),
-            ));
+            )
+            .param(*field));
         }
         if let Some(input) = raw("input").filter(|v| v.starts_with('[')) {
             match serde_json::from_str::<InputItems>(input) {

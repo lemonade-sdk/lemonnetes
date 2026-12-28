@@ -130,6 +130,7 @@ impl Gateway {
                 "invalid_model",
                 "the model name isn't valid",
             )
+            .param("model")
         })?;
         let mut opened = self.open_held(&key, &model).await?;
         let guard = Opened {

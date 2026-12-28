@@ -18,6 +18,8 @@ pub struct Refusal {
     pub status: StatusCode,
     pub code: &'static str,
     pub message: String,
+    /// The request's field the refusal names, as `OpenAI`'s errors carry it.
+    pub param: Option<String>,
     /// Whether the audit trail holds this refusal's line already, as control writes one for each
     /// decision it refuses, or needs none, as for an engine that failed a request that ends as
     /// failed.
@@ -30,7 +32,16 @@ impl Refusal {
             status,
             code,
             message: message.into(),
+            param: None,
             audited: false,
+        }
+    }
+
+    #[must_use]
+    pub fn param(self, field: impl Into<String>) -> Self {
+        Self {
+            param: Some(field.into()),
+            ..self
         }
     }
 
