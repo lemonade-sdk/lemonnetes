@@ -100,3 +100,37 @@ fn a_closed_pipe_ends_the_completions_quietly() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success() && stderr.is_empty(), "{stderr}");
 }
+
+#[test]
+fn each_command_shows_the_global_flags_that_act_there() {
+    for (args, shown, hidden) in [
+        (
+            &["completions"][..],
+            &[][..],
+            &["--namespace", "--dry-run"][..],
+        ),
+        (
+            &["join"],
+            &["--kubeconfig", "--dry-run"],
+            &["--namespace", "--context"],
+        ),
+        (&["status"], &["--namespace"], &["--dry-run"]),
+        (&["models", "catalog"], &["--namespace"], &["--dry-run"]),
+        (&["key", "list"], &["--namespace"], &["--dry-run"]),
+        (&["install"], &["--namespace", "--dry-run"], &[]),
+    ] {
+        let help = l8s(&[args, &["--help"]].concat());
+        for flag in shown {
+            assert!(help.contains(flag), "{args:?} lacks {flag}: {help}");
+        }
+        for flag in hidden {
+            assert!(!help.contains(flag), "{args:?} shows {flag}: {help}");
+        }
+    }
+    let lone_yes = Command::new(env!("CARGO_BIN_EXE_l8s"))
+        .args(["uninstall", "--yes"])
+        .output()
+        .unwrap();
+    assert!(!lone_yes.status.success());
+    assert!(String::from_utf8_lossy(&lone_yes.stderr).contains("--remove-keys"));
+}

@@ -41,7 +41,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use control::KeyHash;
 use k8s_openapi::jiff::SignedDuration;
 use kube::ResourceExt;
@@ -115,8 +115,10 @@ struct ChartArgs {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Install K3s, AMD's GPU device plugin, and Lemonnetes on Linux, or Lemonnetes in Rancher
-    /// Desktop on Windows.
+    /// Install Lemonnetes, with K3s on Linux or Rancher Desktop's Kubernetes on Windows.
+    ///
+    /// On Linux, installs K3s, AMD's GPU device plugin, and Lemonnetes; on Windows, Lemonnetes in
+    /// Rancher Desktop.
     Install {
         #[command(flatten)]
         chart: ChartArgs,
@@ -169,9 +171,11 @@ enum Command {
         #[arg(long, value_name = "DAYS", value_parser = clap::value_parser!(u32).range(1..=3650))]
         audit_days: Option<u32>,
     },
-    /// Uninstall Lemonnetes, keeping its models, its Users and keys, and the gateway's certificate
-    /// for a reinstall; and on Linux, where l8s install or l8s join set up K3s, K3s, with all it
-    /// stored, and the files l8s wrote for it, with the kernel's settings as they were before.
+    /// Uninstall Lemonnetes and the K3s l8s set up, keeping models, Users, and keys.
+    ///
+    /// Keeps the models, the Users and keys, and the gateway's certificate for a reinstall; and on
+    /// Linux, where l8s install or l8s join set up K3s, removes K3s, with all it stored, and the
+    /// files l8s wrote for it, with the kernel's settings as they were before.
     Uninstall(Uninstall),
     /// On the K3s server, add hosts, trust them for tags, or make join tokens for them.
     #[command(subcommand)]
@@ -182,9 +186,11 @@ enum Command {
     /// Every host's Lemonade takes the same two keys, so root on this host will hold the keys to
     /// every host's Lemonade: join only hosts whose owners you'd trust with every label.
     Join(Join),
-    /// Show the hosts and their GPU memory, Lemonade, the gateway, the download, and each engine
-    /// with its requests, and why any isn't ready, and when the gateway's certificate expires;
-    /// then each problem found, with its fix. Exits 1 unless all are ready, or with an expired
+    /// Show what runs, what isn't ready, and how to fix it.
+    ///
+    /// Shows the hosts and their GPU memory, Lemonade, the gateway, the download, and each engine
+    /// with its requests, and why any isn't ready, and when the gateway's certificate expires; then
+    /// each problem found, with its fix. Exits 1 unless all are ready, or with an expired
     /// certificate.
     Status,
     /// Browse the chart's catalog, and add, list, load, and unload models.
@@ -247,8 +253,10 @@ enum Command {
         #[arg(long, value_name = "NODE")]
         host: Option<String>,
     },
-    /// Watch each request through the gateway as it starts and ends, from its audit log, with each
-    /// engine's slots, busy and free, and speed, and each host's GPU use and memory, live.
+    /// Watch requests through the gateway, engines' slots, and hosts' GPUs, live.
+    ///
+    /// Shows each request as it starts and ends, from the gateway's audit log, with each engine's
+    /// slots, busy and free, and speed, and each host's GPU use and memory.
     ///
     /// Full-screen in a terminal, and compact in one smaller than 100 by 30: f, l, and h show one
     /// person's, label's, or host's requests, p pauses, and q quits. Without a terminal, or with
@@ -292,13 +300,17 @@ impl HostFlags {
 // Printed from l8s's own commands before reading settings, so a broken config.json can't stop it.
 #[derive(Subcommand)]
 enum Text {
-    /// Print a shell's completions for l8s, which the .deb and .rpm install for bash, zsh, and
-    /// fish; in PowerShell, l8s completions powershell | Out-String | Invoke-Expression loads them.
+    /// Print shell completions.
+    ///
+    /// The .deb and .rpm install them for bash, zsh, and fish; in PowerShell, l8s completions
+    /// powershell | Out-String | Invoke-Expression loads them.
     Completions {
         #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
-    /// Print l8s's manual page, in roff, which the .deb and .rpm install as man l8s.
+    /// Print the manual page.
+    ///
+    /// In roff, which the .deb and .rpm install as man l8s.
     Man,
 }
 
@@ -308,9 +320,9 @@ impl Text {
         let mut text = Vec::new();
         match self {
             Text::Completions { shell } => {
-                clap_complete::generate(shell, &mut Cli::command(), "l8s", &mut text);
+                clap_complete::generate(shell, &mut command(), "l8s", &mut text);
             }
-            Text::Man => clap_mangen::Man::new(Cli::command())
+            Text::Man => clap_mangen::Man::new(command())
                 .render(&mut text)
                 .map_err(|e| format!("writing the manual page: {e}"))?,
         }
@@ -491,7 +503,7 @@ struct Removed {
     #[arg(long)]
     remove_keys: bool,
     /// Don't ask before --remove-keys.
-    #[arg(long)]
+    #[arg(long, requires = "remove_keys")]
     yes: bool,
 }
 
@@ -563,9 +575,41 @@ enum KeyCommand {
     Close { id: Option<String> },
 }
 
+/// l8s's command line, with each global flag shown only where it acts: none on the text commands,
+/// no cluster's on join, and no `--dry-run` on commands that only read. clap skips a global flag
+/// for a subcommand that has its own of that name, so each gets a hidden copy.
+fn command() -> clap::Command {
+    let root = Cli::command();
+    let hidden = |names: &[&str]| -> Vec<clap::Arg> {
+        root.get_arguments()
+            .filter(|arg| names.contains(&arg.get_id().as_str()))
+            .map(|arg| arg.clone().hide(true))
+            .collect()
+    };
+    let all = hidden(&["namespace", "release", "kubeconfig", "context", "dry_run"]);
+    let join = hidden(&["namespace", "release", "context"]);
+    let reads = hidden(&["dry_run"]);
+    let only_reads = |command: clap::Command, names: &[&str]| {
+        names.iter().fold(command, |command, name| {
+            command.mut_subcommand(name, |leaf| leaf.args(reads.clone()))
+        })
+    };
+    let root = root
+        .mut_subcommand("completions", |c| c.args(all.clone()))
+        .mut_subcommand("man", |c| c.args(all))
+        .mut_subcommand("join", |c| c.args(join));
+    let root = only_reads(root, &["status", "logs", "watch"]);
+    root.mut_subcommand("models", |c| only_reads(c, &["catalog", "show", "list"]))
+        .mut_subcommand("user", |c| only_reads(c, &["list"]))
+        .mut_subcommand("key", |c| only_reads(c, &["list"]))
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::from_arg_matches(&command().get_matches()) {
+        Ok(cli) => cli,
+        Err(e) => e.exit(),
+    };
     match run(cli).await {
         Ok(code) => code,
         Err(error) => {
