@@ -192,7 +192,7 @@ Git over `coder ssh` moves your checkout into `demo` and the agent's commits out
    git log -p HEAD..my-change
    ```
 
-   **Read the whole diff before you push:** a steered agent can hide the key in a commit or `pr.md`, and a workflow it changes runs with the repository's secrets, so read `.github/` closely, or push to a fork first. Open the pull request as your own, in your own words, as [CONTRIBUTING.md](../../.github/CONTRIBUTING.md#ai-tools) asks.
+   **Read the whole diff before you push:** a steered agent can hide the key in a commit or `pr.md`, and a workflow it changes runs with the repository's secrets, so read `.github/` closely, or push to a fork first. Open the pull request as your own, crediting the agent and showing what you ran, as [CONTRIBUTING.md](../../.github/CONTRIBUTING.md#ai-tools) asks.
 
 ## Add another agent
 

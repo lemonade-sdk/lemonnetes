@@ -145,7 +145,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
    git log -p HEAD..my-change
    ```
 
-   Write the pull request in your own words, as [CONTRIBUTING.md](../../.github/CONTRIBUTING.md#ai-tools) asks.
+   Open the pull request as [CONTRIBUTING.md](../../.github/CONTRIBUTING.md#ai-tools) asks: credit the agent, and show what you ran.
 
 ### The coding task
 

@@ -280,9 +280,7 @@ l8s: kernel.yama.ptrace_scope is 0, so an engine could read another engine's mem
 
 ## AI tools
 
-Much of Lemonnetes's code is written with AI coding agents. A maintainer reviews and merges every change, and every change passes the [tests](#tests).
-
-You may use AI tools under the same rules, and under [Lemonade's AI content policy](https://github.com/lemonade-sdk/lemonade/blob/main/docs/dev/ai-content-policy.md), which Lemonnetes follows. Write your issues, discussions, pull request descriptions, comments, and Discord messages yourself. You're responsible for the code you submit: understand it, review the full diff yourself, remove unrelated or unnecessary changes, and test it locally where you can. Credit the tool with a `Co-Authored-By:` trailer.
+Much of Lemonnetes's code is written with AI coding agents, and you may use them too, under the [AI policy](GOVERNANCE.md#ai-use): credit the tool, read the full diff yourself, and show what you ran. A maintainer reviews and merges every change, and every change passes the [tests](#tests).
 
 ## Tests
 
