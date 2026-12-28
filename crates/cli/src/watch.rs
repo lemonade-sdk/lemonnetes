@@ -372,12 +372,12 @@ impl Trace {
         Some(row.clone())
     }
 
-    /// Ends each request still open on a gateway pod that no longer runs, at `now`, and returns
-    /// them.
-    fn lose(&mut self, running: &BTreeSet<String>, now: Timestamp) -> Vec<Row> {
+    /// Ends each request still open on a gateway pod not in `live`, neither running nor with its log
+    /// still being read, at `now`, and returns them.
+    fn lose(&mut self, live: &BTreeSet<String>, now: Timestamp) -> Vec<Row> {
         let mut lost = Vec::new();
         for row in &mut self.rows {
-            if row.ended.is_none() && !running.contains(&row.pod) {
+            if row.ended.is_none() && !live.contains(&row.pod) {
                 row.ended = Some((now, Outcome::Lost));
                 lost.push(row.clone());
             }
@@ -674,7 +674,8 @@ impl Watcher {
             }
             Message::Snapshot(snapshot, now) => {
                 if let Ok(gateways) = &snapshot.gateways {
-                    for row in self.app.trace.lose(gateways, now) {
+                    let live = gateways.union(&self.following).cloned().collect();
+                    for row in self.app.trace.lose(&live, now) {
                         if self.plain {
                             println!("{}", row.plain(&self.app.snapshot.people, &self.zone));
                         }
@@ -958,6 +959,62 @@ mod tests {
         assert!(!watcher.handle(Message::Snapshot(Box::new(read), started)));
         let open = watcher.app.trace.rows().filter(|row| row.ended.is_none());
         assert_eq!(open.count(), 3);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_pod_gone_from_the_listing_loses_its_requests_only_once_its_log_is_read() {
+        let pod = "lemonade-gateway-0";
+        let unreachable = kube::Config::new("http://127.0.0.1:1".parse().unwrap());
+        let started = Timestamp::from_second(1_797_652_000).unwrap();
+        let listed = |gateways: &[&str]| Snapshot {
+            hosts: Vec::new(),
+            engines: Vec::new(),
+            people: people(),
+            problems: Vec::new(),
+            gateways: Ok(gateways.iter().map(|&pod| pod.to_owned()).collect()),
+        };
+        let mut watcher = Watcher {
+            pods: Api::namespaced(Client::try_from(unreachable).unwrap(), "lemonade"),
+            sender: mpsc::unbounded_channel().0,
+            following: BTreeSet::from([pod.to_owned()]),
+            started,
+            plain: false,
+            zone: TimeZone::UTC,
+            app: screen::App::new(listed(&[pod]), TimeZone::UTC, started),
+        };
+        let line = |text: &str| Message::Line {
+            pod: pod.to_owned(),
+            text: text.to_owned(),
+        };
+        let lines: Vec<&str> = LOG.lines().take(12).collect();
+        for text in &lines[..9] {
+            assert!(!watcher.handle(line(text)));
+        }
+        assert!(!watcher.handle(Message::Snapshot(Box::new(listed(&[])), started)));
+        for text in &lines[9..11] {
+            assert!(!watcher.handle(line(text)));
+        }
+        let followed = Message::Followed {
+            pod: pod.to_owned(),
+            error: None,
+        };
+        assert!(!watcher.handle(followed));
+        assert!(!watcher.handle(Message::Snapshot(Box::new(listed(&[])), started)));
+        let ended: Vec<_> = watcher
+            .app
+            .trace
+            .rows()
+            .map(|row| (row.request, row.ended.as_ref().map(|(_, how)| how.clone())))
+            .collect();
+        assert_eq!(
+            ended,
+            [
+                (Some(1), Some(Outcome::Completed)),
+                (Some(2), Some(Outcome::Completed)),
+                (Some(3), Some(Outcome::Completed)),
+                (Some(4), Some(Outcome::Lost)),
+            ]
+        );
     }
 
     #[test]
