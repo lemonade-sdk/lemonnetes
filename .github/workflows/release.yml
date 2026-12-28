@@ -876,8 +876,8 @@ jobs:
             echo "type: application"
             echo "version: $version"
             grep '^kubeVersion: ' deploy/chart/lemonnetes/Chart.yaml
-            echo "sources:"
-            echo "  - https://github.com/lemonade-sdk/lemonnetes"
+            grep -e '^home: ' -e '^icon: ' -e '^keywords: ' deploy/chart/lemonnetes/Chart.yaml
+            sed -n '/^sources:/,/^  - /p' deploy/chart/lemonnetes/Chart.yaml
             echo "annotations:"
             echo "  artifacthub.io/license: Apache-2.0"
             echo "  artifacthub.io/prerelease: \"true\""
