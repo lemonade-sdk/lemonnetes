@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn refusals_map_to_the_statuses_clients_act_on() {
-    let cases = [
+    for (reply, status) in [
         (
             ErrorReply::from(Denial::NoDeploymentForLabel {
                 model: "m".to_owned(),
@@ -19,8 +19,7 @@ fn refusals_map_to_the_statuses_clients_act_on() {
             ErrorReply::from(ErrorCode::Unavailable),
             StatusCode::SERVICE_UNAVAILABLE,
         ),
-    ];
-    for (reply, status) in cases {
+    ] {
         assert_eq!(Refusal::from(reply.clone()).status, status, "{reply:?}");
     }
 }
@@ -57,35 +56,25 @@ fn a_refused_key_learns_where_its_fix_is_documented() {
 
 #[test]
 fn only_the_429s_and_503s_say_when_to_retry() {
-    let after = |status, code| Refusal::new(status, code, "m").retry_after();
-    assert_eq!(after(StatusCode::TOO_MANY_REQUESTS, "engine_busy"), Some(1));
-    assert_eq!(
-        after(StatusCode::TOO_MANY_REQUESTS, "user_bodies_busy"),
-        Some(1)
-    );
-    assert_eq!(
-        after(StatusCode::SERVICE_UNAVAILABLE, "gateway_busy"),
-        Some(1)
-    );
-    for code in [
-        "deployment_not_ready",
-        "node_not_ready",
-        "not_ready",
-        "unavailable",
-    ] {
-        assert_eq!(
-            after(StatusCode::SERVICE_UNAVAILABLE, code),
+    for (status, code, after) in [
+        (StatusCode::TOO_MANY_REQUESTS, "engine_busy", Some(1)),
+        (StatusCode::TOO_MANY_REQUESTS, "user_bodies_busy", Some(1)),
+        (StatusCode::SERVICE_UNAVAILABLE, "gateway_busy", Some(1)),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "deployment_not_ready",
             Some(5),
-            "{code}"
-        );
-    }
-    for status in [
-        StatusCode::BAD_REQUEST,
-        StatusCode::UNAUTHORIZED,
-        StatusCode::FORBIDDEN,
-        StatusCode::BAD_GATEWAY,
+        ),
+        (StatusCode::SERVICE_UNAVAILABLE, "node_not_ready", Some(5)),
+        (StatusCode::SERVICE_UNAVAILABLE, "not_ready", Some(5)),
+        (StatusCode::SERVICE_UNAVAILABLE, "unavailable", Some(5)),
+        (StatusCode::BAD_REQUEST, "x", None),
+        (StatusCode::UNAUTHORIZED, "x", None),
+        (StatusCode::FORBIDDEN, "x", None),
+        (StatusCode::BAD_GATEWAY, "x", None),
     ] {
-        assert_eq!(after(status, "x"), None, "{status}");
+        let refusal = Refusal::new(status, code, "m");
+        assert_eq!(refusal.retry_after(), after, "{status} {code}");
     }
     assert_eq!(Refusal::invalid_key().retry_after(), None);
 }

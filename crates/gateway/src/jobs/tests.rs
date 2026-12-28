@@ -1,33 +1,18 @@
-use std::collections::BTreeMap;
-
-use k8s_openapi::api::apps::v1::{DeploymentSpec, DeploymentStatus};
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::{LabelSelector, ObjectMeta};
+use k8s_openapi::api::apps::v1::DeploymentSpec;
 use kube::core::Status;
 
 use super::*;
 
 fn deployment(generation: i64, observed: i64, replicas: Option<i32>) -> Deployment {
-    Deployment {
-        metadata: ObjectMeta {
-            generation: Some(generation),
-            ..ObjectMeta::default()
+    serde_json::from_value(json!({
+        "metadata": {"generation": generation},
+        "spec": {
+            "selector": {"matchLabels": {"app.kubernetes.io/name": "l8s", "l8s.lemonade-server.ai/host": "a"}},
+            "template": {},
         },
-        spec: DeploymentSpec {
-            selector: LabelSelector {
-                match_labels: Some(BTreeMap::from([
-                    ("app.kubernetes.io/name".to_owned(), "l8s".to_owned()),
-                    ("l8s.lemonade-server.ai/host".to_owned(), "a".to_owned()),
-                ])),
-                ..LabelSelector::default()
-            },
-            ..DeploymentSpec::default()
-        },
-        status: Some(DeploymentStatus {
-            observed_generation: Some(observed),
-            replicas,
-            ..DeploymentStatus::default()
-        }),
-    }
+        "status": {"observedGeneration": observed, "replicas": replicas},
+    }))
+    .unwrap()
 }
 
 #[test]
@@ -57,30 +42,29 @@ fn pods_are_found_by_the_deployment_s_own_selector() {
     assert!(selector(&unselected).is_err());
 }
 
-fn refused(code: u16, message: &str) -> Result<(), kube::Error> {
-    Err(kube::Error::Api(Box::new(Status {
-        code,
-        message: message.to_owned(),
-        ..Status::default()
-    })))
-}
-
 #[test]
 fn a_volume_made_or_there_already_succeeds_and_any_other_answer_fails_with_it() {
-    assert_eq!(
-        made_or_there("lemonade-models", Ok(())).unwrap(),
-        "made the volume lemonade-models"
-    );
-    assert_eq!(
-        made_or_there("lemonade-models", refused(409, "already exists")).unwrap(),
-        "the volume lemonade-models is there already"
-    );
-    assert_eq!(
-        made_or_there(
-            "lemonade-models",
-            refused(403, "the volume Job makes only lemonade-models, at 100Gi")
-        )
-        .unwrap_err(),
-        "the API server answered 403 for lemonade-models: the volume Job makes only lemonade-models, at 100Gi"
-    );
+    let refused = |code, message: &str| -> Result<(), kube::Error> {
+        Err(kube::Error::Api(Box::new(Status {
+            code,
+            message: message.to_owned(),
+            ..Status::default()
+        })))
+    };
+    for (answer, said) in [
+        (Ok(()), Ok("made the volume lemonade-models")),
+        (
+            refused(409, "already exists"),
+            Ok("the volume lemonade-models is there already"),
+        ),
+        (
+            refused(403, "the volume Job makes only lemonade-models, at 100Gi"),
+            Err(
+                "the API server answered 403 for lemonade-models: the volume Job makes only lemonade-models, at 100Gi",
+            ),
+        ),
+    ] {
+        let said = said.map(str::to_owned).map_err(str::to_owned);
+        assert_eq!(made_or_there("lemonade-models", answer), said);
+    }
 }
