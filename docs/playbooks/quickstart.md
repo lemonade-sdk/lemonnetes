@@ -79,7 +79,7 @@ lemonade-qwen3-4b-instruct-2507-gguf-ccfe24-c3c39a68  l8s-gs-control-plane  Qwen
 Gateway certificate: expires 2029-03-14; renew from 2029-02-12
 ```
 
-Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. The last table lists each **engine**, a model ready to answer: here Qwen3-4B-Instruct-2507-GGUF, for the `public` tags. LOADED turns `yes` shortly after READY, once the model is in memory. `l8s status` exits 1 until everything is ready, and says why not.
+Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. The last table lists each **engine**, a model ready to answer: here Qwen3-4B-Instruct-2507-GGUF, for the `public` tags. LOADED turns `yes` shortly after READY, once the model is in memory. `l8s status` exits 1 until everything is ready, and says why not, or 2 if it can't reach the cluster.
 
 ## 2. Say hello
 

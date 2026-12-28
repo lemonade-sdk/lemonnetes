@@ -106,7 +106,8 @@ impl fmt::Display for Problems<'_> {
         }
         f.write_str("Problems:\n")?;
         for problem in self.0 {
-            writeln!(f, "- {}", problem.text)?;
+            let failing = if problem.failing { "failing: " } else { "" };
+            writeln!(f, "- {failing}{}", problem.text)?;
         }
         Ok(())
     }
@@ -1239,10 +1240,16 @@ mod tests {
 
     #[test]
     fn problems_list_under_their_heading_and_a_healthy_install_prints_none() {
-        let found = [Problem::new("Host host-2 is cordoned".to_owned())];
+        let found = [
+            Problem::new("Host host-2 is cordoned".to_owned()),
+            Problem {
+                failing: true,
+                text: "The gateway's certificate has expired".to_owned(),
+            },
+        ];
         assert_eq!(
             Problems(&found).to_string(),
-            "Problems:\n- Host host-2 is cordoned\n"
+            "Problems:\n- Host host-2 is cordoned\n- failing: The gateway's certificate has expired\n"
         );
         assert_eq!(Problems(&[]).to_string(), "");
         assert_eq!(advice("nothing known", "lemonade"), None);

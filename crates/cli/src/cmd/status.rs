@@ -6,6 +6,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
+use std::process::ExitCode;
 
 use control::crd::{Model, ModelDeployment, ResourceStatus};
 use futures::{AsyncBufReadExt, TryStreamExt};
@@ -91,8 +92,23 @@ pub fn is_serving(deployment: &Deployment) -> bool {
     deployment.spec.replicas.unwrap_or(1) > 0 && is_rolled_out(deployment)
 }
 
+/// Prints each part's table; exits 1 when one isn't ready, and 2 when it can't read the cluster.
+pub async fn status(settings: &Settings) -> Result<ExitCode, String> {
+    let read = async { tables(settings.client(false).await?, settings).await };
+    match read.await {
+        Ok((text, ready)) => {
+            out!("{text}");
+            Ok(ExitCode::from(u8::from(!ready)))
+        }
+        Err(e) => {
+            eprintln!("l8s: {e}");
+            Ok(ExitCode::from(2))
+        }
+    }
+}
+
 /// Each part's table, and whether every part is ready.
-pub async fn status(client: Client, settings: &Settings) -> Result<(String, bool), String> {
+async fn tables(client: Client, settings: &Settings) -> Result<(String, bool), String> {
     let nodes = Api::<Node>::all(client.clone())
         .list(&ListParams::default())
         .await

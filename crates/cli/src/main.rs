@@ -200,8 +200,9 @@ enum Command {
     ///
     /// Shows the hosts and their GPU memory, Lemonade, the gateway, the download, and each engine
     /// with its requests, and why any isn't ready, and when the gateway's certificate expires; then
-    /// each problem found, with its fix. Exits 1 unless all are ready, or with an expired
-    /// certificate.
+    /// each problem found, with its fix, `failing:` first where it fails the status. Exits 0 when
+    /// all are ready, 1 when one isn't or the certificate has expired, and 2 when it can't read the
+    /// cluster.
     Status,
     /// Browse the chart's catalog, and add and list models.
     #[command(subcommand)]
@@ -717,13 +718,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         Command::Uninstall(args) => args.run(&settings, dry_run).await?,
         Command::Node(command) => command.run(&settings, dry_run).await?,
         Command::Join(args) => args.run(&settings, dry_run).await?,
-        Command::Status => {
-            let (text, ready) = status::status(settings.client(false).await?, &settings).await?;
-            out!("{text}");
-            if !ready {
-                return Ok(ExitCode::FAILURE);
-            }
-        }
+        Command::Status => return status::status(&settings).await,
         Command::Models(command) => command.run(&settings, dry_run).await?,
         Command::User(command) => command.run(&settings, dry_run).await?,
         Command::Key(key) => key.command.run(&settings, dry_run).await?,

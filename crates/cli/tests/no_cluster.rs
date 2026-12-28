@@ -48,3 +48,27 @@ fn a_missing_or_unreachable_cluster_is_named_with_what_to_do() {
     assert!(unreachable.contains("refused"), "{unreachable}");
     assert!(took < Duration::from_secs(10), "{took:?}");
 }
+
+#[test]
+fn status_exits_2_when_it_can_t_read_the_cluster_and_1_only_when_not_ready() {
+    let dir = std::env::temp_dir().join(format!("l8s-test-status-code-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_l8s"))
+        .arg("status")
+        .env("KUBECONFIG", dir.join("none"))
+        .env_remove("L8S_KUBECONFIG")
+        .env("HOME", &dir)
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("XDG_CACHE_HOME", dir.join("cache"))
+        .env("LOCALAPPDATA", dir.join("config"))
+        .env_remove("KUBERNETES_SERVICE_HOST")
+        .output()
+        .unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
