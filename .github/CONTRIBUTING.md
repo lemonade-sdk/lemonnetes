@@ -317,7 +317,7 @@ Jobs run on Linux in K3s, kind, k0s, minikube, RKE2, kubeadm, and k3d across hos
 - **Pull requests, on K3s and Windows:** `read`, `upgrade`, five `download-*` jobs (`upgrade`, `change`, `files`, `removal`, and `rollback`), and the demo, Open WebUI, and the dashboards: in one `apps` job on K3s, and on Windows in three, `apps-demo`, `apps-open-webui`, and `apps-dashboards`.
 - **Pull requests, on several hosts in k3d:** `tests`, `upgrade`, and `apps`: the demo and the playbook's check of zot.
 - **Pull requests, on kind, k0s, minikube, RKE2, and kubeadm:** one `smoke` job: the NetworkPolicy check, the demo, and the tests marked `smoke`.
-- **[Nightly](workflows/nightly.yml), on `main`, on every cluster:** all of it, and half an hour of fuzzing per target. While Nightly, the image scan, or Scorecard fails on `main`, [an issue](workflows/failures.yml) labeled `failing-on-main` lists each failed job, the day it started failing, and its causes; it comments only when the set of failing jobs changes, and closes when the workflow passes again.
+- **[Nightly](workflows/nightly.yml), on `main`, on every cluster:** all of it, half an hour of fuzzing per target, and zizmor's online audits of the workflows. While Nightly, the image scan, or Scorecard fails on `main`, [an issue](workflows/failures.yml) labeled `failing-on-main` lists each failed job, the day it started failing, and its causes; it comments only when the set of failing jobs changes, and closes when the workflow passes again.
 
 Each cluster also checks:
 
