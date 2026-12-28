@@ -505,8 +505,13 @@ jobs:
 
       - name: Lints
         run: |
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo clippy -p control -p gateway --all-targets --features shuttle --locked -- -D warnings
+          # Each error, on its line of the pull request's diff. rustc names files from crates/, and GitHub roots a
+          # matcher's files at the repository.
+          echo "::add-matcher::$GITHUB_WORKSPACE/.github/rustc-matcher.json"
+          cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | sed -u 's|^\( *--> \)\([^/]\)|\1crates/\2|'
+          cargo clippy -p control -p gateway --all-targets --features shuttle --locked -- -D warnings 2>&1 |
+            sed -u 's|^\( *--> \)\([^/]\)|\1crates/\2|'
+          echo "::remove-matcher owner=rustc::"
 
       - name: Tests
         run: |
