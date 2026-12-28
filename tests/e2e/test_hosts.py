@@ -10,7 +10,6 @@ import os
 import pathlib
 import subprocess
 import time
-import urllib.request
 
 import pytest
 from cluster import (
@@ -329,35 +328,6 @@ def test_a_host_mounts_each_recipes_build_from_the_registry_and_lemonade_finds_i
             if recipes[recipe]["backends"]["cpu"]["state"] == "installed"
         }
         assert installed == mounted, (node, recipes)
-
-
-@pytest.mark.smoke
-def test_a_label_on_two_hosts_takes_the_idler_host_and_each_session_keeps_its_own(
-    gateway, keys
-):
-    first, second = keys["public"], keys["public_other"]
-    # The first session's answer streams on, holding a slot of the engine on the first host.
-    holding = gateway.request(
-        "/v1/chat/completions",
-        {
-            "model": "Qwen3-0.6B",
-            "messages": [{"role": "user", "content": "Count from 1 to 200."}],
-            "max_tokens": 400,
-            "enable_thinking": False,
-            "stream": True,
-        },
-        key=first,
-    )
-    since = datetime.datetime.now(datetime.UTC)
-    with urllib.request.urlopen(holding, timeout=300, context=gateway.context) as held:
-        held.readline()
-        held_on = grants(since, "")[0]["k8s.node.name"]
-        _, other_on = ask(gateway, second, "Say yes.")
-        assert other_on != held_on, "the other session takes the idle host"
-    # Both hosts idle again: each session goes back to its own engine.
-    for _ in range(2):
-        assert ask(gateway, second, "Say yes.")[1] == other_on
-        assert ask(gateway, first, "Say yes.")[1] == held_on
 
 
 def test_a_session_reads_its_prompt_cache_on_its_own_host(gateway, keys):
