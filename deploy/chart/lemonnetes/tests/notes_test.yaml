@@ -22,6 +22,12 @@ tests:
           pattern: "kubectl -n ai get secret team-ai-api-key -o "
       - notMatchRegexRaw:
           pattern: "lemonade load"
+      # asks for models when none are declared, without the gateway
+      - matchRegexRaw:
+          pattern: "Lemonade serves only declared models: declare some, then upgrade\\."
+      # links the playbook's steps without the gateway after a blank line
+      - matchRegexRaw:
+          pattern: "\n\nThe port-forward ends with the pod, such as at an upgrade; start it again then\\. Every other step:\nhttps://github\\.com/lemonade-sdk/lemonnetes/blob/v[^/]+/docs/playbooks/lemonade-on-kubernetes\\.md#run-it-without-the-gateway\n?$"
 
   - it: reads the key from a Secret of your own, without the gateway
     set:
@@ -32,13 +38,6 @@ tests:
           pattern: "get secret team-keys -o "
 
   - it: asks for models when none are declared, with the gateway
-    asserts:
-      - matchRegexRaw:
-          pattern: "Lemonade serves only declared models: declare some, then upgrade\\."
-
-  - it: asks for models when none are declared, without the gateway
-    set:
-      gateway.enabled: false
     asserts:
       - matchRegexRaw:
           pattern: "Lemonade serves only declared models: declare some, then upgrade\\."
@@ -116,13 +115,6 @@ tests:
     asserts:
       - matchRegexRaw:
           pattern: "\n\nTags, certificates, models, and every other step: https://github\\.com/lemonade-sdk/lemonnetes/blob/v[^/]+/docs/playbooks/lemonade-on-kubernetes\\.md\n?$"
-
-  - it: links the playbook's steps without the gateway after a blank line
-    set:
-      gateway.enabled: false
-    asserts:
-      - matchRegexRaw:
-          pattern: "\n\nThe port-forward ends with the pod, such as at an upgrade; start it again then\\. Every other step:\nhttps://github\\.com/lemonade-sdk/lemonnetes/blob/v[^/]+/docs/playbooks/lemonade-on-kubernetes\\.md#run-it-without-the-gateway\n?$"
 
   - it: with several hosts, says to delete each mirror of a host's static pod from before the no-node-pods policy
     set:

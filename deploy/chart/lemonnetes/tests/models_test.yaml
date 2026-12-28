@@ -173,13 +173,7 @@ tests:
       - matchRegex:
           path: data["model-1.json"]
           pattern: '"source": "modelscope"'
-
-  - it: pins each role's files by their paths in the repository, for sha256sum -c
-    template: download.yaml
-    documentIndex: 0
-    set:
-      models: *declared
-    asserts:
+      # pins each role's files by their paths in the repository, for sha256sum -c
       - equal:
           path: data["model-0-main.sha256"]
           value: |
@@ -297,13 +291,7 @@ tests:
           value: |
             user.Whisper-Large-v3-Turbo main listed model-0-main.sha256
             user.kokoro-v1 main index model-1-main.sha256
-
-  - it: takes the catalog's speech models, kokoro's pinned by its index and the files the index names
-    template: download.yaml
-    documentIndex: 0
-    set:
-      models: [Whisper-Large-v3-Turbo, kokoro-v1]
-    asserts:
+      # takes the catalog's speech models, kokoro's pinned by its index and the files the index names
       - matchRegex:
           path: data["model-0.json"]
           pattern: '"main": "ggerganov/whisper.cpp:ggml-large-v3-turbo.bin"'

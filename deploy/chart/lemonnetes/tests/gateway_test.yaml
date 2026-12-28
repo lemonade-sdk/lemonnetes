@@ -1043,12 +1043,24 @@ tests:
           value: [l8s.lemonade-server.ai]
 
   - it: leaves the cluster-scoped objects to a cluster admin when told to
-    template: cluster.yaml
     set:
       clusterResources: false
     asserts:
+      - template: cluster.yaml
+        hasDocuments:
+          count: 0
+      # grants control no write to pods where the policy that keeps them to Lemonade's isn't the chart's to make, and only beside it where it is
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["pods", "pods/resize"]
+            verbs: ["patch"]
+        template: gateway.yaml
+        documentIndex: 1
       - hasDocuments:
           count: 0
+        template: cluster.yaml
 
   - it: grants l8s:operators what l8s key needs
     template: operator.yaml
@@ -1191,6 +1203,14 @@ tests:
           path: spec.dnsNames
           content: lemonade.lemonade.svc.cluster.local.
         documentIndex: 3
+      # keeps cert-manager's CA through an uninstall, so its Secret stays even where cert-manager makes the Certificate its owner, and apps keep trusting the gateway after a reinstall
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+        documentIndex: 1
+      - notExists:
+          path: metadata.annotations
+        documentIndex: 3
 
   - it: asks cert-manager for the certificate when it's installed
     template: tls.yaml
@@ -1218,20 +1238,6 @@ tests:
               dnsDomains: [lemonade, lemonade.lemonade, lemonade.lemonade.svc, localhost, l8s.example.com]
               ipRanges: [127.0.0.1/32]
         documentIndex: 1
-
-  - it: keeps cert-manager's CA through an uninstall, so its Secret stays even where cert-manager makes the Certificate its owner, and apps keep trusting the gateway after a reinstall
-    template: tls.yaml
-    capabilities:
-      apiVersions:
-        - cert-manager.io/v1
-    asserts:
-      - equal:
-          path: metadata.annotations["helm.sh/resource-policy"]
-          value: keep
-        documentIndex: 1
-      - notExists:
-          path: metadata.annotations
-        documentIndex: 3
 
   - it: uses a TLS Secret of your own, and makes none
     set:
@@ -1339,23 +1345,6 @@ tests:
               verbs: ["patch"]
         template: cluster.yaml
         documentSelector: {path: "rules[0].resources[1]", value: pods/resize}
-
-  - it: grants control no write to pods where the policy that keeps them to Lemonade's isn't the chart's to make, and only beside it where it is
-    templates: [gateway.yaml, cluster.yaml]
-    set:
-      clusterResources: false
-    asserts:
-      - notContains:
-          path: rules
-          content:
-            apiGroups: [""]
-            resources: ["pods", "pods/resize"]
-            verbs: ["patch"]
-        template: gateway.yaml
-        documentIndex: 1
-      - hasDocuments:
-          count: 0
-        template: cluster.yaml
 
   - it: leaves Lemonade's memory alone, with no size for control to resize it to, once values set its memory
     template: configmap.yaml

@@ -90,25 +90,30 @@ tests:
       metrics.gatewayPodMonitor: true
       metrics.podMonitor.labels:
         release: kube-prometheus-stack
-    documentIndex: 0
     asserts:
-      - hasDocuments:
+      - documentIndex: 0
+        hasDocuments:
           count: 2
-      - isKind:
+      - documentIndex: 0
+        isKind:
           of: PodMonitor
-      - equal:
+      - documentIndex: 0
+        equal:
           path: metadata.name
           value: lemonade-gateway
-      - equal:
+      - documentIndex: 0
+        equal:
           path: metadata.labels.release
           value: kube-prometheus-stack
-      - equal:
+      - documentIndex: 0
+        equal:
           path: spec.selector.matchLabels
           value:
             app.kubernetes.io/name: l8s
             app.kubernetes.io/instance: lemonade
             app.kubernetes.io/component: gateway
-      - equal:
+      - documentIndex: 0
+        equal:
           path: spec.podMetricsEndpoints
           value:
             - port: metrics
@@ -117,42 +122,43 @@ tests:
               relabelings:
                 - targetLabel: job
                   replacement: lemonade/lemonade-lemonade
-
-  - it: alerts, with the monitor, when more than half of the Users go within an hour, the certificate nears its end, control goes stale, or unknown keys keep coming
-    set:
-      gateway.enabled: true
-      metrics.namespace: monitoring
-      metrics.gatewayPodMonitor: true
-      metrics.podMonitor.labels:
-        release: kube-prometheus-stack
-    documentIndex: 1
-    asserts:
-      - isKind:
+      # alerts, with the monitor, when more than half of the Users go within an hour, the certificate nears its end, control goes stale, or unknown keys keep coming
+      - documentIndex: 1
+        isKind:
           of: PrometheusRule
-      - isAPIVersion:
+      - documentIndex: 1
+        isAPIVersion:
           of: monitoring.coreos.com/v1
-      - equal:
+      - documentIndex: 1
+        equal:
           path: metadata.labels.release
           value: kube-prometheus-stack
-      - equal:
+      - documentIndex: 1
+        equal:
           path: spec.groups[0].rules[0].alert
           value: L8sUsersDropped
-      - equal:
+      - documentIndex: 1
+        equal:
           path: spec.groups[0].rules[0].expr
           value: max by (namespace) (max_over_time(l8s_users[1h])) - max by (namespace) (l8s_users) > max by (namespace) (l8s_users)
-      - equal:
+      - documentIndex: 1
+        equal:
           path: spec.groups[0].rules[1].alert
           value: L8sCertificateExpiring
-      - equal:
+      - documentIndex: 1
+        equal:
           path: spec.groups[0].rules[2].alert
           value: L8sControlStale
-      - equal:
+      - documentIndex: 1
+        equal:
           path: spec.groups[0].rules[3].alert
           value: L8sInvalidKeys
-      - equal:
+      - documentIndex: 1
+        equal:
           path: spec.groups[0].rules[4].alert
           value: L8sLemonadeUnreachable
-      - equal:
+      - documentIndex: 1
+        equal:
           path: spec.groups[0].rules[5].alert
           value: L8sGatewayBusy
 
