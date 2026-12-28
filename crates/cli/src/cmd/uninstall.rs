@@ -31,15 +31,15 @@ use kube::{Api, Client, Resource};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::config::{File, Settings};
-use crate::install::{
+use crate::cmd::install::{
     AmdGpu, GATEWAY_ARCHIVE, GpuIsolation, GpuRule, K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_CURL_HOME,
     K3S_PROXY_ENV, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os,
     RANCHER_DESKTOP_CONTEXT, helm, kubelet_runs,
 };
-use crate::join::{K3S_PORTS, K3S_RANGES, TOKEN_FILE};
+use crate::cmd::join::{K3S_PORTS, K3S_RANGES, TOKEN_FILE};
+use crate::config::{File, Settings};
+use crate::host::registry::{REGISTRIES, REGISTRY_CA, is_ours};
 use crate::plan::{Kube, Plan, Run, Step};
-use crate::registry::{REGISTRIES, REGISTRY_CA, is_ours};
 
 const K3S_UNINSTALL: &str = "/usr/local/bin/k3s-uninstall.sh";
 const K3S_AGENT_UNINSTALL: &str = "/usr/local/bin/k3s-agent-uninstall.sh";
@@ -885,11 +885,11 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
+    use crate::cmd::install::{GPU_ISOLATION_RULE, GPU_ISOLATION_UDEV};
     use crate::config::{Dirs, File, Flags};
-    use crate::install::{GPU_ISOLATION_RULE, GPU_ISOLATION_UDEV};
     use crate::plan::golden;
 
-    use crate::registry::registries_yaml;
+    use crate::host::registry::registries_yaml;
 
     /// The plan for a host whose GPU settings all read.
     fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Plan {

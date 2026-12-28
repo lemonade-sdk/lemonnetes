@@ -12,7 +12,7 @@ use rcgen::{
     Issuer, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256, date_time_ymd,
 };
 
-use crate::join::registry_of;
+use crate::cmd::join::registry_of;
 use crate::plan::{Input, Run, Step};
 
 /// Where every host keeps the registry's configuration and CA, as several-hosts.md step 2 writes

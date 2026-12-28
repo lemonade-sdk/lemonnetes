@@ -11,8 +11,8 @@ use hyper_util::rt::TokioIo;
 use rustls_pki_types::ServerName;
 use serde_json::{Value, json};
 
+use crate::cmd::status::{app_url, gateway_certificates, saved_key, tls_config};
 use crate::config::Settings;
-use crate::status::{app_url, gateway_certificates, saved_key, tls_config};
 
 /// The gateway at its URL, with the certificate to trust and a key.
 struct Gateway {

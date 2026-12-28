@@ -21,15 +21,15 @@ use rustls_pki_types::pem::PemObject;
 use serde::{Deserialize, Serialize};
 use x509_cert::der::Decode;
 
-use crate::config::Settings;
-use crate::hardware::{HARDWARE, Report};
-use crate::install::{
+use crate::cmd::install::{
     AmdGpu, GpuIsolation, GpuRule, K3S_BINARY, K3S_DATA, Os, Panic, Proxy, check_panic,
     check_ptrace_scope, gpu_isolation_note, k3s_network, k3s_steps, kernel_before, kernel_record,
     on_k3s_networks, panic_unit_here, render_gid, root_file, systemd,
 };
+use crate::config::Settings;
+use crate::host::hardware::{HARDWARE, Report};
+use crate::host::registry::{REGISTRIES, REGISTRY_CA, read_root, registries_steps};
 use crate::plan::{Plan, Run, Step};
-use crate::registry::{REGISTRIES, REGISTRY_CA, read_root, registries_steps};
 
 /// K3s's token, which the agent reads at every start, so it stays.
 pub const TOKEN_FILE: &str = "/etc/rancher/k3s/join-token";
@@ -418,7 +418,7 @@ pub async fn node_token(
     ttl: SignedDuration,
     dry_run: bool,
 ) -> Result<(), String> {
-    crate::node::switch_first(settings, "a host", dry_run).await?;
+    crate::cmd::node::switch_first(settings, "a host", dry_run).await?;
     let Some(token) = issue(settings, ttl, None, dry_run).await? else {
         return Ok(());
     };
@@ -444,9 +444,9 @@ pub async fn issue(
         return Err("l8s node token runs on the K3s server, a Linux host".to_owned());
     }
     let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
-    let registry = registry_of(&crate::registry::read_root(REGISTRIES)?.ok_or_else(|| {
-        format!("{REGISTRIES}: not there: run l8s install on the K3s server first")
-    })?)?;
+    let registry = registry_of(&crate::host::registry::read_root(REGISTRIES)?.ok_or_else(
+        || format!("{REGISTRIES}: not there: run l8s install on the K3s server first"),
+    )?)?;
     let registry_ca = read(REGISTRY_CA)?;
     check_ca(registry_ca.as_bytes())?;
     let kubeconfig = one_kubeconfig(
@@ -817,8 +817,8 @@ fn joined(name: &str, report: &Report, added: bool) -> String {
 mod tests {
     use super::*;
 
+    use crate::cmd::install::KERNEL_DEFAULTS;
     use crate::config::{Dirs, File, Flags};
-    use crate::install::KERNEL_DEFAULTS;
     use crate::plan::{Input, golden};
     use std::path::PathBuf;
 
@@ -873,7 +873,7 @@ mod tests {
         );
     }
 
-    const CA: &str = include_str!("../tests/fixtures/gateway.pem");
+    const CA: &str = include_str!("../../tests/fixtures/gateway.pem");
 
     fn settings(flags: Flags) -> Settings {
         Settings::resolve(
@@ -1023,7 +1023,7 @@ mod tests {
     #[test]
     fn behind_a_proxy_a_host_joins_reaching_the_server_directly() {
         let host = NewHost {
-            proxy: Some(crate::install::Proxy {
+            proxy: Some(crate::cmd::install::Proxy {
                 https: "http://proxy.example.lan:3128".to_owned(),
                 http: Some("http://proxy.example.lan:3128".to_owned()),
                 no: Vec::new(),
@@ -1152,7 +1152,7 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        let playbook = include_str!("../../../docs/playbooks/several-hosts.md")
+        let playbook = include_str!("../../../../docs/playbooks/several-hosts.md")
             .replace('\r', "")
             .replace("$server:30050", "server.example.lan:30050")
             .replace("\n   ", "\n");
@@ -1245,7 +1245,7 @@ mod tests {
             assert!(with("token", &refused).is_err(), "{refused}");
         }
         assert!(with("registryCa", "not a certificate").is_err());
-        let key = format!("{CA}{}", include_str!("../tests/fixtures/gateway.key"));
+        let key = format!("{CA}{}", include_str!("../../tests/fixtures/gateway.key"));
         assert!(
             with("registryCa", &key)
                 .err()

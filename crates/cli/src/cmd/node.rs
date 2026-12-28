@@ -12,11 +12,11 @@ use kube::Api;
 use kube::api::ListParams;
 use serde::{Deserialize, Serialize};
 
+use crate::cluster::grow::HOST_KIND;
+use crate::cmd::install::{Options, SeveralHosts, device_plugin_steps, installed, upgrade_with};
+use crate::cmd::join::{JOIN_ID, check_node_name, issue};
 use crate::config::{RELEASE_VERSION, Settings};
-use crate::grow::HOST_KIND;
-use crate::hardware::{HARDWARE, Report};
-use crate::install::{Options, SeveralHosts, device_plugin_steps, installed, upgrade_with};
-use crate::join::{JOIN_ID, check_node_name, issue};
+use crate::host::hardware::{HARDWARE, Report};
 use crate::plan::{Kube, Plan, Step};
 
 /// The label that trusts a host for a tag's data, under the prefix `NodeRestriction` keeps from its
@@ -108,7 +108,7 @@ fn offer(node: &Node, plugin: bool) -> Offer {
         .and_then(|annotations| annotations.get(HARDWARE))
         .and_then(|text| serde_json::from_str::<Report>(text).ok())
         .is_some_and(|report| report.backend != "cpu");
-    if !gpu || !crate::kinds::offered(node).is_empty() {
+    if !gpu || !crate::cluster::kinds::offered(node).is_empty() {
         Offer::Ready
     } else if plugin {
         Offer::Wait
@@ -157,7 +157,7 @@ async fn offered(settings: &Settings, nodes: &Api<Node>, name: &str) -> Result<(
         if started.elapsed() > OFFER_AFTER {
             return Err(format!(
                 "{name} reports a GPU, but its device plugin hasn't offered it in {}: kubectl -n kube-system get pods -o wide shows the plugin's pod on {name}, and once it offers the GPU, l8s install serves on {name}",
-                crate::live::wait(OFFER_AFTER)
+                crate::cluster::live::wait(OFFER_AFTER)
             ));
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -238,13 +238,13 @@ async fn wait_to_join(
         if started.elapsed() > deadline {
             return Err(format!(
                 "{name} hasn't joined through its token in {}: once it has, l8s node admit {name} admits it, and l8s node trust {name} <tag> trusts it",
-                crate::live::wait(deadline)
+                crate::cluster::live::wait(deadline)
             ));
         }
         if said.elapsed() > Duration::from_secs(30) {
             eprintln!(
                 "l8s: waiting for {name} to join, for at most {} more",
-                crate::live::wait(deadline.saturating_sub(started.elapsed()))
+                crate::cluster::live::wait(deadline.saturating_sub(started.elapsed()))
             );
             said = Instant::now();
         }
@@ -256,7 +256,7 @@ async fn wait_to_join(
 /// --several-hosts` does, so the guards that keep keys on the server, which `hostKinds` turns on,
 /// are on before `host` joins; with `dry_run`, says so.
 pub async fn switch_first(settings: &Settings, host: &str, dry_run: bool) -> Result<(), String> {
-    if !installed(settings)? || crate::grow::runs_on_hosts(settings)? {
+    if !installed(settings)? || crate::cluster::grow::runs_on_hosts(settings)? {
         return Ok(());
     }
     let options = Options {
@@ -268,9 +268,9 @@ pub async fn switch_first(settings: &Settings, host: &str, dry_run: bool) -> Res
             "First, l8s switches {} to several hosts, this server the first, as l8s install --several-hosts does, so their guards are on before {host} joins.\n",
             settings.release
         );
-    } else if let Some(grow) = crate::grow::grow(&options, settings).await? {
-        crate::install::announce(&grow);
-        crate::grow::plan(&grow, &options, settings, RELEASE_VERSION)?
+    } else if let Some(grow) = crate::cluster::grow::grow(&options, settings).await? {
+        crate::cmd::install::announce(&grow);
+        crate::cluster::grow::plan(&grow, &options, settings, RELEASE_VERSION)?
             .run(settings)
             .await?;
     }
@@ -352,9 +352,9 @@ pub async fn add(
     }
     offered(settings, &nodes, name).await?;
     let options = Options::default();
-    match crate::grow::grow(&options, settings).await? {
+    match crate::cluster::grow::grow(&options, settings).await? {
         Some(grow) => {
-            steps.extend(crate::grow::plan(&grow, &options, settings, RELEASE_VERSION)?.0);
+            steps.extend(crate::cluster::grow::plan(&grow, &options, settings, RELEASE_VERSION)?.0);
         }
         None => {
             return Err(format!(
@@ -486,12 +486,12 @@ pub async fn admit_joined(settings: &Settings, name: &str, dry_run: bool) -> Res
     admit.run(settings).await?;
     offered(settings, &Api::all(settings.client(false).await?), name).await?;
     let options = Options::default();
-    let Some(grow) = crate::grow::grow(&options, settings).await? else {
+    let Some(grow) = crate::cluster::grow::grow(&options, settings).await? else {
         return Err(format!(
             "{name} is admitted, but l8s found no kind to make of it: run l8s install, which says why"
         ));
     };
-    crate::grow::plan(&grow, &options, settings, RELEASE_VERSION)?
+    crate::cluster::grow::plan(&grow, &options, settings, RELEASE_VERSION)?
         .run(settings)
         .await?;
     eprintln!(

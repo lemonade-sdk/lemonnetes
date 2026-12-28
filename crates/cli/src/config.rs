@@ -425,7 +425,7 @@ mod tests {
         let settings = Settings::resolve(Flags::default(), file, dirs());
         assert_eq!(settings.gateway_host(), "team.ai.svc");
         assert_eq!(
-            crate::status::gateway_url(&settings.gateway_host(), 13308),
+            crate::cmd::status::gateway_url(&settings.gateway_host(), 13308),
             "https://team.ai.svc:13308/v1"
         );
     }

@@ -12,16 +12,16 @@ use kube::Api;
 use kube::api::ListParams;
 use serde_json::{Map, Value, json};
 
+use crate::cluster::kinds::joined;
+use crate::cluster::live::gpu_memory_mib;
+use crate::cmd::install::render_gid;
+use crate::cmd::install::{Options, Removals, SeveralHosts, helm_output, upgrade_with};
+use crate::cmd::join::{own_network, registry_of};
+use crate::cmd::node::TAG;
 use crate::config::Settings;
-use crate::hardware::{Report, one_family};
-use crate::install::render_gid;
-use crate::install::{Options, Removals, SeveralHosts, helm_output, upgrade_with};
-use crate::join::{own_network, registry_of};
-use crate::kinds::joined;
-use crate::live::gpu_memory_mib;
-use crate::node::TAG;
+use crate::host::hardware::{Report, one_family};
+use crate::host::registry::{CA_CERT, REGISTRIES, certificate};
 use crate::plan::{Input, Kube, Plan, Step};
-use crate::registry::{CA_CERT, REGISTRIES, certificate};
 
 /// Secret zot serves with, as several-hosts.md step 6 makes it.
 pub const REGISTRY_TLS: &str = "l8s-registry-tls";
@@ -180,9 +180,9 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
         &nodes,
         &server,
         &kinds,
-        &crate::node::admitted(client.clone()).await?,
+        &crate::cmd::node::admitted(client.clone()).await?,
     )?;
-    if let Some(note) = crate::node::unadmitted_note(&joined.unadmitted) {
+    if let Some(note) = crate::cmd::node::unadmitted_note(&joined.unadmitted) {
         eprintln!("l8s: {note}");
     }
     let switch = !has_hosts(&current);
@@ -225,7 +225,7 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
         });
     // With --no-k3s, the cluster isn't this host's K3s, so its registries.yaml, if any, isn't the cluster's.
     let here = (!options.no_k3s)
-        .then(|| crate::registry::read_root(REGISTRIES))
+        .then(|| crate::host::registry::read_root(REGISTRIES))
         .transpose()?
         .flatten();
     let (values, registries) = server_values(&server, clients, here.as_deref())?;
@@ -761,7 +761,7 @@ mod tests {
     #[test]
     fn the_registry_s_secret_is_signed_as_the_plan_runs_so_the_plan_holds_no_key() {
         let dir = std::env::temp_dir().join(format!("l8s-grow-tls-{}", std::process::id()));
-        crate::registry::make_ca(&dir).unwrap();
+        crate::host::registry::make_ca(&dir).unwrap();
         let step = Kube::RegistryTls {
             config: dir.clone(),
             host: "server.example.lan".to_owned(),
@@ -811,7 +811,7 @@ mod tests {
         let (values, registry) = server_values("host-1", Some(&given), None).unwrap();
         assert_eq!(registry, None);
         assert!(!values.contains_key("registry"), "{values:?}");
-        let text = crate::registry::registries_yaml("server.example.lan:30050");
+        let text = crate::host::registry::registries_yaml("server.example.lan:30050");
         let (values, registry) = server_values("host-1", Some(&given), Some(&text)).unwrap();
         assert_eq!(registry.as_deref(), Some("server.example.lan:30050"));
         assert_eq!(
@@ -823,7 +823,7 @@ mod tests {
     #[test]
     fn zot_listens_on_the_port_this_host_s_registries_yaml_names_so_older_hosts_keep_pulling() {
         let given = json!(["192.0.2.0/24"]);
-        let text = crate::registry::registries_yaml("server.example.lan:30500");
+        let text = crate::host::registry::registries_yaml("server.example.lan:30500");
         let (values, _) = server_values("host-1", Some(&given), Some(&text)).unwrap();
         assert_eq!(values["zot"]["service"], json!({"nodePort": 30500}));
         let (values, _) = server_values("host-1", Some(&given), None).unwrap();

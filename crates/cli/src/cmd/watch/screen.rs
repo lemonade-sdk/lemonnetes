@@ -13,7 +13,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
 use super::{Asked, Outcome, Row, SAMPLES, Snapshot, Trace};
-use crate::live::{self, Card};
+use crate::cluster::live::{self, Card};
 
 const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
 
@@ -716,9 +716,9 @@ mod tests {
     use ratatui::backend::TestBackend;
 
     use super::*;
-    use crate::live::{Queue, parse_lemonade, parse_lemonade_metrics};
-    use crate::watch::tests::{LOG, people};
-    use crate::watch::{Engine, Host};
+    use crate::cluster::live::{Queue, parse_lemonade, parse_lemonade_metrics};
+    use crate::cmd::watch::tests::{LOG, people};
+    use crate::cmd::watch::{Engine, Host};
 
     const POD: &str = "lemonade-gateway-0";
 
@@ -748,10 +748,12 @@ mod tests {
     /// speed and GPU use as the gateway relayed its Lemonade's metrics; and a Strix Halo host, its
     /// GPU memory as its Lemonade's pod read it.
     fn snapshot(running: u64) -> Snapshot {
-        let strix_halo =
-            parse_lemonade(include_str!("../../tests/fixtures/lemonade-strix-halo.txt")).unwrap();
+        let strix_halo = parse_lemonade(include_str!(
+            "../../../tests/fixtures/lemonade-strix-halo.txt"
+        ))
+        .unwrap();
         let (speeds, busy) = parse_lemonade_metrics(include_str!(
-            "../../tests/fixtures/gateway-lemonade-metrics.txt"
+            "../../../tests/fixtures/gateway-lemonade-metrics.txt"
         ));
         let queue = |slots, running| {
             Some(Queue {

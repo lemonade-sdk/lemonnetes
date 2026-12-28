@@ -23,11 +23,11 @@ use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, ServerName};
 use webpki::EndEntityCert;
 
-use crate::checks::{self, Problem, Problems};
+use crate::cluster::checks::{self, Problem, Problems};
+use crate::cluster::live::{self, Card, Lemonade, Memory, Queue};
+use crate::cmd::install::{Os, RANCHER_DESKTOP_CONTEXT};
+use crate::cmd::people::table;
 use crate::config::Settings;
-use crate::install::{Os, RANCHER_DESKTOP_CONTEXT};
-use crate::live::{self, Card, Lemonade, Memory, Queue};
-use crate::people::table;
 use crate::plan::{is_ready, is_rolled_out, write_private};
 
 /// The `Ready` condition's message when it isn't `True`.
@@ -105,7 +105,7 @@ pub async fn status(client: Client, settings: &Settings) -> Result<(String, bool
     let (mut hosts, hosts_ready) = hosts(client.clone(), &nodes, &lemonades).await;
     hosts.push_str(&admission(
         &nodes,
-        crate::node::admitted(client.clone()).await,
+        crate::cmd::node::admitted(client.clone()).await,
     ));
     let (parts, parts_ready) = parts(client.clone(), settings).await?;
     let (engines, engines_ready) = engines(client.clone(), settings, &lemonades, &queues).await?;
@@ -148,11 +148,13 @@ pub async fn status(client: Client, settings: &Settings) -> Result<(String, bool
 /// the admitted hosts' admissions, or why they're unknown, such as to someone who can't read them.
 fn admission(
     nodes: &[Node],
-    admitted: Result<BTreeMap<String, crate::node::Admission>, String>,
+    admitted: Result<BTreeMap<String, crate::cmd::node::Admission>, String>,
 ) -> String {
     match admitted {
-        Ok(admitted) => crate::node::unadmitted_note(&crate::kinds::unadmitted(nodes, &admitted))
-            .map_or_else(String::new, |note| format!("{note}.\n")),
+        Ok(admitted) => {
+            crate::cmd::node::unadmitted_note(&crate::cluster::kinds::unadmitted(nodes, &admitted))
+                .map_or_else(String::new, |note| format!("{note}.\n"))
+        }
         Err(e) => format!("Admitted hosts: unknown, {e}\n"),
     }
 }
@@ -1135,7 +1137,7 @@ mod tests {
 
     #[test]
     fn apps_reach_an_address_the_gateway_s_certificate_names() {
-        let leaf = include_bytes!("../tests/fixtures/gateway.pem");
+        let leaf = include_bytes!("../../tests/fixtures/gateway.pem");
         let given = |a: &[&str]| a.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
         assert_eq!(
             certified_address(leaf, &given(&["192.0.2.11", "192.0.2.10"])).unwrap(),
@@ -1265,7 +1267,7 @@ mod tests {
 
     #[test]
     fn the_gateway_s_certificate_says_when_it_expires_and_when_to_renew_it() {
-        let leaf = include_bytes!("../tests/fixtures/gateway.pem");
+        let leaf = include_bytes!("../../tests/fixtures/gateway.pem");
         let now = Timestamp::from_second(1_797_422_400).unwrap();
         let certificate_line = |tls: &[u8], annotations: &BTreeMap<String, String>| {
             certificate_line(tls, annotations, "lemonade-gateway-tls", now).map(
@@ -1484,7 +1486,7 @@ mod tests {
             format!("Admitted hosts: unknown, {forbidden}\n")
         );
         let joined: Node = serde_json::from_value(serde_json::json!({
-            "metadata": {"name": "host-2", "annotations": {crate::hardware::HARDWARE: "{\"backend\":\"cpu\"}"}},
+            "metadata": {"name": "host-2", "annotations": {crate::host::hardware::HARDWARE: "{\"backend\":\"cpu\"}"}},
         }))
         .unwrap();
         assert!(

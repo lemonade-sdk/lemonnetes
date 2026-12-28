@@ -11,8 +11,8 @@ use k8s_openapi::jiff::Timestamp;
 use kube::api::{ListParams, LogParams};
 use kube::{Api, Client};
 
-use crate::live;
-use crate::status::why_not_ready;
+use crate::cluster::live;
+use crate::cmd::status::why_not_ready;
 
 /// How often a wait reads the cluster to say why it still waits.
 pub const POLL: Duration = Duration::from_secs(3);

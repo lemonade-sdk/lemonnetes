@@ -14,28 +14,14 @@
     )
 )]
 
-mod chat;
-mod checks;
+mod cluster;
+mod cmd;
 mod config;
-mod connect;
-mod fits;
-mod grow;
-mod hardware;
-mod install;
-mod join;
-mod kinds;
-mod live;
-mod models;
-mod node;
-mod people;
+mod host;
 mod plan;
 mod progress;
-mod registry;
-mod status;
 #[cfg(test)]
 mod test_support;
-mod uninstall;
-mod watch;
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -47,10 +33,11 @@ use control::crd::{Model, ModelDeployment, Session, User};
 use k8s_openapi::jiff::SignedDuration;
 use kube::ResourceExt;
 
+use crate::cmd::install::{GpuIsolation, Options, Os, Panic, SeveralHosts};
+use crate::cmd::people::KeySecret;
+use crate::cmd::status::{Part, Shell};
+use crate::cmd::{chat, connect, join, models, node, people, status, uninstall, watch};
 use crate::config::{Flags, Settings};
-use crate::install::{GpuIsolation, Options, Os, Panic, SeveralHosts};
-use crate::people::KeySecret;
-use crate::status::{Part, Shell};
 
 #[derive(Parser)]
 #[command(

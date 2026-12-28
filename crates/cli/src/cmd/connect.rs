@@ -16,11 +16,13 @@ use rustls_pki_types::CertificateDer;
 use rustls_pki_types::pem::PemObject;
 use serde_json::{Value, json};
 
+use crate::cmd::models::release_values;
+use crate::cmd::people::{
+    self, Held, ISSUER, Issuer, KeySecret, SECRET_KEY, create_key, holder, tags,
+};
+use crate::cmd::status::{certified_address, gateway_certificates, gateway_url, service_port};
 use crate::config::Settings;
-use crate::models::release_values;
-use crate::people::{self, Held, ISSUER, Issuer, KeySecret, SECRET_KEY, create_key, holder, tags};
 use crate::plan::FIELD_MANAGER;
-use crate::status::{certified_address, gateway_certificates, gateway_url, service_port};
 
 /// The namespace label the chart's `MutatingAdmissionPolicy` binds to.
 const GATEWAY_CA_LABEL: &str = "l8s.lemonade-server.ai/gateway-ca";
@@ -501,7 +503,7 @@ mod tests {
 
     #[test]
     fn the_bundle_holds_the_gateway_s_ca_then_every_public_one() {
-        let ca = include_bytes!("../tests/fixtures/gateway.pem");
+        let ca = include_bytes!("../../tests/fixtures/gateway.pem");
         let (gateway, trusted) = bundle(ca).unwrap();
         let parsed: Vec<CertificateDer<'_>> = CertificateDer::pem_slice_iter(trusted.as_bytes())
             .collect::<Result<_, _>>()
@@ -539,9 +541,10 @@ mod tests {
             egress[1]["ports"],
             json!([{"port": "https", "protocol": "TCP"}])
         );
-        let values: Value =
-            serde_saphyr::from_str(include_str!("../../../deploy/chart/lemonnetes/values.yaml"))
-                .unwrap();
+        let values: Value = serde_saphyr::from_str(include_str!(
+            "../../../../deploy/chart/lemonnetes/values.yaml"
+        ))
+        .unwrap();
         let mut given = values.clone();
         given["egress"]["extraExcludedCIDRs"] = json!(["203.0.113.0/24", "2001:db8::/32"]);
         let excluded = excluded(&given).unwrap();

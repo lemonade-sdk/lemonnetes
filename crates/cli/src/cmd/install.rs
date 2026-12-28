@@ -17,15 +17,15 @@ use kube::{Api, Client};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::cluster::fits::{Fits, K3S_STORAGE};
+use crate::cmd::join::registry_of;
+use crate::cmd::models;
+use crate::cmd::status;
 use crate::config::{Chart, File, K3sOrigin, OPERATORS, RELEASE_VERSION, Settings};
-use crate::fits::{Fits, K3S_STORAGE};
-use crate::join::registry_of;
-use crate::models;
-use crate::plan::{DevicePlugin, Input, Kube, Plan, Run, Step};
-use crate::registry::{
+use crate::host::registry::{
     CA_CERT, REGISTRIES, REGISTRY_CA, REGISTRY_PORT, read_root, registries_steps,
 };
-use crate::status;
+use crate::plan::{DevicePlugin, Input, Kube, Plan, Run, Step};
 
 pub const K3S_VERSION: &str = "v1.37.2+k3s1";
 /// K3s's install script at `K3S_VERSION`'s tag.
@@ -40,13 +40,13 @@ pub const K3S_BINARY: &str = "/usr/local/bin/k3s";
 /// settings it needs checked rather than set; a PID cap per pod, so a fork bomb in an agent or a
 /// sandbox can't take the host's PIDs; the container runtime's seccomp profile for every pod; and
 /// only TLS ciphers with forward secrecy and authenticated encryption.
-const K3S_KUBELET: &str = include_str!("k3s/kubelet.args");
+const K3S_KUBELET: &str = include_str!("../host/k3s/kubelet.args");
 /// The K3s server's own flags, after K3s's CIS hardening guide, one a line, as CI's K3s takes them
 /// too.
-const K3S_SERVER_ARGS: &str = include_str!("k3s/server.args");
+const K3S_SERVER_ARGS: &str = include_str!("../host/k3s/server.args");
 /// The kernel settings the kubelet sets itself unless `--protect-kernel-defaults` has it only
 /// check them, all six, though K3s's hardening guide lists four.
-const KUBELET_SYSCTLS: &str = include_str!("k3s/90-kubelet.conf");
+const KUBELET_SYSCTLS: &str = include_str!("../host/k3s/90-kubelet.conf");
 pub const KUBELET_SYSCTLS_FILE: &str = "/etc/sysctl.d/90-kubelet.conf";
 /// The kernel's settings that file sets, as they were before l8s first changed them, for l8s
 /// uninstall to restore; not a .conf, so no boot applies it. It's there only where l8s found no
@@ -66,7 +66,7 @@ pub const K3S_ADMISSION: &str = "/var/lib/rancher/k3s/server/psa.yaml";
 /// Each request's metadata, its user, verb, object, and answer's code, never a body, so a Secret's
 /// value never reaches the log; Leases, which every host and controller renews every few seconds,
 /// would crowd out the rest.
-const AUDIT_POLICY: &str = include_str!("k3s/audit.yaml");
+const AUDIT_POLICY: &str = include_str!("../host/k3s/audit.yaml");
 /// The days the audit log keeps by default.
 pub const AUDIT_DAYS: u32 = 14;
 /// The audit log an idle install writes a day, measured on K3s, and the size its files rotate at.
@@ -76,7 +76,7 @@ const AUDIT_GATEWAY: &str = "system:serviceaccount:lemonade:lemonade-gateway";
 const AUDIT_NAMESPACES: &str = r#"namespaces: ["lemonade", ""]"#;
 /// Restricted Pod Security in every namespace that doesn't set its own, but kube-system, where
 /// K3s's and the device plugin's pods run; and a cap on the events the API server takes.
-const ADMISSION: &str = include_str!("k3s/psa.yaml");
+const ADMISSION: &str = include_str!("../host/k3s/psa.yaml");
 /// The pods' and Services' networks, in 198.18.0.0/15, which RFC 2544 reserves for benchmarking: no
 /// VPN or Wi-Fi hands a client an address there, so no client's replies take the host's route to them.
 pub const K3S_NETWORKS: &str =
@@ -890,12 +890,12 @@ impl Options {
     pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         let k3s_server = Path::new(K3S_SERVER);
         let existing = self.serves_hosts_alone() && on_release(self, settings, k3s_server)?;
-        let hosts = existing && crate::grow::hosts_in_play(self, settings)?;
+        let hosts = existing && crate::cluster::grow::hosts_in_play(self, settings)?;
         if hosts
             && self.values.is_empty()
             && self.several_hosts == SeveralHosts::No
-            && crate::grow::runs_on_hosts(settings)?
-            && crate::grow::grow(self, settings).await?.is_none()
+            && crate::cluster::grow::runs_on_hosts(settings)?
+            && crate::cluster::grow::grow(self, settings).await?.is_none()
         {
             // Hosts as they are, from their labels, as after a host is removed.
             let plan = upgrade_with(settings, RELEASE_VERSION, std::iter::empty::<String>())?;
@@ -907,10 +907,10 @@ impl Options {
             }
             return Ok(());
         }
-        if hosts && let Some(grow) = crate::grow::grow(self, settings).await? {
+        if hosts && let Some(grow) = crate::cluster::grow::grow(self, settings).await? {
             // Hosts that joined, labeled and served on, with nothing else to install.
             let plan = grow.removals.clone().allowed(
-                crate::grow::plan(&grow, self, settings, RELEASE_VERSION)?,
+                crate::cluster::grow::plan(&grow, self, settings, RELEASE_VERSION)?,
                 self.allow_removal,
             )?;
             announce(&grow);
@@ -995,10 +995,10 @@ impl Options {
         }
         plan.run(&installed).await?;
         if self.several_hosts != SeveralHosts::No
-            && let Some(grow) = crate::grow::grow(self, &installed).await?
+            && let Some(grow) = crate::cluster::grow::grow(self, &installed).await?
         {
             announce(&grow);
-            crate::grow::plan(&grow, self, &installed, RELEASE_VERSION)?
+            crate::cluster::grow::plan(&grow, self, &installed, RELEASE_VERSION)?
                 .run(&installed)
                 .await?;
         }
@@ -1080,7 +1080,7 @@ impl Options {
 }
 
 /// The hosts `grow` labels, as l8s names them when they serve.
-fn hosts_of(grow: &crate::grow::Grow) -> String {
+fn hosts_of(grow: &crate::cluster::grow::Grow) -> String {
     grow.labels
         .iter()
         .map(|(node, kind)| format!("{node}, a host of kind {kind}"))
@@ -1090,7 +1090,7 @@ fn hosts_of(grow: &crate::grow::Grow) -> String {
 
 /// Says what serving on hosts does: labeling joined hosts with their kinds, and on a one-host
 /// install, switching it to several, with where its requests pause.
-pub fn announce(grow: &crate::grow::Grow) {
+pub fn announce(grow: &crate::cluster::grow::Grow) {
     if !grow.switch {
         eprintln!(
             "l8s: labeling the hosts that joined, by their hardware's kinds, and upgrading to serve on them: {}. Hosts already serving pause nothing.",
@@ -1191,7 +1191,7 @@ impl Host {
                 .then(|| kernel_before(Path::new("/")))
                 .flatten(),
             gpu_memory_mib: local_gpu
-                .then(|| crate::live::gpu_memory_mib(sysfs))
+                .then(|| crate::cluster::live::gpu_memory_mib(sysfs))
                 .flatten(),
             address,
             registries,
@@ -2809,8 +2809,8 @@ pub fn next_steps(os: Os, model: Option<&str>, gateway: bool, notes: &str) -> St
 mod tests {
     use super::*;
     use crate::config::{Dirs, Flags, RELEASED_CHART};
+    use crate::host::registry::registries_yaml;
     use crate::plan::{golden, quote};
-    use crate::registry::registries_yaml;
     use crate::test_support::FORK;
     use std::net::TcpListener;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2924,7 +2924,7 @@ mod tests {
 
     #[test]
     fn an_install_ends_with_the_quickstart_s_commands_for_a_key_and_a_hello() {
-        let quickstart = include_str!("../../../docs/playbooks/quickstart.md");
+        let quickstart = include_str!("../../../../docs/playbooks/quickstart.md");
         for os in [Os::Linux, Os::Windows] {
             let text = next_steps(os, Some("Qwen3-4B-Instruct-2507-GGUF"), true, "");
             let commands: Vec<&str> = text
@@ -4458,7 +4458,7 @@ mod tests {
 
     #[test]
     fn the_playbook_s_k3s_server_is_hardened_as_the_install_s() {
-        let playbook = include_str!("../../../docs/playbooks/several-hosts.md")
+        let playbook = include_str!("../../../../docs/playbooks/several-hosts.md")
             .replace('\r', "")
             .replace("\n   ", "\n");
         for text in [AUDIT_POLICY, ADMISSION, &no_panic_reboot_unit("k3s")] {
@@ -4512,8 +4512,8 @@ mod tests {
         let line = GPU_ISOLATION_UDEV.lines().nth(1).unwrap();
         let rule = format!("`{line}` to `/etc/udev/rules.d/90-gpu-isolation.rules`");
         for doc in [
-            include_str!("../../../docs/playbooks/several-hosts.md"),
-            include_str!("../../../docs/playbooks/upgrade.md"),
+            include_str!("../../../../docs/playbooks/several-hosts.md"),
+            include_str!("../../../../docs/playbooks/upgrade.md"),
         ] {
             assert!(doc.contains(&rule), "{rule}");
         }
@@ -4522,7 +4522,7 @@ mod tests {
             line.replace('"', "\\\"")
         );
         assert!(
-            include_str!("../../../deploy/chart/lemonnetes/templates/deployment.yaml")
+            include_str!("../../../../deploy/chart/lemonnetes/templates/deployment.yaml")
                 .contains(&check),
             "{check}"
         );

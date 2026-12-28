@@ -45,7 +45,7 @@ impl Report {
                 .then(|| found.into_iter().next())
                 .flatten(),
             render_gid: render_gid.filter(|_| gpu),
-            gpu_memory_mib: crate::live::gpu_memory_mib(sysfs).filter(|_| gpu),
+            gpu_memory_mib: crate::cluster::live::gpu_memory_mib(sysfs).filter(|_| gpu),
         }
     }
 

@@ -18,9 +18,9 @@ use kube::{Api, Client, ResourceExt};
 use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot};
 
+use crate::cluster::live::{self, Card, Lemonade, Queue, Speed};
+use crate::cmd::status;
 use crate::config::Settings;
-use crate::live::{self, Card, Lemonade, Queue, Speed};
-use crate::status;
 
 /// How often the hosts, engines, and people are read again.
 const REFRESH: Duration = Duration::from_secs(2);
@@ -874,7 +874,7 @@ mod tests {
     /// A kind cluster's gateway's log, from `l8s watch`'s own run: alice's requests at finance, one
     /// cut by its client, three at once; bob's at legal, which no engine serves; a closed key; and
     /// alice's public key, which no engine serves either.
-    pub(super) const LOG: &str = include_str!("../tests/fixtures/gateway-audit.log");
+    pub(super) const LOG: &str = include_str!("../../tests/fixtures/gateway-audit.log");
 
     pub(super) fn people() -> BTreeMap<String, String> {
         BTreeMap::from([

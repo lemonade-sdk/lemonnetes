@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use k8s_openapi::api::core::v1::Node;
 use serde_json::{Map, Value, json};
 
-use crate::grow::HOST_KIND;
-use crate::hardware::{HARDWARE, Report};
-use crate::node::Admission;
+use crate::cluster::grow::HOST_KIND;
+use crate::cmd::node::Admission;
+use crate::host::hardware::{HARDWARE, Report};
 
 /// The device plugin's resources, `amd.com/gpu`, or with its product naming, such as
 /// `amd.com/gpu-pro-w7900`.
@@ -178,7 +178,7 @@ fn base_name(kind: &Value, report: &Report) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::join::JOIN_ID;
+    use crate::cmd::join::JOIN_ID;
 
     fn node(name: &str, report: &str, gpus: &[(&str, &str)], kind: Option<&str>) -> Node {
         let allocatable: Map<String, Value> = gpus

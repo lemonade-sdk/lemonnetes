@@ -17,10 +17,10 @@ use kube::api::{ListParams, LogParams};
 use kube::{Api, Client, ResourceExt};
 use serde_json::Value;
 
+use crate::cmd::install::check_helm_version;
+use crate::cmd::status::why_not_ready;
 use crate::config::Settings;
-use crate::install::check_helm_version;
 use crate::plan::is_ready;
-use crate::status::why_not_ready;
 
 const TROUBLESHOOTING: &str = "docs/playbooks/troubleshooting.md";
 
@@ -588,7 +588,7 @@ pub fn engine_problem(engine: &ModelDeployment) -> Option<Problem> {
 }
 
 async fn engine_problems(client: Client, settings: &Settings) -> Result<Vec<Problem>, String> {
-    let engines = crate::status::list_kind(
+    let engines = crate::cmd::status::list_kind(
         &Api::<ModelDeployment>::namespaced(client, &settings.namespace),
         "ModelDeployments",
     )

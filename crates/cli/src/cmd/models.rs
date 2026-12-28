@@ -11,9 +11,9 @@ use control::crd::{Sampling, Thinking};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::cmd::install::{self, CPU_ENGINE_PARALLEL, helm_output, is_local};
+use crate::cmd::people::table;
 use crate::config::{RELEASE_VERSION, Settings};
-use crate::install::{self, CPU_ENGINE_PARALLEL, helm_output, is_local};
-use crate::people::table;
 use crate::plan::Plan;
 
 /// The context the chart gives an engine that sets none, on the CPU and on a device, as

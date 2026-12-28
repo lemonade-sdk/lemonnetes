@@ -250,7 +250,7 @@ pub fn parse_lemonade(text: &str) -> Result<Lemonade, String> {
             .and_then(|o| o.get("llamacpp_args"))
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let slots = crate::models::llama_server_slots(args);
+        let slots = crate::cmd::models::llama_server_slots(args);
         let context = total.map(|total| total / slots.filter(|s| *s > 0).unwrap_or(1));
         let loaded = loaded.contains(&id);
         engines.insert(
@@ -608,7 +608,7 @@ mod tests {
     #[test]
     fn a_strix_halos_lemonade_gives_its_gtt_and_each_engines_context_slots_and_load() {
         let lemonade =
-            parse_lemonade(include_str!("../tests/fixtures/lemonade-strix-halo.txt")).unwrap();
+            parse_lemonade(include_str!("../../tests/fixtures/lemonade-strix-halo.txt")).unwrap();
         assert_eq!(
             lemonade.cards,
             [Card {
@@ -690,7 +690,8 @@ health {"all_models_loaded": []}
 
     #[test]
     fn node_exporter_gives_an_r9700s_vram_and_gtt() {
-        let cards = parse_node_exporter(include_str!("../tests/fixtures/node-exporter-r9700.txt"));
+        let cards =
+            parse_node_exporter(include_str!("../../tests/fixtures/node-exporter-r9700.txt"));
         assert_eq!(
             Memory(&cards).to_string(),
             "VRAM 0.8/31.9 GiB, GTT 0.0/62.8 GiB"
@@ -741,7 +742,7 @@ health {"all_models_loaded": []}
     #[test]
     fn lemonade_s_relayed_metrics_give_each_engine_s_speed_and_each_lemonade_s_gpu_use() {
         let (speeds, busy) = parse_lemonade_metrics(include_str!(
-            "../tests/fixtures/gateway-lemonade-metrics.txt"
+            "../../tests/fixtures/gateway-lemonade-metrics.txt"
         ));
         assert_eq!(
             speeds,

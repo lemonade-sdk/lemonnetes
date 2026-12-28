@@ -23,21 +23,21 @@ use kube::runtime::wait::await_condition;
 use kube::{Api, Client};
 use serde_json::{Value, json};
 
-use crate::config::{File, Settings};
-use crate::fits::{Fits, may_run_on};
-use crate::install::{
+use crate::cluster::fits::{Fits, may_run_on};
+use crate::cmd::install::{
     self, CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, GPU_ISOLATION_RULE, HELM_MINIMUM,
     KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES,
     Removals, check_helm, check_rancher_desktop, check_release, device_plugin_runs, helm_output,
     rancher_desktop_settings,
 };
-use crate::node::Admission;
-use crate::progress::{self, Waiting};
-use crate::status::condition;
-use crate::uninstall::{
+use crate::cmd::node::Admission;
+use crate::cmd::status::condition;
+use crate::cmd::uninstall::{
     delete_join_firewall_rules, delete_keys, delete_leftovers, delete_service_lb_label, pods_first,
     restore_kernel,
 };
+use crate::config::{File, Settings};
+use crate::progress::{self, Waiting};
 
 pub const FIELD_MANAGER: &str = "l8s";
 const PSA_ENFORCE: &str = "pod-security.kubernetes.io/enforce";
@@ -525,7 +525,7 @@ impl fmt::Display for Kube {
             } => write!(
                 f,
                 "create Secret {namespace}/{}: zot's certificate for {host} and its Service, signed by the CA in {}, and that CA, unless it's there",
-                crate::grow::REGISTRY_TLS,
+                crate::cluster::grow::REGISTRY_TLS,
                 config.display()
             ),
             Kube::LabelNode { .. }
@@ -776,7 +776,7 @@ impl fmt::Display for Step {
             Step::RegistryCa(dir) => write!(
                 f,
                 "{}: the registry's CA, unless it's there, with its key readable by you alone and never on the cluster",
-                dir.join(crate::registry::CA_CERT).display()
+                dir.join(crate::host::registry::CA_CERT).display()
             ),
             Step::Removes(removals) => write!(
                 f,
@@ -913,7 +913,7 @@ impl Plan {
                 Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),
                 Step::Write { path, file } => file.write(path)?,
                 Step::Save { path, input } => save(path, input)?,
-                Step::RegistryCa(dir) => crate::registry::make_ca(dir)?,
+                Step::RegistryCa(dir) => crate::host::registry::make_ca(dir)?,
                 Step::Private { path, text, .. } => write_private(path, text.as_bytes())?,
                 Step::CpuSlots(path) => {
                     let release = &settings.release;
@@ -1247,7 +1247,13 @@ impl Kube {
                 config,
                 host,
                 namespace,
-            } => create(client, &crate::grow::tls_secret(config, host, namespace)?).await,
+            } => {
+                create(
+                    client,
+                    &crate::cluster::grow::tls_secret(config, host, namespace)?,
+                )
+                .await
+            }
             Kube::LabelNode { .. } | Kube::UnlabelNode { .. } => self.label(client).await,
             Kube::Admit {
                 namespace,

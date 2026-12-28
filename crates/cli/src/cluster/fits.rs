@@ -12,9 +12,9 @@ use kube::api::ListParams;
 use kube::{Api, Client};
 use serde_json::Value;
 
+use crate::cmd::install::helm_output;
+use crate::cmd::models;
 use crate::config::Settings;
-use crate::install::helm_output;
-use crate::models;
 use crate::plan::{Run, bytes, memory_fix};
 use crate::progress;
 
@@ -1388,9 +1388,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_docs_say_what_lemonade_asks_for_on_an_l8s_install_on_the_cpu() {
-        let playbook = include_str!("../../../docs/playbooks/lemonade-on-kubernetes.md");
-        let quickstart = include_str!("../../../docs/playbooks/quickstart.md");
-        let parallel = format!("engineParallel={}", crate::install::CPU_ENGINE_PARALLEL);
+        let playbook = include_str!("../../../../docs/playbooks/lemonade-on-kubernetes.md");
+        let quickstart = include_str!("../../../../docs/playbooks/quickstart.md");
+        let parallel = format!(
+            "engineParallel={}",
+            crate::cmd::install::CPU_ENGINE_PARALLEL
+        );
         for (doc, section, before, after, models) in [
             (
                 playbook,

@@ -8,10 +8,10 @@ set -euo pipefail
 flavor=${1:?usage: cluster.sh k3s|kind|k0s|minikube|rke2|kubeadm|k3d}
 pin() { grep -om1 "$1[^ ]*" "$(dirname "$0")/../pins/Dockerfile"; }
 # The CLI's constant named $1, so K3s here is the one l8s install installs.
-cli_pin() { tr -d '\r\n' < "$(dirname "$0")/../../crates/cli/src/install.rs" | grep -o "const $1: &str = *\"[^\"]*\"" | cut -d'"' -f2; }
+cli_pin() { tr -d '\r\n' < "$(dirname "$0")/../../crates/cli/src/cmd/install.rs" | grep -o "const $1: &str = *\"[^\"]*\"" | cut -d'"' -f2; }
 # The files the CLI embeds for K3s: its flags, one a line, the API server's audit policy and admission
 # configuration, and the kernel settings the kubelet checks.
-k3s=$(dirname "$0")/../../crates/cli/src/k3s
+k3s=$(dirname "$0")/../../crates/cli/src/host/k3s
 # Where the API server reads the file its flag $1 names.
 k3s_file() { sed -n "s#^--kube-apiserver-arg=$1=##p" "$k3s/server.args"; }
 kernel_settings() {

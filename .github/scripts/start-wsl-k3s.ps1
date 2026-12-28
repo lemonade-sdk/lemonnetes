@@ -29,11 +29,11 @@ if ($LASTEXITCODE -ne 0 -or $address -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "
 
 # K3s's install script, at the version and hash l8s install uses, puts the binary in place. It starts no service,
 # since the distro runs no systemd; the server below runs under a wsl.exe of its own.
-$install = (Get-Content -Raw crates/cli/src/install.rs) -replace '\s+', ' '
+$install = (Get-Content -Raw crates/cli/src/cmd/install.rs) -replace '\s+', ' '
 $k3sVersion = [regex]::Match($install, 'const K3S_VERSION: &str = "([^"]+)"').Groups[1].Value
 $scriptSha256 = [regex]::Match($install, 'const K3S_INSTALL_SH_SHA256: &str = "([^"]+)"').Groups[1].Value
 $networks = [regex]::Match($install, 'const K3S_NETWORKS: &str = "([^"]+)"').Groups[1].Value
-if (-not $k3sVersion -or -not $scriptSha256 -or -not $networks) { throw "crates/cli/src/install.rs no longer names K3S_VERSION, K3S_INSTALL_SH_SHA256, and K3S_NETWORKS" }
+if (-not $k3sVersion -or -not $scriptSha256 -or -not $networks) { throw "crates/cli/src/cmd/install.rs no longer names K3S_VERSION, K3S_INSTALL_SH_SHA256, and K3S_NETWORKS" }
 $script = Join-Path $dir 'k3s-install.sh'
 curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o $script "https://raw.githubusercontent.com/k3s-io/k3s/$k3sVersion/install.sh"
 if ($LASTEXITCODE -ne 0) { throw "curl exited $LASTEXITCODE for K3s's install.sh at $k3sVersion" }
