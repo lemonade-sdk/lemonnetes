@@ -4640,11 +4640,14 @@ mod tests {
             kubeconfig: Some(PathBuf::from(kubeconfig)),
             ..local_chart()
         };
-        let settings = settings(
-            flags,
-            &dir.join("config").display().to_string(),
-            &dir.join("cache").display().to_string(),
-        );
+        let settings = Settings {
+            helm: crate::test_support::helm(),
+            ..settings(
+                flags,
+                &dir.join("config").display().to_string(),
+                &dir.join("cache").display().to_string(),
+            )
+        };
         let options = Options {
             no_k3s: true,
             ..Options::default()
@@ -4756,10 +4759,11 @@ mod tests {
             "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: stuck\n  annotations:\n    helm.sh/hook: pre-install\nspec:\n  template:\n    spec:\n      restartPolicy: Never\n      containers:\n        - name: stuck\n          image: registry.invalid/l8s-test/never:0\n",
         )
         .unwrap();
-        let namespace = "l8s-install-test-pending";
+        let namespace = &format!("l8s-install-test-pending-{}", std::process::id());
         let settings = Settings {
             namespace: namespace.to_owned(),
             release: "stuck".to_owned(),
+            helm: crate::test_support::helm(),
             ..settings(
                 Flags {
                     kubeconfig: Some(PathBuf::from(&kubeconfig)),
@@ -4770,7 +4774,7 @@ mod tests {
                 &dir.join("cache").display().to_string(),
             )
         };
-        let mut install = Command::new("helm")
+        let mut install = Command::new(&settings.helm)
             .args([
                 "install",
                 "stuck",
@@ -4827,7 +4831,8 @@ mod tests {
             refused_here.contains(&format!(
                 "Helm holds release stuck in {namespace} as pending-install"
             )) && refused_here.contains(&format!(
-                "sudo helm uninstall stuck --namespace {namespace} --kubeconfig {K3S_KUBECONFIG}"
+                "sudo {} uninstall stuck --namespace {namespace} --kubeconfig {K3S_KUBECONFIG}",
+                settings.helm.display()
             )),
             "{refused_here}"
         );
