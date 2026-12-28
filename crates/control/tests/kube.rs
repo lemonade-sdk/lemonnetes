@@ -1432,6 +1432,12 @@ async fn only_the_oldest_gateway_pod_writes_and_it_stops_at_its_sigterm() {
         .await;
 
     old.stop_writing();
+    lemonade(&cluster).await;
+    let told = || async {
+        let pod = cluster.api::<Pod>().get("lemonade").await.unwrap();
+        pod.annotations()
+            .contains_key("l8s.lemonade-server.ai/defaults")
+    };
     let mut expired = common::session("key-b", &bob, &["finance"]);
     expired.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_mins(1));
     let expired = cluster.create(&expired).await;
@@ -1461,6 +1467,10 @@ async fn only_the_oldest_gateway_pod_writes_and_it_stops_at_its_sigterm() {
             .is_some(),
         "neither swept"
     );
+    assert!(
+        !told().await,
+        "neither told Lemonade's pod: the held one waits too"
+    );
 
     cluster
         .api::<Pod>()
@@ -1479,6 +1489,14 @@ async fn only_the_oldest_gateway_pod_writes_and_it_stops_at_its_sigterm() {
     cluster
         .until_gone(&expired, "the new one never swept once the old pod went")
         .await;
+    let deadline = Instant::now() + SYNC_TIMEOUT;
+    while !told().await {
+        assert!(
+            Instant::now() < deadline,
+            "the new one never told Lemonade's pod"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
     cluster.delete_namespace().await;
 }
 
@@ -1948,7 +1966,8 @@ async fn a_sessions_owner_never_changes_though_it_can_be_removed() {
 /// Lemonade's `ConfigMap`, asking for 640 MiB, and two pause pods mounting it: Lemonade's, as the
 /// chart labels it, and another, once `admission.json` refuses control's writes to the other.
 /// Returns the `ConfigMap`, Lemonade's pod, and control's account.
-async fn lemonade_pods(cluster: &Cluster) -> (ConfigMap, Pod, String) {
+/// Lemonade's `ConfigMap` and a paused pod with its labels, which mounts it.
+async fn lemonade(cluster: &Cluster) -> (ConfigMap, Pod) {
     let labels = json!({"app.kubernetes.io/name": "l8s", "app.kubernetes.io/instance": "l8s",
                         "app.kubernetes.io/component": "lemonade"});
     let config_map = cluster
@@ -1961,28 +1980,35 @@ async fn lemonade_pods(cluster: &Cluster) -> (ConfigMap, Pod, String) {
             .unwrap(),
         )
         .await;
-    let paused = |name: &str, labels: &Value| {
-        serde_json::from_value::<Pod>(json!({
-            "metadata": {"name": name, "labels": labels},
-            "spec": {
-                "nodeName": cluster.node,
-                "containers": [{
-                    "name": "lemonade",
-                    // Every kind node holds its sandbox image, so nothing is pulled.
-                    "image": "registry.k8s.io/pause:3.10",
-                    "imagePullPolicy": "IfNotPresent",
-                    "resources": {"requests": {"cpu": "10m", "memory": "512Mi"}},
-                    // As the chart names Lemonade's port, by which control finds its pods.
-                    "ports": [{"name": "http", "containerPort": 13305}],
-                }],
-                "volumes": [{"name": "defaults", "configMap": {"name": "lemonade-defaults"}}],
-            },
-        }))
-        .unwrap()
-    };
-    let pod = cluster.create(&paused("lemonade", &labels)).await;
+    let pod = cluster.create(&paused(cluster, "lemonade", &labels)).await;
+    (config_map, pod)
+}
+
+fn paused(cluster: &Cluster, name: &str, labels: &Value) -> Pod {
+    serde_json::from_value::<Pod>(json!({
+        "metadata": {"name": name, "labels": labels},
+        "spec": {
+            "nodeName": cluster.node,
+            "containers": [{
+                "name": "lemonade",
+                // Every kind node holds its sandbox image, so nothing is pulled.
+                "image": "registry.k8s.io/pause:3.10",
+                "imagePullPolicy": "IfNotPresent",
+                "resources": {"requests": {"cpu": "10m", "memory": "512Mi"}},
+                // As the chart names Lemonade's port, by which control finds its pods.
+                "ports": [{"name": "http", "containerPort": 13305}],
+            }],
+            "volumes": [{"name": "defaults", "configMap": {"name": "lemonade-defaults"}}],
+        },
+    }))
+    .unwrap()
+}
+
+async fn lemonade_pods(cluster: &Cluster) -> (ConfigMap, Pod, String) {
+    let (config_map, pod) = lemonade(cluster).await;
     cluster
         .create(&paused(
+            cluster,
             "other",
             &json!({"app.kubernetes.io/name": "other"}),
         ))

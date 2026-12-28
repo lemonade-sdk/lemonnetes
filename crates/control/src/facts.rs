@@ -528,8 +528,8 @@ impl Control {
         }
     }
 
-    pub(crate) fn stopped(&self) -> bool {
-        *self.inner.writes.borrow() == Writes::Stopped
+    pub(crate) fn live(&self) -> bool {
+        *self.inner.writes.borrow() == Writes::Live
     }
 
     /// Changes each time what control read of the Lemonade pods changes.
