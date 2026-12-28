@@ -1388,40 +1388,36 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_docs_say_what_lemonade_asks_for_on_an_l8s_install_on_the_cpu() {
+        const MIB: f64 = 1024.0 * 1024.0;
         let playbook = include_str!("../../../../docs/playbooks/lemonade-on-kubernetes.md");
         let quickstart = include_str!("../../../../docs/playbooks/quickstart.md");
         let parallel = format!(
             "engineParallel={}",
             crate::cmd::install::CPU_ENGINE_PARALLEL
         );
-        for (doc, section, before, after, models) in [
+        // Each counts the whole install, Lemonade's pod and the gateway's, or Lemonade's container
+        // alone, which control resizes.
+        for (doc, section, before, after, whole) in [
             (
-                playbook,
+                quickstart,
                 None,
-                "MiB: ",
-                " for Lemonade",
-                r#"models=["Qwen3-4B-Instruct-2507-GGUF"]"#,
+                "and the install asks it for ",
+                " MiB.",
+                true,
             ),
             (
                 playbook,
                 Some("## Give each person a key"),
                 "Lemonade's pod asks Kubernetes for ",
                 " MiB of memory for the two",
-                r#"models=["Qwen3-4B-Instruct-2507-GGUF"]"#,
-            ),
-            (
-                quickstart,
-                Some("## 5. Give bob a key with a label"),
-                "Lemonade's pod then asks for ",
-                " MiB of memory",
-                r#"models=["Qwen3-4B-Instruct-2507-GGUF","Qwen3-0.6B-GGUF"]"#,
+                false,
             ),
         ] {
             let doc = doc.replace('\r', "");
             let (_, said) = doc.split_once(before).unwrap();
             let (said, _) = said.split_once(after).unwrap();
             let said: f64 = said.replace(',', "").parse().unwrap();
-            let mut set = vec!["--set", &parallel, "--set-json", models];
+            let mut set = vec!["--set", &parallel];
             let engines = section.map(|section| {
                 let (_, block) = doc.split_once(section).unwrap();
                 let (head, block) = block.split_once("```yaml\n").unwrap();
@@ -1438,13 +1434,36 @@ mod tests {
             if let Some(engines) = &engines {
                 set.extend(["--set-json", engines]);
             }
-            // The docs count Lemonade's container, which control resizes; its pod's other is 32 MiB.
+            let manifests = rendered(&chart(), &set);
+            let gateway: f64 = manifests
+                .iter()
+                .filter(|m| {
+                    m.get("kind").and_then(Value::as_str) == Some("Deployment")
+                        && m.pointer("/metadata/labels/app.kubernetes.io~1component")
+                            .and_then(Value::as_str)
+                            == Some("gateway")
+                })
+                .flat_map(|m| {
+                    m.pointer("/spec/template/spec/containers")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                })
+                .filter_map(|c| bytes(c.pointer("/resources/requests/memory")?.as_str()?))
+                .sum();
+            assert!(gateway > 0.0);
+            // Lemonade's pod's other container asks for 32 MiB.
+            let lemonade = if whole {
+                said * MIB - gateway
+            } else {
+                (said + 32.0) * MIB
+            };
             assert_eq!(
-                lemonade_requests(&rendered(&chart(), &set))
+                lemonade_requests(&manifests)
                     .into_iter()
                     .map(|(name, requested, _)| (name, requested))
                     .collect::<Vec<_>>(),
-                vec![("lemonade".to_owned(), (said + 32.0) * 1024.0 * 1024.0)],
+                vec![("lemonade".to_owned(), lemonade)],
                 "{before}{said}{after}"
             );
         }

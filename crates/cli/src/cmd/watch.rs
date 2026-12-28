@@ -28,7 +28,7 @@ const REFRESH: Duration = Duration::from_secs(2);
 /// How often the screen is drawn, which moves the requests in flight along.
 const FRAME: Duration = Duration::from_millis(150);
 
-/// The requests kept, oldest dropped first.
+/// The requests kept: the oldest that ended dropped first, so one still running keeps its start.
 const KEPT: usize = 500;
 
 /// The samples each host's sparkline keeps, one a refresh.
@@ -60,8 +60,10 @@ struct Fields {
     denial: Option<String>,
     #[serde(rename = "user.id")]
     user: Option<String>,
-    #[serde(rename = "gen_ai.conversation.id")]
-    session: Option<String>,
+    #[serde(rename = "mcp.session.id")]
+    mcp_session: Option<String>,
+    #[serde(rename = "jsonrpc.request.id")]
+    call: Option<String>,
     #[serde(rename = "l8s.label")]
     label: Option<String>,
     #[serde(rename = "l8s.request")]
@@ -89,6 +91,9 @@ pub enum Asked {
     Models,
     /// A tool, by its Tool's name, through `/mcp`.
     Tool(String),
+    /// A tool call turned away for its key's calls running, whose decision has no line with its
+    /// MCP session and JSON-RPC id.
+    Unmatched,
     /// The list of tools.
     Tools,
     /// Anything, with a key the gateway didn't take.
@@ -120,7 +125,8 @@ pub struct Row {
     /// When it opened, unless it never did, or the watch began after.
     opened: Option<Timestamp>,
     user: Option<String>,
-    session: Option<String>,
+    /// A tool call's MCP session and JSON-RPC id, once its line names both.
+    call: Option<(String, String)>,
     label: Option<String>,
     asked: Asked,
     engine: Option<String>,
@@ -139,7 +145,7 @@ impl Row {
             request: fields.request,
             opened: Some(at),
             user: fields.user.clone(),
-            session: fields.session.clone(),
+            call: fields.mcp_session.clone().zip(fields.call.clone()),
             label: fields.label.clone(),
             asked,
             engine: fields.engine.clone(),
@@ -206,6 +212,7 @@ impl Row {
             Asked::Model(None) => "any model".to_owned(),
             Asked::Models => "the models".to_owned(),
             Asked::Tool(tool) => format!("tool {tool}"),
+            Asked::Unmatched => "an unmatched tool call".to_owned(),
             Asked::Tools => "the tools".to_owned(),
             Asked::Key => "a key".to_owned(),
         }
@@ -322,9 +329,11 @@ impl Trace {
                 if let Some(model) = &fields.model {
                     row.asked = Asked::Model(Some(model.clone()));
                 }
-                if forbidden {
-                    row.denied.clone_from(&fields.denial);
-                }
+                row.denied = if forbidden {
+                    fields.denial.clone()
+                } else {
+                    None
+                };
                 None
             }
             "request_completed" => {
@@ -337,19 +346,22 @@ impl Trace {
             }
             "request_failed" => self.end(pod, at, fields, Outcome::Failed(fields.error.clone())),
             "request_refused" if fields.request.is_some() => self.end(pod, at, fields, refused()),
-            "request_refused" => {
-                if fields.denial.as_deref() == Some("too_many_tool_calls")
-                    && let Some(call) = self.rows.iter_mut().rev().find(|row| {
-                        row.pod == pod
-                            && row.ended.is_none()
-                            && matches!(row.asked, Asked::Tool(_))
-                            && row.session.is_some()
-                            && row.session == fields.session
-                    })
-                {
-                    call.ended = Some((at, refused()));
-                    return Some(call.clone());
+            "request_refused" if fields.denial.as_deref() == Some("too_many_tool_calls") => {
+                let call = fields.mcp_session.clone().zip(fields.call.clone());
+                let decided = self.rows.iter_mut().rev().find(|row| {
+                    row.pod == pod
+                        && call.is_some()
+                        && row.call == call
+                        && matches!(row.asked, Asked::Tool(_))
+                        && matches!(row.ended, None | Some((_, Outcome::Allowed)))
+                });
+                if let Some(decided) = decided {
+                    decided.ended = Some((at, refused()));
+                    return Some(decided.clone());
                 }
+                Some(self.push(Row::new(pod, at, fields, Asked::Unmatched).settled(at, refused())))
+            }
+            "request_refused" => {
                 let mut row = Row::new(pod, at, fields, Asked::Model(None));
                 row.opened = None;
                 Some(self.push(row.settled(at, refused())))
@@ -375,7 +387,8 @@ impl Trace {
 
     fn push(&mut self, row: Row) -> Row {
         if self.rows.len() == KEPT {
-            self.rows.pop_front();
+            let oldest = self.rows.iter().position(|row| row.ended.is_some());
+            self.rows.remove(oldest.unwrap_or(0));
         }
         self.rows.push_back(row.clone());
         row
@@ -423,8 +436,9 @@ impl Trace {
     }
 
     /// Settles as allowed each tool call still open that its pod's log had shown by the last
-    /// refresh, since the gateway writes a call's refusal for its key's load right after letting it
-    /// through, and returns them.
+    /// refresh, and returns them: the gateway writes a call's refusal for its key's load right after
+    /// its decision, naming it by its MCP session and JSON-RPC id, though other requests' lines can
+    /// come between.
     fn admit(&mut self) -> Vec<Row> {
         let mut admitted = Vec::new();
         for row in &mut self.rows {
@@ -648,20 +662,19 @@ enum Message {
     Key(ratatui::crossterm::event::KeyEvent),
 }
 
-/// Follows `pod`'s gateway log from `since`, or from now, sending each line, then a `Followed` once
-/// it ends; `opened` once the API server streams it, or refused to.
+/// Follows `pod`'s gateway log from `since`, sending each line, then a `Followed` once it ends;
+/// `opened` once the API server streams it, or refused to.
 async fn follow(
     pods: Api<Pod>,
     pod: String,
-    since: Option<Timestamp>,
+    since: Timestamp,
     sender: mpsc::UnboundedSender<Message>,
     opened: oneshot::Sender<()>,
 ) {
     let params = LogParams {
         container: Some("gateway".to_owned()),
         follow: true,
-        since_time: since,
-        tail_lines: since.is_none().then_some(0),
+        since_time: Some(since),
         ..LogParams::default()
     };
     let stream = pods.log_stream(&pod, &params).await;
@@ -702,13 +715,13 @@ struct Watcher {
 }
 
 impl Watcher {
-    /// Follows `pod`'s log, from where it was last read, or from `since`, unless it follows it
-    /// already; the receiver hears once its log streams.
-    fn follow(&mut self, pod: &str, since: Option<Timestamp>) -> oneshot::Receiver<()> {
+    /// Follows `pod`'s log, from where it was last read, or from when the watch began, unless it
+    /// follows it already; the receiver hears once its log streams.
+    fn follow(&mut self, pod: &str) -> oneshot::Receiver<()> {
         let (opened, streams) = oneshot::channel();
         if self.following.insert(pod.to_owned()) {
             let newest = self.app.trace.seen.get(pod).and_then(BTreeSet::last);
-            let since = newest.map(|(at, _)| *at).or(since);
+            let since = newest.map_or(self.started, |(at, _)| *at);
             let follow = follow(
                 self.pods.clone(),
                 pod.to_owned(),
@@ -750,7 +763,7 @@ impl Watcher {
                         .collect();
                     ended.extend(self.app.trace.lose(|pod| !live.contains(pod), now));
                     for pod in gateways {
-                        drop(self.follow(pod, Some(self.started)));
+                        drop(self.follow(pod));
                     }
                 }
                 if self.plain {
@@ -804,10 +817,7 @@ pub async fn watch(client: Client, settings: &Settings, look: Look) -> Result<()
         zone,
     };
     watcher.app.compact = look == Look::Compact;
-    let streams: Vec<_> = gateways
-        .iter()
-        .map(|pod| watcher.follow(pod, None))
-        .collect();
+    let streams: Vec<_> = gateways.iter().map(|pod| watcher.follow(pod)).collect();
     futures::future::join_all(streams).await;
     let refresher = {
         let sender = sender.clone();
@@ -868,6 +878,8 @@ pub async fn watch(client: Client, settings: &Settings, look: Look) -> Result<()
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::AsyncReadExt;
+
     use super::*;
     use crate::config::{Dirs, File, Flags};
 
@@ -1171,9 +1183,8 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn a_tool_call_turned_away_for_its_key_s_load_shows_once_as_refused() {
+    async fn a_refusal_for_its_key_s_load_marks_the_call_its_mcp_session_and_id_name() {
         let pod = "lemonade-gateway-0";
-        let unreachable = kube::Config::new("http://127.0.0.1:1".parse().unwrap());
         let started = Timestamp::from_second(1_797_652_000).unwrap();
         let listed = || Snapshot {
             hosts: Vec::new(),
@@ -1182,79 +1193,95 @@ mod tests {
             problems: Vec::new(),
             gateways: Ok(BTreeSet::from([pod.to_owned()])),
         };
-        let mut watcher = Watcher {
-            pods: Api::namespaced(Client::try_from(unreachable).unwrap(), "lemonade"),
-            sender: mpsc::unbounded_channel().0,
-            following: BTreeSet::from([pod.to_owned()]),
-            started,
-            plain: false,
-            zone: TimeZone::UTC,
-            app: screen::App::new(listed(), TimeZone::UTC),
-        };
-        let audit = |at: &str, session: &str, action: &str, reason: Option<&str>| {
-            let mut fields = serde_json::json!({
-                "event.name": "l8s.decision",
-                "l8s.action": action,
-                "l8s.decision": if reason.is_some() { "forbid" } else { "allow" },
-                "user.id": "aae58171-e659-4133-98d0-5cc7376fb90f",
-                "gen_ai.conversation.id": session,
-                "l8s.label": "finance",
-            });
-            if let Some(reason) = reason {
-                fields["l8s.reason"] = reason.into();
-            } else {
-                fields["gen_ai.tool.name"] = "runner".into();
-            }
-            let line = serde_json::json!({
-                "timestamp": format!("2026-12-19T03:48:{at}Z"),
+        let audit = |tool: Option<&str>, session: &str, id: Option<&str>| {
+            serde_json::json!({
+                "timestamp": "2026-12-19T03:48:00.000100Z",
                 "level": "INFO",
-                "fields": fields,
+                "fields": {
+                    "event.name": "l8s.decision",
+                    "l8s.action": if tool.is_some() { "tool_call" } else { "request_refused" },
+                    "l8s.decision": if tool.is_some() { "allow" } else { "forbid" },
+                    "l8s.reason": tool.is_none().then_some("too_many_tool_calls"),
+                    "user.id": "aae58171-e659-4133-98d0-5cc7376fb90f",
+                    "l8s.label": "finance",
+                    "gen_ai.tool.name": tool,
+                    "mcp.session.id": session,
+                    "jsonrpc.request.id": id,
+                },
                 "target": "audit",
-            });
-            Message::Line {
-                pod: pod.to_owned(),
-                text: line.to_string(),
-            }
+            })
+            .to_string()
         };
-        let busy = "4865b5df-ed8e-4287-9ad3-a035242eabf5";
-        let free = "6aeb907b-f985-4382-90a2-5eaca0b60a2c";
-        for line in [
-            audit("00.000100", busy, "tool_call", None),
-            audit("00.000200", free, "tool_call", None),
-            audit(
-                "00.000300",
-                busy,
-                "request_refused",
-                Some("too_many_tool_calls"),
+        let (one, other) = ("1a2b", "3c4d");
+        let refused = "refused: too many tool calls";
+        for (lines, shown) in [
+            (
+                [
+                    audit(Some("runner"), one, Some("1")),
+                    audit(Some("search"), one, Some("2")),
+                    audit(None, one, Some("1")),
+                ],
+                vec![
+                    format!("tool runner  {refused}"),
+                    "tool search  allowed".to_owned(),
+                ],
+            ),
+            (
+                [
+                    audit(Some("runner"), one, Some("3")),
+                    audit(Some("search"), other, Some("3")),
+                    audit(None, one, Some("3")),
+                ],
+                vec![
+                    format!("tool runner  {refused}"),
+                    "tool search  allowed".to_owned(),
+                ],
+            ),
+            (
+                [
+                    audit(Some("runner"), one, None),
+                    audit(Some("search"), other, Some("4")),
+                    audit(None, one, None),
+                ],
+                vec![
+                    "tool runner  allowed".to_owned(),
+                    "tool search  allowed".to_owned(),
+                    format!("an unmatched tool call  {refused}"),
+                ],
             ),
         ] {
-            assert!(!watcher.handle(line));
-        }
-        let open = |watcher: &Watcher| {
-            watcher
+            let unreachable = kube::Config::new("http://127.0.0.1:1".parse().unwrap());
+            let mut watcher = Watcher {
+                pods: Api::namespaced(Client::try_from(unreachable).unwrap(), "lemonade"),
+                sender: mpsc::unbounded_channel().0,
+                following: BTreeSet::from([pod.to_owned()]),
+                started,
+                plain: false,
+                zone: TimeZone::UTC,
+                app: screen::App::new(listed(), TimeZone::UTC),
+            };
+            for (n, text) in lines.into_iter().enumerate() {
+                let text = text.replace(".000100Z", &format!(".00010{n}Z"));
+                assert!(!watcher.handle(Message::Line {
+                    pod: pod.to_owned(),
+                    text,
+                }));
+            }
+            for _ in 0..2 {
+                assert!(!watcher.handle(Message::Snapshot(Box::new(listed()), started)));
+            }
+            let rows: Vec<String> = watcher
                 .app
                 .trace
                 .rows()
-                .filter(|row| row.ended.is_none())
-                .count()
-        };
-        assert!(!watcher.handle(Message::Snapshot(Box::new(listed()), started)));
-        assert_eq!(open(&watcher), 1);
-        assert!(!watcher.handle(Message::Snapshot(Box::new(listed()), started)));
-        assert_eq!(open(&watcher), 0);
-        let shown: Vec<String> = watcher
-            .app
-            .trace
-            .rows()
-            .map(|row| row.plain(&people(), &TimeZone::UTC))
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                "03:48:00  alice  finance  tool runner  refused: too many tool calls",
-                "03:48:00  alice  finance  tool runner  allowed",
-            ]
-        );
+                .map(|row| row.plain(&people(), &TimeZone::UTC))
+                .collect();
+            let want: Vec<String> = shown
+                .iter()
+                .map(|shown| format!("03:48:00  alice  finance  {shown}"))
+                .collect();
+            assert_eq!(rows, want);
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -1286,6 +1313,94 @@ mod tests {
             .is_ok();
         reading.abort();
         assert!(all, "only {} of 3 hosts read at once", *asks.borrow());
+    }
+
+    #[test]
+    fn a_request_granted_again_after_its_engine_went_fails_as_it_failed() {
+        let lines: Vec<&str> = LOG.lines().skip(15).take(3).collect();
+        let mut refused: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
+        refused["timestamp"] = "2026-12-19T03:47:21.821620Z".into();
+        let fields = &mut refused["fields"];
+        fields["l8s.decision"] = "forbid".into();
+        fields["l8s.reason"] = "unknown_deployment".into();
+        fields["l8s.deployment"] = "lemonade-finance-gone".into();
+        for field in ["gen_ai.request.model", "k8s.node.name"] {
+            fields.as_object_mut().unwrap().remove(field);
+        }
+        let refused = refused.to_string();
+        let mut trace = Trace::default();
+        let ended: Vec<String> = [lines[0], &refused, lines[1], lines[2]]
+            .into_iter()
+            .flat_map(|line| trace.take("lemonade-gateway-0", line))
+            .map(|row| row.plain(&people(), &TimeZone::UTC))
+            .collect();
+        assert_eq!(
+            ended,
+            [
+                "03:47:23  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  failed in 1.4s"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_request_still_running_outlasts_the_ended_ones_the_trace_lets_go() {
+        let lines: Vec<&str> = LOG.lines().take(3).collect();
+        let key = LOG.lines().nth(13).unwrap();
+        let mut trace = Trace::default();
+        for line in &lines[..2] {
+            trace.take("lemonade-gateway-0", line);
+        }
+        for refused in 0..KEPT {
+            let at = format!("03:47:{:02}.{:06}Z", 21 + refused / 100, refused % 100);
+            trace.take("lemonade-gateway-0", &key.replace("03:47:21.604836Z", &at));
+        }
+        let ended: Vec<String> = trace
+            .take("lemonade-gateway-0", lines[2])
+            .iter()
+            .map(|row| row.plain(&people(), &TimeZone::UTC))
+            .collect();
+        assert_eq!(
+            ended,
+            [
+                "03:47:20  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  completed in 0.1s"
+            ]
+        );
+        assert_eq!(trace.rows().count(), KEPT);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_gateway_s_log_is_followed_from_when_the_watch_began() {
+        let api = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", api.local_addr().unwrap());
+        let client = Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap();
+        let started = Timestamp::from_second(1_797_652_000).unwrap();
+        let snapshot = Snapshot {
+            hosts: Vec::new(),
+            engines: Vec::new(),
+            people: people(),
+            problems: Vec::new(),
+            gateways: Ok(BTreeSet::new()),
+        };
+        let mut watcher = Watcher {
+            pods: Api::namespaced(client, "lemonade"),
+            sender: mpsc::unbounded_channel().0,
+            following: BTreeSet::new(),
+            started,
+            plain: false,
+            zone: TimeZone::UTC,
+            app: screen::App::new(snapshot, TimeZone::UTC),
+        };
+        drop(watcher.follow("lemonade-gateway-0"));
+        let (mut asked, _) = api.accept().await.unwrap();
+        let mut head = vec![0; 4096];
+        let read = asked.read(&mut head).await.unwrap();
+        let head = String::from_utf8_lossy(&head[..read]);
+        let line = head.lines().next().unwrap_or_default();
+        let since = started.to_string().replace(':', "%3A");
+        assert!(
+            line.contains(&format!("sinceTime={since}")) && !line.contains("tailLines"),
+            "{line}"
+        );
     }
 
     #[test]

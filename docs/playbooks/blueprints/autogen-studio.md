@@ -41,13 +41,13 @@ Checked with its chart 0.5.9, from the commit [Run AMD's solution blueprints](RE
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-autogen-studio.tar,rewrite-timestamp=true,name=l8s-bp-autogen-studio:0.5.9 deploy/blueprints/autogen-studio/image
-   tar -xOf l8s-bp-autogen-studio.tar index.json | jq -e '.manifests[0].digest == "sha256:2743c013ec01df3812cd5ab44068e5acfcae808e7d4ecc3d520b46bba431c1e9"'
+   tar -xOf l8s-bp-autogen-studio.tar index.json | jq -e '.manifests[0].digest == "sha256:e69551d2dc24461b784b268458a6b13ef9feddf3476c58b57040d5933eb59fae"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-autogen-studio.tar,rewrite-timestamp=true,name=l8s-bp-autogen-studio:0.5.9 deploy/blueprints/autogen-studio/image
-   if ((tar -xOf l8s-bp-autogen-studio.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:2743c013ec01df3812cd5ab44068e5acfcae808e7d4ecc3d520b46bba431c1e9") { throw "l8s-bp-autogen-studio.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-autogen-studio.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:e69551d2dc24461b784b268458a6b13ef9feddf3476c58b57040d5933eb59fae") { throw "l8s-bp-autogen-studio.tar isn't the image this playbook names" }
    ```
 
 4. Install it, and wait for it. The same lines run in either shell:

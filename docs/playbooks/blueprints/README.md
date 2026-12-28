@@ -23,12 +23,7 @@ Each uses Qwen3-VL-8B-Instruct unless it says otherwise:
 
 Each playbook says what other models work. CI runs every playbook's steps as written, on kind on the CPU, in bash and then in PowerShell 7 on Linux: MRI analysis, agentic RAG, AutoGen Studio, and chat's LibreChat on each pull request, and the other eight each night. Windows PowerShell 5.1 hasn't run them. A few also ran on Strix Halo GPUs, as their playbooks say.
 
-AMD's other blueprints have no playbook yet. From reading their charts and code at the same commit:
-
-- **In progress:** continuedev-assistant, whose autocomplete needs `/v1/completions`, which the gateway doesn't serve; fintech-fraud-detection, with graph and XGBoost models on GPUs of its own, and no LLM; and retail-assistant, with CLIP image embeddings, which the gateway doesn't serve.
-- **Should work with settings:** med-assist, which needs a Whisper model and its own UDP LoadBalancer, takes the first model `/v1/models` lists, and waits for the model without the key; and telecom-assistant, which needs Whisper and Kokoro models, gpt-oss-20b in place of its large default, gpt-oss-120b, and waits without the key.
-- **Needs a blueprint change:** llm-router, whose classifier embeds without a key, whose one classifier key sends every tag's prompts to one engine, and which drops tools, `response_format`, and images.
-- **Out of scope:** fintech-kyc-onboarding as packaged, whose back end always requests a GPU and runs `rocminfo`; protein-prediction, OpenFold3 on an MI300X, with no LLM; and video-intelligence, with GPU pods of its own, CLIP, and embeddings without a key.
+AMD's other blueprints have no playbook yet: continuedev-assistant, fintech-fraud-detection, fintech-kyc-onboarding, llm-router, med-assist, protein-prediction, retail-assistant, telecom-assistant, and video-intelligence. Some need routes the gateway doesn't serve, and some run no LLM ([#178](https://github.com/lemonade-sdk/lemonnetes/issues/178)).
 
 ## What Lemonnetes hosts, and what it doesn't
 
@@ -96,7 +91,7 @@ Blueprints' own defaults, such as Llama 3.3 70B, aren't in the [catalog](../mode
 - **Models that think first,** such as Qwen3.6-35B-A3B, can run out of a blueprint's token or time limits, as in [preventative healthcare](preventative-healthcare.md).
 - **Blueprints at one tag share its engines,** with each other and with people's chats and agents. A blueprint adds no GPU memory unless it needs a model or tags no engine serves.
 - **Each further engine of Qwen3.6-35B-A3B** takes about 25 to 28 GiB of GPU memory, by its `ctxSize` and slots. [Size engines](../models.md#size-engines) has the rest.
-- **An engine runs 4 requests at once,** `engineParallel`, and holds 32 more waiting. A request that waits 300 seconds for a slot, `gateway.slotWaitSeconds`, gets 429 `engine_busy`. A blueprint that sends many at once takes its turn with everyone else at its tags.
+- **An engine's slots and queue** are shared by everyone at its tags ([bounds](../../design.md#bounds-before-and-after-the-key)).
 
 ## Build a blueprint's image
 

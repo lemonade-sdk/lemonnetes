@@ -83,14 +83,5 @@
 "./l8s install --values upgrade.yaml" = "The Linux form of the PowerShell block, which upgrade-windows runs from the latest release's README install"
 ".\\l8s.exe install --values upgrade.yaml" = "upgrade-windows checks this block's two lines, and runs its install line with the build job's CLI in place of the download"
 
-["docs/playbooks/upgrade.md"."## Move to the new networks"]
-"certificates.cert-manager.io" = "Part of the move, which uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
-"mkdir -m 700 ~/l8s-upgrade" = "Part of the move, which uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
-"> open-webui-volume.txt" = "Part of the move, which uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
-"> gateway-tls.json" = "Part of the move, which uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
-"sudo k3s-uninstall.sh" = "Uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
-"~/l8s install --values values.yaml" = "Part of the move, which uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
-"sudo mv /var/lib/l8s-upgrade/open-webui" = "Part of the move, which uninstalls K3s from the host, as no CI job may. The move was run by hand on K3s in a container"
-
 ["docs/playbooks/models.md"."## What restarts Lemonade"]
 "--from-file=token=" = "Needs a Hugging Face token from an account that accepted a gated repository's terms"

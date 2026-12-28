@@ -721,7 +721,14 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
     saved = json.loads(kubectl("get", "tool", "code-runner", "-o", "json"))
     kubectl("delete", "tool", "code-runner")
     try:
-        refused = mcp.run("python", "print(1)")
+        # Control decides from its watch of Tools, which sees the deletion a moment after kubectl returns.
+        deadline = time.monotonic() + 10
+        while "error" not in (refused := mcp.run("python", "print(1)")):
+            assert time.monotonic() < deadline, (
+                "control still ran the deleted tool",
+                refused,
+            )
+            time.sleep(0.5)
         assert refused["error"]["message"].startswith("unknown_tool"), refused
         project_now("code-runner", served=False)
         # Three times kubelet's sync period, for a slow VM, in case the annotation didn't sync the pod.

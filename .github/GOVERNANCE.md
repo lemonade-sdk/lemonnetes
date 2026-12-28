@@ -14,7 +14,7 @@ Lemonnetes has one maintainer today. Each maintainer is listed here with their n
 
 ## Decisions
 
-Small changes are decided in their pull requests. Anything bigger, such as a new component or dependency, starts with an issue, as [CONTRIBUTING.md](CONTRIBUTING.md#issues-and-pull-requests) says. A design goes in [docs/proposals](../docs/proposals), with an issue labeled `rfc:open-for-comment` for discussion. Anyone may comment, and the maintainer decides, on the issue or pull request.
+Small changes are decided in their pull requests. Anything bigger, such as a new component or dependency, starts with an issue, as [CONTRIBUTING.md](CONTRIBUTING.md#issues-and-pull-requests) says. A design goes in an issue labeled `rfc:open-for-comment`, for discussion. Anyone may comment, and the maintainer decides, on the issue or pull request.
 
 ## Moving up
 

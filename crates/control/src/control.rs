@@ -27,7 +27,7 @@ use crate::wire::{KeyHash, Name};
 
 mod tools;
 
-pub use tools::TAGS_HEADER;
+pub use tools::{TAGS_HEADER, ToolCall};
 
 /// How long a kind may fail before control stops deciding from its cache. An API server that
 /// stops answering fails each kind's round-trip within 15 s, so while it doesn't answer, a
@@ -1517,6 +1517,10 @@ struct Audit<'a> {
     deployment: Option<&'a str>,
     node: Option<&'a str>,
     tool: Option<&'a str>,
+    /// A tool call's MCP session, by the hash of its ID.
+    mcp_session: Option<&'a str>,
+    /// A tool call's JSON-RPC id.
+    jsonrpc_request: Option<&'a str>,
     answer: Option<&'static str>,
     /// The kind of error the engine reported, for a request that failed.
     error: Option<&'a str>,
@@ -1572,6 +1576,8 @@ impl<'a> Audit<'a> {
                 l8s.deployment = self.deployment,
                 k8s.node.name = self.node,
                 gen_ai.tool.name = self.tool,
+                mcp.session.id = self.mcp_session,
+                jsonrpc.request.id = self.jsonrpc_request,
                 l8s.answer = self.answer,
                 error.type = self.error,
             }
