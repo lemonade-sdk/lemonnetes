@@ -23,7 +23,7 @@ Each uses Qwen3-VL-8B-Instruct unless it says otherwise:
 
 Each playbook says what other models work. CI runs every playbook's steps as written, on kind on the CPU, in bash and then in PowerShell 7 on Linux: MRI analysis, agentic RAG, AutoGen Studio, and chat's LibreChat on each pull request, and the other eight each night. Windows PowerShell 5.1 hasn't run them. A few also ran on Strix Halo GPUs, as their playbooks say.
 
-AMD's other blueprints have no playbook yet: continuedev-assistant, fintech-fraud-detection, fintech-kyc-onboarding, llm-router, med-assist, protein-prediction, retail-assistant, telecom-assistant, and video-intelligence. Some need routes the gateway doesn't serve, and some run no LLM.
+AMD's other blueprints have no playbook yet: continuedev-assistant, fintech-fraud-detection, fintech-kyc-onboarding, llm-router, med-assist, protein-prediction, retail-assistant, telecom-assistant, and video-intelligence. Some need routes the gateway doesn't serve, and some run no LLM ([#178](https://github.com/lemonade-sdk/lemonnetes/issues/178)).
 
 ## What Lemonnetes hosts, and what it doesn't
 
