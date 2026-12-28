@@ -196,7 +196,7 @@ enum Command {
     /// each problem found, with its fix. Exits 1 unless all are ready, or with an expired
     /// certificate.
     Status,
-    /// Browse the chart's catalog, and add, list, load, and unload models.
+    /// Browse the chart's catalog, and add and list models.
     #[command(subcommand)]
     Models(ModelsCommand),
     /// Add, list, and remove the people who get keys, with each person's clearance.
@@ -458,24 +458,6 @@ enum ModelsCommand {
         /// The tags of the keys the new engines serve, comma-separated. None: keys with no tags.
         #[arg(long, value_delimiter = ',')]
         label: Vec<String>,
-    },
-    /// Load a model in Lemonade, with Lemonade's own options after its name: on each host whose
-    /// engines serve it, or every host if none does.
-    Load {
-        /// Only on the Lemonade on this Node; give it before the model's name.
-        #[arg(long, value_name = "NODE")]
-        host: Option<String>,
-        name: String,
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        options: Vec<String>,
-    },
-    /// Unload a model from Lemonade: on each host whose engines serve it, or every host if none
-    /// does.
-    Unload {
-        /// Only on the Lemonade on this Node.
-        #[arg(long, value_name = "NODE")]
-        host: Option<String>,
-        name: String,
     },
 }
 
@@ -850,23 +832,6 @@ impl ModelsCommand {
                 } else {
                     plan.run(settings).await?;
                 }
-            }
-            ModelsCommand::Load {
-                host,
-                name,
-                options,
-            } => {
-                models::check_load(&name, &options)?;
-                models::check_engine_load_live(settings, &name, &options).await?;
-                let args = ["load".to_owned(), name.clone()]
-                    .into_iter()
-                    .chain(models::cache_off(options))
-                    .collect();
-                models::lemonade(settings, &name, args, host.as_deref(), dry_run).await?;
-            }
-            ModelsCommand::Unload { host, name } => {
-                let args = vec!["unload".to_owned(), name.clone()];
-                models::lemonade(settings, &name, args, host.as_deref(), dry_run).await?;
             }
         }
         Ok(())

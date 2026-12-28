@@ -88,7 +88,6 @@ A host routes its pods', Services', and Docker networks' addresses to them, so a
 - **`node add`, `node token`, and `join`** join a host, with a token that pins the cluster's CA.
 - **`connect`** sets up an apps' namespace: restricted Pod Security, the gateway's CA, a NetworkPolicy, and a key Secret. Only a public key reaches the internet ([how](security.md#agents-and-apps)).
 - **`models add`** upgrades with a model from the chart's catalog.
-- **`models load` and `unload`** run `lemonade` in Lemonade's pod. `load` refuses the options the chart refuses in a model's arguments ([which](playbooks/models.md#what-lemonade-features-work-and-how-to-set-them)), and any that would replace an engine's slots and cache flags.
 - **`status`** reads each GPU's memory and each engine's slots and load, then names each problem it recognizes with its fix.
 
 ### The hardware

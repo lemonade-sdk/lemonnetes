@@ -67,7 +67,6 @@
 "--reset-then-reuse-values" = "Upgrades to the released chart. The K3s upgrade job runs the same upgrade with this commit's chart"
 "helm -n lemonade rollback lemonade" = "Rolls back to the previous revision. The K3s upgrade job rolls back to the base chart's by its number"
 "dns=" = "Changes the host: K3s's resolv.conf, with sudo"
-"l8s models load Qwen3-4B-Instruct-2507-GGUF --ctx-size 8192" = "Sizes the context for a GPU's memory. The CPU jobs install with a settings.ctx_size of 8192"
 "l8s install --values ctx.yaml" = "Sizes the context for a GPU's memory. The CPU jobs install with a settings.ctx_size of 8192"
 "gpu.yaml" = "Needs an AMD GPU"
 "k3s-killall.sh" = "Changes the host: stops K3s's pods, with sudo"

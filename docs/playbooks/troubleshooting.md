@@ -188,13 +188,7 @@ The port-forward ended with the old pod. Start it again.
 
 Lemonade sizes the context itself: on a Strix Halo, Qwen3-4B-Instruct-2507 took about 39 GiB, against under 4 GiB at 8,192 tokens.
 
-**Fix:** try a size first:
-
-```bash
-l8s models load Qwen3-4B-Instruct-2507-GGUF --ctx-size 8192
-```
-
-To keep it, set an engine's `ctxSize`, or every model's size in a values file, such as `ctx.yaml`:
+**Fix:** set an engine's `ctxSize`, or every model's size in a values file, such as `ctx.yaml`:
 
 ```yaml
 settings:

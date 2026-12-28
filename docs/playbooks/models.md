@@ -184,7 +184,7 @@ kubectl -n lemonade port-forward svc/lemonade-lemonade 13305
 | `/v1/audio/transcriptions`, `/v1/audio/speech`, and `/v1/images/generations` | With a `whispercpp`, `kokoro`, or `sd-cpp` model, uploads only | Yes |
 | Ollama's `/api/chat` and others | No | From an app that sends the key |
 | Lemonade's `/mcp` | No; the gateway's `/mcp` serves [shared tools](shared-tools.md) | Yes |
-| `lemonade load` and unload | No: the gateway loads each engine | Yes; backend arguments need the `admin-api-key`, which `l8s models load` uses |
+| `lemonade load` and unload | No: the gateway loads each engine | Yes; backend arguments need the `admin-api-key` |
 | `lemonade pull`, update, and delete | No | No: [declare models](#declare-models) instead |
 | Lemonade's router, `collection.router` models | No: the gateway picks the engine by the key's label | No |
 | Cloud offload and telemetry | No | No: the pod removes them, since data would leave the host |
@@ -204,7 +204,6 @@ To configure Lemonade, set these in values:
 - **Flags it adds:** `llamacpp` and `llamacpp-hrx` models run with `--cache-ram 0` ([why](../design.md#llamacpps-host-memory-cache-off)), and their engines with `-fa on`, unless the model sets flash attention ([findings](../findings.md#two-engine-flags-changed-speed-the-others-measured-didnt-help)). An `embeddings` or `reranking` engine gets `-b` and `-ub` of its `ctxSize`, since llama-server can't split one input across batches. A `moe: true` model gets `-b 2048 -ub 2048`, which sped up mixture-of-experts models' prefill in the same findings. A model that sets either keeps its own.
 - **Flags it refuses:** the host-memory prompt cache, a shared KV cache, and saved slots, in any model's arguments and in `settings.llamacpp`'s or `settings.hrx`'s, and slots in a model an engine serves. Those settings, which Lemonade adds to every model's arguments, also can't set a batch, slots, or flash attention: set them in the model's own. A flag spelled two ways, such as `--ubatch_size` and `--ubatch-size`, is refused too.
 - **No eviction yet:** the chart refuses `auto_evict` and the other eviction settings, since eviction would unload engines the gateway counts as loaded.
-- **`l8s models load`** refuses the same flags, and adds `--cache-ram 0`. For a model an engine serves, it refuses arguments outright: set them in values.
 
 ## Thinking and sampling
 
