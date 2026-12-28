@@ -4,6 +4,8 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+use aws_lc_rs::digest::{SHA256, digest};
+
 #[test]
 fn install_keeps_a_packaged_chart_s_full_path_for_later_commands() {
     let dir = std::env::temp_dir().join(format!("l8s-test-packaged-{}", std::process::id()));
@@ -53,7 +55,9 @@ fn install_keeps_a_packaged_chart_s_full_path_for_later_commands() {
 fn a_released_chart_pulled_once_lists_its_catalog_offline() {
     let dir = std::env::temp_dir().join(format!("l8s-test-cached-chart-{}", std::process::id()));
     let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
-    let cached = dir.join("cache/l8s/chart-9.9.9/lemonnetes");
+    let chart_ref = "oci://registry.invalid/charts/lemonnetes";
+    let named = hex::encode(digest(&SHA256, chart_ref.as_bytes()));
+    let cached = dir.join(format!("cache/l8s/chart-{}-9.9.9/lemonnetes", &named[..16]));
     fs::create_dir_all(&cached).unwrap();
     for file in ["catalog.yaml", "values.yaml"] {
         fs::copy(chart.join(file), cached.join(file)).unwrap();
@@ -63,7 +67,7 @@ fn a_released_chart_pulled_once_lists_its_catalog_offline() {
             "models",
             "catalog",
             "--chart",
-            "oci://registry.invalid/charts/lemonnetes",
+            chart_ref,
             "--version",
             "9.9.9",
         ])

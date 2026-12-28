@@ -227,10 +227,12 @@ fn chart_dir(settings: &Settings) -> Result<PathBuf, String> {
         .version
         .as_ref()
         .filter(|_| !Path::new(&chart.reference).is_file());
-    let dir = settings
-        .dirs
-        .cache
-        .join(released.map_or_else(|| "chart".to_owned(), |version| format!("chart-{version}")));
+    // By the chart's reference too, since another repository can publish the same version.
+    let named = hex::encode(digest(&SHA256, chart.reference.as_bytes()));
+    let dir = settings.dirs.cache.join(released.map_or_else(
+        || "chart".to_owned(),
+        |version| format!("chart-{}-{version}", &named[..16]),
+    ));
     if released.is_some() && dir.join("lemonnetes").join("catalog.yaml").is_file() {
         return Ok(dir.join("lemonnetes"));
     }
@@ -709,6 +711,31 @@ mod tests {
     use crate::config::Flags;
     use crate::plan::golden;
     use crate::test_support::FORK;
+
+    #[test]
+    fn a_released_version_s_cached_catalog_serves_only_its_own_chart() {
+        let dir = std::env::temp_dir().join(format!("l8s-catalog-cache-{}", std::process::id()));
+        let other = Settings {
+            // No Helm to pull with, so a chart not in the cache fails rather than reach a registry.
+            helm: dir.join("no-helm"),
+            ..crate::test_support::settings(
+                Flags {
+                    chart: Some("oci://registry.example/b/lemonnetes".to_owned()),
+                    chart_version: Some("1.0.0".to_owned()),
+                    ..Flags::default()
+                },
+                dir.join("config"),
+                dir.join("cache"),
+            )
+        };
+        // Another chart's 1.0.0, pulled before as l8s pulls a released version.
+        let cached = dir.join("cache/chart-1.0.0/lemonnetes");
+        fs::create_dir_all(&cached).unwrap();
+        fs::write(cached.join("catalog.yaml"), "models: {}\n").unwrap();
+        let found = chart_dir(&other);
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(found.is_err(), "{found:?}");
+    }
 
     fn released() -> Settings {
         crate::test_support::alice(Flags {

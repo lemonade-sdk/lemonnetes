@@ -781,7 +781,7 @@ async fn save_ca(client: Client, settings: &Settings, dry_run: bool) -> Result<P
     let (ca, _) = gateway_certificates(client, settings)
         .await
         .map_err(|e| format!("{e}; ask your admin for it, and pass it with --ca"))?;
-    let path = settings.dirs.config.join(format!(
+    let path = settings.cluster_dir().join(format!(
         "ca-{}-{}.pem",
         settings.namespace, settings.release
     ));
@@ -795,7 +795,7 @@ async fn save_ca(client: Client, settings: &Settings, dry_run: bool) -> Result<P
 
 /// The key apps send: `user`'s saved one, else `L8S_KEY`'s, else the one saved, if one is.
 pub fn saved_key(settings: &Settings, user: Option<&str>) -> Result<Option<String>, String> {
-    let saved = settings.dirs.keys(&settings.namespace);
+    let saved = settings.keys();
     let namespace = &settings.namespace;
     let read = |user: &str| match fs::read_to_string(saved.join(user)) {
         Ok(key) => Ok(Some(key.trim().to_owned())),
@@ -1061,19 +1061,30 @@ pub async fn forward(settings: &Settings, port: Option<u16>, dry_run: bool) -> R
     }
     let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
     let mut serving = tokio::task::JoinSet::new();
-    let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-        .await
-        .map_err(|e| format!("listening on 127.0.0.1:{port}: {e}"))?;
-    serving.spawn(serve(v4, pods.clone(), settings.selector("gateway")));
-    // Windows tries ::1 first, and waits about 2 s on a refused connection before 127.0.0.1.
-    if let Ok(v6) = TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await {
-        serving.spawn(serve(v6, pods, settings.selector("gateway")));
+    for listener in localhost(port).await? {
+        serving.spawn(serve(listener, pods.clone(), settings.selector("gateway")));
     }
     eprintln!("l8s: forwarding https://localhost:{port} to the gateway; Ctrl-C stops");
     let Some(served) = serving.join_next().await else {
         return Ok(());
     };
     served.map_err(|e| e.to_string())?
+}
+
+/// Listeners on localhost's `port`: 127.0.0.1's, and `::1`'s where the host has IPv6.
+async fn localhost(port: u16) -> Result<Vec<TcpListener>, String> {
+    let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+        .await
+        .map_err(|e| format!("listening on 127.0.0.1:{port}: {e}"))?;
+    // Windows tries ::1 first, and waits about 2 s on a refused connection before 127.0.0.1.
+    match TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await {
+        Ok(v6) => Ok(vec![v4, v6]),
+        // Another program there would get the apps that try ::1 first.
+        Err(e) if e.kind() == ErrorKind::AddrInUse => {
+            Err(format!("listening on [::1]:{port}: {e}"))
+        }
+        Err(_) => Ok(vec![v4]),
+    }
 }
 
 /// Sends each connection to `listener` to a running gateway pod, through the API server.
@@ -1139,6 +1150,21 @@ mod tests {
 
     fn service(json: serde_json::Value) -> Service {
         serde_json::from_value(json).unwrap()
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_forward_refuses_a_port_another_program_holds_on_ipv6_localhost() {
+        let Ok(taken) = std::net::TcpListener::bind((Ipv6Addr::LOCALHOST, 0)) else {
+            return;
+        };
+        let port = taken.local_addr().unwrap().port();
+        let refused = localhost(port).await.map(|listeners| listeners.len());
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|e| e.starts_with(&format!("listening on [::1]:{port}: "))),
+            "{refused:?}"
+        );
     }
 
     #[test]

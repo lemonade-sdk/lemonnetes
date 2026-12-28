@@ -333,16 +333,13 @@ fn config_steps(here: &ThisHost, settings: &Settings) -> Vec<Step> {
             ),
         )));
     }
-    // With K3s's server gone, its keys, kubeconfigs, CA, and config.json name a cluster that's gone.
+    // With K3s's server gone, every namespace's keys and certificates, its kubeconfig, and
+    // config.json name a cluster that's gone.
     if matches!(here.k3s, K3s::Server { .. }) {
         let dirs = &settings.dirs;
         steps.push(Step::Remove(vec![
-            dirs.keys(&settings.namespace),
+            settings.cluster_dir(),
             dirs.config.join("kubeconfig"),
-            dirs.config.join(format!(
-                "ca-{}-{}.pem",
-                settings.namespace, settings.release
-            )),
             dirs.file(),
             dirs.cache.clone(),
         ]));
@@ -383,7 +380,8 @@ fn release_steps(here: &ThisHost, options: Options, settings: &Settings) -> Vec<
             namespace: namespace.clone(),
             release: release.clone(),
         }));
-        steps.push(Step::Remove(vec![settings.dirs.keys(namespace)]));
+        // The definitions go, and with them every namespace's Users and keys on the cluster.
+        steps.push(Step::Remove(vec![settings.cluster_dir().join("keys")]));
     }
     steps
 }
@@ -1312,17 +1310,6 @@ mod tests {
     fn on_k3s_l8s_installed_it_removes_k3s_which_takes_the_release_and_l8s_s_files() {
         let planned = plan(&host(SERVER, true), Options::default(), &ours());
         golden("uninstall-linux", &planned);
-        // The keys, kubeconfigs, CA, and cache that only that K3s's cluster made good.
-        assert!(
-            planned.0.contains(&Step::Remove(vec![
-                PathBuf::from("/home/alice/.config/l8s/keys/lemonade"),
-                PathBuf::from("/home/alice/.config/l8s/kubeconfig"),
-                PathBuf::from("/home/alice/.config/l8s/ca-lemonade-lemonade.pem"),
-                PathBuf::from("/home/alice/.config/l8s/config.json"),
-                PathBuf::from("/home/alice/.cache/l8s"),
-            ])),
-            "{planned}"
-        );
     }
 
     #[test]
@@ -1357,14 +1344,19 @@ mod tests {
     }
 
     #[test]
-    fn remove_keys_also_removes_the_keys_l8s_key_create_saved() {
+    fn remove_keys_also_removes_the_keys_l8s_key_create_saved_in_every_namespace() {
         let options = Options {
             keep_k3s: true,
             keys: Keys::Remove,
             ..Options::default()
         };
         let planned = plan(&host(SERVER, false), options, &ours());
-        let saved = Step::Remove(vec![ours().dirs.keys("lemonade")]);
+        let other = Settings {
+            namespace: "other".to_owned(),
+            ..ours()
+        };
+        assert!(other.keys().starts_with(ours().cluster_dir().join("keys")));
+        let saved = Step::Remove(vec![ours().cluster_dir().join("keys")]);
         assert!(planned.0.contains(&saved), "{planned}");
         let kept = plan(
             &host(SERVER, false),

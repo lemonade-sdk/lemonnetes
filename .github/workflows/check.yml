@@ -666,7 +666,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [read, upgrade, download-upgrade, download-change, download-files, download-removal, download-rollback, apps]
+        shard: [read, upgrade, download-upgrade, download-change, download-files, download-removal, apps]
     env:
       # The suites' upgrades and rollbacks would otherwise prune revision 1, the base chart the last steps return to.
       HELM_MAX_HISTORY: "0"
@@ -1504,7 +1504,7 @@ jobs:
       fail-fast: false
       matrix:
         # The apps' playbooks each in a job of their own: in one, they took 13 of its 18 minutes.
-        shard: [read, upgrade, download-upgrade, download-change, download-files, download-removal, download-rollback, apps-demo, apps-open-webui, apps-dashboards]
+        shard: [read, upgrade, download-upgrade, download-change, download-files, download-removal, apps-demo, apps-open-webui, apps-dashboards]
     timeout-minutes: 100
     steps:
       - *checkout
@@ -2050,9 +2050,11 @@ jobs:
           [ "$(block '## Rename the models' '```bash')" = 'helm -n lemonade get values lemonade' ]
           [ "$(block '## Rename the models' '```yaml')" = 'models: [Qwen3-4B-Instruct-2507-GGUF]' ]
           download="curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
+          # shellcheck disable=SC2016 # PowerShell's $env: variables.
+          move='Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force'
           upgrade='.\l8s.exe install --values upgrade.yaml --allow-removal'
-          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$upgrade" ] ||
-            { echo "::error::Upgrade in place no longer runs '$download' then '$upgrade' in PowerShell; update this job with it"; exit 1; }
+          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$move"$'\n'"$upgrade" ] ||
+            { echo "::error::Upgrade in place no longer runs '$download', '$move', then '$upgrade' in PowerShell; update this job with it"; exit 1; }
           # The base release's CLI, checked against its SHA256SUMS, in the folder the README downloaded it to.
           work=$RUNNER_TEMP/upgrade && mkdir -p "$work"
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
@@ -2085,6 +2087,7 @@ jobs:
               "$(block '## Rename the models' '```bash')" \
               "\$env:L8S_CHART = 'lemonnetes-$version.tgz'" \
               "Copy-Item '$build' l8s.exe" \
+              "$move" \
               "$upgrade" \
               '.\l8s.exe key list' \
               '.\l8s.exe env | Invoke-Expression' \
@@ -2120,7 +2123,7 @@ jobs:
       fail-fast: false
       matrix:
         flavor: [kind, k0s, minikube, rke2, kubeadm]
-        shard: ${{ fromJSON(inputs.full && '["read", "upgrade", "download-upgrade", "download-change", "download-files", "download-removal", "download-rollback", "apps"]' || '["smoke"]') }}
+        shard: ${{ fromJSON(inputs.full && '["read", "upgrade", "download-upgrade", "download-change", "download-files", "download-removal", "apps"]' || '["smoke"]') }}
         include:
           # One job takes the playbook's second install path: a namespace admin installs. Without its shard, the entry
           # would join every k0s combination.
@@ -2474,7 +2477,8 @@ jobs:
           docker cp "$RUNNER_TEMP/server-config.json" "$server:/root/.config/l8s/config.json"
           docker cp "$RUNNER_TEMP/add/1.sh" "$server:/root/add.sh"
           echo "$from $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
-          docker exec -e HOME=/root -e KUBECONFIG=/etc/rancher/k3s/k3s.yaml "$server" sh -eu /root/add.sh > "$RUNNER_TEMP/add.out" 2> "$RUNNER_TEMP/add.err" &
+          # k3d's image has no curl to fetch l8s's Helm, so l8s runs the runner's, the same version, through L8S_HELM.
+          docker exec -e HOME=/root -e KUBECONFIG=/etc/rancher/k3s/k3s.yaml -e L8S_HELM=/bin/helm "$server" sh -eu /root/add.sh > "$RUNNER_TEMP/add.out" 2> "$RUNNER_TEMP/add.err" &
           add=$!
           # Until it prints l8s join's command, after switching one host to several in the grow case, or ends without it.
           for _ in $(seq 900); do
@@ -2647,7 +2651,7 @@ jobs:
           if systemctl is-active --quiet k3s || [ -e /usr/local/bin/k3s ] || sudo test -e /var/lib/rancher/k3s; then
             echo "::error::l8s uninstall left K3s"; exit 1
           fi
-          [ "$(jq -r '.k3s // "none"' ~/.config/l8s/config.json)" = none ]
+          [ ! -e ~/.config/l8s/config.json ] || { echo "::error::l8s uninstall left config.json, which names a K3s that's gone"; exit 1; }
 
       - name: Cluster state
         if: ${{ !success() }}
@@ -3214,7 +3218,9 @@ jobs:
           # 2. Say hello, then load alice's saved key again in a new terminal.
           source "$dir/try-it-hello/1.sh" > hello-answer.txt
           grep -q '[[:alnum:]]' hello-answer.txt
-          [ "$(stat -c %a "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/keys/lemonade/alice")" = 600 ]
+          # l8s saves each cluster's keys apart, and this job has one cluster.
+          saved() { echo "${XDG_CONFIG_HOME:-$HOME/.config}"/l8s/clusters/*/keys/lemonade/"$1"; }
+          [ "$(stat -c %a "$(saved alice)")" = 600 ]
           # shellcheck disable=SC2016 # the Quickstart's own line, as written
           hello=$(grep -F 'l8s chat ' "$dir/try-it-hello/1.sh")
           env -u L8S_KEY -u OPENAI_API_KEY -u OPENAI_BASE_URL -u L8S_CA bash -euo pipefail -c "$hello" > reloaded.txt
@@ -3258,9 +3264,9 @@ jobs:
           [ "$(awk '$2 == "alice"' keys.txt | wc -l)" = 2 ]
           bob=$(awk '$2 == "bob" && $3 == "[\"legal\"]" {print $1}' keys.txt)
           [ -n "$bob" ]
-          bob_key=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/keys/lemonade/bob")
+          bob_key=$(cat "$(saved bob)")
           source "$dir/close/2.sh"
-          [ ! -e "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/keys/lemonade/bob" ]
+          [ ! -e "$(saved bob)" ]
           if L8S_KEY=$bob_key l8s chat --list 2> bob-closed.txt; then
             echo "::error::The gateway still takes bob's closed key"; exit 1
           fi

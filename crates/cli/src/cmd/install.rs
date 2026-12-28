@@ -965,6 +965,7 @@ fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [St
         Step::Kube(Kube::Crds {
             path: crds,
             chart: metadata,
+            namespace: installed.namespace.clone(),
         }),
     ]
 }
@@ -3621,12 +3622,15 @@ mod tests {
             lemonade_image: Some("l8s-lemonade:dev".to_owned()),
             ..Options::default()
         };
-        let settings = settings(
-            local_chart(),
-            "C:/Users/alice/AppData/Local/l8s",
-            // Backslashes, as on Windows, so a path l8s quotes for a shell is quoted on every OS.
-            r"C:\Users\alice\AppData\Local\l8s",
-        );
+        let settings = Settings {
+            helm: PathBuf::from("C:/Users/alice/AppData/Local/l8s/helm-v4.3.3/helm.exe"),
+            ..settings(
+                local_chart(),
+                "C:/Users/alice/AppData/Local/l8s",
+                // Backslashes, as on Windows, so a path l8s quotes for a shell is quoted on every OS.
+                r"C:\Users\alice\AppData\Local\l8s",
+            )
+        };
         golden(
             "install-windows",
             &plan(&host, &options, &settings, None).unwrap().0,

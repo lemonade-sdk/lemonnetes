@@ -4,6 +4,8 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use aws_lc_rs::digest::{SHA256, digest};
+
 fn l8s(config: &Path, args: &[&str], key: Option<&str>) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_l8s"));
     command
@@ -14,11 +16,14 @@ fn l8s(config: &Path, args: &[&str], key: Option<&str>) -> Output {
             "https://192.0.2.10:13308/v1",
             "--ca",
             "ca.pem",
+            "--kubeconfig",
         ])
+        .arg(config.join("kubeconfig"))
         .env("XDG_CONFIG_HOME", config)
         .env("XDG_CACHE_HOME", config)
         .env("LOCALAPPDATA", config)
-        .env_remove("L8S_NAMESPACE");
+        .env_remove("L8S_NAMESPACE")
+        .env_remove("L8S_CONTEXT");
     match key {
         Some(key) => command.env("L8S_KEY", key),
         None => command.env_remove("L8S_KEY"),
@@ -60,7 +65,13 @@ fn env_sets_the_models_and_the_tools_urls_in_both_shells() {
 fn env_takes_the_named_person_s_saved_key_else_l8s_key_else_the_only_one_saved() {
     let dir = std::env::temp_dir().join(format!("l8s-test-env-saved-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    let saved = dir.join("l8s").join("keys").join("lemonade");
+    // l8s's directory for the cluster it reaches, by its kubeconfig, whose context it can't read.
+    let named = format!("{}\n", dir.join("kubeconfig").display());
+    let cluster = hex::encode(digest(&SHA256, named.as_bytes()));
+    let saved = dir
+        .join("l8s/clusters")
+        .join(&cluster[..16])
+        .join("keys/lemonade");
     fs::create_dir_all(&saved).unwrap();
     fs::write(saved.join("alice"), "l8s-alice\n").unwrap();
     let key = |args: &[&str], env: Option<&str>| {

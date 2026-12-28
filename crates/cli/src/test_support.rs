@@ -51,9 +51,16 @@ pub(crate) fn settings(
     crate::config::Settings::resolve(flags, crate::config::File::default(), dirs)
 }
 
-/// Settings from `flags` alone, with alice's directories.
+/// Settings from `flags` alone, with alice's Linux directories and Helm, on every OS.
 pub(crate) fn alice(flags: crate::config::Flags) -> crate::config::Settings {
-    settings(flags, "/home/alice/.config/l8s", "/home/alice/.cache/l8s")
+    let helm = format!(
+        "/home/alice/.cache/l8s/helm-{}/helm",
+        crate::cluster::helm::HELM_VERSION
+    );
+    crate::config::Settings {
+        helm: helm.into(),
+        ..settings(flags, "/home/alice/.config/l8s", "/home/alice/.cache/l8s")
+    }
 }
 
 /// A `ModelDeployment`, `name`, on Node `node`, of Model `model`, trusted for `trusted_for`, with

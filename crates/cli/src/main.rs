@@ -884,7 +884,7 @@ impl UserCommand {
                 Ok(())
             }
             UserCommand::Remove { name } => {
-                let saved = settings.dirs.keys(namespace);
+                let saved = settings.keys();
                 people::remove_user(client, namespace, &saved, &name, dry_run).await
             }
         }
@@ -948,7 +948,7 @@ impl KeyCommand {
                     );
                     outln!("{}", issued.key);
                 } else {
-                    let saved = settings.dirs.keys(namespace);
+                    let saved = settings.keys();
                     let id = String::from(KeyHash::of(&issued.key));
                     let replaced = people::save_key(&saved, &user, &issued.key).map_err(|e| {
                         format!("{e}: the key {id} was issued, and l8s key close {id} closes it")
@@ -982,7 +982,7 @@ impl KeyCommand {
                 Ok(())
             }
             KeyCommand::Close { .. } => {
-                let saved = settings.dirs.keys(namespace);
+                let saved = settings.keys();
                 let id = close.ok_or("no key to close")?;
                 people::close_key(client, namespace, &saved, id, dry_run).await
             }

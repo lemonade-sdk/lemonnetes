@@ -738,18 +738,21 @@ mod tests {
             let listed = std::process::Command::new("powershell.exe")
                 .args(["-NoProfile", "-Command", "[Security.Principal.WindowsIdentity]::GetCurrent().User.Value; (Get-Acl -LiteralPath $env:L8S_SAVED).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }"])
                 .env("L8S_SAVED", &path)
+                // PowerShell 7's module path, which CI's pwsh passes on, keeps Windows PowerShell from loading Get-Acl.
+                .env_remove("PSModulePath")
                 .output()
                 .unwrap();
+            let failed = String::from_utf8_lossy(&listed.stderr).into_owned();
             let listed = String::from_utf8(listed.stdout).unwrap();
             let mut sids = listed.lines();
             let you = sids.next().unwrap();
             let holders: Vec<&str> = sids.collect();
-            assert!(holders.contains(&you), "{listed}");
+            assert!(holders.contains(&you), "{listed}{failed}");
             assert!(
                 holders
                     .iter()
                     .all(|sid| [you, "S-1-5-18", "S-1-5-32-544"].contains(sid)),
-                "{listed}"
+                "{listed}{failed}"
             );
         }
         assert_eq!(

@@ -33,7 +33,7 @@ inputs:
       the hosts'; download-upgrade, the download tests of failed upgrades, their recovery, and rollbacks; download-change, the
       download tests of model, engine, settings, and build changes, and of Lemonade's pin checks; download-files, the download
       tests of served files that change or go, and the registrar's checks; download-removal, the download test of an engine
-      removed while it answers; download-rollback, the download test of a rollback while the changed engines answer; or none,
+      removed while it answers; or none,
       for a job whose own steps come next.
     default: all
   engines:

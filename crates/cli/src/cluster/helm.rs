@@ -114,15 +114,26 @@ pub fn fetch_helm(path: &Path) -> Result<(), String> {
         archive.split('.').next().unwrap_or_default(),
         path.file_name().unwrap_or_default().to_string_lossy()
     );
-    let unpacked = Run::new(["tar", "-xf"].into_iter().map(str::to_owned).chain([
-        downloaded.display().to_string(),
-        "-C".to_owned(),
-        dir.display().to_string(),
-        "--strip-components=1".to_owned(),
-        inside,
-    ]))
-    .run(None);
+    // Unpacked beside it, then moved into place whole, since a Helm at `path` counts as fetched.
+    let unpacking = dir.join(format!(".unpacking-{}", std::process::id()));
+    let unpacked = fs::create_dir_all(&unpacking)
+        .map_err(|e| format!("{}: {e}", unpacking.display()))
+        .and_then(|()| {
+            Run::new(["tar", "-xf"].into_iter().map(str::to_owned).chain([
+                downloaded.display().to_string(),
+                "-C".to_owned(),
+                unpacking.display().to_string(),
+                "--strip-components=1".to_owned(),
+                inside,
+            ]))
+            .run(None)
+        })
+        .and_then(|()| {
+            let name = path.file_name().unwrap_or_default();
+            fs::rename(unpacking.join(name), path).map_err(|e| format!("{}: {e}", path.display()))
+        });
     let _ = fs::remove_file(&downloaded);
+    let _ = fs::remove_dir_all(&unpacking);
     unpacked
 }
 
@@ -294,8 +305,13 @@ mod tests {
             .args(["version", "--short"])
             .output()
             .unwrap();
+        let left: Vec<_> = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
         fs::remove_dir_all(&dir).unwrap();
         assert!(String::from_utf8_lossy(&shown.stdout).starts_with(HELM_VERSION));
+        assert_eq!(left, [path.file_name().unwrap()]);
     }
 
     // A placed Helm runs as it is, with no download, as for an install with no internet.

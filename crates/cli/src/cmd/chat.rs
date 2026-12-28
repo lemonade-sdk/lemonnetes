@@ -115,6 +115,45 @@ impl Gateway {
     }
 }
 
+/// The server-sent events of a streamed answer, as its frames come.
+#[derive(Default)]
+struct Events {
+    pending: Vec<u8>,
+}
+
+impl Events {
+    /// The answer's text in `data`'s complete events, and the error one of them sent, if any.
+    fn take(&mut self, data: &[u8]) -> (String, Option<String>) {
+        let mut text = String::new();
+        self.pending.extend_from_slice(data);
+        while let Some(end) = self.pending.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = self.pending.drain(..=end).collect();
+            let Some(event) = String::from_utf8_lossy(&line)
+                .trim()
+                .strip_prefix("data:")
+                .and_then(|event| serde_json::from_str::<Value>(event.trim()).ok())
+            else {
+                continue;
+            };
+            if let Some(error) = event.get("error") {
+                let said = error.get("message").and_then(Value::as_str);
+                let said = said.map_or_else(|| error.to_string(), str::to_owned);
+                return (
+                    text,
+                    Some(format!("the model's answer ended in an error: {said}")),
+                );
+            }
+            if let Some(piece) = event
+                .pointer("/choices/0/delta/content")
+                .and_then(Value::as_str)
+            {
+                text.push_str(piece);
+            }
+        }
+        (text, None)
+    }
+}
+
 /// Prints the models `user`'s key reaches with `list`, or asks `model`, else the first the key
 /// reaches, `text`, and prints the answer as it streams.
 pub async fn chat(
@@ -144,25 +183,47 @@ pub async fn chat(
         .send("/chat/completions", Some(&body))
         .await?
         .into_body();
-    let mut pending = String::new();
+    let mut events = Events::default();
     while let Some(frame) = answer.frame().await {
         let frame = frame.map_err(|e| e.to_string())?;
-        let Some(data) = frame.data_ref() else {
-            continue;
-        };
-        pending.push_str(&String::from_utf8_lossy(data));
-        while let Some((line, rest)) = pending.split_once('\n') {
-            if let Some(event) = line.trim().strip_prefix("data:").map(str::trim)
-                && let Ok(event) = serde_json::from_str::<Value>(event)
-                && let Some(piece) = event
-                    .pointer("/choices/0/delta/content")
-                    .and_then(Value::as_str)
-            {
-                out!("{piece}");
+        if let Some(data) = frame.data_ref() {
+            let (text, error) = events.take(data);
+            out!("{text}");
+            if let Some(error) = error {
+                outln!();
+                return Err(error);
             }
-            pending = rest.to_owned();
         }
     }
     outln!();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_character_split_across_two_frames_prints_whole() {
+        let line = "data: {\"choices\":[{\"delta\":{\"content\":\"na\u{ef}ve \u{1f34b}\"}}]}\n\n";
+        let bytes = line.as_bytes();
+        let split = line.find('\u{ef}').unwrap() + 1;
+        let mut events = Events::default();
+        let (mut printed, _) = events.take(&bytes[..split]);
+        printed.push_str(&events.take(&bytes[split..]).0);
+        assert_eq!(printed, "na\u{ef}ve \u{1f34b}");
+    }
+
+    #[test]
+    fn an_error_the_stream_sends_after_a_200_fails_the_chat_with_its_message() {
+        let mut events = Events::default();
+        let answer = "data: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\ndata: {\"error\":{\"code\":503,\"message\":\"server is shutting down\",\"type\":\"unavailable_error\"}}\n\ndata: [DONE]\n\n";
+        assert_eq!(
+            events.take(answer.as_bytes()),
+            (
+                "4".to_owned(),
+                Some("the model's answer ended in an error: server is shutting down".to_owned())
+            )
+        );
+    }
 }

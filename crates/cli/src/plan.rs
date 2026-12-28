@@ -413,10 +413,11 @@ pub enum Kube {
     },
     /// The custom resource definitions in the file, applied server-side as Helm's, since Helm
     /// applies a chart's only on its first install; `chart` is their chart's metadata, as helm
-    /// show chart prints it.
+    /// show chart prints it, and `namespace` the release's.
     Crds {
         path: PathBuf,
         chart: PathBuf,
+        namespace: String,
     },
     /// Every Deployment of Lemonade the release has: one, or with several hosts, one per host.
     Lemonades {
@@ -1267,7 +1268,11 @@ impl Kube {
                 }
             }
             Kube::DevicePlugin(plugin) => device_plugin(client, plugin).await,
-            Kube::Crds { path, chart } => apply_definitions(client, path, chart).await,
+            Kube::Crds {
+                path,
+                chart,
+                namespace,
+            } => apply_definitions(client, path, chart, namespace).await,
             Kube::Leftovers {
                 namespace,
                 release,
@@ -1835,7 +1840,12 @@ pub fn is_ready(node: &Node) -> bool {
 
 /// Applies the custom resource definitions in `path` server-side as helm, taking their fields, except
 /// those the CRD chart's release owns, which must be at the version of the chart in `chart`'s metadata.
-async fn apply_definitions(client: Client, path: &Path, chart: &Path) -> Result<(), String> {
+async fn apply_definitions(
+    client: Client,
+    path: &Path,
+    chart: &Path,
+    namespace: &str,
+) -> Result<(), String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let definitions: Vec<CustomResourceDefinition> =
         serde_saphyr::from_multiple(&text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1844,7 +1854,7 @@ async fn apply_definitions(client: Client, path: &Path, chart: &Path) -> Result<
     )
     .map_err(|e| format!("{}: {e}", chart.display()))?
     .version;
-    let refused = unreadable(&client).await?;
+    let refused = unreadable(&client, namespace).await?;
     if !refused.is_empty() {
         return Err(refused.join("\n"));
     }
@@ -1914,26 +1924,40 @@ async fn apply_definitions(client: Client, path: &Path, chart: &Path) -> Result<
 
 /// Why the upgrade stops, for Sessions and Tools this version can't read, which would make the
 /// gateway refuse every request.
-async fn unreadable(client: &Client) -> Result<Vec<String>, String> {
-    let list = async |resource: ApiResource| match Api::<DynamicObject>::all_with(
-        client.clone(),
-        &resource,
-    )
-    .list(&ListParams::default())
-    .await
-    {
-        Ok(list) => Ok(list.items),
-        Err(kube::Error::Api(status)) if status.is_not_found() || status.is_forbidden() => {
-            Ok(Vec::new())
-        }
-        Err(e) => Err(format!("reading {}s: {e}", resource.kind)),
-    };
-    let sessions = list(ApiResource::erase::<Session>(&())).await?;
-    let tools = list(ApiResource::erase::<Tool>(&())).await?;
+async fn unreadable(client: &Client, namespace: &str) -> Result<Vec<String>, String> {
+    let sessions = listed(client, ApiResource::erase::<Session>(&()), namespace).await?;
+    let tools = listed(client, ApiResource::erase::<Tool>(&()), namespace).await?;
     Ok(refusals(
         failing::<Session>(&sessions),
         failing::<Tool>(&tools),
     ))
+}
+
+/// Every object of `resource` on the cluster, or, for someone who may list them only in
+/// `namespace`, the release's, those there.
+async fn listed(
+    client: &Client,
+    resource: ApiResource,
+    namespace: &str,
+) -> Result<Vec<DynamicObject>, String> {
+    let params = ListParams::default();
+    let listed = match Api::<DynamicObject>::all_with(client.clone(), &resource)
+        .list(&params)
+        .await
+    {
+        Err(kube::Error::Api(status)) if status.is_forbidden() => {
+            Api::<DynamicObject>::namespaced_with(client.clone(), namespace, &resource)
+                .list(&params)
+                .await
+        }
+        listed => listed,
+    };
+    match listed {
+        Ok(list) => Ok(list.items),
+        // No such kind yet, as before a first install.
+        Err(kube::Error::Api(status)) if status.is_not_found() => Ok(Vec::new()),
+        Err(e) => Err(format!("reading {}s: {e}", resource.kind)),
+    }
 }
 
 /// How many of `objects` don't read as a `K`.
@@ -2221,6 +2245,84 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_namespace_admin_s_upgrade_reads_the_tools_of_its_own_namespace() {
+        let client = test_cluster().await;
+        let crds = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
+        let chart = crds.parent().unwrap().parent().unwrap().join("Chart.yaml");
+        apply_definitions(client.clone(), &crds, &chart, "default")
+            .await
+            .unwrap();
+        let namespace = "l8s-plan-test-listed";
+        Kube::Namespace(namespace.to_owned())
+            .run(client.clone())
+            .await
+            .unwrap();
+        let user = "l8s-plan-test-namespace-admin";
+        let apply = PatchParams::apply("l8s-plan-test").force();
+        let objects = [
+            json!({"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
+                "metadata": {"name": user, "namespace": namespace},
+                "rules": [{"apiGroups": ["l8s.lemonade-server.ai"], "resources": ["sessions", "tools"], "verbs": ["list"]}]}),
+            json!({"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
+                "metadata": {"name": user, "namespace": namespace},
+                "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": user},
+                "subjects": [{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": user}]}),
+            json!({"apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": "Tool",
+                "metadata": {"name": "runner", "namespace": namespace},
+                "spec": {"server": {"service": {"name": "lemonade-code-runner"}, "port": 8080},
+                    "capabilities": {"internet": false}, "approvedFor": [], "isolation": "perCall",
+                    "tools": ["run"], "descriptions": {"run": "Runs a program."},
+                    "inputSchemas": {"run": {"type": "object"}}}}),
+        ];
+        for object in objects {
+            let object: DynamicObject = serde_json::from_value(object).unwrap();
+            let kind = object.types.clone().unwrap();
+            let (group, version) = kind.api_version.split_once('/').unwrap();
+            let resource = ApiResource::from_gvk(&kube::api::GroupVersionKind::gvk(
+                group, version, &kind.kind,
+            ));
+            // The definitions may take a moment to serve.
+            for tried in 0..30 {
+                let applied =
+                    Api::<DynamicObject>::namespaced_with(client.clone(), namespace, &resource)
+                        .patch(
+                            object.metadata.name.as_deref().unwrap(),
+                            &apply,
+                            &Patch::Apply(&object),
+                        )
+                        .await;
+                match applied {
+                    Ok(_) => break,
+                    Err(e) if tried == 29 => panic!("{e}"),
+                    Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+                }
+            }
+        }
+        let path = std::env::var("L8S_KUBECONFIG").unwrap();
+        let mut config = kube::Config::from_custom_kubeconfig(
+            kube::config::Kubeconfig::read_from(&path).unwrap(),
+            &kube::config::KubeConfigOptions::default(),
+        )
+        .await
+        .unwrap();
+        config.auth_info.impersonate = Some(user.to_owned());
+        let admin = Client::try_from(config).unwrap();
+        let tools = listed(&admin, ApiResource::erase::<Tool>(&()), namespace).await;
+        Api::<Namespace>::all(client)
+            .delete(namespace, &kube::api::DeleteParams::default())
+            .await
+            .unwrap();
+        let names: Vec<String> = tools
+            .unwrap()
+            .into_iter()
+            .filter_map(|t| t.metadata.name)
+            .collect();
+        assert_eq!(names, ["runner"]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn an_engine_wait_off_a_terminal_says_again_once_a_minute_while_nothing_changes() {
         let client = test_cluster().await;
         let crds = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2229,6 +2331,7 @@ mod tests {
             client.clone(),
             &crds,
             &crds.parent().unwrap().parent().unwrap().join("Chart.yaml"),
+            "default",
         )
         .await
         .unwrap();
@@ -2915,6 +3018,7 @@ metadata:
             Kube::Crds {
                 path: path.clone(),
                 chart: chart.clone(),
+                namespace: "default".to_owned(),
             }
         };
         let same = apply("0.1.0-alpha").run(client.clone()).await;
@@ -2980,6 +3084,7 @@ metadata:
             Kube::Crds {
                 path: crds.clone(),
                 chart: crds.parent().unwrap().parent().unwrap().join("Chart.yaml"),
+                namespace: "default".to_owned(),
             }
             .run(client.clone())
             .await

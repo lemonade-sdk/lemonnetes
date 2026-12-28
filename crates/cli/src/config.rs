@@ -7,6 +7,7 @@ use std::io::ErrorKind;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
+use aws_lc_rs::digest::{SHA256, digest};
 use etcetera::BaseStrategy;
 use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::{Client, Config};
@@ -71,7 +72,12 @@ impl File {
     pub fn read(path: &Path) -> Result<Self, String> {
         match fs::read(path) {
             Ok(bytes) => {
-                serde_json::from_slice(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+                serde_json::from_slice(&bytes).map_err(|e| {
+                    format!(
+                        "{}: {e}; if an earlier l8s wrote it, delete that setting, or the file, and run l8s again",
+                        path.display()
+                    )
+                })
             }
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(format!("{}: {e}", path.display())),
@@ -126,9 +132,16 @@ impl Dirs {
         self.config.join("config.json")
     }
 
-    /// Where `l8s key create` saves keys for the install in `namespace`, a file per person.
-    pub fn keys(&self, namespace: &str) -> PathBuf {
-        self.config.join("keys").join(namespace)
+    /// Refuses the config.json v0.1.0-alpha kept in `appdata`, `%APPDATA%`, on Windows, saying how
+    /// to move it where l8s keeps it now.
+    pub fn moved(appdata: Option<&OsStr>) -> Result<(), String> {
+        match appdata.map(|dir| Path::new(dir).join("l8s").join("config.json")) {
+            Some(old) if old.exists() => Err(format!(
+                r#"{} is v0.1.0-alpha's, and l8s keeps its settings in %LOCALAPPDATA%\l8s now: Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force moves them, then run l8s again"#,
+                old.display()
+            )),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -230,6 +243,9 @@ impl Settings {
 
     /// The process's own: its flags and variables, and the user's `config.json`.
     pub fn of_process(flags: Flags) -> Result<Self, String> {
+        if cfg!(windows) {
+            Dirs::moved(std::env::var_os("APPDATA").as_deref())?;
+        }
         let dirs = Dirs::of_user()?;
         let file = File::read(&dirs.file())?;
         let mut settings = Self::resolve(flags, file, dirs);
@@ -245,16 +261,27 @@ impl Settings {
         let config = self.config(impersonate).await?;
         let url = config.cluster_url.clone();
         let client = Client::try_from(config).map_err(|e| e.to_string())?;
-        // Anyone may read the version, so this fails only for a cluster that doesn't answer.
-        if let Err(e) = client.apiserver_version().await
-            && !matches!(e, kube::Error::Api(_))
-        {
-            let mut why = e.to_string();
-            let mut source = std::error::Error::source(&e);
-            while let Some(cause) = source {
-                why = format!("{why}: {cause}");
-                source = cause.source();
+        // Anyone may read the version, so this fails only for a cluster that doesn't answer, or
+        // answers nothing within 10 s.
+        let asked = tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            client.apiserver_version(),
+        )
+        .await;
+        let why = match asked {
+            Err(_) => Some("no answer in 10 s".to_owned()),
+            Ok(Err(e)) if !matches!(e, kube::Error::Api(_)) => {
+                let mut why = e.to_string();
+                let mut source = std::error::Error::source(&e);
+                while let Some(cause) = source {
+                    why = format!("{why}: {cause}");
+                    source = cause.source();
+                }
+                Some(why)
             }
+            Ok(_) => None,
+        };
+        if let Some(why) = why {
             return Err(format!(
                 "can't reach the cluster at {url} ({why}): start it, as sudo systemctl start k3s starts the K3s l8s installs, or name another with --kubeconfig"
             ));
@@ -318,6 +345,24 @@ impl Settings {
     }
 
     /// The kubeconfig's context l8s uses: `context`, else the kubeconfig's current one.
+    /// l8s's directory for the cluster these settings reach, named by their kubeconfig and
+    /// context, which holds its saved keys and gateways' certificates.
+    pub fn cluster_dir(&self) -> PathBuf {
+        let kubeconfig = self
+            .kubeconfig
+            .as_ref()
+            .map_or_else(String::new, |path| path.display().to_string());
+        let named = format!("{kubeconfig}\n{}", self.context_name().unwrap_or_default());
+        let id = hex::encode(digest(&SHA256, named.as_bytes()));
+        self.dirs.config.join("clusters").join(&id[..16])
+    }
+
+    /// Where `l8s key create` saves keys for the install in this cluster and namespace, a file per
+    /// person.
+    pub fn keys(&self) -> PathBuf {
+        self.cluster_dir().join("keys").join(&self.namespace)
+    }
+
     pub fn context_name(&self) -> Option<String> {
         if self.context.is_some() {
             return self.context.clone();
@@ -407,10 +452,34 @@ mod tests {
         let dirs = Dirs::of_user().unwrap();
         let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap();
         assert_eq!(dirs.config, local.join("l8s"));
-        assert_eq!(
-            dirs.keys("lemonade"),
-            local.join("l8s").join("keys").join("lemonade")
+        let settings = Settings::resolve(Flags::default(), File::default(), dirs);
+        assert!(settings.keys().starts_with(local.join("l8s")));
+    }
+
+    #[test]
+    fn each_cluster_keeps_its_own_saved_keys_whatever_its_namespace() {
+        let on = |kubeconfig: &str, context: &str| {
+            Settings::resolve(
+                Flags {
+                    kubeconfig: Some(PathBuf::from(kubeconfig)),
+                    context: Some(context.to_owned()),
+                    ..Flags::default()
+                },
+                File::default(),
+                dirs(),
+            )
+            .keys()
+        };
+        let here = on("/home/alice/.config/l8s/kubeconfig", "default");
+        assert!(
+            here.starts_with("/home/alice/.config/l8s/clusters"),
+            "{}",
+            here.display()
         );
+        assert!(here.ends_with("keys/lemonade"), "{}", here.display());
+        assert_eq!(here, on("/home/alice/.config/l8s/kubeconfig", "default"));
+        assert_ne!(here, on("/home/alice/kind.yaml", "default"));
+        assert_ne!(here, on("/home/alice/.config/l8s/kubeconfig", "kind-other"));
     }
 
     fn dirs() -> Dirs {
@@ -418,6 +487,101 @@ mod tests {
             config: PathBuf::from("/home/alice/.config/l8s"),
             cache: PathBuf::from("/home/alice/.cache/l8s"),
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_cluster_that_takes_the_request_but_never_answers_is_named_within_seconds() {
+        // An API server, or a proxy before it, that finishes TLS, then never answers.
+        let made = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+        let tls = rustls::ServerConfig::builder_with_provider(
+            rustls::crypto::aws_lc_rs::default_provider().into(),
+        )
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![made.cert.der().clone()],
+            rustls_pki_types::PrivateKeyDer::Pkcs8(made.signing_key.serialize_der().into()),
+        )
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let silent = tokio::spawn(async move {
+            let acceptor = tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(tls));
+            let mut held = Vec::new();
+            loop {
+                let (tcp, _) = listener.accept().await.unwrap();
+                if let Ok(stream) = acceptor.accept(tcp).await {
+                    held.push(stream);
+                }
+            }
+        });
+        let dir = std::env::temp_dir().join(format!("l8s-silent-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let kubeconfig = dir.join("kubeconfig");
+        fs::write(
+            &kubeconfig,
+            format!(
+                "apiVersion: v1\nkind: Config\nclusters:\n- cluster:\n    server: https://127.0.0.1:{port}\n    insecure-skip-tls-verify: true\n  name: silent\ncontexts:\n- context:\n    cluster: silent\n    user: silent\n  name: silent\ncurrent-context: silent\nusers:\n- name: silent\n  user: {{}}\n"
+            ),
+        )
+        .unwrap();
+        let settings = Settings::resolve(
+            Flags {
+                kubeconfig: Some(kubeconfig),
+                ..Flags::default()
+            },
+            File::default(),
+            dirs(),
+        );
+        let reached =
+            tokio::time::timeout(std::time::Duration::from_secs(30), settings.client(false)).await;
+        silent.abort();
+        fs::remove_dir_all(&dir).unwrap();
+        let Ok(Err(refused)) = reached else {
+            panic!("reached it, or still waiting after 30 s");
+        };
+        assert!(
+            refused.starts_with("can't reach the cluster at"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn a_config_json_with_a_setting_l8s_no_longer_reads_says_how_to_go_on() {
+        let dir = std::env::temp_dir().join(format!("l8s-old-config-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        fs::write(
+            &path,
+            r#"{"namespace": "lemonade", "helm": "/usr/local/bin/helm"}"#,
+        )
+        .unwrap();
+        let refused = File::read(&path).unwrap_err();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(refused.contains("unknown field `helm`"), "{refused}");
+        assert!(
+            refused.ends_with(
+                "; if an earlier l8s wrote it, delete that setting, or the file, and run l8s again"
+            ),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn a_v0_1_0_alpha_config_json_in_appdata_is_refused_with_how_to_move_it() {
+        let appdata = std::env::temp_dir().join(format!("l8s-appdata-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&appdata);
+        assert_eq!(Dirs::moved(Some(appdata.as_os_str())), Ok(()));
+        fs::create_dir_all(appdata.join("l8s")).unwrap();
+        fs::write(appdata.join("l8s/config.json"), "{}").unwrap();
+        let refused = Dirs::moved(Some(appdata.as_os_str())).unwrap_err();
+        fs::remove_dir_all(&appdata).unwrap();
+        assert!(
+            refused.contains(r#"Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force"#),
+            "{refused}"
+        );
+        assert_eq!(Dirs::moved(None), Ok(()));
     }
 
     #[test]

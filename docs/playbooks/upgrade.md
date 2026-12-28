@@ -60,8 +60,11 @@ curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://gith
 
 ```powershell
 curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
+Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force
 .\l8s.exe install --values upgrade.yaml --allow-removal
 ```
+
+On Windows, l8s now keeps its settings in `%LOCALAPPDATA%\l8s`, not `%APPDATA%\l8s`, so the `Move-Item` line moves v0.1.0-alpha's there first.
 
 `--allow-removal` lets it remove the old names, and their engines, which its first step lists. It ends with `l8s: upgraded lemonade with the values given.` With a `backend` of `auto`, `rocm`, or `cuda`, Lemonade stops while the download Job installs the new engine builds; with `cpu` or `vulkan`, it serves until it restarts onto them.
 

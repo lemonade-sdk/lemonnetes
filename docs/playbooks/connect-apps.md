@@ -98,7 +98,7 @@ models:
     apiKey: <the key>
     roles: [chat, edit, apply]
     requestOptions:
-      caBundlePath: /home/alice/.config/l8s/ca-lemonade-lemonade.pem
+      caBundlePath: <the path in L8S_CA>
 ```
 
 The file holds the key, so keep it private. `caBundlePath` trusts the certificate for this model's requests only; without it, the chat fails with "Connection error.".
