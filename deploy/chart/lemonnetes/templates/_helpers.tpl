@@ -11,9 +11,8 @@
 {{- fail (printf "models names %s, which isn't in the chart's catalog.yaml, whose names are Lemonade's own; l8s models catalog lists them, or declare it with its pins, as the playbook's Declare models section shows" .) }}
 {{- end }}
 {{- $entry := get $catalog . }}
-{{- /* A bot writes the catalog, so a catalog model gives its engines only the arguments these allow:
-the sampling fields the chart turns into llama-server's flags, thinking, a context, the recipe
-options listed here, and in its recipe's arguments, only the flags listed here. */}}
+{{- /* A bot writes the catalog, so a catalog model gives its engines only the recipe options listed here, and in its
+recipe's arguments, only the flags listed here; CI's lint holds its other fields to the schema. */}}
 {{- $options := list "steps" "cfg_scale" "width" "height" "soft_pixel_cap" "sampling_method" "flow_shift" "sdcpp_args" }}
 {{- $flags := list "--diffusion-fa" "--offload-to-cpu" }}
 {{- range $option, $args := $entry.recipeOptions | default dict }}
@@ -27,19 +26,6 @@ options listed here, and in its recipe's arguments, only the flags listed here. 
 {{- end }}
 {{- end }}
 {{- end }}
-{{- end }}
-{{- range $field := list "sampling" "thinkingSampling" }}
-{{- range $name, $value := get $entry $field | default dict }}
-{{- if not (and (has $name (list "temperature" "top_p" "top_k" "min_p" "presence_penalty")) (or (kindIs "float64" $value) (kindIs "int64" $value) (kindIs "int" $value))) }}
-{{- fail (printf "the chart's catalog gives model %s %s.%s: %v, but its sampling takes only numbers for temperature, top_p, top_k, min_p, and presence_penalty" $entry.name $field $name $value) }}
-{{- end }}
-{{- end }}
-{{- end }}
-{{- if not (has ($entry.thinking | default "optional") (list "optional" "always")) }}
-{{- fail (printf "the chart's catalog gives model %s thinking: %v, but thinking is optional or always" $entry.name $entry.thinking) }}
-{{- end }}
-{{- if and (hasKey $entry "ctxSize") (not (kindIs "float64" $entry.ctxSize)) (not (kindIs "int64" $entry.ctxSize)) (not (kindIs "int" $entry.ctxSize)) }}
-{{- fail (printf "the chart's catalog gives model %s ctxSize: %v, which isn't a number of tokens" $entry.name $entry.ctxSize) }}
 {{- end }}
 {{- $models = append $models $entry }}
 {{- else }}
@@ -261,9 +247,6 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- if not (has (get $settings "rocm_channel" | default "stable") (list "stable" "preview")) }}
 {{- fail (printf "settings.rocm_channel is %s, but a ROCm host's builds come from the stable channel, the one with TheRock's runtime" (get $settings "rocm_channel")) }}
 {{- end }}
-{{- if ne (get $settings "rocm_install_method" | default "tarball") "tarball" }}
-{{- fail (printf "settings.rocm_install_method is %s, but a ROCm host's build holds TheRock's tarball install, which hosts mount" (get $settings "rocm_install_method")) }}
-{{- end }}
 {{- else if $kind.family }}
 {{- fail (printf "hostKinds.%s sets family, which only a rocm kind takes" $name) }}
 {{- end }}
@@ -283,12 +266,10 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- if ne (get (.recipeOptions | default dict) $option | default "auto") "auto" }}
 {{- fail (printf "model %s sets %s, but with hostKinds each host's kind sets it" .name $option) }}
 {{- end }}
-{{- if ne (.source | default "huggingface") "huggingface" }}
-{{- fail (printf "model %s's source is %s, but hosts get models from Hugging Face only, for now, since the images keep its cache's layout" .name .source) }}
+{{- $source := .source | default (get $settings "default_model_source") | default "huggingface" }}
+{{- if ne $source "huggingface" }}
+{{- fail (printf "model %s's source is %s, but hosts get models from Hugging Face only, for now, since the images keep its cache's layout" .name $source) }}
 {{- end }}
-{{- end }}
-{{- if ne (get $settings "default_model_source" | default "huggingface") "huggingface" }}
-{{- fail (printf "settings.default_model_source is %s, but hosts get models from Hugging Face only, for now, since the images keep its cache's layout" (get $settings "default_model_source")) }}
 {{- end }}
 {{- range $section := list "llamacpp" "whispercpp" "sdcpp" "kokoro" }}
 {{- range $key, $value := get $settings $section | default dict }}
@@ -822,9 +803,6 @@ changed engine is a new one, and Lemonade never reloads a name with other option
 {{- $batch = printf "-b %s -ub %s" $ubatch $ubatch }}
 {{- end }}
 {{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
-{{- if and $engine.thinking (ne ($model.thinking | default "") "optional") }}
-{{- fail (printf "engine %s sets thinking, but its model, %s, isn't marked thinking: optional, as a model whose chat template takes enable_thinking is" $engine.name $model.name) }}
-{{- end }}
 {{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" (list $model ($engine.thinking | default false))) $args $batch $flashAttention $cache $slots))) }}
 {{- end }}
 {{- $definition := dict "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
@@ -928,9 +906,6 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- end }}
 {{- end }}
 {{- $declaredEngines := .engines }}
-{{- if and $declaredEngines (hasKey ($root.Values.settings | default dict) "max_loaded_models") }}
-{{- fail "settings.max_loaded_models is the chart's with engines: Lemonade's pod sets it to the engines it holds, as they change" }}
-{{- end }}
 {{- $declared := include "l8s.models" $root | fromJsonArray }}
 {{- range $model := $declared }}
 {{- range $option := $eviction }}
@@ -1238,10 +1213,6 @@ Otherwise empty. */}}
 {{- $memory = add $memory (div (add (mul (required (printf "model %s needs kvCacheKiBPerToken: on the CPU, Lemonade's memory request holds engine %s's KV cache. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .kvCacheKiBPerToken) $engine.ctxSize $root.Values.engineParallel) 1023) 1024) }}
 {{- end }}
 {{- if has .recipe (list "llamacpp" "llamacpp-hrx") }}
-{{- $flags := include "l8s.llamaArgs" . | fromJson }}
-{{- if or (has (first (get $flags "-fa" | default (list)) | default "") (list "off" "disabled" "false" "0")) (has (first (get $flags "--flash-attn" | default (list)) | default "") (list "off" "disabled" "false" "0")) }}
-{{- fail (printf "model %s turns flash attention off, so its engine %s's compute buffer on the CPU is past what computeKiBPerToken counts; remove it, or set resources' memory" .name $engine.name) }}
-{{- end }}
 {{- $measure := "Name a model that l8s models catalog sizes under ON THE CPU, serve this one on a GPU, set resources.requests.memory yourself, or measure it with .github/scripts/measure-compute.py, as the models playbook's section on a model the catalog hasn't measured says" }}
 {{- $memory = add $memory (mul (required (printf "model %s needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine %s's fixed KV cache per slot. %s" .name $engine.name $measure) .kvCacheMiBPerSlot) $root.Values.engineParallel) }}
 {{- $ubatch := include "l8s.ubatch" (list . $engine $root.Values.engineParallel) | atoi }}

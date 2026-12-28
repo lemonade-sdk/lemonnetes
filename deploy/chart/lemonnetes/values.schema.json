@@ -658,7 +658,7 @@
     "metrics": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["podMonitor"],
+      "required": ["podMonitor", "prometheusLabels"],
       "properties": {
         "podMonitor": {
           "type": "object",
