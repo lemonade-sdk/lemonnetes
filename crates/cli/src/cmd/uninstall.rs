@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 use std::env;
 use std::ffi::OsStr;
 use std::fmt::Debug;
-use std::io::IsTerminal;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -473,19 +472,11 @@ fn asks(plan: &Plan) -> Option<&'static str> {
 }
 
 fn confirm(what: &str) -> Result<(), String> {
-    let refused = format!("l8s uninstall {what}: type yes when asked, or pass --yes");
-    if !std::io::stdin().is_terminal() {
-        return Err(refused);
-    }
-    eprint!("l8s: this {what}. Type yes to go on: ");
-    let mut answer = String::new();
-    std::io::stdin()
-        .read_line(&mut answer)
-        .map_err(|e| e.to_string())?;
-    if answer.trim() == "yes" {
-        Ok(())
-    } else {
-        Err(refused)
+    match crate::progress::answer(&format!("l8s: this {what}. Type yes to go on: "))? {
+        Some(answer) if answer == "yes" => Ok(()),
+        _ => Err(format!(
+            "l8s uninstall {what}: type yes when asked, or pass --yes"
+        )),
     }
 }
 

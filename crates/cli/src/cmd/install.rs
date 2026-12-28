@@ -2,7 +2,6 @@
 //! chart on Windows.
 
 use std::fmt::{self, Write as _};
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -394,18 +393,10 @@ fn confirm(yes: bool) -> Result<(), String> {
     if yes {
         return Ok(());
     }
-    if !std::io::stdin().is_terminal() {
-        return Err("l8s install --several-hosts pauses requests, as it says above: pass --yes to switch without asking".to_owned());
-    }
-    eprint!("Switch now? [y/N] ");
-    let mut answer = String::new();
-    std::io::stdin()
-        .read_line(&mut answer)
-        .map_err(|e| e.to_string())?;
-    if matches!(answer.trim(), "y" | "Y" | "yes") {
-        Ok(())
-    } else {
-        Err("not switched".to_owned())
+    match crate::progress::answer("Switch now? [y/N] ")? {
+        None => Err("l8s install --several-hosts pauses requests, as it says above: pass --yes to switch without asking".to_owned()),
+        Some(answer) if matches!(answer.as_str(), "y" | "Y" | "yes") => Ok(()),
+        Some(_) => Err("not switched".to_owned()),
     }
 }
 

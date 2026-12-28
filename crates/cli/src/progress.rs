@@ -25,6 +25,19 @@ const TICK: Duration = Duration::from_millis(250);
 /// ASCII, which every Windows console font has.
 const SPINNER: [char; 4] = ['-', '\\', '|', '/'];
 
+/// What the person types after `prompt` on the terminal, or none off a terminal.
+pub fn answer(prompt: &str) -> Result<Option<String>, String> {
+    if !std::io::stdin().is_terminal() {
+        return Ok(None);
+    }
+    eprint!("{prompt}");
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .map_err(|e| e.to_string())?;
+    Ok(Some(answer.trim().to_owned()))
+}
+
 /// One thing l8s waits for, shown until `done` or dropped.
 #[derive(Clone)]
 pub struct Waiting(Arc<Inner>);
