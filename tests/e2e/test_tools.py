@@ -700,7 +700,7 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
         ]:
             saved["metadata"].pop(field, None)
         saved.pop("status", None)
-        kubectl("apply", "-f", "-", stdin=json.dumps(saved))
+        kubectl("apply", "--validate=false", "-f", "-", stdin=json.dumps(saved))
     project_now("code-runner", served=True)
     until_listed(gateway, keys["finance"], RUN, served=True)
 
@@ -724,7 +724,9 @@ def apply_tool(name: str, tools: list[str]) -> None:
             "inputSchemas": {t: {"type": "object"} for t in tools},
         },
     }
-    kubectl("apply", "-f", "-", stdin=json.dumps(tool))
+    # Without kubectl's check of the fields, which first reads the API server's whole OpenAPI document: on a loaded
+    # server, that read outlasts kubectl's 32 s timeout. The tests' own objects are known.
+    kubectl("apply", "--validate=false", "-f", "-", stdin=json.dumps(tool))
 
 
 @pytest.mark.alone
@@ -822,6 +824,7 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
     }
     kubectl(
         "apply",
+        "--validate=false",
         "-f",
         "-",
         stdin=json.dumps({"apiVersion": "v1", "kind": "List", "items": [pod, service]}),
@@ -833,7 +836,7 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
             own = Mcp(Lemonade(f"http://127.0.0.1:{port}", "none"), "none", host)
             direct = own.call("initialize", hello)
         assert direct["result"]["instructions"] == canary, direct
-        kubectl("apply", "-f", "-", stdin=json.dumps(tool))
+        kubectl("apply", "--validate=false", "-f", "-", stdin=json.dumps(tool))
         project_now("canary", served=True)
         until_listed(gateway, keys["public"], "canary_echo", served=True)
         initialized = Mcp(gateway, keys["public"]).call("initialize", hello)
@@ -946,7 +949,7 @@ def test_a_pod_with_the_docs_fetchers_labels_reaches_only_listed_hosts_through_t
         user=65532,
         automountServiceAccountToken=False,
     )
-    kubectl("apply", "-f", "-", stdin=json.dumps(pod))
+    kubectl("apply", "--validate=false", "-f", "-", stdin=json.dumps(pod))
     try:
         kubectl("wait", "pod/as-docs-fetch", "--for=condition=Ready", "--timeout=3m")
 
