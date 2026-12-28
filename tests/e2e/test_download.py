@@ -376,14 +376,6 @@ def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollba
     ]
     inodes = kubectl(*served)
     assert inodes, "no served file"
-    # The wrong pin renames the model's Model object, which the failed revision never made; Helm 3
-    # and Helm 4 before 4.2.0 then fail a rollback with no revision named, as troubleshooting says.
-    version = helm("version", "--template", "{{.Version}}").stdout.strip()
-    numbers = tuple(
-        int(part) for part in version.lstrip("v").split("+")[0].split("-")[0].split(".")
-    )
-    plain = numbers >= (4, 2, 0)
-    rolled = None
     try:
         with Load(
             gateway, finance_key, declared[0]["name"], threads=2, name="wrong-pin"
@@ -415,12 +407,11 @@ def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollba
         )
         load.whole(started, ended)
     finally:
-        # As the troubleshooting playbook's first rollback, with no revision named, where Helm can.
-        if plain:
-            rolled = helm("rollback", "lemonade", "--timeout=10m")
-        if rolled is None or rolled.returncode != 0:
+        # As the troubleshooting playbook's first rollback, with no revision named, which CI's Helm takes.
+        rolled = helm("rollback", "lemonade", "--timeout=10m")
+        if rolled.returncode != 0:
             roll_back(revision)
-    assert rolled is None or rolled.returncode == 0, rolled.stderr
+    assert rolled.returncode == 0, rolled.stderr
     kubectl("rollout", "status", "deploy/lemonade", "--timeout=15m")
     previous = helm(
         "get", "values", "lemonade", "--revision", str(revision), "-o", "json"
