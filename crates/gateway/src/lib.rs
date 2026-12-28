@@ -74,7 +74,7 @@ pub async fn serve_tls(
     match watcher.watch(connection).await {
         Err(error) if error.is_parse() => tracing::warn!(
             %error,
-            "a client sent a request that isn't HTTP the gateway can read: it was answered with an error status and no body, and its connection closed"
+            "closed a connection whose request wasn't readable HTTP"
         ),
         Err(error) => tracing::debug!(%error, "a connection ended with an error"),
         Ok(()) => {}

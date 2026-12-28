@@ -224,7 +224,7 @@ async fn run() -> Result<(), String> {
                 });
             }
             ended = control_tasks.join_next() => {
-                return Err(format!("a watch of control's stopped ({ended:?}), so the gateway exits to be restarted"));
+                return Err(format!("a control watch stopped ({ended:?}); exiting so Kubernetes restarts the gateway"));
             }
             _ = terminate.recv() => break,
         }

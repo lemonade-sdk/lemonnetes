@@ -137,17 +137,13 @@ fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Re
             Err(Box::new(refusal))
         }
         None => {
-            let listed: Vec<&str> = Route::ALL
-                .map(Route::path)
-                .into_iter()
-                .chain(["/mcp", "/v1/models"])
-                .collect();
+            let listed: Vec<&str> = Route::ALL.map(Route::path).into();
             Err(Box::new(refused(
                 &Refusal::new(
                     StatusCode::NOT_FOUND,
                     "route_not_served",
                     format!(
-                        "the gateway serves {}, and {MODEL_PATH}{{id}}, each /v1 route but /v1/messages also under /api/v1",
+                        "no such route: the gateway serves {}, /v1/models, /v1/models/{{id}}, and /mcp, and all but /v1/messages and /mcp also under /api",
                         listed.join(", ")
                     ),
                 ),
@@ -972,7 +968,7 @@ impl Gateway {
             Refusal::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 "user_bodies_busy",
-                "this key's person is sending too many request bodies at once, across their keys; try again once one is read",
+                "too many of your requests are still uploading, across all your keys; try again shortly",
             )
         };
         let reading = tokio::time::timeout_at(deadline, reads.acquire_owned())
@@ -1167,7 +1163,7 @@ impl Gateway {
                 if room.is_none() {
                     room = self.waiting_room(tags, bytes);
                     if room.is_none() {
-                        return Err(guard.refuse(busy("the requests waiting for engines at this key's label hold all the memory they may; try again shortly".to_owned())));
+                        return Err(guard.refuse(busy("too many requests are queued for this label's engines; try again shortly".to_owned())));
                     }
                 }
                 self.slot(key, model, &candidate.deployment, running, until, changes)
@@ -1388,7 +1384,7 @@ impl Gateway {
                 parts.status,
                 "engine_error",
                 format!(
-                    "the model's engine answered {} with no JSON body to say why; l8s logs shows Lemonade's",
+                    "the model's engine failed with {} and gave no reason; l8s logs shows why",
                     parts.status.as_u16()
                 ),
             )
@@ -3963,7 +3959,7 @@ mod tests {
                 );
                 assert!(
                     message.ends_with(
-                        ", and /v1/models/{id}, each /v1 route but /v1/messages also under /api/v1"
+                        ", /v1/models, /v1/models/{id}, and /mcp, and all but /v1/messages and /mcp also under /api"
                     ),
                     "{message}"
                 );
@@ -7000,7 +6996,7 @@ data: {"type":"message_start","message":{"content":[]}}
         let refusal: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(
             refusal["error"]["message"],
-            "the requests waiting for engines at this key's label hold all the memory they may; try again shortly"
+            "too many requests are queued for this label's engines; try again shortly"
         );
         let response = gateway.clone().handle(sized("l8s-b", CHAT)).await.unwrap();
         let body = response.into_body().collect().await.unwrap().to_bytes();
