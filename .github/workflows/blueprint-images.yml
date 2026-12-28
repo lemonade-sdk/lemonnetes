@@ -48,6 +48,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           AGAIN: ${{ matrix.again }}
         run: |
+          source .github/scripts/annotate-failures.sh 'Whether this runner builds the image'
           context=deploy/blueprints/$BLUEPRINT/image${IMAGE:+/$IMAGE}
           if [ "$EVENT" = pull_request ] && [ "$AGAIN" = false ] && git diff --quiet HEAD^1 HEAD -- "$context"; then
             echo "This pull request leaves $context as main has it, so the other runner's cold build alone checks its digest" |
@@ -64,6 +65,7 @@ jobs:
       - name: Build the image for amd64, the only platform AMD's blueprint images are built for
         if: steps.build.outputs.build
         run: |
+          source .github/scripts/annotate-failures.sh "Build the image for amd64, the only platform AMD's blueprint images are built for"
           mkdir "$RUNNER_TEMP/image"
           # A fixed time, not the commit's, so the digest moves only when what's in the image does.
           SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
@@ -78,6 +80,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
+          source .github/scripts/annotate-failures.sh 'No HIGH or CRITICAL vulnerability with a fix that this change adds to the image, by Trivy, outside trivyignore.yaml'
           context=deploy/blueprints/$BLUEPRINT/image${IMAGE:+/$IMAGE}
           base=
           if [ "$EVENT" = pull_request ]; then
@@ -123,6 +126,7 @@ jobs:
 
       - name: Both digests of each image, or the cold one where the pull request leaves its folder alone, and the one its playbook's build step checks for, in bash and PowerShell
         run: |
+          source .github/scripts/annotate-failures.sh "Both digests of each image, or the cold one where the pull request leaves its folder alone, and the one its playbook's build step checks for, in bash and PowerShell"
           failed=
           for dir in "$RUNNER_TEMP"/digests/again-*-digest; do
             name=${dir##*/again-}
