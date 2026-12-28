@@ -48,6 +48,8 @@ if [ -z "$sign_ins" ] && { [ ! -f "$workspace/Dockerfile" ] || [ ! -f "$workspac
   echo "$workspace needs a Dockerfile and a check.sh" >&2
   exit 2
 fi
+[ -n "$sign_ins" ] || [ ! -f .demo/key-exposed ] || { echo "An earlier demo's .demo/key-exposed says a host could read the keys in" \
+  "agents: replace each with l8s key rotate --secret agents/<name>, restart the workspaces, and delete the file" >&2; exit 2; }
 # Whether release $2 in namespace $1 is there without the demo's label. Only Helm's "not found" says it isn't; any other
 # failure, such as an unreachable cluster, leaves that open, so the script stops.
 foreign() {
@@ -283,14 +285,13 @@ fi
 keys=
 [ -z "$agents" ] || keys=$(kubectl -n agents get secret -o name | sed -n 's|^secret/\(l8s-key-.*\)|\1|p')
 # Each live key such a host could read is labeled on its Session, which closing or rotating the key deletes, so every
-# later run, from any folder, stops until it's gone. An earlier demo kept this record in .demo/key-exposed.
-if [ -n "$off" ] || [ -f .demo/key-exposed ]; then
+# later run, from any folder, stops until it's gone.
+if [ -n "$off" ]; then
   for key in $keys; do
     live_key "$key"
     [ -z "$session" ] ||
       kubectl -n "$issuer" label sessions.l8s.lemonade-server.ai "$session" l8s.lemonade-server.ai/exposed=true --overwrite >/dev/null
   done
-  rm -f .demo/key-exposed
 fi
 exposed=$(kubectl get sessions.l8s.lemonade-server.ai -A -l l8s.lemonade-server.ai/exposed=true -o json |
   jq -b -r '.items[] | select(.metadata.deletionTimestamp == null and (.spec.expiresAt | fromdateiso8601) > now) |
