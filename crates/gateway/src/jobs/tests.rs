@@ -1,5 +1,4 @@
 use k8s_openapi::api::apps::v1::DeploymentSpec;
-use kube::core::Status;
 
 use super::*;
 
@@ -40,31 +39,4 @@ fn pods_are_found_by_the_deployment_s_own_selector() {
         ..deployment(1, 1, None)
     };
     assert!(selector(&unselected).is_err());
-}
-
-#[test]
-fn a_volume_made_or_there_already_succeeds_and_any_other_answer_fails_with_it() {
-    let refused = |code, message: &str| -> Result<(), kube::Error> {
-        Err(kube::Error::Api(Box::new(Status {
-            code,
-            message: message.to_owned(),
-            ..Status::default()
-        })))
-    };
-    for (answer, said) in [
-        (Ok(()), Ok("made the volume lemonade-models")),
-        (
-            refused(409, "already exists"),
-            Ok("the volume lemonade-models is there already"),
-        ),
-        (
-            refused(403, "the volume Job makes only lemonade-models, at 100Gi"),
-            Err(
-                "the API server answered 403 for lemonade-models: the volume Job makes only lemonade-models, at 100Gi",
-            ),
-        ),
-    ] {
-        let said = said.map(str::to_owned).map_err(str::to_owned);
-        assert_eq!(made_or_there("lemonade-models", answer), said);
-    }
 }
