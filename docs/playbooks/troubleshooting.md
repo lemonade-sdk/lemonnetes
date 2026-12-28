@@ -35,7 +35,7 @@ Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s
 | 200 on `/mcp` | `too_many_tool_calls` | The key has 2 tool calls running. Try again once one ends |
 | 403 on `/mcp` | `origin_not_allowed` | The request carried an `Origin` header, as a page in a browser sends, and no browser's client is served. Call `/mcp` from an app |
 | 403, 404 on `/mcp` | `session_of_another_key`, `session_not_found` | An MCP session belongs to the key that began it, and ends after 30 minutes unused, or at a gateway restart. Begin another |
-| 502 on `/mcp` | `tools_unreachable`, `tools_timeout` | agentgateway didn't answer. `kubectl -n lemonade logs deploy/lemonade-agentgateway` shows why |
+| 502, 504 on `/mcp` | `tools_unreachable`, `tools_timeout` | agentgateway didn't answer, or not within 10 minutes. `kubectl -n lemonade logs deploy/lemonade-agentgateway` shows why |
 | 500 | `internal_error`, `unknown_request`, `request_not_unstarted`, `request_not_started` | A gateway bug. Retry, then report it with `l8s logs gateway` |
 
 ## Problems and fixes

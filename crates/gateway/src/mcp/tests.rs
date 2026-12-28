@@ -653,3 +653,16 @@ fn a_key_runs_at_most_two_tool_calls_at_once() {
     drop(first);
     assert!(tools.admit(&key).is_some());
 }
+
+#[tokio::test(start_paused = true)]
+async fn tools_that_never_answer_are_a_gateway_timeout() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let agentgateway = Engine(listener);
+    let tools = Some(format!("http://{}/mcp", agentgateway.address()));
+    let gateway = Arc::new(Gateway::new(control(), Config { tools, ..config() }));
+    let _silent = tokio::spawn(async move { agentgateway.take().await });
+    let response = gateway.handle(mcp(KEY, None, INITIALIZE)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    assert_eq!(refusal_code(response).await, "tools_timeout");
+}

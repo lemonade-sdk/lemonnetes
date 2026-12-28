@@ -392,6 +392,7 @@ impl Gateway {
         };
         upstream = upstream.header(TAGS_HEADER, tags);
         let (body, id, held) = if method == Method::POST {
+            upstream = upstream.header(CONTENT_TYPE, "application/json");
             let taken = self.message(&key, trace_id, user, tools, session.as_deref(), request);
             match taken.await {
                 Ok(taken) => taken,
@@ -400,25 +401,25 @@ impl Gateway {
         } else {
             (Full::new(Bytes::new()).boxed(), Value::Null, None)
         };
-        if method == Method::POST {
-            upstream = upstream.header(CONTENT_TYPE, "application/json");
-        }
         let Ok(upstream) = upstream.body(body) else {
             let refusal = invalid("a header of the request isn't valid");
             return refused(refusal.status, &refusal, &id);
         };
         let unreachable = |code, message: &str| {
             tracing::warn!(code, "agentgateway didn't answer");
-            let refusal = Refusal::new(StatusCode::BAD_GATEWAY, code, message).audited();
+            let status = if code == "tools_timeout" {
+                StatusCode::GATEWAY_TIMEOUT
+            } else {
+                StatusCode::BAD_GATEWAY
+            };
+            let refusal = Refusal::new(status, code, message).audited();
             refused(refusal.status, &refusal, &id)
         };
         let response =
             match tokio::time::timeout(TOOL_ANSWER_TIMEOUT, self.client.request(upstream)).await {
                 Ok(Ok(response)) => response,
                 Ok(Err(_)) => return unreachable("tools_unreachable", "the tools didn't answer"),
-                Err(_) => {
-                    return unreachable("tools_timeout", "the tools didn't answer in time");
-                }
+                Err(_) => return unreachable("tools_timeout", "the tools took too long"),
             };
         let (parts, incoming) = response.into_parts();
         // Without a session, agentgateway has no route: no tool yet. With one, MCP's 404 tells
