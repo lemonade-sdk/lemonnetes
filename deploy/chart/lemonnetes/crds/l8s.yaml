@@ -304,23 +304,35 @@
                         },
                         "message": {
                           "description": "message is a human readable message indicating details about the transition. This may be an empty string.",
+                          "maxLength": 32768,
                           "type": "string"
                         },
                         "observedGeneration": {
                           "description": "observedGeneration represents the .metadata.generation that the condition was set based upon. For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date with respect to the current state of the instance.",
                           "format": "int64",
+                          "minimum": 0.0,
                           "type": "integer"
                         },
                         "reason": {
                           "description": "reason contains a programmatic identifier indicating the reason for the condition's last transition. Producers of specific condition types may define expected values and meanings for this field, and whether the values are considered a guaranteed API. The value should be a CamelCase string. This field may not be empty.",
+                          "maxLength": 1024,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$",
                           "type": "string"
                         },
                         "status": {
                           "description": "status of the condition, one of True, False, Unknown.",
+                          "enum": [
+                            "True",
+                            "False",
+                            "Unknown"
+                          ],
                           "type": "string"
                         },
                         "type": {
                           "description": "type of condition in CamelCase or in foo.example.com/CamelCase.",
+                          "maxLength": 316,
+                          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$",
                           "type": "string"
                         }
                       },
@@ -489,7 +501,8 @@
                       "type": "string"
                     },
                     "maxItems": 32,
-                    "type": "array"
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
                   },
                   "name": {
                     "description": "The model name clients request, and the `NAME` Lemonade registers it under (`user.NAME`,\nits key in `user_models.json`). When two Models share it, only the older is served.",
@@ -515,16 +528,22 @@
                     "properties": {
                       "min_p": {
                         "format": "double",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
                         "nullable": true,
                         "type": "number"
                       },
                       "presence_penalty": {
                         "format": "double",
+                        "maximum": 3.4028234663852886e+38,
+                        "minimum": -3.4028234663852886e+38,
                         "nullable": true,
                         "type": "number"
                       },
                       "temperature": {
                         "format": "double",
+                        "maximum": 3.4028234663852886e+38,
+                        "minimum": 0.0,
                         "nullable": true,
                         "type": "number"
                       },
@@ -536,6 +555,8 @@
                       },
                       "top_p": {
                         "format": "double",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
                         "nullable": true,
                         "type": "number"
                       }
@@ -565,16 +586,22 @@
                     "properties": {
                       "min_p": {
                         "format": "double",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
                         "nullable": true,
                         "type": "number"
                       },
                       "presence_penalty": {
                         "format": "double",
+                        "maximum": 3.4028234663852886e+38,
+                        "minimum": -3.4028234663852886e+38,
                         "nullable": true,
                         "type": "number"
                       },
                       "temperature": {
                         "format": "double",
+                        "maximum": 3.4028234663852886e+38,
+                        "minimum": 0.0,
                         "nullable": true,
                         "type": "number"
                       },
@@ -586,6 +613,8 @@
                       },
                       "top_p": {
                         "format": "double",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
                         "nullable": true,
                         "type": "number"
                       }
@@ -623,23 +652,35 @@
                         },
                         "message": {
                           "description": "message is a human readable message indicating details about the transition. This may be an empty string.",
+                          "maxLength": 32768,
                           "type": "string"
                         },
                         "observedGeneration": {
                           "description": "observedGeneration represents the .metadata.generation that the condition was set based upon. For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date with respect to the current state of the instance.",
                           "format": "int64",
+                          "minimum": 0.0,
                           "type": "integer"
                         },
                         "reason": {
                           "description": "reason contains a programmatic identifier indicating the reason for the condition's last transition. Producers of specific condition types may define expected values and meanings for this field, and whether the values are considered a guaranteed API. The value should be a CamelCase string. This field may not be empty.",
+                          "maxLength": 1024,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$",
                           "type": "string"
                         },
                         "status": {
                           "description": "status of the condition, one of True, False, Unknown.",
+                          "enum": [
+                            "True",
+                            "False",
+                            "Unknown"
+                          ],
                           "type": "string"
                         },
                         "type": {
                           "description": "type of condition in CamelCase or in foo.example.com/CamelCase.",
+                          "maxLength": 316,
+                          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$",
                           "type": "string"
                         }
                       },
@@ -859,10 +900,12 @@
                     "rule": "self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && (!has(oldSelf.tools) || self.tools.all(t, oldSelf.tools.exists(o, o.name == t.name)) && oldSelf.tools.all(o, self.tools.exists(t, t.name == o.name)))"
                   },
                   {
+                    "fieldPath": ".tools",
                     "message": "a Tool's descriptions hold at most 8,192 characters together",
                     "rule": "self.tools.map(t, t.description.size()).sum() <= 8192"
                   },
                   {
+                    "fieldPath": ".isolation",
                     "message": "isolation perLabel is built only for a Tool that reaches the internet: use perCall",
                     "rule": "self.isolation == 'perCall' || self.capabilities.internet"
                   }
@@ -884,23 +927,35 @@
                         },
                         "message": {
                           "description": "message is a human readable message indicating details about the transition. This may be an empty string.",
+                          "maxLength": 32768,
                           "type": "string"
                         },
                         "observedGeneration": {
                           "description": "observedGeneration represents the .metadata.generation that the condition was set based upon. For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date with respect to the current state of the instance.",
                           "format": "int64",
+                          "minimum": 0.0,
                           "type": "integer"
                         },
                         "reason": {
                           "description": "reason contains a programmatic identifier indicating the reason for the condition's last transition. Producers of specific condition types may define expected values and meanings for this field, and whether the values are considered a guaranteed API. The value should be a CamelCase string. This field may not be empty.",
+                          "maxLength": 1024,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$",
                           "type": "string"
                         },
                         "status": {
                           "description": "status of the condition, one of True, False, Unknown.",
+                          "enum": [
+                            "True",
+                            "False",
+                            "Unknown"
+                          ],
                           "type": "string"
                         },
                         "type": {
                           "description": "type of condition in CamelCase or in foo.example.com/CamelCase.",
+                          "maxLength": 316,
+                          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$",
                           "type": "string"
                         }
                       },

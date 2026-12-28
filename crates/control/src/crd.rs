@@ -12,7 +12,7 @@ use kube::core::CustomResourceExt;
 use kube::{CustomResource, KubeSchema};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use crate::Name;
 
@@ -161,7 +161,11 @@ pub struct ModelSpec {
     pub recipe_options: Option<Map<String, Value>>,
     /// Lemonade's labels for this model, such as `vision` or `embeddings`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(length(max = 32), inner(length(min = 1, max = 63)))]
+    #[schemars(
+        length(max = 32),
+        inner(length(min = 1, max = 63)),
+        extend("x-kubernetes-list-type" = "set")
+    )]
     pub labels: Vec<String>,
     /// The registry every checkpoint comes from, as Lemonade names it.
     #[serde(default = "huggingface")]
@@ -195,19 +199,24 @@ pub enum Thinking {
     Always,
 }
 
-/// Sampling by llama-server's request fields.
+/// Sampling by llama-server's request fields, each within what llama-server reads: a float, and
+/// for temperature, `top_p`, and `min_p`, the range it clamps them to.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
 pub struct Sampling {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0, max = f32::MAX))]
     pub temperature: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0, max = 1))]
     pub top_p: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(range(min = 0))]
     pub top_k: Option<i32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 0, max = 1))]
     pub min_p: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = -f32::MAX, max = f32::MAX))]
     pub presence_penalty: Option<f64>,
 }
 
@@ -333,9 +342,11 @@ impl JsonSchema for Files {
 #[x_kube(validation = Rule::new("self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && (!has(oldSelf.tools) || self.tools.all(t, oldSelf.tools.exists(o, o.name == t.name)) && oldSelf.tools.all(o, self.tools.exists(t, t.name == o.name)))")
     .message("only each tool's description and inputSchema change, and tools only on a Tool without them: create a new Tool"))]
 #[x_kube(validation = Rule::new("self.tools.map(t, t.description.size()).sum() <= 8192")
-    .message("a Tool's descriptions hold at most 8,192 characters together"))]
+    .message("a Tool's descriptions hold at most 8,192 characters together")
+    .field_path(".tools"))]
 #[x_kube(validation = Rule::new("self.isolation == 'perCall' || self.capabilities.internet")
-    .message("isolation perLabel is built only for a Tool that reaches the internet: use perCall"))]
+    .message("isolation perLabel is built only for a Tool that reaches the internet: use perCall")
+    .field_path(".isolation"))]
 #[serde(rename_all = "camelCase")]
 #[schemars(transform = required_of_new_tools)]
 pub struct ToolSpec {
@@ -431,8 +442,38 @@ pub enum Isolation {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default, schemars::JsonSchema)]
 pub struct ResourceStatus {
     #[serde(default)]
-    #[schemars(extend("x-kubernetes-list-type" = "map", "x-kubernetes-list-map-keys" = ["type"]))]
+    #[schemars(
+        extend("x-kubernetes-list-type" = "map", "x-kubernetes-list-map-keys" = ["type"]),
+        transform = condition_markers
+    )]
     pub conditions: Vec<Condition>,
+}
+
+/// Adds `metav1.Condition`'s validation markers to each condition's schema, which k8s-openapi's
+/// lacks.
+fn condition_markers(schema: &mut Schema) {
+    let Some(Value::Object(properties)) = schema.pointer_mut("/items/properties") else {
+        return;
+    };
+    for (field, markers) in [
+        (
+            "type",
+            json!({"maxLength": 316, "pattern": r"^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$"}),
+        ),
+        ("status", json!({"enum": ["True", "False", "Unknown"]})),
+        ("observedGeneration", json!({"minimum": 0})),
+        (
+            "reason",
+            json!({"maxLength": 1024, "minLength": 1, "pattern": "^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$"}),
+        ),
+        ("message", json!({"maxLength": 32768})),
+    ] {
+        if let (Some(Value::Object(property)), Value::Object(markers)) =
+            (properties.get_mut(field), markers)
+        {
+            property.extend(markers);
+        }
+    }
 }
 
 /// Every Lemonnetes custom resource definition, each of which `helm uninstall` of the CRD chart

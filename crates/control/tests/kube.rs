@@ -817,6 +817,39 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         ),
         (
             &model_kind,
+            a_model(main.clone(), json!({"sampling": {"temperature": -0.5}})),
+            "spec.sampling.temperature in body should be greater than or equal to 0",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(main.clone(), json!({"sampling": {"top_p": 1.5}})),
+            "spec.sampling.top_p in body should be less than or equal to 1",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(main.clone(), json!({"thinkingSampling": {"min_p": -0.1}})),
+            "spec.thinkingSampling.min_p in body should be greater than or equal to 0",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(
+                main.clone(),
+                json!({"sampling": {"presence_penalty": 1e39}}),
+            ),
+            "spec.sampling.presence_penalty in body should be less than or equal to",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(main.clone(), json!({"labels": ["vision", "vision"]})),
+            "Duplicate value",
+            None,
+        ),
+        (
+            &model_kind,
             Create(object(
                 "Model",
                 "unpinned",
@@ -940,7 +973,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
                 "tools",
                 json!([run("x".repeat(4096)), {"name": "list", "description": "x".repeat(4096), "inputSchema": {}}, {"name": "stop", "description": "x", "inputSchema": {}}]),
             ),
-            "8,192 characters together",
+            "spec.tools: Invalid value: a Tool's descriptions hold at most 8,192 characters together",
             None,
         ),
         (
@@ -958,7 +991,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         (
             &tool_kind,
             a_tool("isolation", json!("perLabel")),
-            "perLabel is built only for a Tool",
+            "spec.isolation: Invalid value: isolation perLabel is built only for a Tool",
             None,
         ),
         (
@@ -1055,6 +1088,29 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
             );
         }
     }
+    let (code, message) = refusal(
+        cluster
+            .api::<ModelDeployment>()
+            .patch_status(
+                DEPLOYMENT,
+                &PatchParams::apply("l8s-control-test"),
+                &Patch::Apply(json!({
+                    "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+                    "kind": "ModelDeployment",
+                    "status": {"conditions": [{
+                        "type": "Ready", "status": "Maybe", "reason": "not a reason",
+                        "message": "", "lastTransitionTime": "2026-01-01T00:00:00Z",
+                    }]},
+                })),
+            )
+            .await,
+    );
+    assert_eq!(code, 422, "{message}");
+    assert!(
+        message.contains("status.conditions[0].status: Unsupported value: \"Maybe\"")
+            && message.contains("status.conditions[0].reason: Invalid value: \"not a reason\""),
+        "{message}"
+    );
 
     cluster.delete_namespace().await;
 }

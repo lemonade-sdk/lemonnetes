@@ -6,10 +6,14 @@
       "additionalProperties": false,
       "properties": {
         "temperature": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
         },
         "top_p": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         },
         "top_k": {
           "type": "integer",
@@ -17,10 +21,14 @@
           "maximum": 2147483647
         },
         "min_p": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         },
         "presence_penalty": {
-          "type": "number"
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
         }
       }
     }
