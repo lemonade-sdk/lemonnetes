@@ -1,21 +1,18 @@
 use std::sync::Mutex as StdMutex;
 
-use control::crd::{Model, ModelDeployment, Session, Tool, User};
-use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, Stores};
+use control::Control;
+use control::crd::{Tool, User};
 use http::header::{AUTHORIZATION, ORIGIN};
 use http_body_util::Empty;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
-use k8s_openapi::api::core::v1::Node;
-use k8s_openapi::api::discovery::v1::EndpointSlice;
-use kube::runtime::{reflector, watcher};
 use tokio::io::AsyncWriteExt;
 
 use super::*;
 use crate::Config;
 use crate::harness::{
-    Engine, KEY, NAMESPACE, OTHER_KEY, Stalled, called, config, forbade_once, logged, meta, put,
+    Engine, KEY, OTHER_KEY, Stalled, World, called, config, forbade_once, logged, meta, put,
     refusal_code, session,
 };
 
@@ -36,10 +33,7 @@ const PING: &str = r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#;
 /// finance and `NARROWED_KEY` at `{finance, legal}`; tool `runner` is approved for finance, and
 /// `search` reaches the internet.
 fn control() -> Control {
-    // `World` has no writer for tools, so this fills caches of its own.
-    let (users, mut users_writer) = reflector::store();
-    let (sessions, mut sessions_writer) = reflector::store();
-    let (tools, mut tools_writer) = reflector::store();
+    let mut world = World::unlisted();
     let alice: User = serde_json::from_value(json!({
         "metadata": meta("alice"),
         "spec": {"clearance": ["finance"]},
@@ -50,9 +44,9 @@ fn control() -> Control {
         if key == NARROWED_KEY {
             held.spec.label.push("legal".to_owned());
         }
-        put(&mut sessions_writer, held);
+        put(&mut world.sessions, held);
     }
-    put(&mut users_writer, alice);
+    put(&mut world.users, alice);
     for (name, internet) in [("runner", false), ("search", true)] {
         let tool: Tool = serde_json::from_value(json!({
             "metadata": meta(name),
@@ -65,29 +59,9 @@ fn control() -> Control {
             },
         }))
         .unwrap();
-        put(&mut tools_writer, tool);
+        put(&mut world.tools, tool);
     }
-    let stores = Stores {
-        users,
-        sessions,
-        models: reflector::store().0,
-        deployments: reflector::store().0,
-        nodes: reflector::store().0,
-        endpoint_slices: reflector::store().0,
-        tools,
-    };
-    let client =
-        kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap())).unwrap();
-    let api = kube::Api::namespaced(client, NAMESPACE);
-    let control = Control::new(stores, api, NAMESPACE, DEFAULT_MAX_SESSION_LIFETIME);
-    control.observe::<User>(&Ok(watcher::Event::InitDone));
-    control.observe::<Session>(&Ok(watcher::Event::InitDone));
-    control.observe::<Model>(&Ok(watcher::Event::InitDone));
-    control.observe::<ModelDeployment>(&Ok(watcher::Event::InitDone));
-    control.observe::<Node>(&Ok(watcher::Event::InitDone));
-    control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
-    control.observe::<Tool>(&Ok(watcher::Event::InitDone));
-    control
+    world.listed([]).control
 }
 
 /// Each request agentgateway received: its method, headers, and body.

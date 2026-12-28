@@ -165,6 +165,7 @@ pub(crate) struct World {
     pub(crate) deployments: Writer<ModelDeployment>,
     pub(crate) nodes: Writer<Node>,
     pub(crate) slices: Writer<EndpointSlice>,
+    pub(crate) tools: Writer<Tool>,
 }
 
 impl World {
@@ -176,6 +177,7 @@ impl World {
         let (deployments, deployments_writer) = reflector::store();
         let (nodes, nodes_writer) = reflector::store();
         let (endpoint_slices, slices_writer) = reflector::store();
+        let (tools, tools_writer) = reflector::store();
         let client =
             kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap()))
                 .unwrap();
@@ -186,7 +188,7 @@ impl World {
             deployments,
             nodes,
             endpoint_slices,
-            tools: reflector::store().0,
+            tools,
         };
         let api = kube::Api::namespaced(client, NAMESPACE);
         Self {
@@ -197,12 +199,16 @@ impl World {
             deployments: deployments_writer,
             nodes: nodes_writer,
             slices: slices_writer,
+            tools: tools_writer,
         }
     }
 
     /// Every watch listed, and each engine of `registered` registered by the Lemonade at its
     /// engine's address, which takes work only then.
-    fn listed<'a>(self, registered: impl IntoIterator<Item = (&'a Engine, String)>) -> Self {
+    pub(crate) fn listed<'a>(
+        self,
+        registered: impl IntoIterator<Item = (&'a Engine, String)>,
+    ) -> Self {
         self.control.observe::<User>(&Ok(watcher::Event::InitDone));
         self.control
             .observe::<Session>(&Ok(watcher::Event::InitDone));
