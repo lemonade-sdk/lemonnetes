@@ -489,7 +489,7 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          auditable=$(sed -n 's/.*cargo-auditable@\([0-9.]*\).*/\1/p' Dockerfile)
+          auditable=$(sed -n 's|.*cargo-auditable/v\([0-9.]*\).*|\1|p' Dockerfile)
           [ -n "$auditable" ]
           cargo install --locked "cargo-auditable@$auditable"
           L8S_VERSION=$(sed -n 's/^version: //p' ../deploy/chart/lemonnetes/Chart.yaml)
