@@ -9,7 +9,7 @@ import sys
 import time
 
 import pytest
-from conftest import listening
+from cluster import listening
 
 # Starts a sleeper that inherits its stderr, writes the sleeper's PID to the file it's given, and says it doesn't
 # listen. "within" then waits on the sleeper, as the shim waits on kubectl.exe, so stopping its tree stops the sleeper.

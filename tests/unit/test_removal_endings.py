@@ -1,7 +1,7 @@
 """How the engine-removal test judges each answer of the removed engine's key: whole, or refused only as the gateway
 refuses a request whose engine is going or gone."""
 
-from conftest import ended_as_a_removal_allows
+from cluster import ended_as_a_removal_allows
 
 REMOVING = 100.0
 

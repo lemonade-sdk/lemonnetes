@@ -20,7 +20,7 @@ import wave
 
 import fastjsonschema
 import pytest
-from conftest import (
+from cluster import (
     CHART,
     Lemonade,
     Load,

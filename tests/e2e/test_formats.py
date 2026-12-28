@@ -5,7 +5,7 @@ import json
 
 import fastjsonschema
 import pytest
-from conftest import Lemonade, server_sent
+from cluster import Lemonade, server_sent
 
 MULTIPLY = {
     "type": "object",

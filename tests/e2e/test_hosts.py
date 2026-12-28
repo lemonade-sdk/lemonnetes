@@ -13,7 +13,7 @@ import time
 import urllib.request
 
 import pytest
-from conftest import (
+from cluster import (
     Lemonade,
     Load,
     engine_cache,

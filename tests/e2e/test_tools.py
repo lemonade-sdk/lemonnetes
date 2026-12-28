@@ -12,7 +12,7 @@ import urllib.parse
 from typing import Self
 
 import pytest
-from conftest import (
+from cluster import (
     Lemonade,
     forwarded,
     gateway_metrics,

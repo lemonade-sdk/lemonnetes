@@ -17,7 +17,7 @@ import urllib.error
 import urllib.request
 
 import pytest
-from conftest import (
+from cluster import (
     CHART,
     Lemonade,
     Load,
