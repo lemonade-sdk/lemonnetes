@@ -121,13 +121,17 @@ jobs:
           } > "$RUNNER_TEMP/chart.yaml"
           # With apiKey.existingSecret set, as GitOps tools need it, a second render matches the first.
           helm template lemonade deploy/chart/lemonnetes -f "$every" | diff "$RUNNER_TEMP/every.yaml" -
-          # The PodMonitor's schema comes from the CRDs catalog, pinned to a commit. Lemonnetes's own kinds and
-          # agent-sandbox's have none there; the API server validates them in the end-to-end jobs.
+          # The PodMonitor's schema comes from the CRDs catalog, pinned to a commit, and Lemonnetes's own kinds' from
+          # its CRDs. agent-sandbox's have none there; the API server validates them in the end-to-end jobs.
           crds='https://raw.githubusercontent.com/datreeio/CRDs-catalog/b50f3fbc45169a14b6d2d3f767b32fd96ef4a3fa/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+          mkdir "$RUNNER_TEMP/schemas"
+          # shellcheck disable=SC2016 # yq's own $v
+          yq -N '.spec.versions[] as $v | (.spec.names.kind | downcase) + "_" + $v.name + " " + ($v.schema.openAPIV3Schema | @json)' \
+            deploy/chart/lemonnetes/crds/l8s.yaml | while read -r name schema; do echo "$schema" > "$RUNNER_TEMP/schemas/$name.json"; done
           for kubernetes in 1.36.0 "$k3s"; do
-            docker run --rm -i "$(grep -om1 'ghcr.io/yannh/kubeconform:[^ ]*' .github/pins/Dockerfile)" \
+            docker run --rm -i -v "$RUNNER_TEMP/schemas:/schemas:ro" "$(grep -om1 'ghcr.io/yannh/kubeconform:[^ ]*' .github/pins/Dockerfile)" \
               -strict -summary -kubernetes-version "${kubernetes#v}" -schema-location default -schema-location "$crds" \
-              -skip Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool - < "$RUNNER_TEMP/chart.yaml"
+              -schema-location '/schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -skip SandboxTemplate,SandboxWarmPool - < "$RUNNER_TEMP/chart.yaml"
           done
           # The unit tests and the refusals table run in the agents' workspace image, without its Claude Code, offline, as
           # an agent there runs them.

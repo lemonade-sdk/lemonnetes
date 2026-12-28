@@ -93,7 +93,7 @@ docker run --rm -v "$PWD:/input:ro" -w /input "$lychee" --offline --include-frag
 
 ### The chart
 
-Lint, with every catalog model checked against the schema, two renders that must match, the schema check against Kubernetes 1.36 and 1.37, and the unit tests:
+Lint, with every catalog model checked against the schema, two renders that must match, the schema check against Kubernetes 1.36 and 1.37 and Lemonnetes's own CRDs, and the unit tests and refusals:
 
 ```bash
 out=$(mktemp -d)
@@ -114,9 +114,11 @@ helm lint --strict deploy/chart/lemonnetes --set gateway.enabled=false --set sli
 helm template lemonade deploy/chart/lemonnetes -f "$every" | diff "$out/every.yaml" -
 crds=$(pin https://raw.githubusercontent.com/datreeio/ .github/workflows/check.yml)
 kubeconform=$(pin ghcr.io/yannh/kubeconform:)
-skip=Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool
+mkdir "$out/schemas"
+docker run --rm -i "$(pin docker.io/mikefarah/yq:)" -N '.spec.versions[] as $v | (.spec.names.kind | downcase) + "_" + $v.name + " " + ($v.schema.openAPIV3Schema | @json)' < deploy/chart/lemonnetes/crds/l8s.yaml |
+  while read -r name schema; do echo "$schema" > "$out/schemas/$name.json"; done
 for kubernetes in 1.36.0 "${k3s#v}"; do
-  docker run --rm -i "$kubeconform" -strict -summary -kubernetes-version "$kubernetes" -schema-location default -schema-location "$crds" -skip "$skip" - < "$out/chart.yaml"
+  docker run --rm -i -v "$out/schemas:/schemas:ro" "$kubeconform" -strict -summary -kubernetes-version "$kubernetes" -schema-location default -schema-location "$crds" -schema-location '/schemas/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' -skip SandboxTemplate,SandboxWarmPool - < "$out/chart.yaml"
 done
 docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
 docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart l8s-workspace-tools sh -c 'helm unittest lemonnetes && sh lemonnetes/tests/refusals.sh lemonnetes'

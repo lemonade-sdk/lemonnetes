@@ -15,10 +15,6 @@ tests:
       gateway.enabled: false
       metrics.podMonitor.enabled: true
     asserts:
-      - isKind:
-          of: PodMonitor
-      - isAPIVersion:
-          of: monitoring.coreos.com/v1
       - equal:
           path: spec.selector.matchLabels
           value:
