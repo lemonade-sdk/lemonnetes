@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 
 use super::Route::*;
 use super::*;
+use crate::fields::json::MAX_DEPTH;
 
 pub(super) const CHATS: [Route; 3] = [ChatCompletions, Responses, Messages];
 
