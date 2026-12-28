@@ -16,7 +16,6 @@ use rustls_pki_types::CertificateDer;
 use rustls_pki_types::pem::PemObject;
 use serde_json::{Value, json};
 
-use crate::cmd::models::release_values;
 use crate::cmd::people::{
     self, Held, ISSUER, Issuer, KeySecret, SECRET_KEY, create_key, holder, tags,
 };
@@ -31,6 +30,8 @@ const BUNDLE: &str = "l8s-ca-bundle";
 const NETWORK_POLICY: &str = "l8s-gateway";
 /// The policy's annotation naming the key whose run opened it to the internet.
 const INTERNET_FOR: &str = "l8s.lemonade-server.ai/internet-for-key";
+/// The annotation on the chart's gateway CA policy listing the ranges `--internet` leaves out.
+const EXCLUDED: &str = "l8s.lemonade-server.ai/excluded-cidrs";
 #[derive(Args)]
 pub struct Request {
     /// The apps' namespace, made if it's missing.
@@ -71,7 +72,7 @@ impl Request {
             dry_run,
         };
         let namespace = &self.namespace;
-        let (url, ca) = gateway(own.clone(), settings).await?;
+        let (url, ca, excluded) = gateway(own.clone(), settings).await?;
         let target = KeySecret {
             namespace: namespace.clone(),
             name: self.secret.clone(),
@@ -122,7 +123,7 @@ impl Request {
             if dry_run { "Would apply" } else { "Applied" }
         );
         if existed || !dry_run {
-            self.fill(&issuer, settings, &ca, &target, held, policy)
+            self.fill(&issuer, settings, (&ca, &excluded), &target, held, policy)
                 .await?;
         } else {
             create_key(
@@ -194,7 +195,7 @@ impl Request {
         &self,
         issuer: &Issuer,
         settings: &Settings,
-        ca: &[u8],
+        (ca, excluded): (&[u8], &[String]),
         target: &KeySecret,
         held: Held,
         policy: Option<String>,
@@ -206,11 +207,6 @@ impl Request {
             ..PatchParams::apply(FIELD_MANAGER).force()
         };
         let policies = Api::<NetworkPolicy>::namespaced(issuer.own.clone(), namespace);
-        let excluded = if self.internet {
-            excluded(&release_values(settings, true)?)?
-        } else {
-            Vec::new()
-        };
         if !self.internet {
             self.close(settings, target, &policies, &force, policy)
                 .await?;
@@ -268,7 +264,7 @@ impl Request {
                 target,
                 &policies,
                 &force,
-                (&key, &excluded),
+                (&key, excluded),
             )
             .await?;
         }
@@ -380,25 +376,6 @@ impl Request {
     }
 }
 
-/// The ranges `--internet` leaves out, as the release's download does: its values'
-/// `egress.excludedCIDRs` and `egress.extraExcludedCIDRs`.
-fn excluded(values: &Value) -> Result<Vec<String>, String> {
-    let listed = |key: &str| -> Vec<String> {
-        values
-            .pointer(&format!("/egress/{key}"))
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|cidr| cidr.as_str().map(str::to_owned))
-            .collect()
-    };
-    let excluded = listed("excludedCIDRs");
-    if excluded.is_empty() {
-        return Err("the release's chart has no egress.excludedCIDRs, the private ranges --internet leaves out: upgrade it with this l8s's l8s install first".to_owned());
-    }
-    Ok([excluded, listed("extraExcludedCIDRs")].concat())
-}
-
 /// Egress from every pod in the namespace to cluster DNS, the gateway, the namespace's own pods,
 /// and with `internet`, a key's ID and the ranges left out, HTTPS outside those. The policy names
 /// that key, so opening it for a new key always changes it.
@@ -445,9 +422,13 @@ fn network_policy(settings: &Settings, internet: Option<(&str, &[String])>) -> V
     })
 }
 
-/// The gateway's URL in the cluster, at the Service name its certificate names, and its `ca.crt`,
-/// once the chart's `MutatingAdmissionPolicy` is there to give pods that CA.
-async fn gateway(own: Client, settings: &Settings) -> Result<(String, Vec<u8>), String> {
+/// The gateway's URL in the cluster, at the Service name its certificate names, its `ca.crt`, and
+/// the ranges `--internet` leaves out, once the chart's `MutatingAdmissionPolicy` is there to give
+/// pods that CA; the chart writes those ranges on it, as its download's policy leaves them out.
+async fn gateway(
+    own: Client,
+    settings: &Settings,
+) -> Result<(String, Vec<u8>, Vec<String>), String> {
     let (ca, leaf) = gateway_certificates(own.clone(), settings).await?;
     let host = settings.gateway_host();
     certified_address(&leaf, std::slice::from_ref(&host)).map_err(|_| {
@@ -468,12 +449,16 @@ async fn gateway(own: Client, settings: &Settings) -> Result<(String, Vec<u8>), 
         .get_opt(&policy)
         .await
         .map_err(|e| format!("reading MutatingAdmissionPolicy {policy}: {e}"))?;
-    if found.is_none() {
-        return Err(format!(
-            "no MutatingAdmissionPolicy {policy}, which gives pods the gateway's CA: install the chart with clusterResources=true, or ask a cluster admin to apply its templates/cluster.yaml"
-        ));
-    }
-    Ok((gateway_url(&host, service_port(&service)), ca))
+    let found = found.ok_or_else(|| format!(
+        "no MutatingAdmissionPolicy {policy}, which gives pods the gateway's CA: install the chart with clusterResources=true, or ask a cluster admin to apply its templates/cluster.yaml"
+    ))?;
+    let excluded = found
+        .annotations()
+        .get(EXCLUDED)
+        .and_then(|listed| serde_json::from_str::<Vec<String>>(listed).ok())
+        .filter(|listed| !listed.is_empty())
+        .ok_or_else(|| format!("MutatingAdmissionPolicy {policy} has no {EXCLUDED}, the private ranges --internet leaves out: upgrade the release with this l8s's l8s install first"))?;
+    Ok((gateway_url(&host, service_port(&service)), ca, excluded))
 }
 
 /// The gateway's CA alone, and followed by Mozilla's public CAs, each in PEM.
@@ -541,40 +526,18 @@ mod tests {
             egress[1]["ports"],
             json!([{"port": "https", "protocol": "TCP"}])
         );
-        let values: Value = serde_saphyr::from_str(include_str!(
-            "../../../../deploy/chart/lemonnetes/values.yaml"
-        ))
-        .unwrap();
-        let mut given = values.clone();
-        given["egress"]["extraExcludedCIDRs"] = json!(["203.0.113.0/24", "2001:db8::/32"]);
-        let excluded = excluded(&given).unwrap();
+        let excluded =
+            ["10.0.0.0/8", "fc00::/7", "203.0.113.0/24", "2001:db8::/32"].map(String::from);
         let open = network_policy(&settings, Some(("0123", &excluded)));
         assert_eq!(open["metadata"]["annotations"][INTERNET_FOR], "0123");
         let https = &open["spec"]["egress"][3];
         assert_eq!(https["ports"], json!([{"port": 443, "protocol": "TCP"}]));
-        let v4 = https["to"][0]["ipBlock"]["except"].as_array().unwrap();
         assert_eq!(
-            (&v4[1], v4.last().unwrap()),
-            (&json!("10.0.0.0/8"), &json!("203.0.113.0/24"))
-        );
-        assert_eq!(https["to"][1]["ipBlock"]["cidr"], "::/0");
-        assert_eq!(
-            https["to"][1]["ipBlock"]["except"]
-                .as_array()
-                .unwrap()
-                .last()
-                .unwrap(),
-            "2001:db8::/32"
-        );
-        let mut older = values;
-        older["egress"]
-            .as_object_mut()
-            .unwrap()
-            .remove("excludedCIDRs");
-        assert!(
-            super::excluded(&older)
-                .unwrap_err()
-                .contains("egress.excludedCIDRs")
+            https["to"],
+            json!([
+                {"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "203.0.113.0/24"]}},
+                {"ipBlock": {"cidr": "::/0", "except": ["fc00::/7", "2001:db8::/32"]}}
+            ])
         );
     }
 

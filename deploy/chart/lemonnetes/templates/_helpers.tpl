@@ -529,10 +529,14 @@ affinity:
       protocol: TCP
 {{- end }}
 
-{{- /* An egress rule to port 443 anywhere outside egress.excludedCIDRs and egress.extraExcludedCIDRs,
-each family's own. */}}
+{{- /* egress.excludedCIDRs and egress.extraExcludedCIDRs, as a JSON array. */}}
+{{- define "l8s.excludedCIDRs" -}}
+{{- concat .Values.egress.excludedCIDRs (.Values.egress.extraExcludedCIDRs | default list) | uniq | toJson }}
+{{- end }}
+
+{{- /* An egress rule to port 443 anywhere outside l8s.excludedCIDRs, each family's own. */}}
 {{- define "l8s.httpsOutsideExcluded" -}}
-{{- $excluded := concat .Values.egress.excludedCIDRs (.Values.egress.extraExcludedCIDRs | default list) }}
+{{- $excluded := include "l8s.excludedCIDRs" . | fromJsonArray }}
 - to:
     {{- range $all := list "0.0.0.0/0" "::/0" }}
     - ipBlock:

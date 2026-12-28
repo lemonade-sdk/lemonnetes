@@ -270,6 +270,9 @@ metadata:
   name: {{ $name }}-gateway-ca
   labels:
     {{- include "l8s.gatewayLabels" . | nindent 4 }}
+  annotations:
+    # The ranges l8s connect --internet leaves out, as the download's policy does.
+    l8s.lemonade-server.ai/excluded-cidrs: {{ include "l8s.excludedCIDRs" . | quote }}
 spec:
   matchConstraints:
     resourceRules:

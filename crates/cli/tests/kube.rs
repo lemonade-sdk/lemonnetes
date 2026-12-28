@@ -23,6 +23,35 @@ use serde_json::{Value, json};
 const READER: &str = "l8s-cli-test-reader";
 const ISSUER: &str = "l8s-cli-test-issuer";
 
+/// The test cluster's kubeconfig, from `L8S_KUBECONFIG`, and a client of it.
+async fn test_cluster() -> (String, Client) {
+    let path = std::env::var("L8S_KUBECONFIG")
+        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+    let config = Config::from_custom_kubeconfig(
+        Kubeconfig::read_from(&path).unwrap(),
+        &KubeConfigOptions::default(),
+    )
+    .await
+    .unwrap();
+    (path, Client::try_from(config).unwrap())
+}
+
+/// Makes Namespace `name`, and returns the API that deletes it at the test's end.
+async fn make_namespace(client: &Client, name: &str) -> Api<Namespace> {
+    let namespaces = Api::<Namespace>::all(client.clone());
+    namespaces
+        .patch(
+            name,
+            &PatchParams::apply("l8s-cli-test").force(),
+            &Patch::Apply(
+                json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": name}}),
+            ),
+        )
+        .await
+        .unwrap();
+    namespaces
+}
+
 /// Applies Lemonnetes's custom resource definitions, and waits for each to be served.
 async fn define_kinds(client: Client, apply: &PatchParams) {
     let crds = Api::<CustomResourceDefinition>::all(client);
@@ -42,29 +71,11 @@ async fn define_kinds(client: Client, apply: &PatchParams) {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
 async fn status_reports_a_refused_list_instead_of_no_engines() {
-    let path = std::env::var("L8S_KUBECONFIG")
-        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-    let config = Config::from_custom_kubeconfig(
-        Kubeconfig::read_from(&path).unwrap(),
-        &KubeConfigOptions::default(),
-    )
-    .await
-    .unwrap();
-    let client = Client::try_from(config).unwrap();
+    let (path, client) = test_cluster().await;
     let apply = PatchParams::apply("l8s-cli-test").force();
     define_kinds(client.clone(), &apply).await;
     let namespace = format!("l8s-cli-test-{}", std::process::id());
-    let namespaces = Api::<Namespace>::all(client.clone());
-    namespaces
-        .patch(
-            &namespace,
-            &apply,
-            &Patch::Apply(
-                json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}}),
-            ),
-        )
-        .await
-        .unwrap();
+    let namespaces = make_namespace(&client, &namespace).await;
     // Everything status reads but Lemonnetes's own kinds.
     let roles = Api::<ClusterRole>::all(client.clone());
     roles
@@ -136,28 +147,10 @@ async fn status_reports_a_refused_list_instead_of_no_engines() {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
 async fn env_and_forward_agree_on_the_service_s_port() {
-    let path = std::env::var("L8S_KUBECONFIG")
-        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-    let config = Config::from_custom_kubeconfig(
-        Kubeconfig::read_from(&path).unwrap(),
-        &KubeConfigOptions::default(),
-    )
-    .await
-    .unwrap();
-    let client = Client::try_from(config).unwrap();
+    let (path, client) = test_cluster().await;
     let apply = PatchParams::apply("l8s-cli-test").force();
     let namespace = format!("l8s-cli-port-{}", std::process::id());
-    let namespaces = Api::<Namespace>::all(client.clone());
-    namespaces
-        .patch(
-            &namespace,
-            &apply,
-            &Patch::Apply(
-                json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}}),
-            ),
-        )
-        .await
-        .unwrap();
+    let namespaces = make_namespace(&client, &namespace).await;
     Api::<Service>::namespaced(client, &namespace)
         .patch(
             "lemonade",
@@ -213,17 +206,7 @@ async fn env_reaches_rancher_desktop_s_load_balancer_at_localhost_and_others_at_
     .unwrap();
     let apply = PatchParams::apply("l8s-cli-test").force();
     let namespace = format!("l8s-cli-balanced-{}", std::process::id());
-    let namespaces = Api::<Namespace>::all(client.clone());
-    namespaces
-        .patch(
-            &namespace,
-            &apply,
-            &Patch::Apply(
-                json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}}),
-            ),
-        )
-        .await
-        .unwrap();
+    let namespaces = make_namespace(&client, &namespace).await;
     let services = Api::<Service>::namespaced(client, &namespace);
     services
         .patch(
@@ -291,15 +274,7 @@ async fn env_reaches_rancher_desktop_s_load_balancer_at_localhost_and_others_at_
 /// As much of a gateway as `l8s connect` reads, with no pod, in `namespace`, which
 /// `fixtures/connect.pem` names, and alice, cleared for finance; returns a client of the cluster.
 async fn connect_gateway(namespace: &str) -> Client {
-    let path = std::env::var("L8S_KUBECONFIG")
-        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-    let config = Config::from_custom_kubeconfig(
-        Kubeconfig::read_from(&path).unwrap(),
-        &KubeConfigOptions::default(),
-    )
-    .await
-    .unwrap();
-    let client = Client::try_from(config).unwrap();
+    let (_, client) = test_cluster().await;
     let apply = PatchParams::apply("l8s-cli-test").force();
     define_kinds(client.clone(), &apply).await;
     Api::<Namespace>::all(client.clone())
@@ -358,7 +333,9 @@ async fn connect_gateway(namespace: &str) -> Client {
             &apply,
             &Patch::Apply(json!({
                 "apiVersion": "admissionregistration.k8s.io/v1", "kind": "MutatingAdmissionPolicy",
-                "metadata": {"name": format!("l8s-{namespace}-lemonade-gateway-ca")},
+                "metadata": {"name": format!("l8s-{namespace}-lemonade-gateway-ca"), "annotations": {
+                    "l8s.lemonade-server.ai/excluded-cidrs": r#"["10.0.0.0/8","fc00::/7"]"#
+                }},
                 "spec": {
                     "matchConstraints": {"resourceRules": [{"apiGroups": [""], "apiVersions": ["v1"],
                         "operations": ["CREATE"], "resources": ["pods"]}]},
@@ -824,29 +801,11 @@ fn an_install_on_a_cluster_of_your_own_keeps_reaching_it_once_another_context_is
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
 async fn key_close_takes_a_unique_start_of_an_id() {
-    let path = std::env::var("L8S_KUBECONFIG")
-        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-    let config = Config::from_custom_kubeconfig(
-        Kubeconfig::read_from(&path).unwrap(),
-        &KubeConfigOptions::default(),
-    )
-    .await
-    .unwrap();
-    let client = Client::try_from(config).unwrap();
+    let (path, client) = test_cluster().await;
     let apply = PatchParams::apply("l8s-cli-test").force();
     define_kinds(client.clone(), &apply).await;
     let namespace = format!("l8s-cli-test-close-{}", std::process::id());
-    let namespaces = Api::<Namespace>::all(client.clone());
-    namespaces
-        .patch(
-            &namespace,
-            &apply,
-            &Patch::Apply(
-                json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}}),
-            ),
-        )
-        .await
-        .unwrap();
+    let namespaces = make_namespace(&client, &namespace).await;
     let sessions = Api::<crd::Session>::namespaced(client.clone(), &namespace);
     let ids = [
         "abcdef01".to_owned() + &"0".repeat(56),
@@ -910,29 +869,11 @@ async fn key_close_takes_a_unique_start_of_an_id() {
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
 async fn lists_come_in_the_definitions_printer_columns() {
-    let path = std::env::var("L8S_KUBECONFIG")
-        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-    let config = Config::from_custom_kubeconfig(
-        Kubeconfig::read_from(&path).unwrap(),
-        &KubeConfigOptions::default(),
-    )
-    .await
-    .unwrap();
-    let client = Client::try_from(config).unwrap();
+    let (path, client) = test_cluster().await;
     let apply = PatchParams::apply("l8s-cli-test").force();
     define_kinds(client.clone(), &apply).await;
     let namespace = format!("l8s-cli-test-lists-{}", std::process::id());
-    let namespaces = Api::<Namespace>::all(client.clone());
-    namespaces
-        .patch(
-            &namespace,
-            &apply,
-            &Patch::Apply(
-                json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}}),
-            ),
-        )
-        .await
-        .unwrap();
+    let namespaces = make_namespace(&client, &namespace).await;
     Api::<crd::User>::namespaced(client.clone(), &namespace)
         .patch(
             "bob",
