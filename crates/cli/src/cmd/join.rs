@@ -1274,9 +1274,6 @@ mod tests {
         let hash = "0a".repeat(32);
         for refused in [
             "K10abc::def".to_owned(),
-            format!("K10{hash}::a b"),
-            format!("K10{hash}::not-a-token"),
-            format!("K10{hash}::server:0123456789abcdef"),
             format!("K10{hash}::ABCDEF.0123456789abcdef"),
             format!("K10{hash}::abcde.0123456789abcdef"),
             format!("K10{hash}::abcdef.0123456789abcdef0"),

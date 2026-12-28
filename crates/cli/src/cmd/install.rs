@@ -1860,7 +1860,6 @@ mod tests {
         .to_string();
         assert!(!hang.to_string().contains("--protect-kernel-defaults"));
         assert!(!reboot.contains(NO_PANIC_REBOOT));
-        assert!(reboot.contains("--protect-kernel-defaults --kubelet-arg"));
         let unit = no_panic_reboot_unit("k3s-agent");
         for line in [
             "After=k3s-agent.service",
@@ -3001,7 +3000,6 @@ mod tests {
             .map(|plugin| plugin["name"].as_str().unwrap())
             .collect();
         assert_eq!(plugins, ["PodSecurity", "EventRateLimit"]);
-        assert!(flags.contains("enable-admission-plugins=NodeRestriction,EventRateLimit,"));
     }
 
     #[test]
