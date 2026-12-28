@@ -416,3 +416,20 @@ tests:
         exp_samples:
           - labels: '{engine="engine-finance"}'
             value: 4
+  - name: power is each AMD GPU's, not another chip's with a power sensor
+    interval: 1m
+    input_series:
+      - series: node_hwmon_power_average_watt{instance="host-a", chip="pci0000:00_0000:00:08_1_0000:c3:00_0", sensor="power1"}
+        values: 45x5
+      - series: node_hwmon_chip_names{instance="host-a", chip="pci0000:00_0000:00:08_1_0000:c3:00_0", chip_name="amdgpu"}
+        values: 1x5
+      - series: node_hwmon_power_watt{instance="host-a", chip="platform_nct6775_656", sensor="power1"}
+        values: 12x5
+      - series: node_hwmon_chip_names{instance="host-a", chip="platform_nct6775_656", chip_name="nct6775"}
+        values: 1x5
+    promql_expr_test:
+      - expr: "max by (instance, chip_name) ((node_hwmon_power_watt or node_hwmon_power_average_watt) * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=\"amdgpu\"})"
+        eval_time: 4m
+        exp_samples:
+          - labels: '{instance="host-a", chip_name="amdgpu"}'
+            value: 45
