@@ -70,7 +70,7 @@ The run builds every file again from the tag, and stops unless each matches the 
 
 It doesn't run Trivy or cargo-deny again: they passed these same bytes at the draft, and an advisory published since then would only leave a public release without its chart and images. The **Nightly** run reports such advisories in the crates, and the daily **Image scan** in the latest release's images.
 
-**Check:** the run passes. On the first release, ghcr.io creates the packages private, so make them public next. In the organization's **Packages**, open **charts/lemonnetes**, then **Package settings → Change visibility → Public**, which can't be undone. Do the same for **charts/lemonnetes-crds**, **l8s-gateway**, **l8s-docs-fetch**, and **l8s-lemonade**. Then, on a computer that isn't logged in to ghcr.io:
+**Check:** the run passes. ghcr.io creates a package private the first time a release pushes it, so make each new one public next: in the organization's **Packages**, open it, then **Package settings → Change visibility → Public**, which can't be undone. The release pushes **charts/lemonnetes**, **charts/lemonnetes-crds**, **l8s-gateway**, **l8s-docs-fetch**, and **l8s-lemonade**. Then, on a computer that isn't logged in to ghcr.io:
 
 - The [Quickstart](../docs/playbooks/quickstart.md)'s download URLs answer, which they don't until the release is published: `curl -fsSIL -o /dev/null https://github.com/lemonade-sdk/lemonnetes/releases/download/v<version>/l8s-linux-amd64`, and the same for `l8s-linux-amd64.deb`, `l8s-linux-amd64.rpm`, and `l8s-windows-amd64.exe`;
 - `docker pull ghcr.io/lemonade-sdk/l8s-gateway:<version>`, `docker pull ghcr.io/lemonade-sdk/l8s-docs-fetch:<version>`, and `docker pull ghcr.io/lemonade-sdk/l8s-lemonade:<version>` work;
