@@ -1315,8 +1315,10 @@ jobs:
           INSTALL: l8s install --cpu --image-archive images.tar
         run: |
           source .github/scripts/annotate-failures.sh "Uninstall"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Uninstall" "$RUNNER_TEMP/uninstall" --language bash --containing 'l8s uninstall' --count 1
-          grep -qx 'l8s uninstall' "$RUNNER_TEMP/uninstall/1.sh"
+          # Off a terminal, as a script, with --yes for the question a person answers.
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Uninstall" "$RUNNER_TEMP/uninstall" --language bash --containing 'l8s uninstall' --count 1 \
+            --replace 'l8s uninstall' 'l8s uninstall --yes'
+          grep -qx 'l8s uninstall --yes' "$RUNNER_TEMP/uninstall/1.sh"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           export L8S_CHART=$RUNNER_TEMP/lemonnetes-$version.tgz KUBECONFIG=$HOME/.config/l8s/kubeconfig
           # The playbook's steps left the gateway off; a key is issued through it, to show keys outlast the uninstall.
@@ -2754,7 +2756,7 @@ jobs:
           # Helm 4 lists releases in every status.
           [ -z "$(helm --kubeconfig ~/.config/l8s/kubeconfig -n lemonade list -q)" ]
           [ -z "$(k get deployment,statefulset,job -A -l app.kubernetes.io/instance=lemonade -o name)" ]
-          "$RUNNER_TEMP/l8s" uninstall
+          "$RUNNER_TEMP/l8s" uninstall --yes
           if systemctl is-active --quiet k3s || [ -e /usr/local/bin/k3s ] || sudo test -e /var/lib/rancher/k3s; then
             echo "::error::l8s uninstall left K3s"; exit 1
           fi
@@ -3080,7 +3082,7 @@ jobs:
           if grep -q '# K3s' < <(docker exec l8s-join-host-3 ufw status); then echo "::error::l8s join's ufw rules are still on host-3"; exit 1; fi
           grep -qF 'Status: active' < <(docker exec l8s-join-host-3 ufw status)
           docker exec l8s-join-server k3s kubectl delete node host-3
-          server l8s uninstall --force-agents
+          server l8s uninstall --force-agents --yes
           for path in /usr/local/bin/k3s /usr/local/bin/k3s-uninstall.sh /etc/rancher/k3s; do
             if docker exec l8s-join-server test -e "$path"; then echo "::error::$path is still on the server"; exit 1; fi
           done

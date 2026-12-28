@@ -492,8 +492,8 @@ struct Removed {
     /// every User and key on the cluster, every install's, after asking.
     #[arg(long)]
     remove_keys: bool,
-    /// Don't ask before --remove-keys.
-    #[arg(long, requires = "remove_keys")]
+    /// Don't ask before removing K3s or, with --remove-keys, every User and key.
+    #[arg(long)]
     yes: bool,
 }
 
@@ -743,11 +743,12 @@ impl Uninstall {
             remove_models: self.removed.remove_models,
             keep_k3s: self.k3s.keep_k3s,
             force_agents: self.force_agents,
-            keys: match (self.removed.remove_keys, self.removed.yes) {
-                (false, _) => uninstall::Keys::Keep,
-                (true, false) => uninstall::Keys::Remove,
-                (true, true) => uninstall::Keys::RemoveUnasked,
+            keys: if self.removed.remove_keys {
+                uninstall::Keys::Remove
+            } else {
+                uninstall::Keys::Keep
             },
+            yes: self.removed.yes,
         }
         .run(settings, dry_run)
         .await

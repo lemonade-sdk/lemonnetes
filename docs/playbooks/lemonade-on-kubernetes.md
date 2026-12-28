@@ -399,7 +399,7 @@ Uninstall host by host, ending with the server.
 l8s uninstall
 ```
 
-`l8s uninstall --dry-run` prints each step first. A run that stops partway finishes when you run it again.
+Before it removes K3s, or with `--remove-keys` every User and key, it asks you to type yes; `--yes` skips the question, as in a script. `l8s uninstall --dry-run` prints each step first. A run that stops partway finishes when you run it again.
 
 ### What it removes
 

@@ -127,12 +127,6 @@ fn each_command_shows_the_global_flags_that_act_there() {
             assert!(!help.contains(flag), "{args:?} shows {flag}: {help}");
         }
     }
-    let lone_yes = Command::new(env!("CARGO_BIN_EXE_l8s"))
-        .args(["uninstall", "--yes"])
-        .output()
-        .unwrap();
-    assert!(!lone_yes.status.success());
-    assert!(String::from_utf8_lossy(&lone_yes.stderr).contains("--remove-keys"));
 }
 
 #[test]

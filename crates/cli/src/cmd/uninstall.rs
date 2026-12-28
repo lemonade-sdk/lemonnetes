@@ -70,6 +70,10 @@ const AGENT_SANDBOX: &str = "agent-sandbox-system";
 const POLL: Duration = Duration::from_secs(2);
 const PODS_END: Duration = Duration::from_mins(5);
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one of l8s uninstall's flags"
+)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Options {
     pub remove_models: bool,
@@ -77,6 +81,8 @@ pub struct Options {
     pub keep_k3s: bool,
     pub force_agents: bool,
     pub keys: Keys,
+    /// Removes without asking.
+    pub yes: bool,
 }
 
 /// What happens to the Users and keys.
@@ -84,10 +90,7 @@ pub struct Options {
 pub enum Keys {
     #[default]
     Keep,
-    /// Removed once you say yes, on a terminal.
     Remove,
-    /// Removed without asking, as `--yes` says.
-    RemoveUnasked,
 }
 
 /// What K3s l8s set up on this host.
@@ -399,14 +402,6 @@ impl Options {
             print!("{plan}");
             return Ok(());
         }
-        if options.keys == Keys::Remove
-            && plan
-                .0
-                .iter()
-                .any(|step| matches!(step, Step::Kube(Kube::Keys { .. })))
-        {
-            confirm()?;
-        }
         if here.k3s == (K3s::Server { present: true }) && !options.keep_k3s && !options.force_agents
         {
             let nodes = async {
@@ -440,6 +435,11 @@ impl Options {
                 ));
             }
         }
+        if !options.yes
+            && let Some(what) = asks(&plan)
+        {
+            confirm(what)?;
+        }
         plan.run(settings).await?;
         let sandbox = if here.has_release(options.keep_k3s) {
             match Api::<Namespace>::all(settings.client(false).await?)
@@ -460,14 +460,26 @@ impl Options {
 }
 
 /// Asks, on a terminal, before the keys of every install on the cluster go.
-fn confirm() -> Result<(), String> {
-    let refused = "l8s uninstall --remove-keys deletes every Lemonnetes User and key on the cluster, every install's, with the custom resource definitions: type yes when asked, or pass --yes".to_owned();
+/// What of a person's `plan` deletes that `l8s uninstall` asks about first: K3s, with all it stored,
+/// or every User and key on the cluster.
+fn asks(plan: &Plan) -> Option<&'static str> {
+    plan.0.iter().find_map(|step| match step {
+        Step::Run(run) if run.argv.first().map(String::as_str) == Some(K3S_UNINSTALL) => Some(
+            "removes this host's K3s, with all it stored: Lemonnetes's models, Users, and keys",
+        ),
+        Step::Kube(Kube::Keys { .. }) => Some(
+            "deletes every Lemonnetes User and key on the cluster, every install's, with the custom resource definitions",
+        ),
+        _ => None,
+    })
+}
+
+fn confirm(what: &str) -> Result<(), String> {
+    let refused = format!("l8s uninstall {what}: type yes when asked, or pass --yes");
     if !std::io::stdin().is_terminal() {
         return Err(refused);
     }
-    eprint!(
-        "l8s: --remove-keys deletes Lemonnetes's custom resource definitions, and with them every User and key on this cluster, every install's. Type yes to go on: "
-    );
+    eprint!("l8s: this {what}. Type yes to go on: ");
     let mut answer = String::new();
     std::io::stdin()
         .read_line(&mut answer)
@@ -1340,10 +1352,41 @@ mod tests {
     }
 
     #[test]
+    fn uninstall_asks_before_it_removes_k3s_or_every_user_and_key() {
+        let asked = |here: &ThisHost, options: Options| asks(&plan(here, options, &ours()));
+        assert!(
+            asked(&host(SERVER, false), Options::default())
+                .unwrap()
+                .contains("K3s")
+        );
+        let keep = Options {
+            keep_k3s: true,
+            ..Options::default()
+        };
+        assert_eq!(asked(&host(SERVER, false), keep), None);
+        let keys = Options {
+            keys: Keys::Remove,
+            ..keep
+        };
+        assert!(
+            asked(&host(SERVER, false), keys)
+                .unwrap()
+                .contains("every Lemonnetes User and key")
+        );
+        assert_eq!(
+            asked(
+                &host(K3s::Agent { present: true }, false),
+                Options::default()
+            ),
+            None
+        );
+    }
+
+    #[test]
     fn remove_keys_also_removes_the_keys_l8s_key_create_saved() {
         let options = Options {
             keep_k3s: true,
-            keys: Keys::RemoveUnasked,
+            keys: Keys::Remove,
             ..Options::default()
         };
         let planned = plan(&host(SERVER, false), options, &ours());
@@ -1368,6 +1411,7 @@ mod tests {
             keep_k3s: true,
             force_agents: false,
             keys: Keys::Remove,
+            yes: false,
         };
         let all = plan(&host(SERVER, false), options, &ours()).to_string();
         for removed in [
@@ -1659,7 +1703,7 @@ mod tests {
     fn it_keeps_its_namespace_and_says_how_to_delete_it_unless_kubernetes_s_own() {
         let all = Options {
             remove_models: true,
-            keys: Keys::RemoveUnasked,
+            keys: Keys::Remove,
             ..Options::default()
         };
         for namespace in ["default", "kube-system", "lemonade"] {
@@ -1739,7 +1783,7 @@ mod tests {
         );
         let removed = Options {
             remove_models: true,
-            keys: Keys::RemoveUnasked,
+            keys: Keys::Remove,
             ..Options::default()
         };
         let said = kept(&elsewhere, removed, &settings(None, None), false);
