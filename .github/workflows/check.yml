@@ -350,24 +350,35 @@ jobs:
         runner: [windows-2025, windows-11-arm]
     env:
       CARGO_INCREMENTAL: 0
+      SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
     defaults:
       run:
         working-directory: crates
     steps:
       - *checkout
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Only main saves, so a pull request's copy can't push main's caches out. A pull request that changes the lock
+      # starts from main's last one; main starts clean, so the caches it saves don't grow.
+      - id: cli-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
+          path: &cargo-paths |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             crates/target/
           key: cli-${{ matrix.runner }}-${{ hashFiles('crates/rust-toolchain.toml', 'crates/Cargo.lock') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('cli-{0}-', matrix.runner) || '' }}
 
       - name: Test the CLI natively, its paths, shells, and install plans included
         run: |
           rustup toolchain install
           cargo test -p cli --locked
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.SAVE_CACHE == 'true' && steps.cli-cache.outputs.cache-hit != 'true'
+        with:
+          path: *cargo-paths
+          key: ${{ steps.cli-cache.outputs.cache-primary-key }}
 
   cli-macos:
     name: CLI tests on macOS
@@ -457,6 +468,7 @@ jobs:
     timeout-minutes: 15
     env:
       CARGO_INCREMENTAL: 0
+      SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
     defaults:
       run:
         working-directory: crates
@@ -465,14 +477,13 @@ jobs:
 
       - *helm
 
-      - &cargo-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            crates/target/
+      # As the CLI tests' cache, main's alone; the mutants job reads it too.
+      - id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: &cargo-cache
+          path: *cargo-paths
           key: rust-${{ hashFiles('crates/rust-toolchain.toml', 'crates/Cargo.lock') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && 'rust-' || '' }}
 
       - name: Toolchain, cargo-deny, and cargo-about
         timeout-minutes: 5
@@ -529,6 +540,12 @@ jobs:
       - name: Notices
         run: cargo about generate --fail --locked -o "$RUNNER_TEMP/NOTICES.html" about.hbs
 
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.SAVE_CACHE == 'true' && steps.cargo-cache.outputs.cache-hit != 'true'
+        with:
+          path: *cargo-paths
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
   mutants:
     name: Mutants (${{ matrix.shard }}/8)
     # Report only, while some mutants are reachable only from a cluster: a missed mutant or a timeout passes, listed in the
@@ -550,7 +567,8 @@ jobs:
     steps:
       - *checkout-history
 
-      - *cargo-cache
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *cargo-cache
 
       - name: Toolchain and cargo-mutants
         timeout-minutes: 5
