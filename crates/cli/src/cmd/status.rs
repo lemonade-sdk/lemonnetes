@@ -946,6 +946,7 @@ pub async fn logs(
     part: Part,
     follow: bool,
     tail: Option<i64>,
+    previous: bool,
     host: Option<&str>,
 ) -> Result<(), String> {
     let (selector, container) = part.pods(settings);
@@ -971,6 +972,7 @@ pub async fn logs(
         container: Some(container.to_owned()),
         follow,
         tail_lines: tail,
+        previous,
         ..LogParams::default()
     };
     let mut lines = pods

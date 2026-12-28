@@ -280,6 +280,9 @@ enum Command {
         /// Only the last lines.
         #[arg(long)]
         tail: Option<i64>,
+        /// The container's before its last restart, as after a crash or an out-of-memory kill.
+        #[arg(long, short)]
+        previous: bool,
         /// With several hosts, the Node whose pod's log to print.
         #[arg(long, value_name = "NODE")]
         host: Option<String>,
@@ -741,10 +744,20 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             part,
             follow,
             tail,
+            previous,
             host,
         } => {
             let client = settings.client(false).await?;
-            status::logs(client, &settings, part, follow, tail, host.as_deref()).await?;
+            status::logs(
+                client,
+                &settings,
+                part,
+                follow,
+                tail,
+                previous,
+                host.as_deref(),
+            )
+            .await?;
         }
         Command::Watch(args) => args.run(&settings).await?,
     }

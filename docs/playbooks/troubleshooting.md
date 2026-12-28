@@ -203,7 +203,7 @@ l8s install --values ctx.yaml
 
 ### The pod restarts when it loads a model
 
-If `l8s status` shows `last ended OOMKilled`, Lemonade sized the context past the pod's memory limit, or a containerized node's.
+If `l8s status` shows `last ended OOMKilled`, Lemonade sized the context past the pod's memory limit, or a containerized node's. `l8s logs --previous` shows the log up to the kill.
 
 **Fix:** set a smaller one, as `ctx.yaml` above does.
 

@@ -9,12 +9,14 @@ use std::time::Duration;
 use control::{KeyHash, crd};
 use k8s_openapi::ByteString;
 use k8s_openapi::api::admissionregistration::v1::MutatingAdmissionPolicy;
-use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Secret, Service};
+use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Pod, Secret, Service};
 use k8s_openapi::api::networking::v1::NetworkPolicy;
 use k8s_openapi::api::rbac::v1::{ClusterRole, ClusterRoleBinding};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
-use kube::api::{ApiResource, DeleteParams, DynamicObject, GroupVersionKind, Patch, PatchParams};
+use kube::api::{
+    ApiResource, DeleteParams, DynamicObject, GroupVersionKind, Patch, PatchParams, PostParams,
+};
 use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::runtime::wait::{await_condition, conditions};
 use kube::{Api, Client, Config, ResourceExt};
@@ -975,5 +977,81 @@ async fn env_on_l8s_s_k3s_waits_for_the_load_balancer_s_address() {
     assert!(
         stderr.contains("reading Deployment lemonade-gateway"),
         "{stderr}"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+async fn logs_previous_prints_the_log_of_the_container_before_a_restart() {
+    let (path, client) = test_cluster().await;
+    let namespace = format!("l8s-cli-previous-{}", std::process::id());
+    let namespaces = make_namespace(&client, &namespace).await;
+    let pins = fs::read_to_string(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.github/pins/Dockerfile"),
+    )
+    .unwrap();
+    let busybox = pins
+        .split_whitespace()
+        .find(|word| word.starts_with("docker.io/library/busybox:"))
+        .unwrap();
+    let pods = Api::<Pod>::namespaced(client, &namespace);
+    pods.create(
+        &PostParams::default(),
+        &serde_json::from_value(json!({
+            "metadata": {"name": "lemonade-0", "labels": {
+                "app.kubernetes.io/name": "l8s",
+                "app.kubernetes.io/instance": "lemonade",
+                "app.kubernetes.io/component": "lemonade"
+            }},
+            "spec": {
+                "containers": [{
+                    "name": "lemonade",
+                    "image": busybox,
+                    "command": ["sh", "-c", "if [ -e /run/ran ]; then echo second run; exec sleep 600; fi; touch /run/ran; echo first run; exit 1"],
+                    "volumeMounts": [{"name": "run", "mountPath": "/run"}]
+                }],
+                "volumes": [{"name": "run", "emptyDir": {}}],
+                "terminationGracePeriodSeconds": 0
+            }
+        }))
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    let restarted = await_condition(pods, "lemonade-0", |pod: Option<&Pod>| {
+        pod.and_then(|p| {
+            p.status
+                .as_ref()?
+                .container_statuses
+                .as_ref()?
+                .first()
+                .cloned()
+        })
+        .is_some_and(|c| c.restart_count > 0 && c.ready)
+    });
+    tokio::time::timeout(Duration::from_secs(120), restarted)
+        .await
+        .unwrap()
+        .unwrap();
+    let logs = |previous: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_l8s"))
+            .args(["logs", "lemonade", "-n", &namespace])
+            .args(previous)
+            .env("L8S_KUBECONFIG", &path)
+            .output()
+            .unwrap()
+    };
+    let (now, before) = (logs(&[]), logs(&["--previous"]));
+    namespaces
+        .delete(&namespace, &DeleteParams::default())
+        .await
+        .unwrap();
+
+    assert_eq!(String::from_utf8_lossy(&now.stdout), "second run\n");
+    assert_eq!(
+        String::from_utf8_lossy(&before.stdout),
+        "first run\n",
+        "{}",
+        String::from_utf8_lossy(&before.stderr)
     );
 }
