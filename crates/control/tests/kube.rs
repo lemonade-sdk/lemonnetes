@@ -19,6 +19,7 @@ use control::policy::Denial;
 use control::{Agentgateway, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, TraceId};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret, Service};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
+use k8s_openapi::api::events::v1::Event;
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ManagedFieldsEntry, Time};
@@ -1561,7 +1562,6 @@ async fn control_runs_on_its_rbac_alone() {
             ],
         )
         .await;
-
     let forbidden = [
         refusal(
             Api::<Session>::namespaced(as_control.clone(), &cluster.namespace)
@@ -1604,6 +1604,77 @@ async fn control_runs_on_its_rbac_alone() {
     assert!(
         forbidden.iter().all(|(code, _)| *code == 403),
         "{forbidden:?}"
+    );
+
+    for (api, name) in installed {
+        api.delete(&name, &DeleteParams::default()).await.unwrap();
+    }
+    cluster.delete_namespace().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
+async fn a_refused_model_yields_one_warning_event_on_controls_rbac() {
+    let cluster = Cluster::connect().await;
+    let installed = cluster.apply(RBAC).await;
+    let account = format!(
+        "system:serviceaccount:{}:{CONTROL_ACCOUNT}",
+        cluster.namespace
+    );
+    cluster.configure(true).await;
+    cluster
+        .create(&model("qwen3-copy", MODEL, &["finance"]))
+        .await;
+    let mut copy = deployment("engine-copy", &cluster.node, &["finance"]);
+    copy.spec.model = "qwen3-copy".to_owned();
+    cluster.create(&copy).await;
+    let (_control, _running) = cluster
+        .control(impersonating(cluster.config.clone(), &account, &[]))
+        .await;
+    cluster
+        .until_conditions(
+            "engine-copy",
+            [
+                ("Accepted", "False", "DuplicateModelName"),
+                ("Ready", "False", "NotAccepted"),
+            ],
+        )
+        .await;
+    let events = cluster.api::<Event>();
+    let about_copy = || async {
+        events
+            .list(&ListParams::default())
+            .await
+            .unwrap()
+            .items
+            .into_iter()
+            .filter(|e| e.regarding.as_ref().and_then(|r| r.name.as_deref()) == Some("engine-copy"))
+            .map(|e| {
+                (
+                    e.type_.unwrap(),
+                    e.reason.unwrap(),
+                    e.reporting_controller.unwrap(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let deadline = Instant::now() + SYNC_TIMEOUT;
+    while about_copy().await.is_empty() {
+        assert!(Instant::now() < deadline, "no Event of the refused Model");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    // Every deployment is judged again at a Model's change; a condition that holds tells no more.
+    cluster
+        .create(&model("qwen3-other", "Qwen3-other", &["finance"]))
+        .await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(
+        about_copy().await,
+        [(
+            "Warning".to_owned(),
+            "DuplicateModelName".to_owned(),
+            "l8s-control".to_owned()
+        )]
     );
 
     for (api, name) in installed {

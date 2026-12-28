@@ -16,6 +16,7 @@ use k8s_openapi::jiff::Timestamp;
 use kube::api::{DeleteParams, Patch, PatchParams, Preconditions};
 use kube::core::object::HasStatus;
 use kube::runtime::controller::{self, Action, Controller};
+use kube::runtime::events::{Event, EventType, Recorder, Reporter};
 use kube::runtime::{WatchStreamExt, reflector, watcher};
 use kube::{Api, Client, Config, Resource, ResourceExt};
 use serde::de::DeserializeOwned;
@@ -44,6 +45,18 @@ const SWEEP_INTERVAL: Duration = Duration::from_secs(10);
 /// The gateway's pods, by the labels the chart gives them, and the label that names their release.
 const GATEWAYS: &str = "app.kubernetes.io/name=l8s,app.kubernetes.io/component=gateway";
 const INSTANCE: &str = "app.kubernetes.io/instance";
+/// The reasons that need an admin's action, which control also reports as a Warning Event when a
+/// condition turns to one.
+const NEEDS_ACTION: [&str; 8] = [
+    "ModelNotFound",
+    "DuplicateModelName",
+    "NodeNotFound",
+    "NodeNotTrusted",
+    "EndpointOnOtherNode",
+    "EndpointWithoutPort",
+    "ResizeRefused",
+    "NotRegistered",
+];
 
 /// Sweeps every `SWEEP_INTERVAL` once control's caches have synced and its writers run, one sweep
 /// at a time, until they stop.
@@ -182,6 +195,7 @@ impl Control {
     /// in the returned set ends: if one does, by panicking, exit so that the process restarts,
     /// since a stopped watch would leave changes in Kubernetes, deleted users among them,
     /// unapplied.
+    #[expect(clippy::too_many_lines, reason = "one task a watch or writer")]
     pub fn start(
         mut config: Config,
         namespace: &str,
@@ -222,7 +236,7 @@ impl Control {
         let (tools_trigger, tools_triggered) = mpsc::channel(1);
         let (config_trigger, config_triggered) = mpsc::channel(1);
         let mut tasks = JoinSet::new();
-        if let Some(own) = pod {
+        if let Some(own) = pod.clone() {
             control.inner.writes.send_replace(Writes::Held);
             let pods = Api::namespaced(client.clone(), namespace);
             tasks.spawn(while_older(pods, own, control.clone()));
@@ -280,8 +294,13 @@ impl Control {
             vec![config_trigger],
         ));
         tasks.spawn(sweeps(control.clone()));
-        tasks.spawn(judge(deployments, control.clone(), deployments_triggered));
-        tasks.spawn(judge(tools, control.clone(), tools_triggered));
+        tasks.spawn(judge(
+            deployments,
+            control.clone(),
+            deployments_triggered,
+            pod.clone(),
+        ));
+        tasks.spawn(judge(tools, control.clone(), tools_triggered, pod));
         if let Some(agentgateway) = tools_config {
             tasks.spawn(configure_tools(
                 Api::namespaced(client, namespace),
@@ -321,12 +340,22 @@ impl Judged for Tool {
 }
 
 /// Keeps every `K`'s status current, once control's caches have synced and its writers run, and
-/// again for all of them on each `triggered`, until they stop.
-async fn judge<K: Judged>(api: Api<K>, control: Control, triggered: mpsc::Receiver<()>) {
+/// again for all of them on each `triggered`, until they stop; reports its Events as from `pod`.
+async fn judge<K: Judged>(
+    api: Api<K>,
+    control: Control,
+    triggered: mpsc::Receiver<()>,
+    pod: Option<String>,
+) {
     let kind = K::kind(&()).to_string();
+    let reporter = Reporter {
+        controller: FIELD_MANAGER.to_owned(),
+        instance: pod,
+    };
     let context = Arc::new(Context {
         control,
         api: api.clone(),
+        recorder: Recorder::new(api.clone().into_client(), reporter),
     });
     // Until every cache has listed, a deployment's Model or Node reads as missing.
     context.control.synced().await;
@@ -362,11 +391,13 @@ async fn judge<K: Judged>(api: Api<K>, control: Control, triggered: mpsc::Receiv
 struct Context<K: Judged> {
     control: Control,
     api: Api<K>,
+    recorder: Recorder,
 }
 
 /// Writes the object's conditions with a server-side apply, unless they
 /// already say exactly that, so writing a status doesn't wake the watch into another write.
-/// Other writers' conditions are left alone.
+/// Other writers' conditions are left alone. A condition written with a reason of `NEEDS_ACTION`
+/// it didn't have is also published as a Warning Event.
 async fn reconcile<K: Judged>(
     object: Arc<K>,
     context: Arc<Context<K>>,
@@ -410,6 +441,35 @@ async fn reconcile<K: Judged>(
                 &Patch::Apply(patch),
             )
             .await?;
+        let entered = conditions.iter().filter(|c| {
+            NEEDS_ACTION.contains(&c.reason.as_str())
+                && !held
+                    .iter()
+                    .any(|h| h.type_ == c.type_ && h.reason == c.reason)
+        });
+        for condition in entered {
+            let mut note = condition.message.clone();
+            // The API server takes an Event's note up to 1 kB.
+            note.truncate(note.floor_char_boundary(1024));
+            let event = Event {
+                type_: EventType::Warning,
+                reason: condition.reason.clone(),
+                note: Some(note),
+                action: "Judge".to_owned(),
+                secondary: None,
+            };
+            let published = context
+                .recorder
+                .publish(&event, &object.object_ref(&()))
+                .await;
+            if let Err(error) = published {
+                tracing::event!(
+                    tracing::Level::WARN,
+                    { l8s.kind = %K::kind(&()), error.r#type = api_failure(&error), l8s.object.uid = object.uid() },
+                    "publishing an Event failed"
+                );
+            }
+        }
     }
     Ok(Action::await_change())
 }
@@ -503,7 +563,7 @@ mod tests {
     use tokio::net::TcpListener;
     use tokio::time::Instant;
 
-    use super::{Context, READ_TIMEOUT, error_policy, older, sweeps};
+    use super::{Context, READ_TIMEOUT, Recorder, error_policy, older, sweeps};
     use crate::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User};
     use crate::facts::{
         Control, PROBE_INTERVAL, PROBE_TIMEOUT, STALE_AFTER, Stores, api_failure, probe,
@@ -828,7 +888,8 @@ mod tests {
         .unwrap();
         let context = Arc::new(Context {
             control,
-            api: Api::namespaced(client, "lemonade"),
+            api: Api::namespaced(client.clone(), "lemonade"),
+            recorder: Recorder::new(client, "l8s-control".into()),
         });
         let written = Written::default();
         let writer = written.clone();

@@ -32,6 +32,10 @@ rules:
   - apiGroups: ["discovery.k8s.io"]
     resources: ["endpointslices"]
     verbs: ["list", "watch"]
+  # Warning Events on the statuses that need an admin's action.
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
   # Lemonade's pods and their ConfigMaps; cluster.yaml grants the writes, beside the policy that keeps
   # them to Lemonade's pods.
   - apiGroups: [""]

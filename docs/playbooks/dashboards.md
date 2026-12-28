@@ -134,7 +134,7 @@ The graphs whose titles need more:
 - **GPU memory:** the fullest AMD GPU's share in use of its larger pool: GTT, the system memory the GPU maps, on an APU such as a Strix Halo; VRAM on a discrete GPU, or an APU with a large carve-out.
 - **Power:** the watts an AMD GPU's sensors report, the whole chip's on an APU. It's empty where the kernel reports none, as in a virtual machine. The CPU's RAPL counters aren't shown, since only root can read them, and node-exporter isn't root.
 - **Model download:** the download Job's state, host, start, and duration. `kubectl -n lemonade logs job/lemonade-download` shows its progress per model.
-- **Nodes not ready, Engines not ready:** nodes not Ready or cordoned, and engines control doesn't find ready, with a reason such as `EndpointNotReady`. `kubectl describe node` and `kubectl -n lemonade describe modeldeployments` explain them.
+- **Nodes not ready, Engines not ready:** nodes not Ready or cordoned, and engines control doesn't find ready, with a reason such as `EndpointNotReady`. `kubectl describe node` and `kubectl -n lemonade describe modeldeployments` explain them; the latter lists a Warning Event each time an engine turned to a reason that needs your action, such as `DuplicateModelName` or `ResizeRefused`.
 - **Time to first token:** from a request's arrival at the gateway to its streamed answer's first text or tool call.
 - **Requests by tags and outcome:** `ok`, `cut` for a stream stopped early, `engine_error` for Lemonade's error, or a refusal's code from [Troubleshooting](troubleshooting.md#errors-from-the-gateway).
 - **Request bodies held:** bytes the gateway holds, against its 128 MiB budget. A request that finds no room for 30 s is refused as `gateway_busy`.
