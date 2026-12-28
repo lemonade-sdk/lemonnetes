@@ -274,29 +274,37 @@ kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted l8s.
 agents=$(kubectl get namespace agents --ignore-not-found -o name)
 [ -z "$agents" ] || kubectl label namespace agents l8s.lemonade-server.ai/on-server=true --overwrite
 # A host that ran a pod in coder or agents could read alice's key, or Coder's token, which starts pods that read it.
+off=
 if [ -n "$server" ]; then
   off=$(for ns in coder agents; do
     kubectl -n "$ns" get pods -o jsonpath='{range .items[*]}{.metadata.namespace} {.metadata.name} {.spec.nodeName}{"\n"}{end}'
   done | awk -v server="$server" 'NF == 3 && $3 != server')
-  if [ -n "$off" ]; then
-    {
+fi
+# An earlier version of the demo left this file from moving such pods until it had replaced alice's key.
+if [ -n "$off" ] || [ -f .demo/key-exposed ]; then
+  {
+    if [ -n "$off" ]; then
       echo "Pods run off the K3s server, $server, where their hosts could read alice's key or Coder's token:"
       awk '{print "  " $1 "/" $2 " on " $3}' <<< "$off"
       echo "Move them, replace alice's key once they're gone, restart the workspaces with it, and run the demo again:"
-      for ns in coder agents; do
-        pods=$(awk -v ns="$ns" '$1 == ns {printf " pod/%s", $2}' <<< "$off")
-        [ -z "$pods" ] || echo "  kubectl -n $ns rollout restart deployment && kubectl -n $ns wait --for=delete$pods --timeout=5m"
-      done
-      # A key that closed or expired works nowhere, and the demo's next run issues alice another.
-      for key in $(kubectl -n agents get secret -o name | sed -n 's|^secret/\(l8s-key-.*\)|\1|p'); do
-        live_key "$key"
-        [ -z "$session" ] || echo "  $l8s -n $issuer key rotate --as l8s-demo --as-group l8s:operators --secret agents/$key --expires 7d"
-      done
-      echo "  kubectl -n agents rollout restart deployment"
-      echo "A pod whose local-path volume is bound to its host stays there until the volume's data moves."
-    } >&2
-    exit 2
-  fi
+    else
+      echo "An earlier run moved pods off the K3s server, whose hosts could read alice's key, but stopped before it replaced"
+      echo "the key, as .demo/key-exposed records. Replace it, restart the workspaces with it, and run the demo again:"
+    fi
+    for ns in coder agents; do
+      pods=$(awk -v ns="$ns" '$1 == ns {printf " pod/%s", $2}' <<< "$off")
+      [ -z "$pods" ] || echo "  kubectl -n $ns rollout restart deployment && kubectl -n $ns wait --for=delete$pods --timeout=5m"
+    done
+    # A key that closed or expired works nowhere, and the demo's next run issues alice another.
+    for key in $(kubectl -n agents get secret -o name | sed -n 's|^secret/\(l8s-key-.*\)|\1|p'); do
+      live_key "$key"
+      [ -z "$session" ] || echo "  $l8s -n $issuer key rotate --as l8s-demo --as-group l8s:operators --secret agents/$key --expires 7d"
+    done
+    echo "  kubectl -n agents rollout restart deployment"
+    [ ! -f .demo/key-exposed ] || echo "  rm .demo/key-exposed"
+    [ -z "$off" ] || echo "A pod whose local-path volume is bound to its host stays there until the volume's data moves."
+  } >&2
+  exit 2
 fi
 # Coder's chart 2.40.2, its image's version in values.yaml.
 coder_chart=oci://ghcr.io/coder/chart/coder@sha256:d93cbbbe80f5a317e53c97d578c2460ae81e30e56ff0a874f67c4b3f51e7ff43
