@@ -248,8 +248,10 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
     // enable_thinking would undo the mode `Checked::body_for` picks the sampling for.
     let in_extra = extra.iter().any(|(k, _)| k == "chat_template_kwargs");
     if in_extra
-        || raw("chat_template_kwargs")
-            .is_some_and(|kwargs| serde_json::from_str::<OnlyEnableThinking>(kwargs).is_err())
+        || raw("chat_template_kwargs").is_some_and(|kwargs| {
+            // A derived struct also reads from an array.
+            !kwargs.starts_with('{') || serde_json::from_str::<OnlyEnableThinking>(kwargs).is_err()
+        })
     {
         return Err(Refusal::new(
             StatusCode::BAD_REQUEST,

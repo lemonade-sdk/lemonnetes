@@ -46,6 +46,8 @@ fn a_requests_chat_template_arguments_take_only_enable_thinking() {
         r#"{"enable_thinking": "true"}"#,
         r#""enable_thinking""#,
         r#"{"enable_thinking": null}"#,
+        "[true]",
+        "[]",
     ];
     let served = [
         r#"{"enable_thinking": true}"#,
