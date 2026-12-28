@@ -1459,7 +1459,7 @@ jobs:
           docker load -i "$RUNNER_TEMP/build/lemonade.tar"
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q --require-hashes -r tests/requirements.txt
-          L8S_LEMONADE_IMAGE=l8s-lemonade:ci "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider -rs tests/test_engine_pins.py
+          L8S_LEMONADE_IMAGE=l8s-lemonade:ci "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider -rs tests/unit/test_engine_pins.py
 
   # Each build cache is about 4 GB, and the repository's caches get 10 GB before GitHub evicts the least recently used.
   # Deleting takes actions: write, so it's a job of its own, which runs no code of the branch's.
