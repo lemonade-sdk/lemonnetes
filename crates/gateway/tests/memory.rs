@@ -4,6 +4,7 @@ use std::alloc::System;
 
 use control::ThinkingSwitch;
 use gateway::fields::{self, Route};
+use gateway::mcp;
 use serde_json::{Map, json};
 use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 
@@ -11,7 +12,7 @@ use stats_alloc::{INSTRUMENTED_SYSTEM, Region, StatsAlloc};
 static GLOBAL: &StatsAlloc<System> = &INSTRUMENTED_SYSTEM;
 
 #[test]
-fn the_thinking_fields_are_read_without_building_a_tree_of_their_values() {
+fn values_a_request_holds_are_read_without_building_a_tree_of_them() {
     let zeros = format!("[{}0]", "0,".repeat(1 << 20));
     let sampling = |t: f64| Map::from_iter([("temperature".to_owned(), json!(t))]);
     let switch = ThinkingSwitch {
@@ -44,4 +45,14 @@ fn the_thinking_fields_are_read_without_building_a_tree_of_their_values() {
         "{allocated} for {} bytes",
         kwargs.len()
     );
+    // A tool call's long string id is left out of its audit line before it's parsed.
+    let call = format!(
+        r#"{{"jsonrpc":"2.0","id":"{zeros}","method":"tools/call","params":{{"name":"t_x"}}}}"#
+    );
+    let message = mcp::check(call.as_bytes()).unwrap();
+    let region = Region::new(GLOBAL);
+    let logged = message.logged_id();
+    let allocated = region.change().bytes_allocated;
+    assert_eq!(logged, None);
+    assert!(allocated < 1024, "{allocated} for {} bytes", call.len());
 }

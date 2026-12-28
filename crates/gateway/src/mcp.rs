@@ -92,6 +92,23 @@ struct Call<'a> {
     name: Cow<'a, str>,
 }
 
+impl Message {
+    /// The id as an audit line names it, unless it's longer than `LOGGED_ID`.
+    pub fn logged_id(&self) -> Option<String> {
+        match &self.id {
+            Value::String(id) if id.len() > LOGGED_ID => None,
+            // A string that reads as JSON is quoted, so `7` and `"7"` name two calls.
+            Value::String(id) if serde_json::from_str::<Value>(id).is_ok() => {
+                Some(Value::String(id.clone()).to_string())
+            }
+            Value::String(id) => Some(id.clone()),
+            Value::Number(id) => Some(id.to_string()),
+            _ => None,
+        }
+        .filter(|id| id.len() <= LOGGED_ID)
+    }
+}
+
 fn invalid(message: &str) -> Refusal {
     Refusal::new(StatusCode::BAD_REQUEST, "invalid_message", message)
 }
@@ -467,16 +484,7 @@ impl Gateway {
             return Ok((body, message.id, None));
         };
         let session = session.map(|id| String::from(KeyHash::of(id)));
-        // A string that reads as JSON is quoted, so `7` and `"7"` name two calls.
-        let request = match &message.id {
-            Value::String(id) if serde_json::from_str::<Value>(id).is_ok() => {
-                Some(Value::String(id.clone()).to_string())
-            }
-            Value::String(id) => Some(id.clone()),
-            Value::Number(id) => Some(id.to_string()),
-            _ => None,
-        }
-        .filter(|id| id.len() <= LOGGED_ID);
+        let request = message.logged_id();
         let call = ToolCall {
             mcp_session: session.as_deref(),
             request: request.as_deref(),
