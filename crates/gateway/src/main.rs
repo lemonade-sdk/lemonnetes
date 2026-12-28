@@ -35,8 +35,8 @@ use tokio_rustls::TlsAcceptor;
 use tracing_appender::non_blocking::NonBlockingBuilder;
 
 use gateway::run_to_end;
-use gateway::server::{self, Gateway};
 use gateway::transport::{self, HEADER_TIMEOUT, Sources, serve_tls};
+use gateway::{Gateway, routes};
 
 const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13308);
 /// Kubelet's liveness probe, in plain HTTP, apart from the TLS port's connections.
@@ -183,7 +183,7 @@ async fn run() -> Result<(), String> {
         .await
         .map_err(|e| format!("{METRICS}: {e}"))?;
     tokio::spawn(serve_plain(health, |request| {
-        std::future::ready(server::live(&request))
+        std::future::ready(routes::live(&request))
     }));
     let scraped = gateway.clone();
     tokio::spawn(serve_plain(metrics, move |request| {
@@ -243,7 +243,7 @@ async fn run() -> Result<(), String> {
 async fn serve_plain<F, A>(listener: TcpListener, respond: F)
 where
     F: Fn(Request<Incoming>) -> A + Clone + Send + Sync + 'static,
-    A: Future<Output = Response<server::Body>> + Send + 'static,
+    A: Future<Output = Response<gateway::Body>> + Send + 'static,
 {
     let connections = Arc::new(Semaphore::new(PLAIN_CONNECTIONS));
     loop {
@@ -285,7 +285,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(serve_plain(listener, |request| {
-            std::future::ready(server::live(&request))
+            std::future::ready(routes::live(&request))
         }));
         for _ in 0..PLAIN_CONNECTIONS * 2 {
             let mut probe = TcpStream::connect(address).await.unwrap();

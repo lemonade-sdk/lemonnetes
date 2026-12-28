@@ -12,7 +12,7 @@ use http_body_util::{BodyExt, Empty, Full, Limited};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Gateway, MAX_ANSWER};
+use crate::{Gateway, MAX_ANSWER};
 
 /// How often the gateway asks each Lemonade which engines it has registered and loaded.
 const PRELOAD_EVERY: Duration = Duration::from_secs(5);
@@ -197,3 +197,6 @@ impl Gateway {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

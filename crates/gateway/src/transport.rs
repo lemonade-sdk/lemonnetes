@@ -29,7 +29,7 @@ use tokio_rustls::TlsAcceptor;
 use x509_cert::Certificate;
 use x509_cert::der::Decode;
 
-use crate::server::Gateway;
+use crate::Gateway;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// A client gets this long to send a request's headers, so an idle connection doesn't hold a slot.
@@ -280,4 +280,4 @@ impl Drop for Admitted {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

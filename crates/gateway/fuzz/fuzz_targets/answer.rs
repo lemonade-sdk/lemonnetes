@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use gateway::fields;
-use gateway::server::Events;
+use gateway::stream::Events;
 use libfuzzer_sys::fuzz_target;
 use serde::de::IgnoredAny;
 use serde_json::value::RawValue;
