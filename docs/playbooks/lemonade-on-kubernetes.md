@@ -45,7 +45,7 @@ What uses it:
 
 ## Verify a release
 
-Check that a release's files came from Lemonnetes's own Release workflow before you install them. You need the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`. The commands work in bash and PowerShell.
+Check that a release's files came from Lemonnetes's own Release workflow before you install them. You need the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`, or cosign without a GitHub account, as below. The commands work in bash and PowerShell.
 
 **The chart:**
 
@@ -85,6 +85,35 @@ cosign verify-attestation --type slsaprovenance1 ghcr.io/lemonade-sdk/l8s-gatewa
 ```
 
 The same command checks `ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha`, `ghcr.io/lemonade-sdk/l8s-lemonade:0.1.0-alpha`, `ghcr.io/lemonade-sdk/charts/lemonnetes:0.1.0-alpha`, and `ghcr.io/lemonade-sdk/charts/lemonnetes-crds:0.1.0-alpha`, and each architecture's image.
+
+**Without a GitHub account,** [cosign](https://docs.sigstore.dev/cosign/) 3 checks the same attestations, with jq in bash. The chart, by the digest `helm pull` prints, then installed with `--chart` as above:
+
+```bash
+digest=$(helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | sed -n 's/^Digest: //p')
+cosign verify-attestation --type slsaprovenance1 "ghcr.io/lemonade-sdk/charts/lemonnetes@$digest" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha
+```
+
+```powershell
+$digest = (helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha | Select-String '^Digest: (.+)$').Matches[0].Groups[1].Value
+cosign verify-attestation --type slsaprovenance1 "ghcr.io/lemonade-sdk/charts/lemonnetes@$digest" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha
+```
+
+A file from the release, such as the CLI, by its provenance, which GitHub's API gives without a sign-in, 60 requests an hour from one address, or more with a token in `GITHUB_TOKEN`, which the commands send. On a Mac, use `shasum -a 256` in place of `sha256sum`:
+
+```bash
+curl -fsSL ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} -o l8s.json "https://api.github.com/repos/lemonade-sdk/lemonnetes/attestations/sha256:$(sha256sum l8s-linux-amd64 | cut -d' ' -f1)"
+jq '[.attestations[].bundle | select(.dsseEnvelope.payload | @base64d | fromjson | .predicateType == "https://slsa.dev/provenance/v1")][0]' l8s.json > l8s.sigstore.json
+cosign verify-blob-attestation --bundle l8s.sigstore.json --type slsaprovenance1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha l8s-linux-amd64
+```
+
+```powershell
+$sha = (Get-FileHash l8s-windows-amd64.exe -Algorithm SHA256).Hash.ToLower()
+$headers = if ($env:GITHUB_TOKEN) { @{ Authorization = "Bearer $env:GITHUB_TOKEN" } } else { @{} }
+$attestations = (Invoke-RestMethod -Headers $headers "https://api.github.com/repos/lemonade-sdk/lemonnetes/attestations/sha256:$sha").attestations
+$bundle = $attestations.bundle | Where-Object { ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_.dsseEnvelope.payload)) | ConvertFrom-Json).predicateType -eq 'https://slsa.dev/provenance/v1' } | Select-Object -First 1
+[IO.File]::WriteAllText((Join-Path $PWD l8s.sigstore.json), (ConvertTo-Json $bundle -Depth 100))
+cosign verify-blob-attestation --bundle l8s.sigstore.json --type slsaprovenance1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha l8s-windows-amd64.exe
+```
 
 Only the Release workflow, run for a `v*` tag, makes these attestations, so a file that verifies came from an admin's release. That rests on the repository's settings in [RELEASING.md](../../.github/RELEASING.md#one-time-settings): only admins can create `v*` tags, a published release can't change, and the `release` environment needs an admin's approval.
 

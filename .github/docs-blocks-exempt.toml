@@ -25,6 +25,7 @@
 ["docs/playbooks/lemonade-on-kubernetes.md"."## Verify a release"]
 "gh attestation verify" = "Verifies a published release's attestations, which a pull request has none of"
 "cosign verify-attestation" = "Verifies a published release's attestations on ghcr.io, which a pull request has none of"
+"cosign verify-blob-attestation" = "Verifies a published release's attestations, which a pull request has none of"
 
 ["docs/playbooks/lemonade-on-kubernetes.md"."## Change a setting"]
 "rocm.yaml" = "Needs an AMD GPU"
