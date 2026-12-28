@@ -5,7 +5,7 @@ import json
 
 import fastjsonschema
 import pytest
-from conftest import Lemonade
+from conftest import Lemonade, server_sent
 
 MULTIPLY = {
     "type": "object",
@@ -52,9 +52,9 @@ def events(gateway: Lemonade, body: dict, key: str) -> list[dict]:
     request = gateway.request("/v1/chat/completions", {**body, "stream": True}, key=key)
     status, _, answer = gateway.send(request, timeout=600)
     assert status == 200, answer[:300]
-    lines = answer.decode().splitlines()
-    assert "data: [DONE]" in lines, lines[-3:]
-    return [json.loads(line[6:]) for line in lines if line.startswith("data: {")]
+    *chunks, done = [event for _, event in server_sent(answer.splitlines())]
+    assert done == "[DONE]", chunks[-3:]
+    return chunks
 
 
 @pytest.mark.parametrize("tool_choice", ["auto", "required"])

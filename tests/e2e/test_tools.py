@@ -20,6 +20,7 @@ from conftest import (
     masked,
     pinned,
     restricted,
+    server_sent,
 )
 
 # The code runner's tool, as agentgateway names it: the Tool's name, then the server's own.
@@ -56,15 +57,10 @@ class Mcp:
             request.add_header(name, value)
         status, headers, body = self.gateway.send(request, timeout=timeout)
         self.session = headers.get("Mcp-Session-Id", self.session)
-        text = body.decode()
         if headers.get("Content-Type", "").startswith("text/event-stream"):
-            messages = [
-                json.loads(line[5:])
-                for line in text.splitlines()
-                if line.startswith("data:") and line[5:].strip()
-            ]
+            messages = [event for _, event in server_sent(body.splitlines())]
         elif headers.get("Content-Type", "").startswith("application/json"):
-            messages = [json.loads(text)] if text.strip() else []
+            messages = [json.loads(body)] if body.strip() else []
         else:
             messages = []
         return status, dict(headers), messages

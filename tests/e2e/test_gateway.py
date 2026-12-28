@@ -30,6 +30,7 @@ from conftest import (
     kubectl,
     masked,
     roll_back,
+    server_sent,
     upgrade,
     values,
 )
@@ -121,33 +122,30 @@ def label(headers: dict | email.message.Message) -> dict:
 
 def stream(
     gateway: Lemonade, body: dict, key: str
-) -> tuple[email.message.Message, list[bytes], float, float]:
+) -> tuple[email.message.Message, list[dict | str], float, float]:
     """Streams one chat answer, and returns its headers, every `data:` event to the end, and the monotonic times of the
     first event with content and of the end."""
     request = gateway.request("/v1/chat/completions", {**body, "stream": True}, key=key)
     started = time.monotonic()
-    first_content = None
-    events = []
     with urllib.request.urlopen(
         request, timeout=600, context=gateway.context
     ) as answer:
-        headers = answer.headers
-        for line in answer:
-            if not line.startswith(b"data: "):
-                continue
-            event = line.removeprefix(b"data: ").strip()
-            events.append(event)
-            text = (
-                ""
-                if event == b"[DONE]"
-                else "".join(
-                    choice["delta"].get("content") or ""
-                    for choice in json.loads(event)["choices"]
-                )
-            )
-            if first_content is None and text:
-                first_content = time.monotonic()
-    return headers, events, first_content or started, time.monotonic()
+        streamed = list(server_sent(answer))
+    first_content = next(
+        (
+            at
+            for at, event in streamed
+            if event != "[DONE]"
+            and any(choice["delta"].get("content") for choice in event["choices"])
+        ),
+        started,
+    )
+    return (
+        answer.headers,
+        [event for _, event in streamed],
+        first_content,
+        time.monotonic(),
+    )
 
 
 def form(fields: dict[str, str], wav: bytes) -> tuple[bytes, str]:
@@ -194,11 +192,11 @@ def ask_for_secret(
         }
         if streamed:
             headers, events, _, _ = stream(gateway, body, key)
-            assert events[-1] == b"[DONE]", events[-3:]
+            assert events[-1] == "[DONE]", events[-3:]
             return headers, "".join(
                 choice["delta"].get("content") or ""
                 for event in events[:-1]
-                for choice in json.loads(event)["choices"]
+                for choice in event["choices"]
             )
         status, chat, headers = gateway.call(path, body, key=key, timeout=600)
         assert status == 200, chat
@@ -216,14 +214,9 @@ def ask_for_secret(
         with urllib.request.urlopen(
             request, timeout=600, context=gateway.context
         ) as answer:
-            headers = answer.headers
-            events = [
-                json.loads(line.removeprefix(b"data: "))
-                for line in answer
-                if line.startswith(b"data: ")
-            ]
+            events = [event for _, event in server_sent(answer)]
         assert events[-1]["type"] == "message_stop", events[-3:]
-        return headers, "".join(
+        return answer.headers, "".join(
             event["delta"].get("text", "")
             for event in events
             if event["type"] == "content_block_delta"
@@ -252,11 +245,11 @@ def test_an_answer_streams_to_its_end_with_its_label(gateway, model, keys):
     headers, events, _, _ = stream(gateway, {"model": model, **ANSWER}, keys["finance"])
     assert headers["Content-Type"].startswith("text/event-stream")
     assert label(headers)["confidentiality"] == ["finance"]
-    assert events[-1] == b"[DONE]", events
+    assert events[-1] == "[DONE]", events
     text = "".join(
         choice["delta"].get("content") or ""
         for event in events[:-1]
-        for choice in json.loads(event)["choices"]
+        for choice in event["choices"]
     )
     assert text.strip(), events
 
@@ -360,14 +353,10 @@ def test_a_streamed_answer_names_only_the_model_asked_for(
         request, timeout=600, context=gateway.context
     ) as answer:
         streamed = answer.read()
-    events = [
-        json.loads(line.removeprefix(b"data:"))
-        for line in streamed.splitlines()
-        if line.startswith(b"data:") and line != b"data: [DONE]"
-    ]
     named = [
         carrier["model"]
-        for event in events
+        for _, event in server_sent(streamed.splitlines())
+        if event != "[DONE]"
         for carrier in (event, event.get("message"), event.get("response"))
         if isinstance(carrier, dict) and "model" in carrier
     ]
@@ -413,11 +402,7 @@ def test_a_messages_api_answer_streams_to_message_stop_with_its_label(
         request, timeout=600, context=gateway.context
     ) as answer:
         headers = answer.headers
-        events = [
-            json.loads(line.removeprefix(b"data: "))
-            for line in answer
-            if line.startswith(b"data: ")
-        ]
+        events = [event for _, event in server_sent(answer)]
     assert headers["Content-Type"].startswith("text/event-stream")
     assert label(headers)["confidentiality"] == ["finance"]
     assert events[0]["type"] == "message_start", events
@@ -584,7 +569,7 @@ def test_a_prefill_longer_than_the_idle_timeout_streams_to_its_end(
     }
     started = time.monotonic()
     _, events, first_content, _ = stream(gateway, body, keys["finance"])
-    assert events[-1] == b"[DONE]", events[-3:]
+    assert events[-1] == "[DONE]", events[-3:]
     assert first_content - started > idle, (first_content - started, idle)
 
 
@@ -606,17 +591,12 @@ def test_a_messages_prefill_longer_than_the_idle_timeout_streams_to_its_end(
     }
     request = gateway.request("/v1/messages", body, key=keys["finance"])
     started = time.monotonic()
-    first_event = None
-    events = []
     with urllib.request.urlopen(
         request, timeout=600, context=gateway.context
     ) as answer:
-        for line in answer:
-            if not line.startswith(b"data: "):
-                continue
-            events.append(json.loads(line.removeprefix(b"data: "))["type"])
-            if first_event is None and events[-1] != "ping":
-                first_event = time.monotonic()
+        streamed = [(at, event["type"]) for at, event in server_sent(answer)]
+    events = [kind for _, kind in streamed]
+    first_event = next(at for at, kind in streamed if kind != "ping")
     assert "ping" in events, events
     assert events[-1] == "message_stop", events
     assert first_event - started > idle, (first_event - started, idle)

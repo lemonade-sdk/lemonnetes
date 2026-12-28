@@ -21,7 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Self
 
 import pytest
@@ -42,6 +42,14 @@ NEEDS_BASH = pytest.mark.skipif(
     BASH is None,
     reason="no bash but WSL's on PATH; CI's steps run the script with Git's",
 )
+
+
+def server_sent(lines: Iterable[bytes]) -> Iterator[tuple[float, dict | str]]:
+    """Each `data:` event of a streamed answer as it arrives, with its monotonic time: decoded, or `[DONE]` as is."""
+    for line in lines:
+        data = line.removeprefix(b"data:").strip()
+        if line.startswith(b"data:") and data:
+            yield time.monotonic(), "[DONE]" if data == b"[DONE]" else json.loads(data)
 
 
 class Lemonade:
@@ -230,27 +238,23 @@ class Load:
                 request, timeout=900, context=self.gateway.context
             ) as answer:
                 status = answer.status
-                for line in answer:
-                    if not line.startswith(b"data: "):
-                        continue
-                    first = first or time.monotonic()
-                    event = line.removeprefix(b"data: ").strip()
-                    if event == b"[DONE]":
+                for at, event in server_sent(answer):
+                    first = first or at
+                    if event == "[DONE]":
                         done = True
-                        continue
-                    chunk = json.loads(event)
-                    if "error" in chunk:
+                    elif "error" in event:
                         return Answered(
                             started,
                             status,
                             first,
                             time.monotonic(),
                             "error",
-                            event.decode(),
+                            json.dumps(event),
                         )
-                    finished |= any(
-                        c.get("finish_reason") for c in chunk.get("choices", [])
-                    )
+                    else:
+                        finished |= any(
+                            c.get("finish_reason") for c in event.get("choices", [])
+                        )
         except urllib.error.HTTPError as error:
             return Answered(
                 started,

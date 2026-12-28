@@ -28,6 +28,7 @@ from conftest import (
     release,
     restricted,
     roll_back,
+    server_sent,
     upgrade,
     values,
 )
@@ -1226,18 +1227,13 @@ def long_answer(
             "ended": time.monotonic(),
         }
     with opened as answer:
-        for line in answer:
-            event = line.removeprefix(b"data: ").strip()
-            if not line.startswith(b"data: "):
-                continue
-            if event == b"[DONE]":
+        for at, event in server_sent(answer):
+            if event == "[DONE]":
                 done = True
                 continue
             if times is not None:
-                times.append(time.monotonic())
-            finished |= any(
-                c.get("finish_reason") for c in json.loads(event).get("choices", [])
-            )
+                times.append(at)
+            finished |= any(c.get("finish_reason") for c in event.get("choices", []))
         return {
             "status": answer.status,
             "code": None,
