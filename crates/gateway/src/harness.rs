@@ -16,7 +16,7 @@ use control::crd::{
     SessionSpec, Tool, User, UserSpec,
 };
 use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, KeyHash, Stores, ThinkingSwitch};
-use http::header::{AUTHORIZATION, RETRY_AFTER};
+use http::header::AUTHORIZATION;
 use http::{Request, Response, StatusCode};
 use http_body::Frame;
 use http_body_util::{BodyExt, Full};
@@ -501,50 +501,6 @@ where
 
 // Shims over `World` and `Engine` for the tests not yet written over them.
 
-pub(crate) fn control() -> (Control, Writer<Session>, std::net::TcpListener) {
-    let (world, engine) = World::alice();
-    (world.control, world.sessions, engine.0)
-}
-
-pub(crate) fn world(
-    labels: &[&str],
-    people: &[(&str, &str, &[&str])],
-    cordoned: bool,
-) -> (Control, Vec<tokio::net::TcpListener>) {
-    let (world, engines) = World::labels(labels, people, cordoned);
-    let engines = engines
-        .into_iter()
-        .map(|e| tokio::net::TcpListener::from_std(e.0).unwrap())
-        .collect();
-    (world.control, engines)
-}
-
-pub(crate) fn unlisted() -> Control {
-    World::unlisted().control
-}
-
-pub(crate) fn gateway_and_engine(
-    control: Control,
-    engine: std::net::TcpListener,
-) -> (Arc<Gateway>, tokio::net::TcpListener) {
-    let gateway = Arc::new(Gateway::new(control, config()));
-    (gateway, tokio::net::TcpListener::from_std(engine).unwrap())
-}
-
-pub(crate) async fn received(socket: &mut tokio::net::TcpStream) -> String {
-    let mut received = Vec::new();
-    while !received.ends_with(b"\r\n0\r\n\r\n") {
-        let mut chunk = [0u8; 4096];
-        let n = tokio::time::timeout(Duration::from_secs(5), socket.read(&mut chunk))
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(n > 0, "{}", String::from_utf8_lossy(&received));
-        received.extend_from_slice(&chunk[..n]);
-    }
-    String::from_utf8(received).unwrap()
-}
-
 pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node, EndpointSlice) {
     let alice = User {
         metadata: meta("alice"),
@@ -641,58 +597,6 @@ pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node
     (alice, session, model, deployment, node, slice)
 }
 
-/// A chat request under `key` with `body`.
-pub(crate) fn sized(key: &str, body: impl Into<Bytes>) -> Request<Full<Bytes>> {
-    Request::post("/v1/chat/completions")
-        .header(AUTHORIZATION, format!("Bearer {key}"))
-        .body(Full::new(body.into()))
-        .unwrap()
-}
-
-/// Fills `engine`'s slots with requests under `key` that it takes and never answers, and
-/// returns them with their sockets.
-pub(crate) async fn fill(
-    gateway: &Arc<Gateway>,
-    engine: &tokio::net::TcpListener,
-    key: &str,
-) -> Vec<(
-    tokio::task::JoinHandle<Result<Response<Body>, Infallible>>,
-    tokio::net::TcpStream,
-)> {
-    let mut held = Vec::new();
-    for _ in 0..gateway.config.engine_parallel {
-        let call = tokio::spawn(
-            gateway
-                .clone()
-                .handle(chat(key, "/v1/chat/completions", CHAT)),
-        );
-        let (mut socket, _) = engine.accept().await.unwrap();
-        received(&mut socket).await;
-        held.push((call, socket));
-    }
-    held
-}
-
-/// Sends `requests` to the engine-finance that `fill` filled, and returns them once all wait for
-/// its slots.
-pub(crate) async fn queue(
-    gateway: &Arc<Gateway>,
-    requests: impl IntoIterator<Item = Request<Full<Bytes>>>,
-) -> Vec<tokio::task::JoinHandle<Result<Response<Body>, Infallible>>> {
-    let calls: Vec<_> = requests
-        .into_iter()
-        .map(|request| tokio::spawn(gateway.clone().handle(request)))
-        .collect();
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while waiting(gateway, "engine-finance") < calls.len() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the requests didn't wait for a slot");
-    calls
-}
-
 /// The requests waiting for a slot of `engine`.
 pub(crate) fn waiting(gateway: &Gateway, engine: &str) -> usize {
     gateway
@@ -733,29 +637,10 @@ pub(crate) async fn refusal_code(response: Response<Body>) -> String {
     )
 }
 
-pub(crate) fn chat(key: &str, path: &str, body: &'static str) -> Request<Full<Bytes>> {
-    Request::post(path)
-        .header(AUTHORIZATION, format!("Bearer {key}"))
-        .body(Full::new(Bytes::from_static(body.as_bytes())))
-        .unwrap()
-}
-
 pub(crate) const CHAT: &str = r#"{"model": "Qwen3-0.6B", "messages": []}"#;
 /// A chat request of at least 64 bytes, which takes a budget of 128 whole while it's read.
 pub(crate) const LONG_CHAT: &str =
     r#"{"model": "Qwen3-0.6B", "messages": [{"role": "user", "content": "hello"}]}"#;
-
-pub(crate) async fn retry_after(
-    gateway: &Arc<Gateway>,
-    request: Request<Full<Bytes>>,
-) -> (StatusCode, Option<String>) {
-    let response = gateway.clone().handle(request).await.unwrap();
-    let after = response
-        .headers()
-        .get(RETRY_AFTER)
-        .map(|v| v.to_str().unwrap().to_owned());
-    (response.status(), after)
-}
 
 /// Waits until `ends` holds an end, for at most 5 s.
 pub(crate) async fn ended(ends: &Arc<StdMutex<Vec<bool>>>) -> Vec<bool> {

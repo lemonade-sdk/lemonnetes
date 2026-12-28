@@ -32,12 +32,7 @@ fn lemonades_metrics_are_relayed_by_family_with_their_service_and_only_kept_labe
         ("a person's name", "alice"),
         ("a line that doesn't parse", "lemonade_broken"),
     ] {
-        let found = relayed.lines().position(|line| line.contains(value));
-        assert!(
-            found.is_none(),
-            "the relay keeps {what} on line {}",
-            found.map_or(0, |n| n + 1)
-        );
+        assert!(!relayed.contains(value), "the relay keeps {what}");
     }
     let samples = |text: &str| text.lines().filter(|l| !l.starts_with('#')).count();
     assert_eq!(
@@ -96,55 +91,21 @@ fn a_repeated_label_or_a_series_the_dropped_labels_told_apart_is_relayed_once() 
 }
 
 #[tokio::test]
-async fn the_gateway_says_whether_each_lemonade_answered_its_last_relay() {
-    let (world, engine) = World::alice();
-    let gateway = world.gateway(config());
-    let served = tokio::spawn(async move {
-        engine
-            .take()
-            .await
-            .answer(200, "text/plain", "lemonade_server_up 1")
-            .await;
-    });
-    let get = |path: &str| Request::get(path).body(Empty::<Bytes>::new()).unwrap();
-    let reached = || async {
-        let response = gateway.metrics(&get("/metrics"), None).await;
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        String::from_utf8(body.to_vec())
-            .unwrap()
-            .lines()
-            .find_map(|l| {
-                l.strip_prefix(
-                    r#"l8s_gateway_lemonade_scrape_ok{engine_service="lemonade-lemonade"} "#,
-                )
-            })
-            .map(str::to_owned)
-    };
-    assert_eq!(reached().await, None, "before any relay");
-    assert_eq!(
-        gateway
-            .metrics(&get("/metrics/lemonade"), None)
-            .await
-            .status(),
-        StatusCode::OK
-    );
-    served.await.unwrap();
-    assert_eq!(reached().await.as_deref(), Some("1"));
-    assert_eq!(
-        gateway
-            .metrics(&get("/metrics/lemonade"), None)
-            .await
-            .status(),
-        StatusCode::BAD_GATEWAY
-    );
-    assert_eq!(reached().await.as_deref(), Some("0"));
-}
-
-#[tokio::test]
-async fn lemonades_metrics_are_read_with_its_key_and_relayed_with_none() {
+async fn a_relay_reads_lemonade_with_its_key_passes_none_on_and_says_whether_it_answered() {
     let (world, engine) = World::alice();
     let gateway = world.gateway(config());
     let lemonade = include_str!("../../tests/lemonade-metrics.txt");
+    let get = |path: &str| Request::get(path).body(Empty::<Bytes>::new()).unwrap();
+    let answered = || async {
+        let response = gateway.metrics(&get("/metrics"), None).await;
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let ok = r#"l8s_gateway_lemonade_scrape_ok{engine_service="lemonade-lemonade"} "#;
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        text.lines()
+            .find_map(|l| l.strip_prefix(ok))
+            .map(str::to_owned)
+    };
+    assert_eq!(answered().await, None, "before any relay");
     let served = tokio::spawn(async move {
         let sent = engine.take().await;
         let request = sent.text.to_ascii_lowercase();
@@ -152,12 +113,7 @@ async fn lemonades_metrics_are_read_with_its_key_and_relayed_with_none() {
             .await;
         request
     });
-    let scrape = || {
-        Request::get("/metrics/lemonade")
-            .body(Empty::<Bytes>::new())
-            .unwrap()
-    };
-    let response = gateway.metrics(&scrape(), None).await;
+    let response = gateway.metrics(&get("/metrics/lemonade"), None).await;
     let request = served.await.unwrap();
     assert!(
         request.starts_with("get /metrics http/1.1\r\n"),
@@ -179,18 +135,10 @@ async fn lemonades_metrics_are_read_with_its_key_and_relayed_with_none() {
         ("Lemonade's key", "lemonade-key"),
         ("a model's source", "checkpoint"),
     ] {
-        let found = text.lines().position(|line| line.contains(value));
-        assert!(
-            found.is_none(),
-            "/metrics/lemonade holds {what} on line {}",
-            found.map_or(0, |n| n + 1)
-        );
+        assert!(!text.contains(value), "/metrics/lemonade holds {what}");
     }
-    assert!(
-        text.lines()
-            .any(|l| l == r#"lemonade_server_up{engine_service="lemonade-lemonade"} 1"#),
-        "{text}"
-    );
+    let up = r#"lemonade_server_up{engine_service="lemonade-lemonade"} 1"#;
+    assert!(text.lines().any(|l| l == up), "{text}");
     let dashboard = include_str!("../../../../deploy/chart/lemonnetes/files/dashboard.yaml");
     for queried in dashboard
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -198,9 +146,12 @@ async fn lemonades_metrics_are_read_with_its_key_and_relayed_with_none() {
     {
         assert!(text.contains(queried), "the dashboard queries {queried}");
     }
+    assert_eq!(answered().await.as_deref(), Some("1"));
+    let again = gateway.metrics(&get("/metrics/lemonade"), None).await;
     assert_eq!(
-        gateway.metrics(&scrape(), None).await.status(),
+        again.status(),
         StatusCode::BAD_GATEWAY,
         "with no Lemonade answering"
     );
+    assert_eq!(answered().await.as_deref(), Some("0"));
 }

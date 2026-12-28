@@ -1,36 +1,42 @@
 use bytes::Bytes;
 use control::KeyHash;
-use http::header::AUTHORIZATION;
 use http::{Request, StatusCode};
-use http_body_util::{BodyExt, Empty, Full};
-use tokio::io::AsyncWriteExt;
+use http_body_util::{BodyExt, Empty};
 
 use super::*;
 use crate::harness::*;
 
+const EXPIRES: u64 = 4_949_673_406;
+
+/// What `gateway` answers on GET /metrics with its certificate expiring at `expires`.
+async fn scraped(gateway: &Gateway, expires: Option<u64>) -> String {
+    let request = Request::get("/metrics")
+        .body(Empty::<Bytes>::new())
+        .unwrap();
+    let response = gateway.metrics(&request, expires).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    String::from_utf8(body.to_vec()).unwrap()
+}
+
 #[tokio::test]
-async fn every_series_known_without_a_request_is_listed_at_zero_before_any() {
-    for (control, engines) in [(unlisted(), false), (control().0, true)] {
-        let gateway = Gateway::new(control, config());
-        // As main.rs does: the gateway doesn't start without its certificate.
-        let response = gateway
-            .metrics(
-                &Request::get("/metrics")
-                    .body(Empty::<Bytes>::new())
-                    .unwrap(),
-                Some(4_949_673_406),
-            )
-            .await;
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        let text = String::from_utf8(body.to_vec()).unwrap();
+async fn before_any_request_every_known_series_is_listed_at_zero_and_what_isnt_known_left_out() {
+    for (world, listed, expires) in [
+        (World::unlisted(), false, None),
+        (World::alice().0, true, None),
+        (World::alice().0, true, Some(EXPIRES)),
+    ] {
+        let text = scraped(&world.gateway(config()), expires).await;
         for sample in [
             r#"l8s_gateway_first_token_seconds_count{kind="agent"} 0"#,
             r#"l8s_gateway_first_token_seconds_count{kind="chat"} 0"#,
             r#"l8s_gateway_first_token_seconds_bucket{le="2.0",kind="chat"} 0"#,
             r#"l8s_gateway_request_duration_seconds_count{route="audio_speech"} 0"#,
+            &format!("l8s_gateway_control_current {}", u8::from(listed)),
         ] {
             assert!(text.lines().any(|line| line == sample), "{sample}\n{text}");
         }
+        // Known only once control can decide.
         for sample in [
             r#"l8s_gateway_requests_total{route="chat_completions",tags="finance",outcome="ok"} 0"#,
             r#"l8s_gateway_requests_total{route="responses",tags="finance",outcome="ok"} 0"#,
@@ -42,17 +48,23 @@ async fn every_series_known_without_a_request_is_listed_at_zero_before_any() {
             r#"l8s_gateway_requests_total{route="images_generations",tags="finance",outcome="ok"} 0"#,
             r#"l8s_gateway_engine_requests{engine="engine-finance",state="running"} 0"#,
             r#"l8s_gateway_engine_requests{engine="engine-finance",state="waiting"} 0"#,
+            "l8s_users 1",
+            "l8s_sessions 1",
         ] {
-            assert_eq!(
-                text.lines().any(|line| line == sample),
-                engines,
-                "{sample}\n{text}"
-            );
+            let found = text.lines().any(|line| line == sample);
+            assert_eq!(found, listed, "{sample}\n{text}");
+        }
+        assert_eq!(text.contains("l8s_users "), listed, "{text}");
+        let expiry = "l8s_gateway_certificate_expiration_timestamp_seconds ";
+        let shown = text.lines().find_map(|line| line.strip_prefix(expiry));
+        assert_eq!(shown, expires.map(|_| "4949673406"), "{text}");
+        if expires.is_none() {
+            continue;
         }
         let dashboard = include_str!("../../../../deploy/chart/lemonnetes/files/dashboard.yaml");
         for queried in dashboard
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .filter(|word| engines && word.starts_with("l8s_gateway_"))
+            .filter(|word| word.starts_with("l8s_gateway_"))
             // Known only once Prometheus has scraped the relay.
             .filter(|word| *word != "l8s_gateway_lemonade_scrape_ok")
         {
@@ -63,75 +75,34 @@ async fn every_series_known_without_a_request_is_listed_at_zero_before_any() {
 
 #[tokio::test]
 async fn metrics_count_by_route_tags_outcome_and_engine_and_name_no_person_or_key() {
-    let (control, _sessions, engine) = control();
-    let (gateway, engine) = gateway_and_engine(control, engine);
-    let call = |path: &str, key: &str, body: &'static str| {
-        Request::post(path)
-            .header(AUTHORIZATION, format!("Bearer {key}"))
-            .body(Full::new(Bytes::from_static(body.as_bytes())))
-            .unwrap()
-    };
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
     let streamed = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"user.engine-finance\",\"content\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":1}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"42\"}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":7}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
     let whole = r#"{"model": "user.engine-finance", "choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 3}}"#;
     let lemonade = tokio::spawn(async move {
-        for answer in [
-            format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n{streamed}",
-                streamed.len()
-            ),
-            format!(
-                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{whole}",
-                whole.len()
-            ),
-        ] {
-            let (mut socket, _) = engine.accept().await.unwrap();
-            received(&mut socket).await;
-            socket.write_all(answer.as_bytes()).await.unwrap();
-        }
+        let sent = engine.take().await;
+        sent.answer(200, "text/event-stream", streamed).await;
+        engine.take().await.json(whole).await;
     });
-    let agent = gateway
-        .clone()
-        .handle(call(
-            "/v1/messages",
-            KEY,
-            r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true, "tools": [{"name": "ls"}]}"#,
-        ))
-        .await
-        .unwrap();
-    agent.into_body().collect().await.unwrap();
-    let chat = gateway
-        .clone()
-        .handle(call(
-            "/v1/chat/completions",
-            KEY,
-            r#"{"model": "Qwen3-0.6B", "messages": []}"#,
-        ))
-        .await
-        .unwrap();
-    assert_eq!(chat.status(), StatusCode::OK);
-    lemonade.await.unwrap();
-    for (path, key, body) in [
-        ("/v1/chat/completions", "l8s-unknown", "{}"),
+    let agent =
+        r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true, "tools": [{"name": "ls"}]}"#;
+    let other = r#"{"model": "Other", "messages": []}"#;
+    for (path, key, body, status) in [
+        ("/v1/messages", KEY, agent, StatusCode::OK),
+        ("/v1/chat/completions", KEY, CHAT, StatusCode::OK),
         (
             "/v1/chat/completions",
-            KEY,
-            r#"{"model": "Other", "messages": []}"#,
+            "l8s-unknown",
+            "{}",
+            StatusCode::UNAUTHORIZED,
         ),
+        ("/v1/chat/completions", KEY, other, StatusCode::FORBIDDEN),
     ] {
-        let response = gateway.clone().handle(call(path, key, body)).await.unwrap();
-        assert!(!response.status().is_success(), "{body}");
+        let (got, _) = called(&gateway, post(path, key, body)).await;
+        assert_eq!(got, status, "{path} {body}");
     }
-    let response = gateway
-        .metrics(
-            &Request::get("/metrics")
-                .body(Empty::<Bytes>::new())
-                .unwrap(),
-            Some(4_949_673_406),
-        )
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = response.into_body().collect().await.unwrap().to_bytes();
-    let text = String::from_utf8(body.to_vec()).unwrap();
+    lemonade.await.unwrap();
+    let text = scraped(&gateway, Some(EXPIRES)).await;
     // Checked first, and never printed, so a failure below can print the text.
     let hash = String::from(KeyHash::of(KEY));
     for (what, value) in [
@@ -140,12 +111,7 @@ async fn metrics_count_by_route_tags_outcome_and_engine_and_name_no_person_or_ke
         ("a key's hash", hash.as_str()),
         ("a model's name", "Qwen3"),
     ] {
-        let found = text.lines().position(|line| line.contains(value));
-        assert!(
-            found.is_none(),
-            "/metrics holds {what} on line {}",
-            found.map_or(0, |n| n + 1)
-        );
+        assert!(!text.contains(value), "/metrics holds {what}");
     }
     for sample in [
         r#"l8s_gateway_requests_total{route="messages",tags="finance",outcome="ok"} 1"#,
@@ -166,7 +132,7 @@ async fn metrics_count_by_route_tags_outcome_and_engine_and_name_no_person_or_ke
 
 #[tokio::test]
 async fn the_metrics_port_serves_get_metrics_alone() {
-    let gateway = Gateway::new(control().0, config());
+    let gateway = World::alice().0.gateway(config());
     for (request, status) in [
         (Request::get("/metrics"), StatusCode::OK),
         (Request::post("/metrics"), StatusCode::NOT_FOUND),
@@ -174,42 +140,7 @@ async fn the_metrics_port_serves_get_metrics_alone() {
         (Request::get("/v1/models"), StatusCode::NOT_FOUND),
     ] {
         let request = request.body(Empty::<Bytes>::new()).unwrap();
-        assert_eq!(
-            gateway.metrics(&request, None).await.status(),
-            status,
-            "{request:?}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn the_counts_of_users_and_sessions_are_left_out_while_control_cant_decide_and_an_unknown_expiry_always()
- {
-    for (control, users) in [(unlisted(), false), (control().0, true)] {
-        let gateway = Gateway::new(control, config());
-        let response = gateway
-            .metrics(
-                &Request::get("/metrics")
-                    .body(Empty::<Bytes>::new())
-                    .unwrap(),
-                None,
-            )
-            .await;
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        let text = String::from_utf8(body.to_vec()).unwrap();
-        for sample in ["l8s_users 1", "l8s_sessions 1"] {
-            assert_eq!(text.lines().any(|line| line == sample), users, "{text}");
-        }
-        assert_eq!(text.contains("l8s_users "), users, "{text}");
-        let current = if users { "1" } else { "0" };
-        assert!(
-            text.lines()
-                .any(|l| l == format!("l8s_gateway_control_current {current}")),
-            "{text}"
-        );
-        assert!(
-            !text.contains("l8s_gateway_certificate_expiration_timestamp_seconds "),
-            "/metrics lists an expiry it doesn't know"
-        );
+        let response = gateway.metrics(&request, None).await;
+        assert_eq!(response.status(), status, "{request:?}");
     }
 }
