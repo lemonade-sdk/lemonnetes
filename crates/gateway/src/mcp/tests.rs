@@ -157,7 +157,13 @@ async fn tags_that_are_no_header_value_are_refused_not_sent_as_public() {
     let label = Label::new(["fin\nance"]);
     let request = mcp(KEY, None, INITIALIZE);
     let response = gateway
-        .call_tools(KeyHash::of(KEY), "uid-alice", &label, request)
+        .call_tools(
+            KeyHash::of(KEY),
+            TraceId::random(),
+            "uid-alice",
+            &label,
+            request,
+        )
         .await;
     let (status, refused) = answer(response).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
@@ -303,6 +309,38 @@ fn every_refusal_on_mcp_after_the_key_check_writes_one_audit_line_naming_its_cod
         assert_eq!(refusal, Some("too_many_tool_calls"));
         forbade_once(&log, &mut at, "too_many_tool_calls");
     });
+}
+
+#[test]
+fn a_tool_calls_audit_line_carries_its_request_id_allowed_or_refused() {
+    let mut sent = Vec::new();
+    let log = logged(|_| async {
+        let (gateway, _received) = gateway(StatusCode::OK).await;
+        for body in [RUN, SEARCH] {
+            let response = gateway.clone().handle(mcp(KEY, None, body)).await.unwrap();
+            sent.push(
+                response.headers()["x-request-id"]
+                    .to_str()
+                    .unwrap()
+                    .to_owned(),
+            );
+        }
+    });
+    let traced: Vec<(String, String)> = log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["fields"]["l8s.action"] == "tool_call")
+        .map(|line| {
+            let fields = &line["fields"];
+            let trace = fields["trace_id"].as_str().unwrap_or_default();
+            (trace.to_owned(), fields["l8s.decision"].to_string())
+        })
+        .collect();
+    let expected: Vec<(String, String)> = sent
+        .into_iter()
+        .zip([r#""allow""#, r#""forbid""#].map(str::to_owned))
+        .collect();
+    assert_eq!(traced, expected, "{log}");
 }
 
 #[tokio::test(start_paused = true)]

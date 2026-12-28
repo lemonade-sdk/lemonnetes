@@ -18,7 +18,7 @@ use crate::call::{
 use crate::crd::{HOST_KIND_LABEL, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, User};
 use crate::facts::{Control, SERVICE_SLICES};
 use crate::policy::{self, Denial, Label};
-use crate::wire::{KeyHash, Name};
+use crate::wire::{KeyHash, Name, TraceId};
 
 mod tools;
 
@@ -54,6 +54,7 @@ struct Request {
     /// The model the client named, which every deployment it starts on must serve.
     model: Option<String>,
     started: Option<Started>,
+    trace_id: TraceId,
 }
 
 /// What a started request runs on: its Node, and its deployment, by UID and by the engine it is a
@@ -513,9 +514,9 @@ impl Control {
 
     /// Records that a request under `key` was refused with `code` before it opened, as for its
     /// body, its fields, or the gateway's budget, so the audit log names whose request it was.
-    pub fn refused_before_open(&self, key: &KeyHash, code: &'static str) {
+    pub fn refused_before_open(&self, key: &KeyHash, trace_id: TraceId, code: &'static str) {
         if let Ok(holder) = self.holder(key) {
-            Audit::of("request_refused", &holder).write_reason(Some(code));
+            Audit::of("request_refused", &holder, trace_id).write_reason(Some(code));
         }
     }
 
@@ -525,13 +526,14 @@ impl Control {
     pub fn open_request(
         &self,
         key: &KeyHash,
+        trace_id: TraceId,
         model: Option<&Name>,
     ) -> Result<RequestOpened, ErrorReply> {
         let mut requests = self.inner.requests.lock();
         let holder = self.holder(key)?;
         let audit = Audit {
             model: model.map(Name::as_str),
-            ..Audit::of("request_opened", &holder)
+            ..Audit::of("request_opened", &holder, trace_id)
         };
         let (candidates, unready) = match self.candidates(&holder, model) {
             Ok(found) => found,
@@ -553,6 +555,7 @@ impl Control {
                 user_uid: holder.user.uid(),
                 model: model.map(|m| m.as_str().to_owned()),
                 started: None,
+                trace_id,
             },
         );
         Audit {
@@ -623,11 +626,11 @@ impl Control {
     }
 
     /// The models the key's session may use now, without opening a request.
-    pub fn list_models(&self, key: &KeyHash) -> Result<ModelList, ErrorReply> {
+    pub fn list_models(&self, key: &KeyHash, trace_id: TraceId) -> Result<ModelList, ErrorReply> {
         let holder = self.holder(key)?;
         let candidates = self.candidates(&holder, None).inspect_err(|refused| {
             if let Some(denial) = &refused.denial {
-                Audit::of("models_listed", &holder).write(Err(denial));
+                Audit::of("models_listed", &holder, trace_id).write(Err(denial));
             }
         })?;
         let models: BTreeSet<ListedModel> = candidates
@@ -710,7 +713,7 @@ impl Control {
         let audit = Audit {
             request: Some(request),
             deployment: Some(deployment.as_str()),
-            ..Audit::of("granted", &holder)
+            ..Audit::of("granted", &holder, open.trace_id)
         };
         match placed {
             Ok((engine, endpoint)) => {
@@ -980,22 +983,24 @@ struct Audit<'a> {
     answer: Option<&'static str>,
     /// The kind of error the engine reported, for a request that failed.
     error: Option<&'a str>,
+    trace_id: Option<TraceId>,
 }
 
 impl<'a> Audit<'a> {
-    fn new(action: &'static str) -> Self {
+    fn new(action: &'static str, trace_id: TraceId) -> Self {
         Self {
             action,
+            trace_id: Some(trace_id),
             ..Self::default()
         }
     }
 
-    fn of(action: &'static str, holder: &Holder) -> Self {
+    fn of(action: &'static str, holder: &Holder, trace_id: TraceId) -> Self {
         Self {
             user: holder.user.uid(),
             session: holder.session.uid(),
             label: Some(holder.label.to_string()),
-            ..Self::new(action)
+            ..Self::new(action, trace_id)
         }
     }
 
@@ -1006,7 +1011,7 @@ impl<'a> Audit<'a> {
             session: ended.session_uid.clone(),
             request: Some(id),
             deployment: ended.started.as_ref().map(|s| s.deployment.as_str()),
-            ..Self::new(action)
+            ..Self::new(action, ended.trace_id)
         }
     }
 
@@ -1034,6 +1039,7 @@ impl<'a> Audit<'a> {
                 gen_ai.tool.name = self.tool,
                 l8s.answer = self.answer,
                 error.type = self.error,
+                trace_id = self.trace_id.map(tracing::field::display),
             }
         );
     }

@@ -291,6 +291,7 @@ The gateway writes one content-free JSON line per decision to stdout, in OpenTel
 - **Refusals:** every refusal of a request under a valid key writes exactly one line, with its code.
 - **Delivered or withheld:** a completed request's line says whether its answer was `delivered` or `withheld` (`l8s.answer`). A streamed answer goes out as it comes, so one whose key closed before its end is refused but delivered.
 - **Failures** end `request_failed`, with the error's kind (`error.type`) when the engine names one, never its message.
+- **Request IDs:** every answer carries a random ID in `x-request-id`, and on `/v1/messages` in `request-id` and a refusal's `request_id` too. Each line of its request carries it as `trace_id`.
 
 A log collector ships the lines off the host, and must rejoin lines containerd splits at 16 KiB; without one, they last only until the gateway's pod is replaced, as every upgrade to a new version does, or its container restarts twice, and within that for the kubelet's rotation, 5 files of 10 MiB by default. Root on the host controls the writer, so tamper evidence belongs to the collector.
 

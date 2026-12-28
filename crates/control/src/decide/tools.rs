@@ -9,7 +9,7 @@ use super::{Audit, CONDITION_TYPES, endpoint_ready};
 use crate::call::ErrorReply;
 use crate::crd::Tool;
 use crate::facts::Control;
-use crate::wire::{KeyHash, Name};
+use crate::wire::{KeyHash, Name, TraceId};
 
 /// The header agentgateway reads a session's tags from: sorted, comma-separated, and empty for
 /// public data. The gateway sets it, and drops any a client sent.
@@ -61,21 +61,29 @@ impl Control {
 
     /// Whether `key`'s session may use the tools at all now: its label still within its person's
     /// clearance, as for listing models. Returns the label.
-    pub fn check_tools(&self, key: &KeyHash) -> Result<Label, ErrorReply> {
+    pub fn check_tools(&self, key: &KeyHash, trace_id: TraceId) -> Result<Label, ErrorReply> {
         let holder = self.holder(key)?;
         policy::within_clearance(&holder.label, &Label::new(&holder.user.spec.clearance))
-            .inspect_err(|denial| Audit::of("tools_listed", &holder).write(Err(denial)))?;
+            .inspect_err(|denial| {
+                Audit::of("tools_listed", &holder, trace_id).write(Err(denial));
+            })?;
         Ok(holder.label)
     }
 
     /// Whether `key`'s session may call the Tool `tool`'s server's tool `name` now, audited: its
     /// label within its person's clearance, and the Tool served, naming `name`, and approved for
     /// each of its tags. Returns the label.
-    pub fn check_tool(&self, key: &KeyHash, tool: &Name, name: &str) -> Result<Label, ErrorReply> {
+    pub fn check_tool(
+        &self,
+        key: &KeyHash,
+        trace_id: TraceId,
+        tool: &Name,
+        name: &str,
+    ) -> Result<Label, ErrorReply> {
         let holder = self.holder(key)?;
         let audit = Audit {
             tool: Some(tool.as_str()),
-            ..Audit::of("tool_call", &holder)
+            ..Audit::of("tool_call", &holder, trace_id)
         };
         let decided =
             policy::within_clearance(&holder.label, &Label::new(&holder.user.spec.clearance))
@@ -230,7 +238,7 @@ mod tests {
 
     use crate::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User, UserSpec};
     use crate::facts::{Control, Stores};
-    use crate::wire::{KeyHash, Name};
+    use crate::wire::{KeyHash, Name, TraceId};
 
     struct World {
         control: Control,
@@ -320,7 +328,12 @@ mod tests {
 
     fn denial(control: &Control, key: u8, tool: &str) -> Option<Denial> {
         control
-            .check_tool(&KeyHash([key; 32]), &Name::new(tool).unwrap(), "run")
+            .check_tool(
+                &KeyHash([key; 32]),
+                TraceId::random(),
+                &Name::new(tool).unwrap(),
+                "run",
+            )
             .err()
             .map(|reply| reply.denial.unwrap())
     }
@@ -355,7 +368,12 @@ mod tests {
         let call = |name: &str| {
             world
                 .control
-                .check_tool(&KeyHash([0; 32]), &Name::new("runner").unwrap(), name)
+                .check_tool(
+                    &KeyHash([0; 32]),
+                    TraceId::random(),
+                    &Name::new("runner").unwrap(),
+                    name,
+                )
                 .err()
                 .map(|reply| reply.denial.unwrap())
         };

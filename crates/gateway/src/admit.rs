@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use control::policy::Denial;
-use control::{Candidate, ErrorCode, ErrorReply, KeyHash, Name, RequestOpened};
+use control::{Candidate, ErrorCode, ErrorReply, KeyHash, Name, RequestOpened, TraceId};
 use http::StatusCode;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
 use tokio::time::Instant;
@@ -251,12 +251,13 @@ impl Gateway {
     pub(crate) async fn open_held(
         &self,
         key: &KeyHash,
+        trace_id: TraceId,
         model: &Name,
     ) -> Result<RequestOpened, ErrorReply> {
         // The engines are read while it waits, and the request opened once, so a refusal writes one
         // audit line.
         let _ = self.ready_held(key, model).await;
-        self.control.open_request(key, Some(model))
+        self.control.open_request(key, trace_id, Some(model))
     }
 
     /// `changes` predates the read of the candidates, so the engine may have gone already.

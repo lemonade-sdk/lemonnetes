@@ -16,7 +16,7 @@ use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use common::{Captured, DEPLOYMENT, MODEL, denial, deployment, key_hash, model, user};
 use control::crd::{self, Model, ModelDeployment, Session, Tool, User};
 use control::policy::Denial;
-use control::{Agentgateway, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode};
+use control::{Agentgateway, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, TraceId};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret, Service};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
@@ -1160,7 +1160,7 @@ async fn sessions_live_in_kubernetes_and_go_with_their_user() {
     cluster.session(&control, "key-b", &bob, &["legal"]).await;
     assert!(
         matches!(
-            denial(control.open_request(&key_hash("key-b"), None)),
+            denial(control.open_request(&key_hash("key-b"), TraceId::random(), None)),
             Denial::LabelExceedsClearance { .. }
         ),
         "a session above its person's clearance is refused, whoever made it"

@@ -657,7 +657,9 @@ fn a_request_still_open_when_the_runtime_stops_is_audited_before_the_log_closes(
         .unwrap();
     let (world, _engine) = runtime.block_on(async { World::alice() });
     let model = Name::new("Qwen3-0.6B").unwrap();
-    let opened = world.control.open_request(&KeyHash::of(KEY), Some(&model));
+    let opened = world
+        .control
+        .open_request(&KeyHash::of(KEY), TraceId::random(), Some(&model));
     let guard = Opened {
         control: world.control.clone(),
         key: KeyHash::of(KEY),

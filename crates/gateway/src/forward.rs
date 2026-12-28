@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use control::{Answer, Control, KeyHash, Name};
+use control::{Answer, Control, KeyHash, Name, TraceId};
 use http::header::{ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
 use http::{HeaderValue, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, Limited};
@@ -66,10 +66,12 @@ impl Drop for Opened {
 
 impl Gateway {
     /// A refusal it returns is counted by `handle`.
+    #[expect(clippy::too_many_arguments, reason = "each is the request's own")]
     pub(crate) async fn forward<B>(
         &self,
         route: Route,
         key: KeyHash,
+        trace_id: TraceId,
         user: &str,
         tags: &str,
         arrived: Instant,
@@ -125,7 +127,7 @@ impl Gateway {
             )
             .param("model")
         })?;
-        let mut opened = self.open_held(&key, &model).await?;
+        let mut opened = self.open_held(&key, trace_id, &model).await?;
         let guard = Opened {
             control: self.control.clone(),
             key,

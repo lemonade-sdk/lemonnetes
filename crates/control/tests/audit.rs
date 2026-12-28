@@ -7,8 +7,8 @@ mod common;
 use common::{
     Captured, DEPLOYMENT, MODEL, NODE, World, denial, key_hash, name, remove, session, user,
 };
-use control::Answer;
 use control::policy::Denial;
+use control::{Answer, TraceId};
 use kube::ResourceExt;
 
 #[tokio::test]
@@ -18,7 +18,7 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
 
     let opened = world
         .control
-        .open_request(&key_hash("key-a"), Some(&name(MODEL)))
+        .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
         .unwrap();
     let after_open = captured.audit();
     world
@@ -31,13 +31,15 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
         .complete_request(&key_hash("key-a"), opened.request, Answer::Held)
         .unwrap();
     let after_complete = captured.audit();
-    let refused = world
-        .control
-        .open_request(&key_hash("key-b"), Some(&name("unknown-model")));
+    let refused = world.control.open_request(
+        &key_hash("key-b"),
+        TraceId::random(),
+        Some(&name("unknown-model")),
+    );
     let after_refusal = captured.audit();
     let bobs = world
         .control
-        .open_request(&key_hash("key-b"), None)
+        .open_request(&key_hash("key-b"), TraceId::random(), None)
         .unwrap()
         .request;
     world
@@ -121,7 +123,7 @@ fn a_sent_answer_ending_after_its_session_closed_is_audited_as_delivered(
 ) {
     let streamed = world
         .control
-        .open_request(&key_hash("key-a"), Some(&name(MODEL)))
+        .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
         .unwrap()
         .request;
     world

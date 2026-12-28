@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use bytes::Bytes;
-use control::{ErrorCode, KeyHash, Name};
+use control::{ErrorCode, KeyHash, Name, TraceId};
 use http::header::CONTENT_TYPE;
 use http::{HeaderValue, Request};
 use http_body_util::{BodyExt, Full};
@@ -92,7 +92,11 @@ async fn an_engine_is_ready_once_its_lemonade_lists_it_as_registered() {
     let gateway = world.gateway(config());
     lemonade(&engine);
     let model = Name::new("Qwen3-0.6B").unwrap();
-    let opened = || world.control.open_request(&KeyHash::of(KEY), Some(&model));
+    let opened = || {
+        world
+            .control
+            .open_request(&KeyHash::of(KEY), TraceId::random(), Some(&model))
+    };
     assert_eq!(opened().unwrap_err().code, ErrorCode::NotReady);
     gateway.preload_once().await;
     assert_eq!(opened().unwrap().unready, Vec::<String>::new());

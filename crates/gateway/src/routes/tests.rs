@@ -9,7 +9,7 @@ use control::{ErrorCode, ErrorReply};
 use http::header::{
     ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, RETRY_AFTER, WWW_AUTHENTICATE,
 };
-use http::{HeaderValue, Method, Request, StatusCode};
+use http::{HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Empty, Full};
 use serde_json::{Value, json};
 
@@ -22,6 +22,8 @@ use crate::harness::*;
 
 const CHAT_PATH: &str = "/v1/chat/completions";
 const MESSAGES: &str = "/v1/messages";
+
+const ANSWER: &str = r#"{"model": "user.engine-finance", "choices": []}"#;
 
 /// Holds each of `gateway`'s slots at `engine` with a request it never answers, and returns once
 /// `queued` all wait for one.
@@ -340,9 +342,17 @@ async fn a_refusal_says_to_retry_in_1_second_when_busy_in_5_when_not_ready_and_e
     }
     for anthropic in [false, true] {
         let not_ready = Refusal::from(ErrorReply::from(ErrorCode::NotReady));
-        assert_eq!(refused(&not_ready, anthropic).headers()[RETRY_AFTER], "5");
+        assert_eq!(
+            refused(&not_ready, anthropic, TraceId::random()).headers()[RETRY_AFTER],
+            "5"
+        );
         let denied = Refusal::new(StatusCode::FORBIDDEN, "denied", "no");
-        assert_eq!(refused(&denied, anthropic).headers().get(RETRY_AFTER), None);
+        assert_eq!(
+            refused(&denied, anthropic, TraceId::random())
+                .headers()
+                .get(RETRY_AFTER),
+            None
+        );
     }
 }
 
@@ -377,12 +387,18 @@ async fn liveness_is_the_health_ports_alone_while_readiness_needs_control_curren
 #[tokio::test]
 async fn the_messages_api_refuses_in_anthropics_shape_with_the_code_in_its_message() {
     let gateway = World::alice().0.gateway(config());
-    let call = |path: &str, key: &str, body: &'static str| {
+    let call = async |path: &str, key: &str, body: &'static str| {
         let request = Request::post(path)
             .header("x-api-key", key)
             .body(Full::new(Bytes::from_static(body.as_bytes())))
             .unwrap();
-        called(&gateway, request)
+        let response = gateway.clone().handle(request).await.unwrap();
+        let id = response.headers()[REQUEST_ID].clone();
+        let anthropics = response.headers().get("request-id").cloned();
+        let status = response.status();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        (status, body, id, anthropics)
     };
     let operator = r#"{"model": "Qwen3-0.6B", "messages": [], "ctx_size": 4096}"#;
     let other = r#"{"model": "Other", "messages": []}"#;
@@ -409,17 +425,108 @@ async fn the_messages_api_refuses_in_anthropics_shape_with_the_code_in_its_messa
             "no_deployment_for_label",
         ),
     ] {
-        let (got, body) = call(MESSAGES, key, body).await;
+        let (got, refusal, id, anthropics) = call(MESSAGES, key, body).await;
         assert_eq!(got.as_u16(), status, "{code}");
-        let refusal: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(refusal["type"], "error", "{refusal}");
         assert_eq!(refusal["error"]["type"], kind, "{refusal}");
         let message = refusal["error"]["message"].as_str().unwrap();
         assert!(message.starts_with(&format!("{code}: ")), "{refusal}");
+        assert_eq!(refusal["request_id"], id.to_str().unwrap(), "{refusal}");
+        assert_eq!(anthropics, Some(id), "{code}");
     }
-    let (_, body) = call(CHAT_PATH, "l8s-unknown", "{}").await;
-    let refusal: Value = serde_json::from_str(&body).unwrap();
+    let (_, refusal, _, anthropics) = call(CHAT_PATH, "l8s-unknown", "{}").await;
     assert_eq!(refusal["error"]["code"], "invalid_api_key", "{refusal}");
+    assert!(refusal.get("request_id").is_none(), "{refusal}");
+    assert_eq!(anthropics, None);
+}
+
+/// The request ID each answer carries in `x-request-id`, which must be a W3C trace-id.
+fn request_id(response: &Response<Body>) -> String {
+    let id = response.headers()[REQUEST_ID].to_str().unwrap().to_owned();
+    let hex = id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    assert!(id.len() == 32 && hex && id != "0".repeat(32), "{id}");
+    id
+}
+
+#[tokio::test]
+async fn every_answer_carries_a_request_id_of_its_own_refusals_included() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
+    let call = tokio::spawn(gateway.clone().handle(post(CHAT_PATH, KEY, CHAT)));
+    engine.take().await.json(ANSWER).await;
+    let answered = call.await.unwrap().unwrap();
+    assert_eq!(answered.status(), StatusCode::OK);
+    let call = tokio::spawn(gateway.clone().handle(post(CHAT_PATH, KEY, CHAT)));
+    drop(engine.take().await);
+    let failed = call.await.unwrap().unwrap();
+    assert_eq!(failed.status(), StatusCode::BAD_GATEWAY);
+    let mut answers = vec![answered, failed];
+    for (key, path, body) in [
+        (KEY, CHAT_PATH, "not json"),
+        ("l8s-unknown", CHAT_PATH, CHAT),
+        (KEY, "/v1/pull", "{}"),
+    ] {
+        answers.push(gateway.clone().handle(post(path, key, body)).await.unwrap());
+    }
+    let ids: BTreeSet<String> = answers.iter().map(request_id).collect();
+    assert_eq!(ids.len(), answers.len(), "{ids:?}");
+    for answer in &answers {
+        assert!(answer.headers().get("request-id").is_none());
+    }
+}
+
+#[test]
+fn the_audit_lines_of_one_request_share_its_request_id_as_their_trace_id() {
+    let mut sent = Vec::new();
+    let log = logged(|_| async {
+        let (world, engine) = World::alice();
+        let gateway = world.gateway(config());
+        let operator = r#"{"model": "Qwen3-0.6B", "messages": [], "id_slot": 0}"#;
+        let other = r#"{"model": "Other", "messages": []}"#;
+        for (body, answer) in [
+            (CHAT, Some(200)),
+            (CHAT, Some(500)),
+            (operator, None),
+            (other, None),
+        ] {
+            let call = tokio::spawn(gateway.clone().handle(post(CHAT_PATH, KEY, body)));
+            if let Some(status) = answer {
+                engine
+                    .take()
+                    .await
+                    .answer(status, "application/json", ANSWER)
+                    .await;
+            }
+            sent.push(request_id(&call.await.unwrap().unwrap()));
+        }
+    });
+    let mut traced: Vec<(String, Vec<String>)> = Vec::new();
+    for line in log
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|line| line["target"] == "audit")
+    {
+        let trace = line["fields"]["trace_id"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let action = line["fields"]["l8s.action"].as_str().unwrap().to_owned();
+        match traced.last_mut() {
+            Some((last, actions)) if *last == trace => actions.push(action),
+            _ => traced.push((trace, vec![action])),
+        }
+    }
+    let each = |actions: &[&str]| actions.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+    let expected: Vec<(String, Vec<String>)> = sent
+        .into_iter()
+        .zip([
+            each(&["request_opened", "granted", "request_completed"]),
+            each(&["request_opened", "granted", "request_failed"]),
+            each(&["request_refused"]),
+            each(&["request_opened"]),
+        ])
+        .collect();
+    assert_eq!(traced, expected, "{log}");
 }
 
 #[tokio::test]
@@ -439,7 +546,7 @@ async fn each_shape_names_each_status_by_its_vendors_error_type() {
     ] {
         let refusal = Refusal::new(StatusCode::from_u16(status).unwrap(), "x", "m");
         for (shape, kind) in [(true, anthropic), (false, openai)] {
-            let response = refused(&refusal, shape);
+            let response = refused(&refusal, shape, TraceId::random());
             let body = response.into_body().collect().await.unwrap().to_bytes();
             let error: Value = serde_json::from_slice(&body).unwrap();
             assert_eq!(error["error"]["type"], kind, "{status} {shape}");

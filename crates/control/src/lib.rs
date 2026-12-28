@@ -28,6 +28,6 @@ pub use call::{
 };
 pub use decide::TAGS_HEADER;
 pub use facts::{Control, DEFAULT_MAX_SESSION_LIFETIME, STALE_AFTER, Stores, api_failure};
-pub use wire::{KeyHash, Name, WireError};
+pub use wire::{KeyHash, Name, TraceId, WireError};
 pub use writers::Agentgateway;
 pub use writers::lemonades::defaults_of;

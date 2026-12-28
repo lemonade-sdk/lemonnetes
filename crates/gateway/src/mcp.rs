@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use control::policy::{Label, TOOL_ANSWER_TIMEOUT};
-use control::{KeyHash, Name, TAGS_HEADER};
+use control::{KeyHash, Name, TAGS_HEADER, TraceId};
 use http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, ORIGIN, RETRY_AFTER};
 use http::{HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -310,6 +310,7 @@ impl Gateway {
     pub(super) async fn call_tools<B>(
         &self,
         key: KeyHash,
+        trace_id: TraceId,
         user: &str,
         label: &Label,
         request: Request<B>,
@@ -327,7 +328,7 @@ impl Gateway {
             return refused(refusal.status, &refusal, &Value::Null);
         };
         // A session's clearance can narrow after it began: listing tools is refused then too.
-        if let Err(reply) = self.control.check_tools(&key) {
+        if let Err(reply) = self.control.check_tools(&key, trace_id) {
             let mut refusal = Refusal::from(reply);
             if refusal.status == StatusCode::FORBIDDEN {
                 refusal = Refusal::new(
@@ -361,7 +362,7 @@ impl Gateway {
         };
         upstream = upstream.header(TAGS_HEADER, tags);
         let (body, id, held) = if method == Method::POST {
-            match self.message(&key, user, tools, request).await {
+            match self.message(&key, trace_id, user, tools, request).await {
                 Ok(taken) => taken,
                 Err(refusal) => return *refusal,
             }
@@ -422,6 +423,7 @@ impl Gateway {
     async fn message<B>(
         &self,
         key: &KeyHash,
+        trace_id: TraceId,
         user: &str,
         tools: &Tools,
         request: Request<B>,
@@ -452,7 +454,7 @@ impl Gateway {
             .map_err(|_| invalid("a tool's name is letters, digits, and punctuation"))
             .and_then(|prefix| {
                 self.control
-                    .check_tool(key, &prefix, name)
+                    .check_tool(key, trace_id, &prefix, name)
                     .map_err(Refusal::from)
             });
         if let Err(refusal) = decided {

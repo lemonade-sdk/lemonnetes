@@ -123,7 +123,9 @@ fn lines_with(log: &str, event: &str) -> usize {
 #[tokio::test]
 async fn sessions_on_two_hosts_take_the_idler_engine_then_one_no_session_uses_and_keep_their_own() {
     let (world, engines) = World::hosts(2);
-    let opened = world.control.open_request(&KeyHash::of(KEY), None);
+    let opened = world
+        .control
+        .open_request(&KeyHash::of(KEY), TraceId::random(), None);
     let candidates = opened.unwrap().candidates;
     let gateway = world.gateway(config());
     let chosen = |session: &str| gateway.choose(session, &candidates).unwrap().deployment;
@@ -155,7 +157,9 @@ async fn sessions_on_two_hosts_take_the_idler_engine_then_one_no_session_uses_an
 #[tokio::test]
 async fn a_session_stays_on_its_engine_while_it_has_room_and_admission_takes_only_places_left() {
     let (world, _engines) = World::hosts(2);
-    let opened = world.control.open_request(&KeyHash::of(KEY), None);
+    let opened = world
+        .control
+        .open_request(&KeyHash::of(KEY), TraceId::random(), None);
     let candidates = opened.unwrap().candidates;
     let gateway = world.gateway(config());
     let rooms = |rooms: [(usize, usize); 2]| {
@@ -418,7 +422,10 @@ async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_g
     let (mut world, engine, gateway, first, streaming) = held(SLOT_WAIT, HOLD).await;
     let key = KeyHash::of(KEY);
     let model = Name::new("Qwen3-0.6B").unwrap();
-    let mut opened = gateway.open_held(&key, &model).await.unwrap();
+    let mut opened = gateway
+        .open_held(&key, TraceId::random(), &model)
+        .await
+        .unwrap();
     let guard = Opened {
         control: world.control.clone(),
         key,

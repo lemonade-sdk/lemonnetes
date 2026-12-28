@@ -4,7 +4,7 @@ Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s
 
 ## Errors from the gateway
 
-`error.code` says why; on `/v1/messages`, `error.message` starts with it. Other codes, such as `model_load_error`, are Lemonade's own.
+`error.code` says why; on `/v1/messages`, `error.message` starts with it. Other codes, such as `model_load_error`, are Lemonade's own. The answer's `x-request-id` header finds its request's audit lines, as their `trace_id`.
 
 | Status | Codes | Cause and fix |
 | --- | --- | --- |

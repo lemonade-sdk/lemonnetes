@@ -5,7 +5,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use control::KeyHash;
+use control::{KeyHash, TraceId};
 use http::header::{
     ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE,
 };
@@ -31,7 +31,12 @@ const MODEL_PATH: &str = "/v1/models/";
 /// the status, so they don't run a whole generation again.
 pub(crate) const SHOULD_RETRY: &str = "x-should-retry";
 
-fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Response<Body>>> {
+fn served(
+    method: &Method,
+    path: &str,
+    anthropic: bool,
+    trace_id: TraceId,
+) -> Result<Served, Box<Response<Body>>> {
     let found = Route::ALL
         .into_iter()
         .find(|route| route.path() == path)
@@ -58,6 +63,7 @@ fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Re
                     "this route doesn't take that method",
                 ),
                 anthropic,
+                trace_id,
             );
             let allowed = match served {
                 Served::Models => "GET",
@@ -82,6 +88,7 @@ fn served(method: &Method, path: &str, anthropic: bool) -> Result<Served, Box<Re
                     ),
                 ),
                 false,
+                trace_id,
             )))
         }
     }
@@ -131,7 +138,7 @@ pub(crate) fn full(
 
 /// Anthropic's clients read the status by the error's type. A 429 or 503 says when to retry, so
 /// clients' SDKs wait rather than give up after two quick tries.
-fn refused(refusal: &Refusal, anthropic: bool) -> Response<Body> {
+fn refused(refusal: &Refusal, anthropic: bool, trace_id: TraceId) -> Response<Body> {
     let body = if anthropic {
         let kind = match refusal.status {
             StatusCode::UNAUTHORIZED => "authentication_error",
@@ -145,7 +152,11 @@ fn refused(refusal: &Refusal, anthropic: bool) -> Response<Body> {
             _ => "invalid_request_error",
         };
         let message = format!("{}: {}", refusal.code, refusal.message);
-        json!({"type": "error", "error": {"type": kind, "message": message}})
+        json!({
+            "type": "error",
+            "error": {"type": kind, "message": message},
+            "request_id": trace_id.to_string(),
+        })
     } else {
         let kind = match refusal.status {
             StatusCode::NOT_FOUND => "not_found_error",
@@ -201,10 +212,35 @@ pub fn label_value(label: &control::policy::Label) -> String {
     json!({"version": 1, "confidentiality": tags, "integrity": "untrusted"}).to_string()
 }
 
+/// The request ID every answer carries, by the name `OpenAI`'s API gives it; on `/v1/messages`,
+/// it's also in `request-id`, as Anthropic's API names it.
+pub const REQUEST_ID: &str = "x-request-id";
+
 impl Gateway {
     pub async fn handle<B>(
         self: Arc<Self>,
         request: Request<B>,
+    ) -> Result<Response<Body>, Infallible>
+    where
+        B: http_body::Body<Data = Bytes>,
+        B::Error: Into<BoxError>,
+    {
+        let trace_id = TraceId::random();
+        let anthropic = request.uri().path() == "/v1/messages";
+        let mut response = self.answer(request, trace_id).await?;
+        if let Ok(id) = HeaderValue::try_from(trace_id.to_string()) {
+            if anthropic {
+                response.headers_mut().insert("request-id", id.clone());
+            }
+            response.headers_mut().insert(REQUEST_ID, id);
+        }
+        Ok(response)
+    }
+
+    async fn answer<B>(
+        self: Arc<Self>,
+        request: Request<B>,
+        trace_id: TraceId,
     ) -> Result<Response<Body>, Infallible>
     where
         B: http_body::Body<Data = Bytes>,
@@ -231,7 +267,7 @@ impl Gateway {
                 .insert(CONNECTION, HeaderValue::from_static("close"));
             return Ok(response);
         }
-        let served = match served(request.method(), &path, anthropic) {
+        let served = match served(request.method(), &path, anthropic, trace_id) {
             Ok(served) => served,
             Err(mut refusal) => {
                 refusal
@@ -249,7 +285,7 @@ impl Gateway {
         // A caller without a valid key gets its refusal and loses the connection.
         let unauthenticated = |refusal: &Refusal| {
             self.metrics.request(name, "", refusal.code);
-            let mut response = refused(refusal, anthropic);
+            let mut response = refused(refusal, anthropic, trace_id);
             response
                 .headers_mut()
                 .insert(CONNECTION, HeaderValue::from_static("close"));
@@ -265,18 +301,19 @@ impl Gateway {
         let tags = label.to_string();
         let answered = match served {
             Served::Models => self
-                .models(&key, path.strip_prefix(MODEL_PATH))
+                .models(&key, trace_id, path.strip_prefix(MODEL_PATH))
                 .inspect(|_| self.metrics.request(name, &tags, "ok")),
             Served::Engine(route) => {
-                self.forward(route, key, &user, &tags, arrived, request)
+                self.forward(route, key, trace_id, &user, &tags, arrived, request)
                     .await
             }
             Served::Tools => {
-                let response = self.call_tools(key, &user, &label, request).await;
+                let response = self.call_tools(key, trace_id, &user, &label, request).await;
                 let outcome = match response.extensions().get::<Refusal>() {
                     Some(refusal) => {
                         if !refusal.audited {
-                            self.control.refused_before_open(&key, refusal.code);
+                            self.control
+                                .refused_before_open(&key, trace_id, refusal.code);
                         }
                         refusal.code
                     }
@@ -289,18 +326,24 @@ impl Gateway {
         };
         let response = answered.unwrap_or_else(|refusal| {
             if !refusal.audited {
-                self.control.refused_before_open(&key, refusal.code);
+                self.control
+                    .refused_before_open(&key, trace_id, refusal.code);
             }
             self.metrics.request(name, &tags, refusal.code);
-            refused(&refusal, anthropic)
+            refused(&refusal, anthropic, trace_id)
         });
         // Once the session is known, every answer carries its label, refusals included.
         Ok(labeled(response, &label))
     }
 
     /// A model `key` may not use is refused the same as one that doesn't exist.
-    fn models(&self, key: &KeyHash, one: Option<&str>) -> Result<Response<Body>, Refusal> {
-        let list = self.control.list_models(key)?;
+    fn models(
+        &self,
+        key: &KeyHash,
+        trace_id: TraceId,
+        one: Option<&str>,
+    ) -> Result<Response<Body>, Refusal> {
+        let list = self.control.list_models(key, trace_id)?;
         let mut data = list
             .models
             .iter()
