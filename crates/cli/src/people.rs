@@ -447,11 +447,37 @@ pub async fn close_key(
     id: Option<String>,
     dry_run: bool,
 ) -> Result<(), String> {
+    let sessions = Api::<Session>::namespaced(client, namespace);
     let name = match id {
         Some(id) if is_key_id(&id) => id,
+        Some(prefix) if (8..64).contains(&prefix.len()) && is_key_id(&format!("{prefix:0<64}")) => {
+            let listed = sessions
+                .list_metadata(&ListParams::default())
+                .await
+                .map_err(|e| refusal(&e, "listing keys"))?;
+            let matching: Vec<String> = listed
+                .into_iter()
+                .filter_map(|session| session.metadata.name)
+                .filter(|name| name.starts_with(&prefix))
+                .collect();
+            match <[String; 1]>::try_from(matching) {
+                Ok([name]) => name,
+                Err(matching) if matching.is_empty() => {
+                    return Err(format!(
+                        "no key's ID starts with {prefix}: l8s key list lists them"
+                    ));
+                }
+                Err(matching) => {
+                    return Err(format!(
+                        "several keys' IDs start with {prefix}: {}; give more of the one to close",
+                        matching.join(", ")
+                    ));
+                }
+            }
+        }
         Some(_) => {
             return Err(
-                "give the key's ID from l8s key list, or pass the key on standard input".to_owned(),
+                "give the key's ID from l8s key list, or its first 8 characters or more, or pass the key on standard input".to_owned(),
             );
         }
         None => {
@@ -463,7 +489,7 @@ pub async fn close_key(
         dry_run,
         ..DeleteParams::default()
     };
-    Api::<Session>::namespaced(client, namespace)
+    sessions
         .delete(&name, &params)
         .await
         .map_err(|e| refusal(&e, &format!("closing key {name}")))?;

@@ -570,8 +570,8 @@ enum KeyCommand {
         #[arg(long, default_value = "30d", value_parser = people::lifetime)]
         expires: SignedDuration,
     },
-    /// Close a key: give its ID from l8s key list, or the key on standard input, never as an
-    /// argument.
+    /// Close a key: give its ID from l8s key list, or its first 8 characters or more, or the key on
+    /// standard input, never as an argument.
     Close { id: Option<String> },
 }
 

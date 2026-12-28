@@ -820,3 +820,89 @@ fn an_install_on_a_cluster_of_your_own_keeps_reaching_it_once_another_context_is
         String::from_utf8_lossy(&status.stderr)
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+#[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+async fn key_close_takes_a_unique_start_of_an_id() {
+    let path = std::env::var("L8S_KUBECONFIG")
+        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+    let config = Config::from_custom_kubeconfig(
+        Kubeconfig::read_from(&path).unwrap(),
+        &KubeConfigOptions::default(),
+    )
+    .await
+    .unwrap();
+    let client = Client::try_from(config).unwrap();
+    let apply = PatchParams::apply("l8s-cli-test").force();
+    define_kinds(client.clone(), &apply).await;
+    let namespace = format!("l8s-cli-test-close-{}", std::process::id());
+    let namespaces = Api::<Namespace>::all(client.clone());
+    namespaces
+        .patch(
+            &namespace,
+            &apply,
+            &Patch::Apply(
+                json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}}),
+            ),
+        )
+        .await
+        .unwrap();
+    let sessions = Api::<crd::Session>::namespaced(client.clone(), &namespace);
+    let ids = [
+        "abcdef01".to_owned() + &"0".repeat(56),
+        "abcdef01".to_owned() + &"1".repeat(56),
+    ];
+    for id in &ids {
+        sessions
+            .patch(
+                id,
+                &apply,
+                &Patch::Apply(json!({
+                    "apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": "Session",
+                    "metadata": {"name": id},
+                    "spec": {"label": [], "expiresAt": "2099-01-01T00:00:00Z"}
+                })),
+            )
+            .await
+            .unwrap();
+    }
+    let close = |id: &str| {
+        Command::new(env!("CARGO_BIN_EXE_l8s"))
+            .args(["key", "close", id, "-n", &namespace])
+            .env("L8S_KUBECONFIG", &path)
+            .env("XDG_CONFIG_HOME", std::env::temp_dir().join(&namespace))
+            .output()
+            .unwrap()
+    };
+    let several = close("abcdef01");
+    let none = close("12345678");
+    let one = close("abcdef010");
+    let left: Vec<String> = sessions
+        .list(&kube::api::ListParams::default())
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|session| session.name_any())
+        .collect();
+    namespaces
+        .delete(&namespace, &DeleteParams::default())
+        .await
+        .unwrap();
+
+    let said = |output: &Output| String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(!several.status.success());
+    assert!(
+        said(&several).contains("several keys' IDs start with abcdef01"),
+        "{}",
+        said(&several)
+    );
+    assert!(!none.status.success());
+    assert!(
+        said(&none).contains("no key's ID starts with 12345678"),
+        "{}",
+        said(&none)
+    );
+    assert!(one.status.success(), "{}", said(&one));
+    assert_eq!(said(&one), format!("Closed key {}.\n", ids[0]));
+    assert_eq!(left, [ids[1].clone()]);
+}

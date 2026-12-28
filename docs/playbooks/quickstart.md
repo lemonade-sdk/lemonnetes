@@ -275,10 +275,10 @@ bb0c372d38917db2a981bc5d3a15d31e1cbf82f18a5909bf94b9a5ae56756ffd  alice  public 
 edc77a4daa78f9b1b96f69864778d09cf66612bb8cd625d2b445f0f2c46e7f73  alice  public  2027-01-09T21:17:26Z
 ```
 
-Close bob's by its whole ID, copied from your own list. Select it with the mouse; Ubuntu's terminal copies with Ctrl+Shift+C, and pastes with Ctrl+Shift+V:
+Close bob's by the start of its ID in your own list, 8 characters or more:
 
 ```bash
-l8s key close ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f
+l8s key close ab9199f5
 ```
 
 It prints `Closed key ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f.` Run the `curl` line again, and the gateway refuses bob's key:

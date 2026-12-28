@@ -3313,7 +3313,7 @@ jobs:
             --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 5. Give bob a key with a label" "$dir/bob" --language bash --count 2 --replace 'l8s status' "$status"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 6. Take a key back" "$dir/close" --language bash --count 2 \
-            --replace ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f "\"\$bob\""
+            --replace ab9199f5 "\"\${bob:0:8}\""
 
           docker load -i "$RUNNER_TEMP/build/gateway.tar"
           docker load -i "$RUNNER_TEMP/build/lemonade.tar"
