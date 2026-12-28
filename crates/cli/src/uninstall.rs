@@ -31,7 +31,7 @@ use kube::{Api, Client, Resource};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 
-use crate::config::{File, K3sOrigin, Settings};
+use crate::config::{File, Settings};
 use crate::install::{
     AmdGpu, GATEWAY_ARCHIVE, GpuIsolation, GpuRule, K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_CURL_HOME,
     K3S_PROXY_ENV, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, Os,
@@ -73,8 +73,6 @@ const PODS_END: Duration = Duration::from_mins(5);
 pub struct Options {
     pub remove_models: bool,
     pub keep_k3s: KeepK3s,
-    /// Remove the K3s server `l8s install` found running here too.
-    pub remove_k3s: bool,
     pub force_agents: bool,
     pub keys: Keys,
 }
@@ -127,8 +125,6 @@ pub enum K3s {
 pub struct ThisHost {
     pub os: Os,
     pub k3s: K3s,
-    /// `l8s install` found K3s's server running here, as config.json records.
-    pub adopted: bool,
     /// The unit from `--no-panic-reboot` is here.
     pub panic_unit: bool,
     /// What holds the place of the udev rule l8s install or join writes to keep amdgpu's
@@ -230,7 +226,6 @@ impl ThisHost {
         Self {
             os,
             k3s,
-            adopted: settings.file.k3s == Some(K3sOrigin::Adopted),
             panic_unit,
             gpu_isolation_rule,
             gpus: if gpu_isolation_rule == GpuRule::Ours {
@@ -461,20 +456,6 @@ fn release_steps(here: &ThisHost, options: Options, settings: &Settings) -> Vec<
 }
 
 impl Options {
-    /// These options on `here`: a K3s server `l8s install` found running stays, as with
-    /// `--keep-k3s`, unless `--remove-k3s` asks.
-    pub fn on(self, here: &ThisHost) -> Self {
-        let adopted = matches!(here.k3s, K3s::Server { .. }) && here.adopted;
-        if adopted && self.keep_k3s == KeepK3s::No && !self.remove_k3s {
-            Self {
-                keep_k3s: KeepK3s::Yes,
-                ..self
-            }
-        } else {
-            self
-        }
-    }
-
     /// Uninstalls, or with `dry_run`, prints how; then says what stays.
     pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         let here = ThisHost::this(
@@ -482,7 +463,7 @@ impl Options {
             env::var_os("KUBECONFIG").as_deref(),
             Path::new("/"),
         );
-        let options = self.on(&here);
+        let options = *self;
         if here.edits_registries(options.keep_k3s) {
             here.registries.clone()?;
         }
@@ -648,12 +629,10 @@ pub fn kept(here: &ThisHost, options: Options, settings: &Settings, sandbox: boo
         ));
     }
     if let K3s::Server { .. } = here.k3s {
-        kept.push(if here.adopted {
-            "K3s, which l8s install found running here, with the files l8s wrote for it, AMD's GPU device plugin, which helm -n kube-system uninstall amd-gpu removes, and the kernel's settings its kubelet needs; l8s uninstall --remove-k3s removes them, with all K3s stored"
-        } else {
+        kept.push(
             "K3s, as --keep-k3s asks, with the files l8s wrote for it, AMD's GPU device plugin, which helm -n kube-system uninstall amd-gpu removes, and the kernel's settings its kubelet needs; l8s uninstall without --keep-k3s removes them"
-        }
-        .to_owned());
+                .to_owned(),
+        );
     } else if here.os == Os::Windows && settings.context.as_deref() == Some(RANCHER_DESKTOP_CONTEXT)
     {
         kept.push(
@@ -1058,7 +1037,6 @@ mod tests {
             },
             timesyncd: true,
             registry_ca: true,
-            adopted: false,
             registries: Ok(None),
             systemd: true,
             gateway_archive: false,
@@ -1190,50 +1168,6 @@ mod tests {
         assert_eq!(other, K3s::Elsewhere);
         assert_eq!(several, K3s::Elsewhere);
         assert_eq!(no_k3s, K3s::Elsewhere);
-    }
-
-    // Only Linux finds K3s.
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_k3s_l8s_install_found_running_stays_unless_remove_k3s_asks() {
-        let root = root("origin", &[K3S_UNINSTALL, KERNEL_BEFORE]);
-        let removes = |origin: Option<K3sOrigin>, remove_k3s: bool| {
-            let mut settings = ours();
-            settings.file.k3s = origin;
-            let here = ThisHost::this(&settings, None, &root);
-            let options = Options {
-                remove_k3s,
-                ..Options::default()
-            }
-            .on(&here);
-            let planned = plan(&here, options, &settings);
-            let said = kept(&here, options, &settings, false);
-            let forgotten = planned.0.contains(&Step::Write {
-                path: settings.dirs.file(),
-                file: Box::new(File {
-                    k3s: None,
-                    ..settings.file.clone()
-                }),
-            });
-            let removed = planned.0.contains(&Step::Run(Run::root([K3S_UNINSTALL])));
-            assert_eq!(forgotten, removed && origin.is_some(), "{origin:?}");
-            (removed, said)
-        };
-        // A fresh install's K3s, and one from before config.json recorded it, go with no flag.
-        let (created, _) = removes(Some(K3sOrigin::Created), false);
-        let (unrecorded, _) = removes(None, false);
-        let (adopted, said) = removes(Some(K3sOrigin::Adopted), false);
-        let (asked, _) = removes(Some(K3sOrigin::Adopted), true);
-        fs::remove_dir_all(&root).unwrap();
-        assert!(created);
-        assert!(unrecorded);
-        assert!(!adopted);
-        assert!(
-            said.contains("K3s, which l8s install found running here")
-                && said.contains("l8s uninstall --remove-k3s removes them"),
-            "{said}"
-        );
-        assert!(asked);
     }
 
     // A broken registries.yaml record matters only where l8s edits the file, not where K3s's
@@ -1556,7 +1490,6 @@ mod tests {
         let options = Options {
             remove_models: true,
             keep_k3s: KeepK3s::Yes,
-            remove_k3s: false,
             force_agents: false,
             keys: Keys::Remove,
         };
@@ -1890,7 +1823,6 @@ mod tests {
         let windows = ThisHost {
             os: Os::Windows,
             k3s: K3s::Elsewhere,
-            adopted: false,
             panic_unit: false,
             gpu_isolation_rule: GpuRule::Absent,
             gpus: Vec::new(),

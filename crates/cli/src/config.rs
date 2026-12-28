@@ -39,7 +39,7 @@ pub struct File {
     pub kubeconfig: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context: Option<String>,
-    /// Whether `l8s install` created this host's K3s server, or found it running.
+    /// That `l8s install` created this host's K3s server, so it may set it up again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub k3s: Option<K3sOrigin>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -71,9 +71,6 @@ pub struct File {
 pub enum K3sOrigin {
     /// `l8s install` installed it, so `l8s uninstall` removes it.
     Created,
-    /// `l8s install` found it running, with no record of creating it, so `l8s uninstall` keeps it
-    /// unless `--remove-k3s` asks.
-    Adopted,
 }
 
 impl File {

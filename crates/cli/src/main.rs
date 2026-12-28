@@ -498,10 +498,6 @@ struct UninstallK3s {
     /// With --keep-k3s, restart K3s, so it reads registries.yaml without l8s's entries now.
     #[arg(long, requires = "keep_k3s")]
     restart_k3s: bool,
-    /// Remove K3s, with all it stored, even where l8s install found it already running, which
-    /// l8s uninstall otherwise keeps.
-    #[arg(long, conflicts_with = "keep_k3s")]
-    remove_k3s: bool,
 }
 
 /// What `l8s uninstall` removes beyond what it always does.
@@ -735,7 +731,6 @@ impl Uninstall {
                 (true, false) => uninstall::KeepK3s::Yes,
                 (true, true) => uninstall::KeepK3s::Restarted,
             },
-            remove_k3s: self.k3s.remove_k3s,
             force_agents: self.force_agents,
             keys: match (self.removed.remove_keys, self.removed.yes) {
                 (false, _) => uninstall::Keys::Keep,

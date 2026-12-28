@@ -419,7 +419,7 @@ l8s uninstall
 
 ### What it removes
 
-- **K3s, where `l8s install` installed it,** with everything K3s stored: the release, models, and keys included. Where l8s found K3s running, it keeps K3s and says so; `--remove-k3s` removes it anyway.
+- **K3s, where `l8s install` installed it,** with everything K3s stored: the release, models, and keys included.
 - **On the server,** it refuses to remove K3s while hosts are joined, or while K3s doesn't answer, so it can't tell, and names the hosts. `--force-agents` removes it anyway.
 - **On a joined host:** K3s's agent, and the files and ufw rules `l8s join` added. Its Node stays on the server, NotReady, until `kubectl delete node <name>` there. Until then, the host keeps its node password, so it can join again under that name.
 - **On a cluster l8s didn't install, or with `--keep-k3s`:** the release, and what Helm leaves, such as the download Jobs, zot's volume, the `lemonade-metrics` policy if you made it, and, once no other Helm release is in the namespace, your `l8s-registry-tls` Secret and the proxy's Secret. With `--keep-k3s`, also l8s's entries in K3s's `registries.yaml`, the load balancer's label on the server's Node, and the gateway's image from `--image-archive`. `--restart-k3s` restarts K3s, so it rereads `registries.yaml` now.

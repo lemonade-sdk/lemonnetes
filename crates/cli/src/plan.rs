@@ -28,8 +28,8 @@ use crate::fits::{Fits, may_run_on};
 use crate::install::{
     self, CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, GPU_ISOLATION_RULE, HELM_MINIMUM,
     KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, KUBERNETES_MINIMUM, RANCHER_DESKTOP_ENGINE,
-    RANCHER_DESKTOP_KUBERNETES, Removals, check_helm, check_k3s_here, check_kubernetes_version,
-    check_rancher_desktop, check_release, device_plugin_runs, helm_output, k3s_network,
+    RANCHER_DESKTOP_KUBERNETES, Removals, check_helm, check_kubernetes_version,
+    check_rancher_desktop, check_release, device_plugin_runs, helm_output,
     rancher_desktop_settings,
 };
 use crate::node::Admission;
@@ -678,12 +678,6 @@ pub enum Step {
     Kube(Kube),
     /// Stops unless Rancher Desktop already runs, or will start, at the settings l8s starts it with.
     RancherDesktop,
-    /// Stops if the K3s server already here, read at `kubeconfig`, a copy of its own, would change
-    /// past what it can take under K3s's installer with `flags`.
-    K3sHere {
-        kubeconfig: PathBuf,
-        flags: Vec<String>,
-    },
     /// Makes the registry's CA in the directory, unless it's there; its key stays there, off the
     /// cluster.
     RegistryCa(PathBuf),
@@ -732,7 +726,6 @@ impl Step {
             Step::Helm(_) | Step::HelmUpgrade(_) | Step::Kube(Kube::DevicePlugin(_)) => "helm",
             Step::Check { .. }
             | Step::RancherDesktop
-            | Step::K3sHere { .. }
             | Step::Removes(_)
             | Step::NoLemonadeHere(_)
             | Step::Fits(_)
@@ -788,15 +781,8 @@ impl fmt::Display for Step {
             ),
             Step::Release(Some(kubeconfig)) => write!(
                 f,
-                "stop if Helm, through {}, holds the release pending, from an install, upgrade, or rollback that stopped partway",
+                "stop if Helm, through {}, which this step then deletes, holds the release pending, from an install, upgrade, or rollback that stopped partway",
                 kubeconfig.display()
-            ),
-            Step::K3sHere { kubeconfig, .. } => write!(
-                f,
-                "stop if the K3s here, read through {}, which this step then deletes, has pods outside {} or Services outside {}, or would go back a version or on more than one minor",
-                kubeconfig.display(),
-                k3s_network("--cluster-cidr"),
-                k3s_network("--service-cidr")
             ),
             Step::RegistryCa(dir) => write!(
                 f,
@@ -960,9 +946,6 @@ impl Plan {
                 }
                 Step::RancherDesktop => {
                     check_rancher_desktop(rancher_desktop_settings()?.as_ref())?;
-                }
-                Step::K3sHere { kubeconfig, flags } => {
-                    check_k3s_here(settings, kubeconfig, flags).await?;
                 }
                 Step::Removes(_) => {}
                 Step::Fits(fits) => {

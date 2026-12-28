@@ -78,7 +78,7 @@ Hosts serve `llamacpp`, `whispercpp`, `kokoro`, and `sd-cpp` models from Hugging
 
 A host routes its pods', Services', and Docker networks' addresses to them, so a client whose VPN or Wi-Fi address falls in one loses its replies. So `l8s install` and the several-hosts playbook put pods in 198.18.0.0/16 and Services in 198.19.0.0/17, and CI's Docker networks use 198.19.128.0/17: [IANA](https://www.iana.org/assignments/iana-ipv4-special-registry/) reserves 198.18.0.0/15 for benchmarking, so no network hands clients addresses there. Rancher Desktop keeps K3s's defaults, routed only inside WSL2.
 
-K3s can't move a cluster's networks, so `l8s install` refuses, changing nothing, where a K3s server already runs on other networks, or the version would go back or more than one minor on.
+`l8s install` sets K3s up again only where config.json records that it created it; it refuses, changing nothing, any other K3s server, or a version that would go back or more than one minor on. `--no-k3s` installs on another K3s as it is.
 
 ### One CLI over K3s's installer, Helm, and the Kubernetes API
 

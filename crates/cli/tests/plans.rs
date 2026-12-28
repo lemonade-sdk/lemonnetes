@@ -70,7 +70,11 @@ fn dry_run(dir: &Path, args: &[&str], proxy: Option<&str>) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
+/// Plans as on a host whose K3s, if any, an earlier `l8s install` created.
 fn install(dir: &Path, flags: &[&str], proxy: Option<&str>) -> String {
+    let config = dir.join("config/l8s");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("config.json"), r#"{"k3s": "created"}"#).unwrap();
     let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
     let mut args = vec!["install", "--cpu", "--chart", chart.to_str().unwrap()];
     args.extend(flags);
