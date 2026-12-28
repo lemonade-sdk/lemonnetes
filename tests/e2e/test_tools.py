@@ -684,16 +684,11 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
     saved = json.loads(kubectl("get", "tool", "code-runner", "-o", "json"))
     kubectl("delete", "tool", "code-runner")
     try:
-        # Control decides from its watch of Tools, which sees the deletion a moment after kubectl returns.
-        deadline = time.monotonic() + 10
-        while "error" not in (refused := mcp.run("python", "print(1)")):
-            assert time.monotonic() < deadline, (
-                "control still ran the deleted tool",
-                refused,
-            )
-            time.sleep(0.5)
-        assert refused["error"]["message"].startswith("unknown_tool"), refused
+        # Control decides from its watch of Tools, which sees the deletion a moment after kubectl returns; the
+        # ConfigMap it writes from the same view says when it has.
         project_now("code-runner", served=False)
+        refused = mcp.run("python", "print(1)")
+        assert refused["error"]["message"].startswith("unknown_tool"), refused
         until_listed(gateway, keys["finance"], RUN, served=False)
     finally:
         for field in [
