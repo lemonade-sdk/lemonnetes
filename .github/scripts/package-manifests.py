@@ -1,7 +1,7 @@
-"""Writes a release's Homebrew formula, Scoop manifest, and krew plugin manifest.
+"""Writes a release's Homebrew formula and Scoop manifest.
 
 Each pins the release's files by the SHA-256 its SHA256SUMS lists, which this checks against the files
-themselves. It writes Formula/l8s.rb, bucket/l8s.json, and plugins/l8s.yaml under --out, from the
+themselves. It writes Formula/l8s.rb and bucket/l8s.json under --out, from the
 templates in .github/packaging; the release opens a pull request with them in the repository's root.
 """
 
@@ -14,19 +14,18 @@ PACKAGING = pathlib.Path(__file__).resolve().parents[1] / "packaging"
 MANIFESTS = {
     "homebrew.rb": "Formula/l8s.rb",
     "scoop.json": "bucket/l8s.json",
-    "krew.yaml": "plugins/l8s.yaml",
 }
 
 
 def pins(release: pathlib.Path) -> dict[str, str]:
-    """The SHA-256 of each CLI file and archive, named for the templates.
+    """The SHA-256 of each CLI file, named for the templates.
 
     Args:
         release: The directory holding the release's files and SHA256SUMS.
 
     Returns:
         Each file's SHA-256, by its name without `l8s-` or `.exe`, with `_` for `-` and `.`, such as
-        `macos_arm64` or `linux_amd64_tar_gz`.
+        `macos_arm64` or `windows_amd64`.
 
     Raises:
         SystemExit: If a file differs from the SHA-256 SHA256SUMS lists.

@@ -15,7 +15,7 @@ This playbook runs Lemonnetes day to day: its settings, people's keys, backups, 
 
 - **Linux on x86-64, or on Arm with `--cpu`,** with `curl`, Helm, WireGuard in the kernel (Linux 5.6 and later), and an AMD GPU with the kernel's amdgpu driver, or `--cpu`. Lemonade's GPU builds are x86-64 only, so the chart runs Lemonade on x86-64 nodes for models that need one, as every recipe but `llamacpp` does.
 - **`kernel.yama.ptrace_scope` of 1 or more,** Ubuntu's default, so an engine can't read another engine's memory through ptrace. `l8s install` stops at 0.
-- **Helm 3.14.0 or later, or Helm 4.** `l8s` stops at an older one.
+- **Helm 3.17.0 or later, or Helm 4.** `l8s` stops at an older one.
 - **Port 13308,** so a Lemonade already on the host keeps its 13305. The two then share the GPU's memory with nothing dividing it.
 - **Windows:** Windows 11 or Windows Server 2025 on x64, with WSL (`wsl --install`) and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), set up as the [Quickstart](quickstart.md#on-windows) says. Engines run on the CPU: pods can't use WSL2's `/dev/dxg`.
 - **Disk for the audit log:** `l8s install --audit-days` sets how long K3s keeps its audit log, 14 days by default ([disk use](troubleshooting.md#the-hosts-disk-fills-up)).
@@ -78,15 +78,15 @@ l8s --version
 
 **The images,** `oci://ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha`, `oci://ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha`, and `oci://ghcr.io/lemonade-sdk/l8s-lemonade:0.1.0-alpha`, verify the same way, each architecture's by its own digest. Each has attested provenance and an attested SPDX SBOM, and [THIRD-PARTY.md](../../THIRD-PARTY.md) lists what the SBOMs leave out. Each CLI file's SBOM is on the release as `<file>.sbom.spdx.json`. `gh attestation verify --bundle-from-oci` checks the attestations' copies on ghcr.io.
 
-**Signatures,** for tools such as Kubernetes admission policies: the Release workflow signs the images and charts keylessly with [cosign](https://docs.sigstore.dev/cosign/), at the release's tag. With cosign 3:
+**With cosign,** for tools such as Kubernetes admission policies: the Release workflow signs its attestations on ghcr.io keylessly, at the release's tag. With [cosign](https://docs.sigstore.dev/cosign/) 3:
 
 ```bash
-cosign verify ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha
+cosign verify-attestation --type slsaprovenance1 ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha
 ```
 
 The same command checks `ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha`, `ghcr.io/lemonade-sdk/l8s-lemonade:0.1.0-alpha`, `ghcr.io/lemonade-sdk/charts/lemonnetes:0.1.0-alpha`, and `ghcr.io/lemonade-sdk/charts/lemonnetes-crds:0.1.0-alpha`, and each architecture's image.
 
-Only the Release workflow, run for a `v*` tag, makes these attestations and signatures, so a file that verifies came from an admin's release. That rests on the repository's settings in [RELEASING.md](../../.github/RELEASING.md#one-time-settings): only admins can create `v*` tags, a published release can't change, and the `release` environment needs an admin's approval.
+Only the Release workflow, run for a `v*` tag, makes these attestations, so a file that verifies came from an admin's release. That rests on the repository's settings in [RELEASING.md](../../.github/RELEASING.md#one-time-settings): only admins can create `v*` tags, a published release can't change, and the `release` environment needs an admin's approval.
 
 ## Point kubectl and Helm at the cluster
 
