@@ -322,9 +322,11 @@ impl Trace {
                 if let Some(model) = &fields.model {
                     row.asked = Asked::Model(Some(model.clone()));
                 }
-                if forbidden {
-                    row.denied.clone_from(&fields.denial);
-                }
+                row.denied = if forbidden {
+                    fields.denial.clone()
+                } else {
+                    None
+                };
                 None
             }
             "request_completed" => {
@@ -1286,6 +1288,33 @@ mod tests {
             .is_ok();
         reading.abort();
         assert!(all, "only {} of 3 hosts read at once", *asks.borrow());
+    }
+
+    #[test]
+    fn a_request_granted_again_after_its_engine_went_fails_as_it_failed() {
+        let lines: Vec<&str> = LOG.lines().skip(15).take(3).collect();
+        let mut refused: serde_json::Value = serde_json::from_str(lines[1]).unwrap();
+        refused["timestamp"] = "2026-12-19T03:47:21.821620Z".into();
+        let fields = &mut refused["fields"];
+        fields["l8s.decision"] = "forbid".into();
+        fields["l8s.reason"] = "unknown_deployment".into();
+        fields["l8s.deployment"] = "lemonade-finance-gone".into();
+        for field in ["gen_ai.request.model", "k8s.node.name"] {
+            fields.as_object_mut().unwrap().remove(field);
+        }
+        let refused = refused.to_string();
+        let mut trace = Trace::default();
+        let ended: Vec<String> = [lines[0], &refused, lines[1], lines[2]]
+            .into_iter()
+            .flat_map(|line| trace.take("lemonade-gateway-0", line))
+            .map(|row| row.plain(&people(), &TimeZone::UTC))
+            .collect();
+        assert_eq!(
+            ended,
+            [
+                "03:47:23  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  failed in 1.4s"
+            ]
+        );
     }
 
     #[test]
