@@ -1,4 +1,16 @@
 suite: the download Job, which takes turns with Lemonade, and Lemonade offline
+x-qwen: &qwen
+  name: Qwen3-0.6B
+  recipe: llamacpp
+  weightsMiB: 365
+  kvCacheKiBPerToken: 112
+  computeKiBPerToken: 57
+  kvCacheMiBPerSlot: 0
+  checkpoints:
+    main:
+      checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+      files:
+        Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 templates:
   - download.yaml
   - scale.yaml
@@ -16,17 +28,7 @@ set:
   gateway.apiServer.cidrs: [192.0.2.1/32]
   gateway.apiServer.ports: [6443]
   models:
-    - name: Qwen3-0.6B
-      recipe: llamacpp
-      weightsMiB: 365
-      kvCacheKiBPerToken: 112
-      computeKiBPerToken: 57
-      kvCacheMiBPerSlot: 0
-      checkpoints:
-        main:
-          checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-          files:
-            Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    - *qwen
 tests:
   - it: downloads before an install's resources, and before an upgrade or rollback, with Lemonade's image and its own settings
     template: download.yaml
@@ -162,17 +164,7 @@ tests:
       # No engines, so the models need no sizes for a CPU memory request.
       gateway.enabled: false
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - *qwen
         - name: Qwen3-0.6B-vLLM
           recipe: vllm
           weightsMiB: 1434
@@ -283,17 +275,7 @@ tests:
       gateway.enabled: false
       backend: vulkan
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - *qwen
         - name: Qwen3-0.6B-CPU
           recipe: llamacpp
           weightsMiB: 365

@@ -1,4 +1,16 @@
 suite: the Lemonade pod
+x-qwen: &qwen
+  name: Qwen3-0.6B
+  recipe: llamacpp
+  weightsMiB: 365
+  kvCacheKiBPerToken: 112
+  computeKiBPerToken: 57
+  kvCacheMiBPerSlot: 0
+  checkpoints:
+    main:
+      checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+      files:
+        Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 templates:
   - deployment.yaml
   - configmap.yaml
@@ -8,6 +20,7 @@ release:
   namespace: lemonade
 set:
   slimImage: l8s-lemonade:test
+  gateway.image: l8s-gateway:test
   deviceGroups: [992]
 tests:
   - it: requests the GPU and adds the groups that may open it
@@ -28,7 +41,6 @@ tests:
       appVersion: 0.1.0-alpha
     set:
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       node: node-a
       gateway.apiServer.cidrs: [192.0.2.1/32]
       gateway.apiServer.ports: [6443]
@@ -52,7 +64,6 @@ tests:
       appVersion: 9.9.9
     set:
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       node: node-a
       gateway.apiServer.cidrs: [192.0.2.1/32]
       gateway.apiServer.ports: [6443]
@@ -76,7 +87,6 @@ tests:
       appVersion: 0.1.0-alpha
     set:
       gateway.enabled: false
-      gateway.image: l8s-gateway:test
       node: node-a
       gateway.apiServer.cidrs: [192.0.2.1/32]
       gateway.apiServer.ports: [6443]
@@ -100,7 +110,6 @@ tests:
       appVersion: 9.9.9
     set:
       gateway.enabled: false
-      gateway.image: l8s-gateway:test
       node: node-a
       gateway.apiServer.cidrs: [192.0.2.1/32]
       gateway.apiServer.ports: [6443]
@@ -227,17 +236,7 @@ tests:
     template: deployment.yaml
     set:
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - *qwen
     asserts:
       - equal:
           path: spec.template.spec.securityContext.runAsNonRoot
@@ -439,7 +438,6 @@ tests:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - template: deployment.yaml
         matchRegex:
@@ -468,7 +466,6 @@ tests:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - notMatchRegex:
           path: spec.template.spec.containers[0].command[2]
@@ -493,7 +490,6 @@ tests:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       resources: {limits: {memory: 8Gi, amd.com/gpu: 0}}
     asserts:
       - notMatchRegex:
@@ -515,7 +511,6 @@ tests:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       resources: {requests: {amd.com/gpu: "0", example.com/accelerator: 0m}}
     asserts:
       - notMatchRegex:
@@ -537,7 +532,6 @@ tests:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       resources: {limits: {amd.com/gpu: "-0", example.com/accelerator: "+0m"}, requests: {example.com/accelerator: "-0.0"}}
     asserts:
       - notMatchRegex:
@@ -559,7 +553,6 @@ tests:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       resources: {limits: {amd.com/gpu: "1", example.com/accelerator: 0}}
     asserts:
       - matchRegex:
@@ -581,7 +574,6 @@ tests:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       resources: {limits: {memory: 8Gi, amd.com/gpu: 1}}
     asserts:
       - matchRegex:
@@ -603,7 +595,6 @@ tests:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       resources: {requests: {amd.com/gpu: 1}}
     asserts:
       - matchRegex:
@@ -625,7 +616,6 @@ tests:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       resources: {limits: {example.com/accelerator: 1}}
     asserts:
       - matchRegex:
@@ -647,7 +637,6 @@ tests:
         - {name: small, model: Qwen3-0.6B-GGUF, tags: [finance, legal], ctxSize: 4096}
         - {name: large, model: Qwen3-4B-Instruct-2507-GGUF, tags: [legal, finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - notMatchRegex:
           path: spec.template.spec.containers[0].command[2]
@@ -687,7 +676,6 @@ tests:
         - {name: finance, model: Qwen3-0.6B-finance, tags: [finance, legal], ctxSize: 4096}
         - {name: legal, model: Qwen3-0.6B-legal, tags: [finance, legal], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
@@ -701,7 +689,6 @@ tests:
       engines:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - equal:
           path: metadata.name
@@ -722,7 +709,6 @@ tests:
         - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
         - {name: finance-2, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - equal:
           path: metadata.name
@@ -742,7 +728,6 @@ tests:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: public-2, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - equal:
           path: metadata.name
@@ -762,7 +747,6 @@ tests:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - equal:
           path: metadata.name
@@ -920,22 +904,11 @@ tests:
     set:
       node: node-a
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - *qwen
       engines:
         - {name: finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 8192}
         - {name: legal, model: Qwen3-0.6B, tags: [legal], ctxSize: 8192}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
@@ -961,7 +934,6 @@ tests:
         - {name: large, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 4096}
         - {name: speech, model: kokoro-v1, tags: []}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512 and each model's files, 365 + 2,382 + 338; per llama.cpp engine, its weights, KV of 4 slots and 1 MiB per slot,
       # a compute buffer of 512 × (computeKiBPerToken + 2 B × ctxSize), and 27: 365 + 1,792 + 4 + 33 + 27,
@@ -984,7 +956,6 @@ tests:
       engines:
         - {name: rerank, model: bge-reranker-v2-m3-GGUF, tags: [], ctxSize: 2048}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512, the model's files 607, and the engine's weights 607, no KV cache, 1 MiB per slot, a compute buffer of
       # 2,048 × (41 KiB + 2 B × 2,048) = 90, and 27.
@@ -1006,7 +977,6 @@ tests:
       engines:
         - {name: qwen, model: Qwen3.6-35B-A3B-GGUF, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512, the files 22,183, and the engine's weights 22,183, KV 20 KiB × 4,096 × 4 = 320, the recurrent state and
       # output buffer 64 × 4, a compute buffer of 2,048 × (153 KiB + 2 B × 4,096) = 322, 27, and the projector's 249.
@@ -1028,7 +998,6 @@ tests:
       engines:
         - {name: moe, model: Qwen3-30B-A3B-Instruct-2507-GGUF, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512, the files 16,575, and the engine's weights 16,575, KV 96 KiB × 4,096 × 4 = 1,536, 1 MiB per slot, a compute
       # buffer of 2,048 × (177 KiB + 2 B × 4,096) = 370, and 27.
@@ -1048,7 +1017,6 @@ tests:
       deviceGroups: [992]
       models: [gpt-oss-120b-mxfp-GGUF]
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
@@ -1065,23 +1033,11 @@ tests:
       devices: null
       backend: cpu
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: '"-ub" 2048 -b  2048'
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - <<: *qwen
+          recipeOptions: {llamacpp_args: '"-ub" 2048 -b  2048'}
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512 + 365 for the files + 365 + 1,792, a compute buffer of 2,048 × (57 KiB + 2 B × 4,096) = 130, and 27.
       - equal:
@@ -1099,23 +1055,11 @@ tests:
       devices: null
       backend: cpu
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: -b 4096 --ubatch-size 512 -ub 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - <<: *qwen
+          recipeOptions: {llamacpp_args: -b 4096 --ubatch-size 512 -ub 0}
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # Lemonade may pass -ub 0 last, which llama.cpp reads as the batch, 4,096: 512 + 365 for the files + 365 + 1,792,
       # a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
@@ -1134,23 +1078,11 @@ tests:
       devices: null
       backend: cpu
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: -ub 4096
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - <<: *qwen
+          recipeOptions: {llamacpp_args: -ub 4096}
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512 + 365 for the files + 365 + 1,792, a compute buffer of 2,048 × (57 KiB + 2 B × 4,096) = 130, and 27.
       - equal:
@@ -1168,23 +1100,11 @@ tests:
       devices: null
       backend: cpu
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: -b 4096 -ub 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - <<: *qwen
+          recipeOptions: {llamacpp_args: -b 4096 -ub 0}
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512 + 365 for the files + 365 + 1,792, a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
       - equal:
@@ -1202,23 +1122,11 @@ tests:
       devices: null
       backend: cpu
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: --batch_size 4096 --ubatch_size 4096
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - <<: *qwen
+          recipeOptions: {llamacpp_args: --batch_size 4096 --ubatch_size 4096}
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512 + 365 for the files + 365 + 1,792, a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
       - equal:
@@ -1247,7 +1155,6 @@ tests:
       engines:
         - {name: moe, model: own-moe, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - matchRegex:
           path: data["engine-0.json"]
@@ -1260,23 +1167,12 @@ tests:
       devices: null
       backend: cpu
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
+        - <<: *qwen
           kvCacheMiBPerSlot: 10
-          recipeOptions:
-            llamacpp_args: -b 256 -ub 1024
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          recipeOptions: {llamacpp_args: -b 256 -ub 1024}
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512 + 365 for the files + 365 + 1,792 + 4 × 10, a compute buffer of 256 × (57 KiB + 2 B × 4,096) = 17, and 27.
       - equal:
@@ -1304,7 +1200,6 @@ tests:
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       resources:
         requests:
           memory: 6Gi
@@ -1330,7 +1225,6 @@ tests:
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
@@ -1350,7 +1244,6 @@ tests:
       engines:
         - {name: large, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
@@ -1383,7 +1276,6 @@ tests:
       engines:
         - {name: small, model: Qwen3-0.6B-CPU, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512 and the model's files, 365; its engine's weights, KV of 4 slots, compute buffer, and 27: 365 + 1,792 + 33 + 27.
       - equal:
@@ -1408,7 +1300,6 @@ tests:
     set:
       devices: null
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       resources:
         limits:
           cpu: "2"
@@ -1426,7 +1317,6 @@ tests:
     set:
       devices: null
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       resources:
         requests:
           cpu: "4"
@@ -1444,7 +1334,6 @@ tests:
     set:
       devices: null
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       resources:
         requests:
           memory: 3Gi
@@ -1480,7 +1369,6 @@ tests:
     set:
       devices: null
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - equal:
           path: spec.template.spec.containers[0].resources
@@ -1492,7 +1380,6 @@ tests:
   - it: with the gateway, restarts Lemonade's pod for its settings alone, not for a model or an engine
     template: deployment.yaml
     set:
-      gateway.image: l8s-gateway:test
       node: node-a
       gateway.apiServer.cidrs: [192.0.2.1/32]
       gateway.apiServer.ports: [6443]
@@ -1621,7 +1508,6 @@ tests:
   - it: with the gateway and no models, has the same settings checksum
     template: deployment.yaml
     set:
-      gateway.image: l8s-gateway:test
       node: node-a
     asserts:
       - equal:
@@ -1630,7 +1516,6 @@ tests:
 
   - it: registers a new engine only once Lemonade's container has the memory its engines need, as control annotates the pod and the ConfigMap says
     set:
-      gateway.image: l8s-gateway:test
       node: node-a
       devices: null
       backend: cpu
@@ -1663,7 +1548,6 @@ tests:
   - it: finds a model that names no source in the cache of Lemonade's default_model_source
     template: deployment.yaml
     set:
-      gateway.image: l8s-gateway:test
       node: node-a
       gateway.apiServer.cidrs: [192.0.2.1/32]
       gateway.apiServer.ports: [6443]
@@ -1691,7 +1575,6 @@ tests:
     template: deployment.yaml
     set:
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       node: node-a
     asserts:
       - equal:

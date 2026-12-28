@@ -1,4 +1,16 @@
 suite: the gateway, its engines, and its TLS
+x-qwen: &qwen
+  name: Qwen3-0.6B
+  recipe: llamacpp
+  weightsMiB: 365
+  kvCacheKiBPerToken: 112
+  computeKiBPerToken: 57
+  kvCacheMiBPerSlot: 0
+  checkpoints:
+    main:
+      checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+      files:
+        Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 templates:
   - gateway.yaml
   - service.yaml
@@ -23,17 +35,7 @@ set:
   gateway.apiServer.ports: [6443]
   node: node-a
   models:
-    - name: Qwen3-0.6B
-      recipe: llamacpp
-      weightsMiB: 365
-      kvCacheKiBPerToken: 112
-      computeKiBPerToken: 57
-      kvCacheMiBPerSlot: 0
-      checkpoints:
-        main:
-          checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-          files:
-            Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    - *qwen
   engines:
     - name: finance
       model: Qwen3-0.6B
@@ -348,18 +350,8 @@ tests:
     template: engines.yaml
     set:
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
+        - <<: *qwen
           approvedFor: [finance]
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     asserts:
       - notEqual:
           path: metadata.name
@@ -378,18 +370,8 @@ tests:
     template: engines.yaml
     set:
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
+        - <<: *qwen
           approvedFor: [legal, finance, legal]
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       engines:
         - name: finance
           model: Qwen3-0.6B
@@ -413,17 +395,7 @@ tests:
     template: engines.yaml
     set:
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - *qwen
         - name: qwen3-0.6b
           recipe: llamacpp
           weightsMiB: 365
@@ -453,18 +425,8 @@ tests:
     documentIndex: 0
     set:
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
+        - <<: *qwen
           approvedFor: []
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     asserts:
       - equal:
           path: spec.approvedFor
@@ -535,18 +497,8 @@ tests:
     documentIndex: 0
     set:
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions: {llamacpp_args: "-fa on"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - <<: *qwen
+          recipeOptions: {llamacpp_args: -fa on}
     asserts:
       - matchRegex:
           path: data["engine-0.json"]
@@ -661,17 +613,7 @@ tests:
     documentIndex: 0
     set:
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - *qwen
     asserts:
       - matchRegex:
           path: data["model-0.json"]
@@ -684,18 +626,9 @@ tests:
       gateway.enabled: false
       engines: []
       models:
-        - name: Qwen3-0.6B
+        - <<: *qwen
           recipe: llamacpp-hrx
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions: {hrx_args: "-fa on"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          recipeOptions: {hrx_args: -fa on}
     asserts:
       - matchRegex:
           path: data["model-0.json"]
@@ -706,18 +639,9 @@ tests:
     documentIndex: 0
     set:
       models:
-        - name: Qwen3-0.6B
+        - <<: *qwen
           recipe: llamacpp-hrx
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions: {hrx_args: "-fa on"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          recipeOptions: {hrx_args: -fa on}
       engines:
         - name: finance
           model: Qwen3-0.6B
