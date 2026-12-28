@@ -34,7 +34,7 @@ use serde_json::json;
 use crate::cluster::helm::helm;
 use crate::cmd::install::{GATEWAY_ARCHIVE, Os};
 use crate::cmd::join::{K3S_PORTS, K3S_RANGES, TOKEN_FILE};
-use crate::config::{File, Settings};
+use crate::config::Settings;
 use crate::host::gpu::{AmdGpu, GpuIsolation, GpuRule};
 use crate::host::k3s::{
     K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_CURL_HOME, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE,
@@ -330,15 +330,19 @@ fn config_steps(here: &ThisHost, settings: &Settings) -> Vec<Step> {
             ),
         )));
     }
-    // With K3s gone, the record would claim a K3s someone installs here later.
-    if matches!(here.k3s, K3s::Server { .. }) && settings.file.k3s.is_some() {
-        steps.push(Step::Write {
-            path: settings.dirs.file(),
-            file: Box::new(File {
-                k3s: None,
-                ..settings.file.clone()
-            }),
-        });
+    // With K3s's server gone, its keys, kubeconfigs, CA, and config.json name a cluster that's gone.
+    if matches!(here.k3s, K3s::Server { .. }) {
+        let dirs = &settings.dirs;
+        steps.push(Step::Remove(vec![
+            dirs.keys(&settings.namespace),
+            dirs.config.join("kubeconfig"),
+            dirs.config.join(format!(
+                "ca-{}-{}.pem",
+                settings.namespace, settings.release
+            )),
+            dirs.file(),
+            dirs.cache.clone(),
+        ]));
     }
     steps
 }
@@ -376,6 +380,7 @@ fn release_steps(here: &ThisHost, options: Options, settings: &Settings) -> Vec<
             namespace: namespace.clone(),
             release: release.clone(),
         }));
+        steps.push(Step::Remove(vec![settings.dirs.keys(namespace)]));
     }
     steps
 }
@@ -1319,10 +1324,40 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn on_k3s_l8s_installed_it_removes_k3s_which_takes_the_release_and_l8s_s_files() {
-        golden(
-            "uninstall-linux",
-            &plan(&host(SERVER, true), Options::default(), &ours()),
+        let planned = plan(&host(SERVER, true), Options::default(), &ours());
+        golden("uninstall-linux", &planned);
+        // The keys, kubeconfigs, CA, and cache that only that K3s's cluster made good.
+        assert!(
+            planned.0.contains(&Step::Remove(vec![
+                PathBuf::from("/home/alice/.config/l8s/keys/lemonade"),
+                PathBuf::from("/home/alice/.config/l8s/kubeconfig"),
+                PathBuf::from("/home/alice/.config/l8s/ca-lemonade-lemonade.pem"),
+                PathBuf::from("/home/alice/.config/l8s/config.json"),
+                PathBuf::from("/home/alice/.cache/l8s"),
+            ])),
+            "{planned}"
         );
+    }
+
+    #[test]
+    fn remove_keys_also_removes_the_keys_l8s_key_create_saved() {
+        let options = Options {
+            keep_k3s: true,
+            keys: Keys::RemoveUnasked,
+            ..Options::default()
+        };
+        let planned = plan(&host(SERVER, false), options, &ours());
+        let saved = Step::Remove(vec![ours().dirs.keys("lemonade")]);
+        assert!(planned.0.contains(&saved), "{planned}");
+        let kept = plan(
+            &host(SERVER, false),
+            Options {
+                keys: Keys::Keep,
+                ..options
+            },
+            &ours(),
+        );
+        assert!(!kept.0.contains(&saved), "{kept}");
     }
 
     #[cfg(unix)]

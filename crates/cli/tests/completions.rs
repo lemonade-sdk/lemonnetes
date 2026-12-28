@@ -139,10 +139,10 @@ fn each_command_shows_the_global_flags_that_act_there() {
 fn a_typo_gets_the_command_or_flag_it_meant() {
     for (args, tip) in [
         (
-            &["install", "--modle", "x"][..],
+            &["install", "--modl", "x"][..],
             "a similar argument exists: '--model'",
         ),
-        (&["key", "cloze"], "a similar subcommand exists: 'close'"),
+        (&["key", "closs"], "a similar subcommand exists: 'close'"),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_l8s"))
             .args(args)

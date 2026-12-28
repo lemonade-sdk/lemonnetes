@@ -284,6 +284,23 @@ fn pass_on(from: impl Read + Send + 'static, waiting: &Waiting, stdout: bool) ->
 }
 
 /// The bytes of `path`, if their SHA-256 is `sha256`.
+/// Removes each of `paths`, a file or a directory, unless it's gone already.
+fn remove(paths: &[PathBuf]) -> Result<(), String> {
+    for path in paths {
+        let removed = if path.is_dir() {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_file(path)
+        };
+        if let Err(e) = removed
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("removing {}: {e}", path.display()));
+        }
+    }
+    Ok(())
+}
+
 pub fn checked_read(path: &Path, sha256: &str) -> Result<Vec<u8>, String> {
     let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let got = hex::encode(digest(&SHA256, &bytes));
@@ -693,6 +710,8 @@ pub enum Step {
     Kernel,
     /// Root deletes the ufw rules l8s join added.
     JoinFirewall,
+    /// Removes files and directories of l8s's own, each if it's there.
+    Remove(Vec<PathBuf>),
     /// Stops `--no-gpu-isolation` while a Lemonade pod, of any release, runs on this host's Node, as
     /// `install::no_lemonade_here` says, through a copy of K3s's kubeconfig at the path, which it
     /// deletes.
@@ -724,6 +743,7 @@ impl Step {
             | Step::Fits(_)
             | Step::Release(_) => "check",
             Step::Write { .. }
+            | Step::Remove(_)
             | Step::RegistryCa(_)
             | Step::Save { .. }
             | Step::Private { .. }
@@ -785,6 +805,15 @@ impl fmt::Display for Step {
             Step::Removes(removals) => write!(
                 f,
                 "the upgrade removes {removals}, as --allow-removal allows"
+            ),
+            Step::Remove(paths) => write!(
+                f,
+                "remove {}",
+                paths
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
             Step::Kernel => write!(
                 f,
@@ -950,6 +979,7 @@ impl Plan {
                 Step::Release(here) => check_release(settings, here.as_deref())?,
                 Step::Kernel => restore_kernel()?,
                 Step::JoinFirewall => delete_join_firewall_rules()?,
+                Step::Remove(paths) => remove(paths)?,
                 Step::Kube(kube) => {
                     if client.is_none() {
                         client = Some(settings.client(false).await?);
