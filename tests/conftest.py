@@ -653,61 +653,6 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     )
 
 
-def pytest_configure(config: pytest.Config) -> None:
-    config.addinivalue_line(
-        "markers", "slow: downloads more than 1 GB, so CI runs it in one job only"
-    )
-    config.addinivalue_line(
-        "markers",
-        "engines(*names): needs these engines; deselected where the install lacks any of them",
-    )
-    config.addinivalue_line(
-        "markers",
-        "load_balancer: reaches the gateway through its Service across a rollout, which a port-forward to one "
-        "pod can't follow; deselected when --gateway is a port-forward's localhost",
-    )
-    config.addinivalue_line(
-        "markers",
-        "upgrades: upgrades the install and rolls it back, so it runs only with --upgrades",
-    )
-    config.addinivalue_line(
-        "markers",
-        "hosts: tests several hosts, so it runs only with --hosts, against the k3d install of tests/e2e/hosts.yaml",
-    )
-    config.addinivalue_line(
-        "markers",
-        "smoke: one check of a route, tool, or host behaviour, which every distribution's job runs",
-    )
-    config.addinivalue_line(
-        "markers",
-        "alone: takes away what other tests use, or an upgrade would undo it, so CI runs it with no other test at once",
-    )
-    config.addinivalue_line(
-        "markers",
-        "download_upgrade: a download test of a failed upgrade, its recovery, or a rollback; CI runs these in one job",
-    )
-    config.addinivalue_line(
-        "markers",
-        "download_change: a download test of a model, engine, settings, or build change Lemonade takes, or of its "
-        "pin checks; CI runs these in another",
-    )
-    config.addinivalue_line(
-        "markers",
-        "download_files: a download test of a served file that changes, goes, or holds Lemonade's answer, and the "
-        "registrar's checks of it; CI runs these in a third",
-    )
-    config.addinivalue_line(
-        "markers",
-        "download_removal: the download test of an engine removed while it answers, whose long answers fill a job of "
-        "their own",
-    )
-    config.addinivalue_line(
-        "markers",
-        "download_rollback: the download test of a rollback while the changed engines answer, whose long answers fill "
-        "a job of their own",
-    )
-
-
 def declared_engines() -> set[str] | None:
     """The names of the engines the install declares, or `None` without Helm, or if it can't read the install."""
     try:
