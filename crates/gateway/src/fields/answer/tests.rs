@@ -238,9 +238,12 @@ fn a_call_of_a_namespaces_function_goes_back_named_as_the_client_named_it() {
 fn a_call_of_a_namespaces_function_that_cant_be_read_to_name_back_is_unreadable() {
     // A field twice in the call, as the fuzz target found.
     let call = r#"{"type":"function_call","id":"fc_1","created":1,"created":1,"call_id":"c1","name":"mcp__l8s__run_code","arguments":"{}"}"#;
+    // The name twice, in response.completed, as CI's fuzz run found.
+    let named_twice = r#"{"type":"function_call","id":"fc_1","call_id":"c1","name":"mcp__l8s__run_code","a_id":"c1","name":"mcp__l8s__run_code","arguments":"{}"}"#;
     for answer in [
         format!(r#"{{"id":"resp_1","object":"response","output":[{call}]}}"#),
         format!(r#"{{"type":"response.output_item.done","item":{call}}}"#),
+        format!(r#"{{"type":"response.completed","response":{{"model":"Qwen3-0.6B","output":[{named_twice}]}}}}"#),
     ] {
         assert_eq!(
             for_client(answer.as_bytes(), "m", &codex_namespaced()),
