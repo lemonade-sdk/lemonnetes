@@ -234,7 +234,7 @@ K3s's certificates last a year, and K3s renews them only when it starts within 1
 
 ### The host's disk fills up
 
-K3s evicts pods once its disk has less than 5% free. The models' volume, and with several hosts zot's, live under `/var/lib/rancher/k3s/storage`, their sizes unenforced; a model you remove leaves both at the upgrade after. K3s's audit log takes at most 2.2 GB over its default 14 days, and up to 0.15 GB more a day `l8s install --audit-days` adds. **Fix:** remove unneeded models from `models`, and upgrade twice. Or install K3s with `--default-local-storage-path` on a larger disk.
+K3s evicts pods once its disk has less than 5% free. The models' volume, and with several hosts zot's, live under `/var/lib/rancher/k3s/storage`, their sizes unenforced; a model you remove leaves both at the upgrade after. K3s's audit log takes at most 2.2 GB over its default 14 days, and up to 0.15 GB more a day `l8s install --audit-days` adds. **Fix:** remove unneeded models from `models`, keeping one, since the volume keeps the last ones while none is declared, and upgrade twice. Or install K3s with `--default-local-storage-path` on a larger disk.
 
 ## Questions
 
