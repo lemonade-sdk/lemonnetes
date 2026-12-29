@@ -87,7 +87,7 @@ kind: Deployment
 metadata:
   name: {{ $lemonade.name }}
   labels:
-    {{- include "l8s.labels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "lemonade") | nindent 4 }}
     {{- with $lemonade.host }}
     l8s.lemonade-server.ai/host: {{ . }}
     {{- end }}
@@ -103,14 +103,14 @@ spec:
   # Kubernetes can't change a Deployment's selector, so an upgrade needs these labels unchanged.
   selector:
     matchLabels:
-      {{- include "l8s.selectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "lemonade") | nindent 6 }}
       {{- with $lemonade.host }}
       l8s.lemonade-server.ai/host: {{ . }}
       {{- end }}
   template:
     metadata:
       labels:
-        {{- include "l8s.selectorLabels" . | nindent 8 }}
+        {{- include "l8s.podLabels" (list . "lemonade") | nindent 8 }}
         {{- with $lemonade.host }}
         l8s.lemonade-server.ai/host: {{ . }}
         {{- end }}

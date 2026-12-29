@@ -106,8 +106,20 @@ memory, 4,096. With hostKinds, l8s.lemonades sets it on each host, from the host
 
 {{- define "l8s.selectorLabels" -}}
 app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: lemonade
+app.kubernetes.io/instance: {{ (index . 0).Release.Name }}
+app.kubernetes.io/component: {{ index . 1 }}
+{{- end }}
+
+{{- /* Without the chart's version, so a chart release alone restarts no pod. */}}
+{{- define "l8s.podLabels" -}}
+{{ include "l8s.selectorLabels" . }}
+app.kubernetes.io/part-of: l8s
+app.kubernetes.io/managed-by: {{ (index . 0).Release.Service }}
+{{- end }}
+
+{{- define "l8s.labels" -}}
+{{ include "l8s.selectorLabels" . }}
+{{ include "l8s.chartLabels" (index . 0) }}
 {{- end }}
 
 {{- define "l8s.chartLabels" -}}
@@ -115,11 +127,6 @@ app.kubernetes.io/version: {{ .Chart.Version | replace "+" "_" | quote }}
 app.kubernetes.io/part-of: l8s
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
-{{- end }}
-
-{{- define "l8s.labels" -}}
-{{ include "l8s.selectorLabels" . }}
-{{ include "l8s.chartLabels" . }}
 {{- end }}
 
 {{- /* The image a Lemonade pod with these engines runs, or a Job, given every engine: slimImage with slim,
@@ -550,12 +557,6 @@ but not to their own Lemonade, the registry, or any Service. */}}
       protocol: TCP
 {{- end }}
 
-{{- define "l8s.downloadSelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: download
-{{- end }}
-
 {{- /* Whether an install downloads before Helm makes the release's resources, so Helm 4's --wait sees the engines serve: on
 one host, with Helm 4, whose server-side apply takes over the volume the volume Job makes first. Helm 3 creates each
 resource, and fails on one a hook made; with hostKinds, the download pushes to the registry the install makes. */}}
@@ -565,12 +566,6 @@ resource, and fails on one a hook made; with hostKinds, the download pushes to t
 
 {{- define "l8s.downloadHooks" -}}
 {{- ternary "pre-install,pre-upgrade,pre-rollback" "post-install,pre-upgrade,pre-rollback" (eq (include "l8s.downloadsFirst" .) "true") }}
-{{- end }}
-
-{{- define "l8s.scaleSelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: scale
 {{- end }}
 
 {{- /* Egress to the API server: its addresses and ports from values, or else from the default
@@ -646,17 +641,6 @@ change the builds, models, or record the next Job and the next start use. */}}
   mountPath: /run/lemonade
 - name: tmp
   mountPath: /tmp
-{{- end }}
-
-{{- define "l8s.gatewaySelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: gateway
-{{- end }}
-
-{{- define "l8s.gatewayLabels" -}}
-{{ include "l8s.gatewaySelectorLabels" . }}
-{{ include "l8s.chartLabels" . }}
 {{- end }}
 
 {{- /* A Model's source, checkpoints, and approvals can't change, nor can any of a ModelDeployment,
@@ -1206,31 +1190,9 @@ Otherwise empty. */}}
 {{- end }}
 {{- end }}
 
-{{- define "l8s.agentgatewaySelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: agentgateway
-{{- end }}
-
-{{- define "l8s.agentgatewayLabels" -}}
-{{ include "l8s.agentgatewaySelectorLabels" . }}
-{{ include "l8s.chartLabels" . }}
-{{- end }}
-
 {{- /* The port agentgateway serves MCP on: control's AGENTGATEWAY_PORT, which its configuration binds. */}}
 {{- define "l8s.agentgatewayPort" -}}
 3000
-{{- end }}
-
-{{- define "l8s.codeRunnerSelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: code-runner
-{{- end }}
-
-{{- define "l8s.codeRunnerLabels" -}}
-{{ include "l8s.codeRunnerSelectorLabels" . }}
-{{ include "l8s.chartLabels" . }}
 {{- end }}
 
 {{- /* zot, on the server's Node by its name, since a host's kubelet may set its own labels,
@@ -1288,34 +1250,6 @@ sandboxes alone. */}}
 {{- fail (printf "tools.sandboxNamespace can't be %s: the code runner may exec in every pod of its namespace, which holds sandboxes alone" $namespace) }}
 {{- end }}
 {{- $namespace }}
-{{- end }}
-
-{{- define "l8s.sandboxSelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: sandbox
-{{- end }}
-
-{{- define "l8s.docsFetchSelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: docs-fetch
-{{- end }}
-
-{{- define "l8s.docsFetchLabels" -}}
-{{ include "l8s.docsFetchSelectorLabels" . }}
-{{ include "l8s.chartLabels" . }}
-{{- end }}
-
-{{- define "l8s.docsFetchProxySelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: docs-fetch-proxy
-{{- end }}
-
-{{- define "l8s.docsFetchProxyLabels" -}}
-{{ include "l8s.docsFetchProxySelectorLabels" . }}
-{{ include "l8s.chartLabels" . }}
 {{- end }}
 
 {{- /* Envoy as an HTTPS-only forward proxy: CONNECT to port 443 of a listed host, and 403 for anything else.
@@ -1618,8 +1552,3 @@ of that family, unless every one of its builds runs, ready, on some host, as Hel
 {{- toJson $needed }}
 {{- end }}
 
-{{- define "l8s.statusSelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: registry-status
-{{- end }}

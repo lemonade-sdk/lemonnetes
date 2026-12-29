@@ -15,7 +15,7 @@ kind: Model
 metadata:
   name: {{ include "l8s.modelObject" (list $ .name) }}
   labels:
-    {{- include "l8s.labels" $ | nindent 4 }}
+    {{- include "l8s.labels" (list $ "lemonade") | nindent 4 }}
 spec:
   name: {{ .name | quote }}
   recipe: {{ .recipe }}
@@ -54,7 +54,7 @@ kind: ModelDeployment
 metadata:
   name: {{ include "l8s.deploymentObject" (list $ .) }}
   labels:
-    {{- include "l8s.labels" $ | nindent 4 }}
+    {{- include "l8s.labels" (list $ "lemonade") | nindent 4 }}
     {{- /* The engine each version is of, so control tells a retag, which cuts open answers, from a removal. */}}
     l8s.lemonade-server.ai/engine: {{ .name | quote }}
 spec:

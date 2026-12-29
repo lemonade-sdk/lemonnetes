@@ -371,6 +371,8 @@ tests:
             app.kubernetes.io/name: l8s
             app.kubernetes.io/instance: lemonade
             app.kubernetes.io/component: sandbox
+            app.kubernetes.io/part-of: l8s
+            app.kubernetes.io/managed-by: Helm
 
   - it: makes the tools' Services for a release name that keeps them within 63 characters
     template: tools.yaml

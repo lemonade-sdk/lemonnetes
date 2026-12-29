@@ -17,7 +17,7 @@ kind: ConfigMap
 metadata:
   name: {{ $proxy }}
   labels:
-    {{- include "l8s.docsFetchProxyLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "docs-fetch-proxy") | nindent 4 }}
 data:
   envoy.yaml: |
     {{- $envoy | nindent 4 }}
@@ -27,16 +27,16 @@ kind: Deployment
 metadata:
   name: {{ $proxy }}
   labels:
-    {{- include "l8s.docsFetchProxyLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "docs-fetch-proxy") | nindent 4 }}
 spec:
   replicas: 1
   selector:
     matchLabels:
-      {{- include "l8s.docsFetchProxySelectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "docs-fetch-proxy") | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "l8s.docsFetchProxySelectorLabels" . | nindent 8 }}
+        {{- include "l8s.podLabels" (list . "docs-fetch-proxy") | nindent 8 }}
       annotations:
         checksum/config: {{ $envoy | sha256sum }}
     spec:
@@ -92,11 +92,11 @@ kind: Service
 metadata:
   name: {{ $proxy }}
   labels:
-    {{- include "l8s.docsFetchProxyLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "docs-fetch-proxy") | nindent 4 }}
 spec:
   type: ClusterIP
   selector:
-    {{- include "l8s.docsFetchProxySelectorLabels" . | nindent 4 }}
+    {{- include "l8s.selectorLabels" (list . "docs-fetch-proxy") | nindent 4 }}
   ports:
     - name: proxy
       port: 3128
@@ -109,11 +109,11 @@ kind: NetworkPolicy
 metadata:
   name: {{ $proxy }}
   labels:
-    {{- include "l8s.docsFetchProxyLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "docs-fetch-proxy") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "l8s.docsFetchProxySelectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "docs-fetch-proxy") | nindent 6 }}
   policyTypes:
     - Ingress
     - Egress
@@ -121,7 +121,7 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              {{- include "l8s.docsFetchSelectorLabels" . | nindent 14 }}
+              {{- include "l8s.selectorLabels" (list . "docs-fetch") | nindent 14 }}
       ports:
         - port: proxy
   egress:
@@ -133,16 +133,16 @@ kind: Deployment
 metadata:
   name: {{ $fetch }}
   labels:
-    {{- include "l8s.docsFetchLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "docs-fetch") | nindent 4 }}
 spec:
   replicas: 1
   selector:
     matchLabels:
-      {{- include "l8s.docsFetchSelectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "docs-fetch") | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "l8s.docsFetchSelectorLabels" . | nindent 8 }}
+        {{- include "l8s.podLabels" (list . "docs-fetch") | nindent 8 }}
         l8s.lemonade-server.ai/tool-server: "true"
     spec:
       automountServiceAccountToken: false
@@ -200,11 +200,11 @@ kind: Service
 metadata:
   name: {{ $fetch }}
   labels:
-    {{- include "l8s.docsFetchLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "docs-fetch") | nindent 4 }}
 spec:
   type: ClusterIP
   selector:
-    {{- include "l8s.docsFetchSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.selectorLabels" (list . "docs-fetch") | nindent 4 }}
   ports:
     - name: mcp
       port: 8080
@@ -216,11 +216,11 @@ kind: NetworkPolicy
 metadata:
   name: {{ $fetch }}
   labels:
-    {{- include "l8s.docsFetchLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "docs-fetch") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "l8s.docsFetchSelectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "docs-fetch") | nindent 6 }}
   policyTypes:
     - Ingress
     - Egress
@@ -228,7 +228,7 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              {{- include "l8s.agentgatewaySelectorLabels" . | nindent 14 }}
+              {{- include "l8s.selectorLabels" (list . "agentgateway") | nindent 14 }}
       ports:
         - port: mcp
   egress:
@@ -236,7 +236,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              {{- include "l8s.docsFetchProxySelectorLabels" . | nindent 14 }}
+              {{- include "l8s.selectorLabels" (list . "docs-fetch-proxy") | nindent 14 }}
       ports:
         - port: 3128
 ---
@@ -245,7 +245,7 @@ kind: Tool
 metadata:
   name: docs-fetch
   labels:
-    {{- include "l8s.docsFetchLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "docs-fetch") | nindent 4 }}
 spec:
   server:
     serviceName: {{ $fetch }}

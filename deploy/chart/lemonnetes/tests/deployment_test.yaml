@@ -53,6 +53,8 @@ tests:
               app.kubernetes.io/name: l8s
               app.kubernetes.io/instance: lemonade
               app.kubernetes.io/component: lemonade
+              app.kubernetes.io/part-of: l8s
+              app.kubernetes.io/managed-by: Helm
             annotations:
               checksum/defaults: ad89bd1c724866ad83fdd7002d3c72ac0d334f5c31f71cc67ad248d4bdad0ac4
               checksum/builds: 4d100892110c5f66
@@ -76,6 +78,8 @@ tests:
               app.kubernetes.io/name: l8s
               app.kubernetes.io/instance: lemonade
               app.kubernetes.io/component: lemonade
+              app.kubernetes.io/part-of: l8s
+              app.kubernetes.io/managed-by: Helm
             annotations:
               checksum/defaults: ad89bd1c724866ad83fdd7002d3c72ac0d334f5c31f71cc67ad248d4bdad0ac4
               checksum/builds: 4d100892110c5f66
@@ -99,6 +103,8 @@ tests:
               app.kubernetes.io/name: l8s
               app.kubernetes.io/instance: lemonade
               app.kubernetes.io/component: lemonade
+              app.kubernetes.io/part-of: l8s
+              app.kubernetes.io/managed-by: Helm
             annotations:
               checksum/defaults: 6fc61f3f9237c17f0e84ac92774411d20f3d9d2ef562638e299d014f3d8266e6
               checksum/builds: 4d100892110c5f66
@@ -122,6 +128,8 @@ tests:
               app.kubernetes.io/name: l8s
               app.kubernetes.io/instance: lemonade
               app.kubernetes.io/component: lemonade
+              app.kubernetes.io/part-of: l8s
+              app.kubernetes.io/managed-by: Helm
             annotations:
               checksum/defaults: 6fc61f3f9237c17f0e84ac92774411d20f3d9d2ef562638e299d014f3d8266e6
               checksum/builds: 4d100892110c5f66

@@ -16,8 +16,7 @@ kind: Secret
 metadata:
   name: l8s-registry-push
   labels:
-    {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "download") | nindent 4 }}
 type: kubernetes.io/basic-auth
 data:
   username: {{ "l8s-push" | b64enc }}
@@ -29,8 +28,7 @@ kind: Secret
 metadata:
   name: l8s-registry-rocm-push
   labels:
-    {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "download") | nindent 4 }}
 type: kubernetes.io/basic-auth
 data:
   username: {{ "l8s-rocm-push" | b64enc }}
@@ -87,10 +85,10 @@ spec:
         {{- end }}
         - podSelector:
             matchLabels:
-              {{- include "l8s.downloadSelectorLabels" . | nindent 14 }}
+              {{- include "l8s.selectorLabels" (list . "download") | nindent 14 }}
         - podSelector:
             matchLabels:
-              {{- include "l8s.statusSelectorLabels" . | nindent 14 }}
+              {{- include "l8s.selectorLabels" (list . "registry-status") | nindent 14 }}
       ports:
         - port: 5000
           protocol: TCP
