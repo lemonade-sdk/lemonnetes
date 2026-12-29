@@ -48,3 +48,11 @@ groups:
           severity: warning
         annotations:
           summary: "The gateway in {{ $labels.namespace }} has refused requests as gateway_busy for 10 minutes, {{ $value | humanize }} a second: its body budget stays full."
+      # More than 5% of requests answered with a 5xx for 10 minutes, refusals such as not_ready included, as clients feel them. The floor, a request every 20 seconds, keeps a quiet hour's few failures from raising it.
+      - alert: L8sRequestsFailing
+        expr: sum by (namespace) (rate(l8s_gateway_requests_total{code=~"5.."}[5m])) / sum by (namespace) (rate(l8s_gateway_requests_total[5m])) > 0.05 and sum by (namespace) (rate(l8s_gateway_requests_total[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the requests in {{ $labels.namespace }} have been answered with a 5xx for 10 minutes; Troubleshooting's table names each code's cause."

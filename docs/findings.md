@@ -419,13 +419,6 @@ The first two come from one several-hosts install on 2026-12-02: a K3s v1.37.2+k
 - **Result:** three hosts pulled it at once from zot in 66.1, 66.2, and 66.3 s. With its copy removed, one host pulled it again in 23.8 s, with no request in zot's log, so through K3s's embedded registry from another host. The 104 MB Vulkan build pulled in 3.8 s. The download Job downloaded, checked, packed, and pushed the model and the Vulkan build in about 45 s.
 - **Date:** 2026-12-02.
 
-### Twelve sessions on three hosts each stayed on their own host, with 97% of each later prompt read from the cache
-
-- **Measured:** where each session's requests landed, and how much of each prompt was cached.
-- **Setup:** the W7900 on ROCm, and the 860M and 890M on Vulkan, an engine each for keys with no tags; prompts of about 430 tokens; 64-token answers in the twelve-session run; temperature 0; one run. One session.
-- **Result:** three sessions' first requests, sent at once, landed on different hosts, and each next request went to its own host, which had cached all but 1 of its 429 or 430 tokens. Twelve sessions then sent three rounds of a growing conversation at once: the first put 4 on each host, filling each engine's 4 slots, all 12 stayed on their first host, and in rounds 2 and 3, 97.2–97.6% of each prompt was cached (median 97.6%, n = 24). Decode at 128 tokens, one request each: 137.9 tok/s on the W7900 (ROCm), 28.5 on the 860M, and 33.6 on the 890M (Vulkan).
-- **Date:** 2026-12-02.
-
 ### On the Strix Halo's CPU, switching a host that served alone to several took 124 s; requests failed for 21 s, and one got no answer for 120 s
 
 - **Measured:** requests through the gateway, one every half second, one at a time, while `l8s node add` switched the server to several hosts and then added an agent.

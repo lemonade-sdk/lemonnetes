@@ -128,7 +128,7 @@ bash .github/scripts/workflows-check.sh
 
 ### The Rust crates
 
-These commands run in Rust's image, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The `shuttle` feature runs control's requests and the gateway's admission under thousands of [shuttle](https://github.com/awslabs/shuttle) thread schedules, and prints a failing one for `shuttle::replay`. The API-server tests use a throwaway kind cluster:
+These commands run in Rust's image, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The API-server tests use a throwaway kind cluster:
 
 ```bash
 mkdir -p /tmp/l8s-cargo
@@ -139,10 +139,7 @@ rust() {
 }
 rust cargo fmt --all --check
 rust cargo clippy --workspace --all-targets --locked -- -D warnings
-rust cargo clippy -p control -p gateway --all-targets --features shuttle --locked -- -D warnings
 rust cargo test --workspace --locked
-rust cargo test -p control --features shuttle --lib --locked
-rust cargo test -p gateway --features shuttle --lib --locked
 bash .github/scripts/docker-network.sh l8s-kind
 KIND_EXPERIMENTAL_DOCKER_NETWORK=l8s-kind kind create cluster --name l8s-test --wait 5m --kubeconfig /tmp/l8s-cargo/kubeconfig --image "$(pin kindest/node:)"
 rust cargo test --workspace --locked --test kube -- --ignored
@@ -289,12 +286,12 @@ You may use AI tools under the same rules, and under [Lemonade's AI content poli
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/ci-map.dark.svg">
-  <img alt="A pull request runs lint, the build, Helm 3's chart check, and the comment check; the install jobs wait for the build. On the CPU: 8 jobs on K3s (read, upgrade, five download jobs, and apps); 10 on Windows, in K3s in WSL2, the same with apps split in three; 3 on several hosts in k3d (tests, upgrade, and apps); and 1 smoke job each on kind, k0s, minikube, RKE2, and kubeadm. Beside them: the release's dry run, and more checks, such as cargo-mutants in 8 shards, a minute of fuzzing per target, arm64, and the playbooks as written. A pull request merges once Checks and the dry run pass. Nightly, on main: every job on every cluster, the full 8 each, cargo-mutants in 8 shards, half an hour of fuzzing per target, and the other blueprints; a failure opens an issue labeled nightly, or comments on the open one." src="../docs/assets/ci-map.light.svg" width="720">
+  <img alt="A pull request runs lint, the build, Helm 3's chart check, and the comment check; the install jobs wait for the build. On the CPU: 8 jobs on K3s (read, upgrade, five download jobs, and apps); 10 on Windows, in K3s in WSL2, the same with apps split in three; 3 on several hosts in k3d (tests, upgrade, and apps); and 1 smoke job each on kind, k0s, minikube, RKE2, and kubeadm. Beside them: the release's dry run, and more checks, such as cargo-mutants in a shard per 20 mutants, a minute of fuzzing per target, arm64, and the playbooks as written. A pull request merges once Checks and the dry run pass. Nightly, on main: every job on every cluster, the full 8 each, cargo-mutants in 8 shards, half an hour of fuzzing per target, and the other blueprints; a failure opens an issue labeled nightly, or comments on the open one." src="../docs/assets/ci-map.light.svg" width="720">
 </picture>
 
 A pull request merges once **Checks** and [the release's dry run](#the-releases-dry-run), **Package the chart, and check the release's files**, pass.
 
-A run that fails on its first attempt runs once more on its own, by [retry.yml](workflows/retry.yml): its failed jobs, or the whole run when a job was cancelled or timed out, as a hung checkout is. A job that fails both times has a real failure.
+A run that fails on its first attempt runs once more on its own, by [retry.yml](workflows/retry.yml): its failed jobs, or the whole run when a job was cancelled or timed out, as a hung checkout is. It doesn't when every failed job would fail the same way again: in an offline check, on a Trivy finding, or on a missing command or file. A job that fails both times has a real failure, and one that passes only the second time is listed in [an issue](workflows/failures.yml) labeled `flaky`.
 
 ### What every pull request runs
 
@@ -305,7 +302,7 @@ A run that fails on its first attempt runs once more on its own, by [retry.yml](
 - **Monitoring and agents:** promtool tests of the alerts', dashboard's, and recording rules' queries; Terraform's checks of the agents template; and Claude Code's permissions in the workspace image.
 - **Versions and platforms:** the Rust that rust-toolchain.toml pins, the oldest Helm `l8s` takes, and the CLI natively on Windows, on x64 and Arm, and on macOS on Arm. Also the crates' licenses, advisories, and notices.
 - **Fuzzing:** a minute of [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) on each of the gateway's [fuzz targets](../crates/gateway/fuzz/fuzz_targets), from the seeds its tests gave, uploading any input that fails.
-- **Mutants:** [cargo-mutants](https://mutants.rs) on the Rust the pull request changes, in eight shards, by [mutants.sh](scripts/mutants.sh); nightly, on a sixth of all of it in turn, also in eight, so on all of it every six nights. It reports, without failing, each change to the code that no test notices, in the job's summary and as annotations, since some are reachable only from a cluster. [mutants.toml](../crates/.cargo/mutants.toml) leaves out test code and code no output reaches.
+- **Mutants:** [cargo-mutants](https://mutants.rs) on the Rust the pull request changes, in a shard for each 20 of its mutants, up to 24, by [mutants.sh](scripts/mutants.sh), with [nextest](https://nexte.st); nightly, on a sixth of all of it in turn, in eight, so on all of it every six nights. It reports, without failing, each change to the code that no test notices, in the job's summary and as annotations, since some are reachable only from a cluster. [mutants.toml](../crates/.cargo/mutants.toml) leaves out test code and code no output reaches.
 
 ### The end-to-end tests, on the CPU
 
@@ -318,7 +315,7 @@ Jobs run on Linux in K3s, kind, k0s, minikube, RKE2, kubeadm, and k3d across hos
 - **Pull requests, on K3s and Windows:** `read`, `upgrade`, five `download-*` jobs (`upgrade`, `change`, `files`, `removal`, and `rollback`), and the demo, Open WebUI, and the dashboards: in one `apps` job on K3s, and on Windows in three, `apps-demo`, `apps-open-webui`, and `apps-dashboards`.
 - **Pull requests, on several hosts in k3d:** `tests`, `upgrade`, and `apps`: the demo and the playbook's check of zot.
 - **Pull requests, on kind, k0s, minikube, RKE2, and kubeadm:** one `smoke` job: the NetworkPolicy check, the demo, and the tests marked `smoke`.
-- **[Nightly](workflows/nightly.yml), on `main`, on every cluster:** all of it, and half an hour of fuzzing per target. A failure opens an issue labeled `nightly`, or comments on the open one.
+- **[Nightly](workflows/nightly.yml), on `main`, on every cluster:** all of it, half an hour of fuzzing per target, and zizmor's online audits of the workflows. While Nightly, the image scan, or Scorecard fails on `main`, [an issue](workflows/failures.yml) labeled `failing-on-main` lists each failed job, the day it started failing, and its causes; it comments only when the set of failing jobs changes, and closes when the workflow passes again.
 
 Each cluster also checks:
 
@@ -347,7 +344,7 @@ These jobs run steps as written, with the pull request's chart and CLI, checking
 
 ### The build, and its cache
 
-One job builds the images and the CLI for Linux and Windows. The gateway's [Dockerfile](../crates/Dockerfile) compiles the crates' dependencies in a layer of their own, cached from main's last build. Pull requests only read that cache, a run started by hand on a branch keeps its own, and releases use none. Install jobs, but the Quickstart's Linux one, wait for the build alone.
+One job builds the images, the CLI for Linux and Windows, and a release's Linux CLI for the Quickstart's job. The gateway's [Dockerfile](../crates/Dockerfile) compiles the crates' dependencies in a layer of their own, cached from main's last build. Pull requests only read that cache, a run started by hand on a branch keeps its own, and releases use none. Install jobs wait for the build alone.
 
 ### The release's dry run
 
@@ -369,7 +366,7 @@ Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) 
   - **In [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml):** every version and commit but the actions', such as Helm, ruff, cargo-deny, and the schema catalog's.
   - **In [release.yml](workflows/release.yml):** Helm, Xcode, cargo-deny, and Scoop's installer.
   - **In [install.rs](../crates/cli/src/install.rs):** `HELM_MINIMUM`, the oldest Helm `l8s` takes, with the requirements in the [Quickstart](../docs/playbooks/quickstart.md) and [the playbook](../docs/playbooks/lemonade-on-kubernetes.md#requirements).
-  - **In the gateway's [Dockerfile](../crates/Dockerfile):** Rust's version, with each bump of rust-toolchain.toml; zig, cargo-zigbuild, cargo-auditable, and cargo-about.
+  - **In the gateway's [Dockerfile](../crates/Dockerfile):** Rust's version, with each bump of rust-toolchain.toml; zig, cargo-zigbuild, cargo-auditable, cargo-chef, and cargo-about.
   - **In the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile):** Helm, typos, Claude Code, and the Debian snapshot, which the [test workspace's](../tests/e2e/workspace/Dockerfile) matches.
   - **In the slim Lemonade image's [Dockerfile](../deploy/lemonade/Dockerfile):** `SNAPSHOT`, Debian's archive date, once Debian fixes a HIGH or CRITICAL vulnerability; the Mesa source RADV is built from; and [its sources.txt](../deploy/lemonade/sources.txt). Dependabot moves its `FROM` images.
   - **In each blueprint's image folder, under [deploy/blueprints](../deploy/blueprints):** the base images' tags; the Debian snapshot, once Debian fixes a HIGH or CRITICAL vulnerability; and the Python requirements and npm lockfiles, made as each Dockerfile's comment says. Dependabot moves the base images' digests.

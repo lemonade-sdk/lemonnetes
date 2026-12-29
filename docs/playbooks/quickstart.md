@@ -301,7 +301,7 @@ l8s user remove bob
 It prints `Removed User bob, and closed all of bob's keys.` Run the `curl` line again, and the gateway refuses bob's key:
 
 ```text
-{"error":{"code":"invalid_api_key","message":"send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key>","type":"l8s"}}
+{"error":{"code":"invalid_api_key","message":"send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key>","param":null,"type":"invalid_request_error"}}
 ```
 
 ## Good to know

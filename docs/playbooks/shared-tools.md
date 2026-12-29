@@ -27,14 +27,9 @@ Turn on the gateway's shared tools, served as MCP at `/mcp`, and add them to Cla
    kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
    ```
 
-   - **The patch** lets the controller start under restricted Pod Security, as `l8s install`'s K3s enforces.
-   - **The ConfigMap** lets the code runner label each sandbox's pod. Without it, each call fails after a minute.
-   - **The label** keeps the controller on the K3s server of [several hosts](several-hosts.md).
-   - **Installed before the chart,** restart the controller again after the chart's install.
+   The patch lets the controller start under restricted Pod Security, as `l8s install`'s K3s enforces. The ConfigMap lets the code runner label each sandbox's pod; without it, each call fails after a minute. The label keeps the controller on the K3s server of [several hosts](several-hosts.md). Installed before the chart, restart the controller again after the chart's install. Sandboxes need Linux 6.3 or later and containerd 2.0 or later, for [user namespaces](agents-with-coder.md#run-the-demo). On kind and minikube, also mount a whole sysfs on each node, as `deploy/coder/demo.sh` does.
 
-   Sandboxes need user namespaces: Linux 6.3 or later and containerd 2.0 or later, as for [agents' workspaces](agents-with-coder.md#run-the-demo). On kind and minikube, also mount a whole sysfs on each node, as `deploy/coder/demo.sh` does.
-
-2. Turn tools on, with the tags whose data the code runner may receive; without tags, it serves only keys with no tags. Save this as `tools.yaml`:
+2. Turn tools on, with the tags whose data the code runner may receive; without tags, it serves only keys with no tags. Save this as `tools.yaml`, and install with it:
 
    ```yaml
    tools:
@@ -43,14 +38,12 @@ Turn on the gateway's shared tools, served as MCP at `/mcp`, and add them to Cla
        approvedFor: [finance]
    ```
 
-   Install with it:
-
    ```bash
    l8s install --no-k3s --values tools.yaml
    kubectl -n lemonade get tools
    ```
 
-   `get tools` shows each Tool's tags and readiness, and `kubectl -n lemonade describe tool code-runner` says why control refuses one. To change its tags, delete it with `kubectl -n lemonade delete tool code-runner`, and install again. With a [namespace admin](other-distributions.md#install-as-a-namespace-admin)'s install, apply the cluster-scoped objects again with these values.
+   `get tools` shows each Tool's tags and readiness, and `kubectl -n lemonade describe tool code-runner` says why one isn't ready. To change its tags, delete it with `kubectl -n lemonade delete tool code-runner`, and install again. With a [namespace admin](other-distributions.md#install-as-a-namespace-admin)'s install, apply the cluster-scoped objects again with these values.
 
 3. Give alice a key and the certificate, as [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5 says. `l8s env` prints the tools' URL as `L8S_MCP_URL`, and the code runner's tool is `code-runner_run`.
    - **Claude Code:** run these in the shell that starts it:
@@ -60,8 +53,6 @@ Turn on the gateway's shared tools, served as MCP at `/mcp`, and add them to Cla
      eval "$(l8s env)"
      claude mcp add --transport http -s user l8s "$L8S_MCP_URL" --header 'Authorization: Bearer ${L8S_KEY}'
      ```
-
-     On Windows, in PowerShell:
 
      ```powershell
      $env:L8S_KEY = '<the key>'
@@ -105,19 +96,18 @@ spec:
   capabilities: {internet: false}
   approvedFor: [finance]
   isolation: perCall
-  tools: [search_notes]
-  descriptions:
-    search_notes: Searches finance's notes by keyword.
-  inputSchemas:
-    search_notes:
-      type: object
-      properties:
-        keyword: {type: string, description: The word to search for.}
-      required: [keyword]
+  tools:
+    - name: search_notes
+      description: Searches finance's notes by keyword.
+      inputSchema:
+        type: object
+        properties:
+          keyword: {type: string, description: The word to search for.}
+        required: [keyword]
 ```
 
 Its tools appear as `notes_<tool>`.
 
 - **`tools`** names the server's tools the Tool approves. agentgateway lists and calls no other, so a tool the server adds or renames stays hidden until a new Tool names it.
-- **`descriptions` and `inputSchemas`** replace the server's own, so a server can't rewrite what an approved tool says; agentgateway also drops the instructions a server sends when a session starts. State the schema the server takes, as its `tools/list` shows it. Both can change in place.
-- **`internet` and `isolation`** are your claims; nothing checks them. A tool with `internet: true` serves only keys with no tags, and control refuses `isolation: perLabel` unless `internet: true`. A server that keeps anything between calls, declared `perCall`, carries one label's data into another's answers.
+- **Each tool's `description` and `inputSchema`** replace the server's own, so a server can't rewrite what an approved tool says; agentgateway also drops the instructions a server sends when a session starts. State the schema the server takes, as its `tools/list` shows it. Both can change in place.
+- **`internet` and `isolation`** are your claims; nothing checks them. A tool with `internet: true` serves only keys with no tags, and Kubernetes refuses `isolation: perLabel` unless `internet: true`. A server that keeps anything between calls, declared `perCall`, carries one label's data into another's answers.
