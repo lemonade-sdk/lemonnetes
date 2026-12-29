@@ -94,4 +94,59 @@ spec:
       ports:
         - port: 5000
           protocol: TCP
+{{- if .Values.hostKinds }}
+---
+{{- /* Commits the download Job's pending record of what the registry must keep, once the release has succeeded. */}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-registry-record
+  labels:
+    {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade,post-rollback
+    helm.sh/hook-weight: "7"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        {{- include "l8s.downloadSelectorLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "l8s.podSecurityContext" . | nindent 8 }}
+      {{- with include "l8s.placement" (list . (include "l8s.node" .)) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      containers:
+        - name: record
+          image: {{ .Values.registry.oras.image }}
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              [ ! -f /record/pending.txt ] || mv /record/pending.txt /record/repositories.txt
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 32Mi
+          securityContext:
+            {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /record
+              subPath: l8s/registry
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-models
+{{- end }}
 {{- end }}

@@ -1559,7 +1559,7 @@ its release declares, it also deletes the models and builds that neither those n
       done
       {{- end }}
       {{- if $collects }}
-      {{- /* A revision late, as the models' volume, so a rollback still finds the images it pulls. */}}
+      {{- /* A revision late, as the models' volume: kept are this revision's and the last successful one's, so a rollback still finds the images it pulls. */}}
       registry=l8s-registry.{{ .Release.Namespace }}.svc:5000
       declared=" {{ $declared | sortAlpha | uniq | join " " }} "
       {{- /* Its Job's download makes the record's folder, so a release that never downloaded has none to write. */}}
@@ -1579,12 +1579,13 @@ its release declares, it also deletes the models and builds that neither those n
               oras manifest delete --force --ca-file /etc/l8s-registry/ca.crt --username {{ $user }} --password-stdin "$registry/$repository:$tag" \
                 < /etc/l8s-registry-push/password || echo "l8s: $repository:$tag stays in the registry, for the reason ORAS gives above"
             done
-            echo "l8s: deleted $repository from the registry, which this revision and the last don't declare"
+            echo "l8s: deleted $repository from the registry, which neither this revision nor the last that succeeded declares"
           done
         done
       fi
-      printf '%s\n' $declared > /record/repositories.txt.new
-      mv /record/repositories.txt.new /record/repositories.txt
+      {{- /* The registry-record Job commits it once the release succeeds, so a failed upgrade's retry still keeps what's deployed. */}}
+      printf '%s\n' $declared > /record/pending.txt.new
+      mv /record/pending.txt.new /record/pending.txt
       {{- end }}
   env:
     - name: HOME
