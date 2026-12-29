@@ -568,9 +568,17 @@ pub fn plan(
     };
     if k3s {
         let flags = options.k3s_server_flags(settings, &mut file);
+        let kubeconfig = settings.dirs.config.join("kubeconfig");
+        file.kubeconfig = Some(kubeconfig.clone());
+        file.context = None;
         if let K3sHere::Server(_) = host.k3s {
             steps.extend(k3s_here_steps(settings));
         }
+        // Before K3s's installer starts it, so a run stopped after that finds K3s l8s's own.
+        steps.push(Step::Write {
+            path: settings.dirs.file(),
+            file: Box::new(file.clone()),
+        });
         let registry = options
             .registry_host
             .as_deref()
@@ -584,22 +592,20 @@ pub fn plan(
             registry,
             &flags,
         ));
-        let kubeconfig = settings.dirs.config.join("kubeconfig");
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
-        copy.stdout = Some(kubeconfig.clone());
+        copy.stdout = Some(kubeconfig);
         steps.push(Step::Run(copy));
-        file.kubeconfig = Some(kubeconfig);
-        file.context = None;
         steps.push(Step::Kube(Kube::EnableLb));
+    } else {
+        if rancher_desktop {
+            steps.extend(rancher_desktop_steps(settings));
+            file.context = Some(RANCHER_DESKTOP_CONTEXT.to_owned());
+        }
+        steps.push(Step::Write {
+            path: settings.dirs.file(),
+            file: Box::new(file.clone()),
+        });
     }
-    if rancher_desktop {
-        steps.extend(rancher_desktop_steps(settings));
-        file.context = Some(RANCHER_DESKTOP_CONTEXT.to_owned());
-    }
-    steps.push(Step::Write {
-        path: settings.dirs.file(),
-        file: Box::new(file.clone()),
-    });
     let installed = Settings {
         kubeconfig: file.kubeconfig.clone(),
         context: file.context.clone(),
@@ -1307,6 +1313,23 @@ mod tests {
             let namespace = at(&|s| matches!(s, Step::Kube(Kube::Namespace(_))));
             assert!(checked.is_some() && checked < namespace, "{planned}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn config_json_records_the_k3s_l8s_creates_before_its_installer_starts_it() {
+        let (planned, installed) =
+            plan(&linux(), &Options::default(), &alice(local_chart()), None).unwrap();
+        let at = |found: &dyn Fn(&Step) -> bool| planned.0.iter().position(found);
+        let recorded = at(
+            &|s| matches!(s, Step::Write { path, file } if *path == installed.dirs.file() && file.k3s == Some(K3sOrigin::Created)),
+        );
+        let started =
+            at(&|s| matches!(s, Step::Run(run) if run.root && run.stdin_sha256.is_some()));
+        assert!(
+            recorded.is_some() && started.is_some() && recorded < started,
+            "{planned}"
+        );
     }
 
     #[cfg(unix)]
