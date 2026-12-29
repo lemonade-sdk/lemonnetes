@@ -315,7 +315,7 @@ A workspace is one pod in a namespace enforcing restricted Pod Security: uid and
 
 - **Network:** the namespace denies all traffic by default. Workspaces reach only the gateway on 13308 and Coder's control plane.
 - **No DNS server,** since cluster DNS forwards other names to the host's resolvers. A MutatingAdmissionPolicy sets `dnsPolicy: None`, and writes Coder's and the gateway's addresses to `/etc/hosts`.
-- **Settings locked:** Claude Code takes its settings, MCP server, endpoint, and its commands' environment only from the image and the template, never the home folder or a repository ([what each locks](playbooks/agents-with-coder.md#open-claude-code)).
+- **Settings locked:** Claude Code takes its settings, MCP server, endpoint, and its commands' environment only from the image and the template, never the home folder or a repository ([what each locks](playbooks/agents-with-coder.md#open-codex-or-claude-code)).
 - **Its own user namespace:** a MutatingAdmissionPolicy sets `hostUsers: false` on every workspace pod, so no template can opt out. It needs containerd 2.0 or later, and idmap mounts (Linux 6.3 or later).
 
 The pod is a container, so agents share the host's kernel, a risk [security.md](security.md) states. Kata and Firecracker need `/dev/kvm`, which no option gives on every distribution and on Windows ([Firecracker agents](https://github.com/lemonade-sdk/lemonnetes/issues/53)). Claude Code's license bars redistribution, so the operator builds the image, from `deploy/coder/claude-code`, with Claude Code checked by its SHA-256.

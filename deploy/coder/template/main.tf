@@ -19,12 +19,12 @@ variable "image" {
 
 variable "model" {
   type        = string
-  description = "The model Claude Code asks the gateway for, by its name in the chart's models."
+  description = "The model Codex and Claude Code ask the gateway for, by its name in the chart's models."
 }
 
 variable "context_tokens" {
   type        = number
-  description = "The ctxSize of the engine that serves the model, so Claude Code knows how much its context holds."
+  description = "The ctxSize of the engine that serves the model, so the agents know how much their context holds."
 }
 
 variable "max_output_tokens" {
@@ -62,7 +62,7 @@ data "coder_parameter" "git_email" {
 
 data "coder_parameter" "permissions" {
   name         = "permissions"
-  display_name = "Claude Code's permissions"
+  display_name = "The agents' permissions"
   description  = "Whether a person approves the agent's commands, or the agent works alone."
   type         = "string"
   mutable      = true
@@ -70,12 +70,12 @@ data "coder_parameter" "permissions" {
   option {
     name        = "Ask a person"
     value       = "ask"
-    description = "Claude Code asks before each command it isn't sure of."
+    description = "Codex asks before each command, and Claude Code before each command it isn't sure of."
   }
   option {
     name        = "Agentic"
     value       = "agentic"
-    description = "Edits, Git, Helm, Python, pytest, typos, and the gateway's tools run without asking, and other commands are refused, not waited on. Git and Python run any program, so the pod is the boundary."
+    description = "Codex runs every command without asking. Claude Code runs edits, Git, Helm, Python, pytest, typos, and the gateway's tools without asking, and refuses other commands, not waiting on them. Git and Python run any program, so the pod is the boundary."
   }
 }
 
@@ -103,6 +103,54 @@ locals {
     CLAUDE_CODE_ATTRIBUTION_HEADER           = "0"
     DISABLE_AUTOUPDATER                      = "1"
   }
+  # /etc/codex/config.toml, which a person's own config.toml can change.
+  codex_config = <<-EOT
+    model = ${jsonencode(var.model)}
+    model_context_window = ${var.context_tokens}
+
+    [analytics]
+    enabled = false
+
+    # The gateway serves only function tools, and Codex sends this one in a namespace.
+    [tools]
+    experimental_request_user_input = { enabled = false }
+
+    [projects."/home/coder"]
+    trust_level = "trusted"
+  EOT
+  # /etc/codex/requirements.toml, which no config.toml overrides. An empty mcp_servers allows none, since Codex sends
+  # an MCP server's tools in a namespace too.
+  codex_requirements = <<-EOT
+    model_provider = "l8s"
+    allowed_model_providers = ["l8s"]
+    check_for_update_on_startup = false
+    allowed_web_search_modes = ["disabled"]
+    allow_login_shell = false
+    allow_managed_hooks_only = true
+    mcp_servers = {}
+    ${data.coder_parameter.permissions.value == "ask" ? "allowed_approval_policies = [\"untrusted\", \"on-request\"]" : ""}
+
+    [features]
+    multi_agent = false
+    goals = false
+
+    [feedback]
+    enabled = false
+
+    [otel]
+    exporter = "none"
+    trace_exporter = "none"
+    metrics_exporter = "none"
+
+    [model_providers.l8s]
+    name = "Lemonnetes"
+    base_url = ${jsonencode("${var.gateway}/v1")}
+    wire_api = "responses"
+
+    [model_providers.l8s.auth]
+    command = "printenv"
+    args = ["ANTHROPIC_AUTH_TOKEN"]
+  EOT
 }
 
 resource "coder_agent" "main" {
@@ -123,12 +171,22 @@ resource "coder_agent" "main" {
   startup_script_behavior = "blocking"
 }
 
+resource "coder_app" "codex" {
+  agent_id     = coder_agent.main.id
+  slug         = "codex"
+  display_name = "Codex"
+  icon         = "/icon/openai.svg"
+  command      = data.coder_parameter.permissions.value == "agentic" ? "codex --dangerously-bypass-approvals-and-sandbox" : "codex"
+  order        = 1
+}
+
 resource "coder_app" "claude" {
   agent_id     = coder_agent.main.id
   slug         = "claude"
   display_name = "Claude Code"
   icon         = "/icon/claude.svg"
   command      = "claude"
+  order        = 2
 }
 
 resource "kubernetes_persistent_volume_claim_v1" "home" {
@@ -183,12 +241,12 @@ resource "kubernetes_deployment_v1" "main" {
           }
         }
         # Managed settings can't come from the home folder, which the agent writes, so the mode's rules, the gateway as the
-        # one endpoint Claude Code may use, and its tools as the one MCP server, go from here into a volume the agent's
-        # container sees read-only, as do the image's shell startup files, over the home folder's.
+        # one endpoint the agents may use, and its tools as Claude Code's one MCP server, go from here into a volume the
+        # agent's container sees read-only, as do the image's shell startup files, over the home folder's.
         init_container {
           name    = "mode"
           image   = var.image
-          command = ["sh", "-c", "mkdir -p /managed/settings.d && cp \"/etc/claude-code/$MODE.json\" /managed/settings.d/ && printf '%s\\n' \"$PIN\" > /managed/settings.d/gateway.json && printf '%s\\n' \"$MCP\" > /managed/mcp.json && mkdir -p /managed/home && cd /etc/skel && cp ${join(" ", local.startup_files)} /managed/home/"]
+          command = ["sh", "-c", "mkdir -p /managed/settings.d && cp \"/etc/claude-code/$MODE.json\" /managed/settings.d/ && printf '%s\\n' \"$PIN\" > /managed/settings.d/gateway.json && printf '%s\\n' \"$MCP\" > /managed/mcp.json && mkdir -p /managed/codex && printf '%s' \"$CODEX_CONFIG\" > /managed/codex/config.toml && printf '%s' \"$CODEX_REQUIREMENTS\" > /managed/codex/requirements.toml && mkdir -p /managed/home && cd /etc/skel && cp ${join(" ", local.startup_files)} /managed/home/"]
           env {
             name  = "MODE"
             value = data.coder_parameter.permissions.value
@@ -200,6 +258,14 @@ resource "kubernetes_deployment_v1" "main" {
           env {
             name  = "MCP"
             value = jsonencode({ mcpServers = { l8s = { type = "http", url = "${var.gateway}/mcp", headers = { Authorization = "Bearer $${L8S_KEY}" } } } })
+          }
+          env {
+            name  = "CODEX_CONFIG"
+            value = local.codex_config
+          }
+          env {
+            name  = "CODEX_REQUIREMENTS"
+            value = local.codex_requirements
           }
           security_context {
             run_as_non_root            = true
@@ -248,6 +314,10 @@ resource "kubernetes_deployment_v1" "main" {
               }
             }
           }
+          env {
+            name  = "CODEX_CA_CERTIFICATE"
+            value = "/etc/l8s/ca.crt"
+          }
           dynamic "env" {
             for_each = local.claude_code
             content {
@@ -284,6 +354,12 @@ resource "kubernetes_deployment_v1" "main" {
             name       = "managed-settings"
             mount_path = "/etc/claude-code/managed-mcp.json"
             sub_path   = "mcp.json"
+            read_only  = true
+          }
+          volume_mount {
+            name       = "managed-settings"
+            mount_path = "/etc/codex"
+            sub_path   = "codex"
             read_only  = true
           }
           dynamic "volume_mount" {

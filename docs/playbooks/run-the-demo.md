@@ -69,7 +69,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
    ```
 
    The chat shows its call, `l8s_docs-fetch_fetch`, then streams an answer from the page.
-3. **Claude Code at work:** in the workspace's **Terminal**, not its **Claude Code** button ([why](agents-with-coder.md#open-claude-code)), run:
+3. **Claude Code at work:** in the workspace's **Terminal**, not its **Claude Code** button ([why](agents-with-coder.md#open-codex-or-claude-code)), run:
 
    ```bash
    cd lemonnetes

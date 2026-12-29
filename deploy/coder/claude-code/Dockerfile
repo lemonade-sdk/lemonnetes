@@ -1,5 +1,5 @@
 # The workspace: docker build -t l8s-claude-code deploy/coder/claude-code, with BuildKit, for COPY --chmod.
-# Its tools without Claude Code, as CI checks them: docker build --target tools deploy/coder/claude-code
+# Its tools without Claude Code and Codex, as CI checks them: docker build --target tools deploy/coder/claude-code
 FROM docker.io/helmunittest/helm-unittest:4.3.2-1.3.0@sha256:417b0cd795f7448a0489d4434997b032074a8c89268abc35f37a334621dd224e AS unittest
 
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS tools
@@ -37,6 +37,13 @@ RUN curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1
   && echo "7c9da03e96071b6ae1e235cd284e38ac88560270ad0edc3aeaf53eeb2e124511  /tmp/claude.tgz" | sha256sum -c - \
   && tar -xzf /tmp/claude.tgz -C /usr/local/bin --strip-components=1 package/claude \
   && rm /tmp/claude.tgz
+# Codex's Linux build from npm, in its package's layout, by which it finds its ripgrep; without its voice libraries.
+RUN curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o /tmp/codex.tgz https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz \
+  && echo "237ce4730665925c4d49d870daf3a26605a24fdc60987abc939c47085ab44571  /tmp/codex.tgz" | sha256sum -c - \
+  && mkdir /usr/local/lib/codex \
+  && tar -xzf /tmp/codex.tgz -C /usr/local/lib/codex --strip-components=3 --exclude='*/voice/*' package/vendor/x86_64-unknown-linux-musl \
+  && ln -s /usr/local/lib/codex/bin/codex /usr/local/bin/codex \
+  && rm /tmp/codex.tgz
 # Root's, so the agent can't widen its own permissions. ask.json or agentic.json applies only where the template, for
 # the workspace's mode, puts it among the managed settings.
 COPY managed-settings.json ask.json agentic.json /etc/claude-code/

@@ -414,7 +414,7 @@ if [ "$agent" != connected ]; then
   exit 1
 fi
 
-echo "== demo's agent's answer through the gateway, and what the workspace reaches"
+echo "== demo's agents' answers through the gateway, and what the workspace reaches"
 "$coder" ssh demo -- sh -s < "$workspace/check.sh"
 echo "== The template's managed settings and the image's shell startup files in demo, each read-only"
 "$coder" ssh demo -- sh -s "$gateway_url" <<'EOF'
@@ -429,8 +429,10 @@ settings=/etc/claude-code/managed-settings.d
 grep -qF "\"$1\"" "$settings/gateway.json" || { echo "demo: gateway.json doesn't pin $1" >&2; exit 1; }
 grep -qF "\"$1/mcp\"" /etc/claude-code/managed-mcp.json || { echo "demo: managed-mcp.json lacks $1/mcp" >&2; exit 1; }
 [ -f "$settings/ask.json" ] || [ -f "$settings/agentic.json" ] || { echo "demo: no mode's rules in $settings" >&2; exit 1; }
+grep -qF "base_url = \"$1/v1\"" /etc/codex/requirements.toml || { echo "demo: Codex's requirements.toml doesn't pin $1/v1" >&2; exit 1; }
 refused touch "$settings/added.json"
 refused touch /etc/claude-code/managed-mcp.json
+refused touch /etc/codex/requirements.toml
 for file in .bash_profile .profile .bashrc .bash_logout; do
   cmp -s ~/"$file" "/etc/skel/$file" || { echo "demo: ~/$file isn't the image's" >&2; exit 1; }
   refused mv ~/"$file" ~/"$file.moved"

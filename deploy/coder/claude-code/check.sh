@@ -1,5 +1,20 @@
 #!/bin/sh
 set -eu
+# Codex with the template's config and its own prompt and tools, all of which the gateway must take.
+status=0
+events=$(codex exec --json --skip-git-repo-check "Reply with exactly one word: pong" < /dev/null) || status=$?
+printf '%s\n' "$events" | python3 -c '
+import json, os, sys
+status = int(sys.argv[1])
+model = os.environ["ANTHROPIC_MODEL"]
+events = [json.loads(line) for line in sys.stdin if line.startswith("{")]
+answer = "".join(e["item"].get("text") or "" for e in events
+                 if e.get("type") == "item.completed" and e["item"].get("type") == "agent_message")
+print(f"{model} answered Codex {answer!r}", flush=True)
+if status or not answer.strip() or not any(e.get("type") == "turn.completed" for e in events):
+    print(json.dumps(events)[-2000:], file=sys.stderr)
+    sys.exit(f"codex exited {status}; Codex needs a nonempty answer from {model}")
+' "$status"
 # A short system prompt and no tools, so a small model's context and a CPU's prefill take the request. Any answer
 # passes: what a small model says isn't the demo's to check. Lemonade's Messages API reports 0 output tokens, so
 # modelUsage proves nothing.

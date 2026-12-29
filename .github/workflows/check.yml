@@ -937,7 +937,7 @@ jobs:
           echo "From a pod no policy holds, the workspace's DNS probe gets: $(paste -sd ' ' <<< "$control")"
           grep -qx sent <<< "$control" && grep -qx ' *12 34' <<< "$control"
 
-      - name: The demo again, with Claude Code's own image, while alice's key closes, which gives her workspace a new key
+      - name: The demo again, with the agents' own image, Codex and Claude Code each answering, while alice's key closes, which gives her workspace a new key
         if: matrix.shard == 'apps'
         timeout-minutes: 25
         run: |
