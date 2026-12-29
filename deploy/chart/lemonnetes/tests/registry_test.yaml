@@ -413,7 +413,7 @@ tests:
           pattern: 'oras manifest delete --force --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin "\$registry/\$repository:\$tag"'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'printf ''%s\\n'' \$declared > /record/repositories.txt\n'
+          pattern: 'printf ''%s\\n'' \$declared > /record/repositories.txt.new\nmv /record/repositories.txt.new /record/repositories.txt\n'
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
           content:

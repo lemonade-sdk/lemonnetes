@@ -1569,7 +1569,8 @@ its release declares, it also deletes the models and builds that neither those n
           done
         done
       fi
-      printf '%s\n' $declared > /record/repositories.txt
+      printf '%s\n' $declared > /record/repositories.txt.new
+      mv /record/repositories.txt.new /record/repositories.txt
       {{- end }}
   env:
     - name: HOME
