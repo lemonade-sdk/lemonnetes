@@ -897,6 +897,32 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "run by the_system_time_zone_is_the_one_tz_names"]
+    fn the_system_time_zone_s_offset() {
+        let offset =
+            TimeZone::try_system().map(|zone| zone.to_offset(Timestamp::UNIX_EPOCH).seconds());
+        println!("offset {offset:?}");
+    }
+
+    #[test]
+    fn the_system_time_zone_is_the_one_tz_names() {
+        // In a process of its own, since TZ is the process's; jiff reads TZ first on every OS.
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--ignored",
+                "--exact",
+                "cmd::watch::tests::the_system_time_zone_s_offset",
+                "--nocapture",
+            ])
+            .env("TZ", "America/Denver")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&ran.stdout);
+        // Mountain Standard Time, 7 hours behind UTC, at the Unix epoch.
+        assert!(stdout.contains("offset Ok(-25200)"), "{stdout}");
+    }
+
+    #[test]
     fn each_request_is_one_line_once_it_ends_with_who_sent_it_and_how_it_ended() {
         let mut trace = Trace::default();
         let lines: Vec<String> = LOG

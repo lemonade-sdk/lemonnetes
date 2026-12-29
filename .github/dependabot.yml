@@ -65,6 +65,10 @@ updates:
     rebase-strategy: disabled
     cooldown:
       default-days: 7
+    ignore:
+      # The CLI's jiff only turns on features of k8s-openapi's, so it moves with k8s-openapi's, not on its own.
+      - dependency-name: jiff
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: rust-toolchain
     directory: /crates
