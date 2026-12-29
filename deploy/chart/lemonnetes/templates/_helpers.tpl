@@ -1559,13 +1559,16 @@ its release declares, it also deletes the models and builds that neither those n
       done
       {{- end }}
       {{- if $collects }}
-      {{- /* A revision late, as the models' volume: kept are this revision's and the last successful one's, so a rollback still finds the images it pulls. */}}
+      {{- /* A revision late, as the models' volume: kept are this revision's, the last successful one's, and those of every
+      attempt since, whose workloads a failed hook may have left, so a rollback or a retry still finds the images it pulls. */}}
       registry=l8s-registry.{{ .Release.Namespace }}.svc:5000
       declared=" {{ $declared | sortAlpha | uniq | join " " }} "
       {{- /* Its Job's download makes the record's folder, so a release that never downloaded has none to write. */}}
       [ -w /record ] || { echo "l8s: this release hasn't downloaded yet, so the registry keeps what it holds"; exit 0; }
+      pending=
+      [ ! -f /record/pending.txt ] || pending=$(tr '\n' ' ' < /record/pending.txt)
       if [ -f /record/repositories.txt ]; then
-        kept="$declared$(tr '\n' ' ' < /record/repositories.txt) "
+        kept="$declared$(tr '\n' ' ' < /record/repositories.txt) $pending "
         for prefix in l8s/models l8s/builds; do
           listed=$(oras repo ls --ca-file /etc/l8s-registry/ca.crt "$registry/$prefix") ||
             { echo "l8s: the registry didn't list $prefix, so what no revision declares there stays"; continue; }
@@ -1575,16 +1578,19 @@ its release declares, it also deletes the models and builds that neither those n
             tags=$(oras repo tags --ca-file /etc/l8s-registry/ca.crt "$registry/$repository") ||
               { echo "l8s: the registry didn't list $repository's tags, so it stays"; continue; }
             [ -n "$tags" ] || continue
+            failed=
             for tag in $tags; do
               oras manifest delete --force --ca-file /etc/l8s-registry/ca.crt --username {{ $user }} --password-stdin "$registry/$repository:$tag" \
-                < /etc/l8s-registry-push/password || echo "l8s: $repository:$tag stays in the registry, for the reason ORAS gives above"
+                < /etc/l8s-registry-push/password ||
+                { failed=1; echo "l8s: $repository:$tag stays in the registry, for the reason ORAS gives above"; }
             done
-            echo "l8s: deleted $repository from the registry, which neither this revision nor the last that succeeded declares"
+            [ -z "$failed" ] || continue
+            echo "l8s: deleted $repository from the registry, which no revision since the last that succeeded declares"
           done
         done
       fi
-      {{- /* The registry-record Job commits it once the release succeeds, so a failed upgrade's retry still keeps what's deployed. */}}
-      printf '%s\n' $declared > /record/pending.txt.new
+      {{- /* The registry-record Job commits it once the release and every other post hook succeed, so a failed upgrade's retry still keeps what's deployed. */}}
+      printf '%s\n' $declared $pending | sort -u > /record/pending.txt.new
       mv /record/pending.txt.new /record/pending.txt
       {{- end }}
   env:

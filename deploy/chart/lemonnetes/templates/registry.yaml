@@ -96,7 +96,8 @@ spec:
           protocol: TCP
 {{- if .Values.hostKinds }}
 ---
-{{- /* Commits the download Job's pending record of what the registry must keep, once the release has succeeded. */}}
+{{- /* Commits the download Job's pending record of what the registry must keep, last of the post hooks, so only once
+the release and every other hook, as the start Job, have succeeded: Helm stops at the first that fails. */}}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -106,7 +107,7 @@ metadata:
     {{- include "l8s.chartLabels" . | nindent 4 }}
   annotations:
     helm.sh/hook: post-install,post-upgrade,post-rollback
-    helm.sh/hook-weight: "7"
+    helm.sh/hook-weight: "20"
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 spec:
   backoffLimit: 2
