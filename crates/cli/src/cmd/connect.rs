@@ -215,7 +215,7 @@ impl Request {
             Some(session) => {
                 eprintln!(
                     "Secret {target} keeps its live key, expiring at {}; l8s key rotate --secret {target} replaces it.",
-                    session.spec.expires_at.0
+                    session.spec.expiration_time.0
                 );
                 session.name_any()
             }
@@ -621,7 +621,7 @@ mod tests {
                         "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
                         "kind": "User", "name": user, "uid": "u",
                     }]},
-                    "spec": {"label": label, "expiresAt": "2100-01-01T00:00:00Z"},
+                    "spec": {"label": label, "expirationTime": "2100-01-01T00:00:00Z"},
                 }))
                 .unwrap(),
             )

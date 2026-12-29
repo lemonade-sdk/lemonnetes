@@ -185,7 +185,7 @@ pub async fn create_key(
         },
         spec: SessionSpec {
             label,
-            expires_at: Time(expires_at),
+            expiration_time: Time(expires_at),
         },
     };
     let params = PostParams {
@@ -329,7 +329,7 @@ impl Issuer {
                 .map_err(|e| refusal(&e, &format!("reading the Session of {target}'s key")))?
                 .filter(|s| {
                     s.metadata.deletion_timestamp.is_none()
-                        && s.spec.expires_at.0 > Timestamp::now()
+                        && s.spec.expiration_time.0 > Timestamp::now()
                 }),
             None => None,
         };

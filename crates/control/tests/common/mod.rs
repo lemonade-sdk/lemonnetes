@@ -74,7 +74,7 @@ pub fn session(key: &str, owner: &User, label: &[&str]) -> Session {
         },
         spec: SessionSpec {
             label: label.iter().map(|c| (*c).to_owned()).collect(),
-            expires_at: Time(Timestamp::now() + SignedDuration::from_hours(24)),
+            expiration_time: Time(Timestamp::now() + SignedDuration::from_hours(24)),
         },
     }
 }

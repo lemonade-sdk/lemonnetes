@@ -18,7 +18,7 @@ KEY_EXPIRED=l8s-$(openssl rand -hex 32)
 expired=$(printf '%s' "$KEY_EXPIRED" | sha256sum | cut -d' ' -f1)
 uid=$(kubectl -n lemonade get user bob -o jsonpath='{.metadata.uid}')
 kubectl -n lemonade create --as ci-operator --as-group l8s:operators -f - <<YAML
-{apiVersion: l8s.lemonade-server.ai/v1alpha1, kind: Session, spec: {label: [legal], expiresAt: "2026-01-01T00:00:00Z"},
+{apiVersion: l8s.lemonade-server.ai/v1alpha1, kind: Session, spec: {label: [legal], expirationTime: "2026-01-01T00:00:00Z"},
  metadata: {name: $expired, ownerReferences: [{apiVersion: l8s.lemonade-server.ai/v1alpha1, kind: User, name: bob, uid: $uid}]}}
 YAML
 export KEY_PUBLIC KEY_FINANCE KEY_FINANCE_LEGAL KEY_LEGAL KEY_CLOSED KEY_EXPIRED KEYS_PEOPLE

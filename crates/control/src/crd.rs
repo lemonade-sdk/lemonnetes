@@ -53,7 +53,7 @@ pub struct UserSpec {
     category = "l8s",
     printcolumn = r#"{"name":"User","type":"string","jsonPath":".metadata.ownerReferences[0].name"}"#,
     printcolumn = r#"{"name":"Label","type":"string","jsonPath":".spec.label"}"#,
-    printcolumn = r#"{"name":"Expires","type":"string","jsonPath":".spec.expiresAt"}"#,
+    printcolumn = r#"{"name":"Expires","type":"string","jsonPath":".spec.expirationTime"}"#,
     printcolumn = r#"{"name":"Age","type":"date","jsonPath":".metadata.creationTimestamp"}"#
 )]
 #[x_kube(validation = Rule::new("self == oldSelf").message("a session never changes"))]
@@ -65,7 +65,7 @@ pub struct SessionSpec {
     /// When the key stops working, by control's clock, so leave a margin for clock skew. It
     /// stops at the API server's `creationTimestamp` plus the install's maximum lifetime if
     /// that's earlier, and control deletes the session after.
-    pub expires_at: Time,
+    pub expiration_time: Time,
 }
 
 /// The Node label a cluster admin sets to make a Node a host of a kind, which `NodeRestriction`

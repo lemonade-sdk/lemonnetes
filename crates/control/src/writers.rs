@@ -162,7 +162,7 @@ impl Control {
             .iter()
             // One already being deleted waits for a finalizer, which a DELETE won't hurry.
             .filter(|s| s.meta().deletion_timestamp.is_none())
-            .filter(|s| s.spec.expires_at.0.min(self.latest(s)) <= now)
+            .filter(|s| s.spec.expiration_time.0.min(self.latest(s)) <= now)
             .map(|s| (s.name_any(), s.uid()))
             .collect();
         for (name, uid) in ended {
@@ -660,7 +660,7 @@ mod tests {
             },
             spec: SessionSpec {
                 label: Vec::new(),
-                expires_at: Time(Timestamp::now() - SignedDuration::from_mins(1)),
+                expiration_time: Time(Timestamp::now() - SignedDuration::from_mins(1)),
             },
         })
     }

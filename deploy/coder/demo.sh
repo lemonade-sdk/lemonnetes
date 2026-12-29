@@ -179,7 +179,7 @@ live_key() {
   if [ -n "$issuer" ]; then
     old=$(jq -b -r .data.key <<< "$secret" | base64 -d | sha256sum | cut -d' ' -f1) || exit 2
     session=$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" --ignore-not-found -o json |
-      jq -b -r 'select(.metadata.deletionTimestamp == null and (.spec.expiresAt | fromdateiso8601) > now) | .metadata.name') || exit 2
+      jq -b -r 'select(.metadata.deletionTimestamp == null and (.spec.expirationTime | fromdateiso8601) > now) | .metadata.name') || exit 2
   fi
 }
 

@@ -839,7 +839,7 @@ jobs:
           metadata:
             name: $expired
             ownerReferences: [{apiVersion: l8s.lemonade-server.ai/v1alpha1, kind: User, name: audit-probe, uid: $uid}]
-          spec: {label: [], expiresAt: "2026-01-01T00:00:00Z"}
+          spec: {label: [], expirationTime: "2026-01-01T00:00:00Z"}
           EOF
           kubectl -n lemonade wait --for=delete "session/$expired" --timeout=2m
           kubectl -n lemonade get secret lemonade-api-key -o name

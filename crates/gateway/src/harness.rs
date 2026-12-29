@@ -370,7 +370,7 @@ pub(crate) fn session(user: &User, key: &str, label: &str) -> Session {
         },
         spec: SessionSpec {
             label: vec![label.to_owned()],
-            expires_at: Time(Timestamp::now() + SignedDuration::from_hours(1)),
+            expiration_time: Time(Timestamp::now() + SignedDuration::from_hours(1)),
         },
     }
 }
@@ -509,7 +509,7 @@ pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node
         },
         spec: SessionSpec {
             label: vec!["finance".to_owned()],
-            expires_at: Time(Timestamp::now() + SignedDuration::from_hours(1)),
+            expiration_time: Time(Timestamp::now() + SignedDuration::from_hours(1)),
         },
     };
     let model = Model {

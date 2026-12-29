@@ -166,10 +166,10 @@ impl Control {
         })
     }
 
-    /// Whether `session` is before its `expiresAt`, and that within the maximum lifetime from
+    /// Whether `session` is before its `expirationTime`, and that within the maximum lifetime from
     /// its creation, whatever created it.
     fn unexpired(&self, session: &Session) -> Result<(), Denial> {
-        let expires_at = session.spec.expires_at.0;
+        let expires_at = session.spec.expiration_time.0;
         if expires_at <= Timestamp::now() {
             return Err(Denial::SessionExpired);
         }

@@ -111,7 +111,7 @@
             "type": "string"
           },
           {
-            "jsonPath": ".spec.expiresAt",
+            "jsonPath": ".spec.expirationTime",
             "name": "Expires",
             "type": "string"
           },
@@ -129,7 +129,7 @@
               "spec": {
                 "description": "One conversation's key, named by the key's SHA-256 in lowercase hex and owned by its `User`.",
                 "properties": {
-                  "expiresAt": {
+                  "expirationTime": {
                     "description": "When the key stops working, by control's clock, so leave a margin for clock skew. It\nstops at the API server's `creationTimestamp` plus the install's maximum lifetime if\nthat's earlier, and control deletes the session after.",
                     "format": "date-time",
                     "type": "string"
@@ -148,7 +148,7 @@
                   }
                 },
                 "required": [
-                  "expiresAt",
+                  "expirationTime",
                   "label"
                 ],
                 "type": "object",

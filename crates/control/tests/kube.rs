@@ -682,7 +682,10 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         ),
         (
             &session_kind,
-            Merge(&key, json!({"spec": {"expiresAt": "2099-01-01T00:00:00Z"}})),
+            Merge(
+                &key,
+                json!({"spec": {"expirationTime": "2099-01-01T00:00:00Z"}}),
+            ),
             "a session never changes",
             None,
         ),
@@ -1454,7 +1457,7 @@ async fn only_the_oldest_gateway_pod_writes_and_it_stops_at_its_sigterm() {
             .contains_key("l8s.lemonade-server.ai/defaults")
     };
     let mut expired = common::session("key-b", &bob, &["finance"]);
-    expired.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_mins(1));
+    expired.spec.expiration_time = Time(Timestamp::now() - SignedDuration::from_mins(1));
     let expired = cluster.create(&expired).await;
     cluster.create(&model("qwen3", MODEL, &["finance"])).await;
     for control in [&old, &new] {
@@ -1526,7 +1529,7 @@ async fn control_sweeps_ended_sessions_on_its_rbac() {
     );
     let bob = cluster.create(&user("bob", &["finance"])).await;
     let mut expired = common::session("key-b", &bob, &["finance"]);
-    expired.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_mins(1));
+    expired.spec.expiration_time = Time(Timestamp::now() - SignedDuration::from_mins(1));
     let expired = cluster.create(&expired).await;
     let as_control = impersonating(cluster.config.clone(), &account, &[]);
     let (_control, _running) = cluster.control(as_control).await;
@@ -1538,7 +1541,7 @@ async fn control_sweeps_ended_sessions_on_its_rbac() {
         )
         .await;
     let mut late = common::session("key-late", &bob, &["finance"]);
-    late.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_mins(1));
+    late.spec.expiration_time = Time(Timestamp::now() - SignedDuration::from_mins(1));
     let late = cluster.create(&late).await;
     cluster
         .until_gone(
@@ -1866,7 +1869,7 @@ async fn only_operators_create_sessions_each_with_one_user_owner() {
         .unwrap();
     let maximum = SignedDuration::try_from(DEFAULT_MAX_SESSION_LIFETIME).unwrap();
     let mut over = cluster.here(&common::session("key-over", &bob, &["finance"]));
-    over.spec.expires_at = Time(Timestamp::now() + maximum + SignedDuration::from_hours(24));
+    over.spec.expiration_time = Time(Timestamp::now() + maximum + SignedDuration::from_hours(24));
     as_operator
         .create(&PostParams::default(), &over)
         .await

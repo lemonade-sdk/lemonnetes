@@ -2103,6 +2103,27 @@ mod tests {
     }
 
     #[test]
+    fn a_session_this_version_can_t_read_stops_the_upgrade() {
+        let session = |field: &str| -> DynamicObject {
+            serde_json::from_value(json!({
+                "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+                "kind": "Session",
+                "metadata": {"name": field, "namespace": "lemonade"},
+                "spec": {"label": [], field: "2099-01-01T00:00:00Z"}
+            }))
+            .unwrap()
+        };
+        let sessions = [session("expirationTime"), session("expiresAt")];
+        assert_eq!(failing::<Session>(&sessions), 1);
+        assert_eq!(
+            refusals(failing::<Session>(&sessions), 0),
+            [
+                "1 Sessions were issued by an earlier version, and this one can't read them, so the gateway would refuse every request: delete them with kubectl delete sessions.l8s.lemonade-server.ai -A --all, then issue new keys after the upgrade with l8s key create"
+            ]
+        );
+    }
+
+    #[test]
     fn a_tool_in_a_shape_this_version_can_t_read_stops_the_upgrade() {
         let tool = |isolation: &str| -> DynamicObject {
             serde_json::from_value(json!({

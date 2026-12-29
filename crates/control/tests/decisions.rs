@@ -292,7 +292,7 @@ async fn each_change_is_checked_at_a_started_requests_end_and_at_the_keys_next_r
             "bob's Session expired",
             None,
             bobs(Box::new(|s| {
-                s.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_secs(1));
+                s.spec.expiration_time = Time(Timestamp::now() - SignedDuration::from_secs(1));
             })),
             "session_expired",
             "session_expired",
@@ -303,7 +303,7 @@ async fn each_change_is_checked_at_a_started_requests_end_and_at_the_keys_next_r
             None,
             bobs(Box::new(move |s| {
                 let created = s.creation_timestamp().unwrap().0;
-                s.spec.expires_at = Time(created + maximum + SignedDuration::from_hours(1));
+                s.spec.expiration_time = Time(created + maximum + SignedDuration::from_hours(1));
             })),
             "expiry_beyond_maximum",
             "expiry_beyond_maximum",
@@ -1078,7 +1078,7 @@ async fn a_request_ends_whatever_has_become_of_its_session() {
         .unwrap()
         .request;
     let mut expired = session("key-a", &user("alice", &["finance", "legal"]), &["finance"]);
-    expired.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_secs(1));
+    expired.spec.expiration_time = Time(Timestamp::now() - SignedDuration::from_secs(1));
     put(&mut world.sessions, expired);
     assert_eq!(
         denial(

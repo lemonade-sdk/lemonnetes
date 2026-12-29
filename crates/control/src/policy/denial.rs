@@ -8,10 +8,10 @@ pub enum Denial {
     UserRevoked,
     /// The session was deleted, or deleted and created again.
     SessionClosed,
-    /// The session is past its `expiresAt`.
+    /// The session is past its `expirationTime`.
     SessionExpired,
     /// A session would live past the install's maximum lifetime from its creation: `latest` is
-    /// the latest `expiresAt` allowed.
+    /// the latest `expirationTime` allowed.
     ExpiryBeyondMaximum {
         latest: String,
     },

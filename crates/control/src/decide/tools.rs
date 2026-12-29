@@ -312,7 +312,7 @@ mod tests {
                 },
                 spec: SessionSpec {
                     label: label.iter().map(|t| (*t).to_owned()).collect(),
-                    expires_at: Time(Timestamp::now() + SignedDuration::from_mins(30)),
+                    expiration_time: Time(Timestamp::now() + SignedDuration::from_mins(30)),
                 },
             };
             sessions_writer.apply_watcher_event(&watcher::Event::Apply(session));

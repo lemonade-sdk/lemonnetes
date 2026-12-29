@@ -789,7 +789,7 @@ async fn key_close_takes_a_unique_start_of_an_id() {
                 &Patch::Apply(json!({
                     "apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": "Session",
                     "metadata": {"name": id},
-                    "spec": {"label": [], "expiresAt": "2099-01-01T00:00:00Z"}
+                    "spec": {"label": [], "expirationTime": "2099-01-01T00:00:00Z"}
                 })),
             )
             .await
