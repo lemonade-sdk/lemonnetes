@@ -7,8 +7,8 @@ use std::fmt;
 use http::StatusCode;
 use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, SeqAccess, Visitor};
-use serde_json::Value;
 use serde_json::value::RawValue;
+use serde_json::{Value, json};
 
 use crate::fields::chat::{ChatToolCall, chat_tool_names, inline, not_inline, within_chat_shapes};
 use crate::fields::{All, Entries, Entry, MAX_ENTRIES, Replaced, Shaped, object, top_level};
@@ -243,6 +243,58 @@ fn flattened(tools: &str) -> Result<Option<(String, Namespaced)>, Refusal> {
     Ok(Some((format!("[{}]", out.join(",")), Namespaced(namespaced))))
 }
 
+/// A chosen function that names its namespace, as `{"type": "function", "name", "namespace"}` or with
+/// both in `function`, as a chat tool choice of its flat name; `None` if it names none.
+fn flat_function(entry: &str) -> Option<String> {
+    let fields = top_level(entry.as_bytes()).ok()?;
+    let text = |fields: &[(String, &RawValue)], name: &str| {
+        let raw = fields.iter().find(|(k, _)| k == name)?.1;
+        serde_json::from_str::<String>(raw.get()).ok()
+    };
+    if text(&fields, "type")? != "function" {
+        return None;
+    }
+    let function = fields
+        .iter()
+        .find(|(k, _)| k == "function")
+        .and_then(|(_, v)| top_level(v.get().as_bytes()).ok());
+    let (namespace, name) = if let (Some(namespace), Some(name)) = (text(&fields, "namespace"), text(&fields, "name")) {
+        (namespace, name)
+    } else {
+        let function = function.as_deref()?;
+        (text(function, "namespace")?, text(function, "name")?)
+    };
+    let named = json!({"name": format!("{namespace}__{name}")}).to_string();
+    Some(object(
+        &fields,
+        &[("name", None), ("namespace", None), ("function", Some(named))],
+    ))
+}
+
+/// A tool choice with each function it names by its namespace named by its flat name instead;
+/// `None` if it names none so.
+fn flat_choice(choice: &str) -> Option<String> {
+    if let Some(flat) = flat_function(choice) {
+        return Some(flat);
+    }
+    let fields = top_level(choice.as_bytes()).ok()?;
+    let allowed = fields.iter().find(|(k, _)| k == "allowed_tools")?.1;
+    let allowed_fields = top_level(allowed.get().as_bytes()).ok()?;
+    let tools = allowed_fields.iter().find(|(k, _)| k == "tools")?.1;
+    let tools: Vec<&RawValue> = serde_json::from_str(tools.get()).ok()?;
+    let flat: Vec<Option<String>> = tools.iter().map(|tool| flat_function(tool.get())).collect();
+    if flat.iter().all(Option::is_none) {
+        return None;
+    }
+    let tools: Vec<String> = flat
+        .into_iter()
+        .zip(&tools)
+        .map(|(flat, tool)| flat.unwrap_or_else(|| tool.get().to_owned()))
+        .collect();
+    let allowed = object(&allowed_fields, &[("tools", Some(format!("[{}]", tools.join(","))))]);
+    Some(object(&fields, &[("allowed_tools", Some(allowed))]))
+}
+
 /// Whether an input item is a function call naming a namespace, read without keeping the items.
 struct NamespacedCalls(bool);
 
@@ -390,13 +442,31 @@ pub(crate) fn within_responses_shapes<'a>(
         })?;
         set.push(("input", Some(input)));
     }
-    // The tool choice and response format go on as they came.
+    // The tool choice and response format go on as they came, but a choice of a namespace's
+    // function by its namespace, which names it by its flat name.
+    let choice = fields
+        .iter()
+        .find(|(k, _)| k == "tool_choice")
+        .and_then(|(_, v)| flat_choice(v.get()));
+    let flattened_choice = choice.as_deref().map(serde_json::from_str::<&RawValue>).transpose();
+    let flattened_choice = flattened_choice
+        .map_err(|_| Refusal::new(StatusCode::BAD_REQUEST, "invalid_body", "tool_choice is an object"))?;
     let copied: Vec<(String, &RawValue)> = fields
         .iter()
         .filter(|(k, _)| matches!(k.as_str(), "tool_choice" | "response_format"))
-        .cloned()
+        .map(|(k, v)| {
+            (
+                k.clone(),
+                if k == "tool_choice" {
+                    flattened_choice.unwrap_or(v)
+                } else {
+                    v
+                },
+            )
+        })
         .collect();
     within_chat_shapes(&copied, &supplied)?;
+    set.extend(choice.map(|choice| ("tool_choice", Some(choice))));
     Ok((set, namespaced))
 }
 
