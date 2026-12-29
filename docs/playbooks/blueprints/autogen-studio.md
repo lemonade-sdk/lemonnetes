@@ -1,14 +1,12 @@
 # AutoGen Studio
 
-[AutoGen Studio](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/autogen-studio) is Microsoft's no-code studio for teams of AutoGen agents, version 0.4.2.2, for people who build agents. You build a team from agents, models, tools, and stop rules in the browser, give it a task, and watch the agents work; AMD adds a gallery of ready teams, from an assistant with a calculator to a deep-research team.
-
-Checked with its chart 0.5.9, from the commit [Run AMD's solution blueprints](README.md) names.
+[AutoGen Studio](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/autogen-studio) is Microsoft's no-code studio for teams of AutoGen agents, version 0.4.2.2. You build a team from agents, models, tools, and stop rules in the browser, give it a task, and watch the agents work. AMD adds a gallery of ready teams. Checked with its chart 0.5.9, from the commit [Run AMD's solution blueprints](README.md) names.
 
 ## What it needs
 
-- **A chat model that calls tools,** for AMD's teams: Qwen3-VL-8B-Instruct-GGUF, from the [catalog](../models.md#declare-models), AMD's own choice for Radeon GPUs. Name it in `llm.model` in [values.yaml](../../../deploy/blueprints/autogen-studio/chart/values.yaml): the start script writes it into each model of AMD's gallery. CI uses Qwen3-4B-Instruct-2507-GGUF on the CPU.
-- **For a model you add in the studio yourself:** the base URL `http://127.0.0.1:13309/v1`, the key sidecar's, and any key, which the sidecar replaces with bob's.
-- **An image you build,** with Docker, as [Build a blueprint's image](README.md#build-a-blueprints-image) says.
+- **A chat model that calls tools:** Qwen3-VL-8B-Instruct-GGUF, AMD's own choice for Radeon GPUs, named in `llm.model` in [values.yaml](../../../deploy/blueprints/autogen-studio/chart/values.yaml), which the start script writes into each model of AMD's gallery. CI uses Qwen3-4B-Instruct-2507-GGUF on the CPU.
+- **For a model you add in the studio yourself:** the base URL `http://127.0.0.1:13309/v1`, the key sidecar's, and any key.
+- **Docker,** to build the image.
 
 ## Install it
 
@@ -58,9 +56,7 @@ Forward AutoGen Studio's port. On Windows, run it in a second PowerShell window,
 kubectl -n "$ns" port-forward svc/aimsb-autogenstudio-ag 8081:8081 >/dev/null &
 ```
 
-Open `http://localhost:8081`. **Gallery** holds AMD's teams, agents, models, and tools, **Team Builder** builds and edits teams, and **Playground** runs a team on a task and shows each agent's turn.
-
-Or run the gallery's first team, one assistant with a calculator, from the shell, through AutoGen Studio's own API in its pod, and print what each agent did:
+Open `http://localhost:8081`. **Gallery** holds AMD's teams, agents, models, and tools, **Team Builder** builds and edits teams, and **Playground** runs a team on a task and shows each agent's turn. Or run the gallery's first team, one assistant with a calculator, from the shell, through AutoGen Studio's own API in its pod, and print what each agent did:
 
 ```bash
 kubectl -n "$ns" exec -i deployment/aimsb-autogenstudio-ag -c aimsb-autogenstudio -- python3 - > team.json <<'EOF'
@@ -115,23 +111,17 @@ $team = $script | kubectl -n $ns exec -i deployment/aimsb-autogenstudio-ag -c ai
 $team.messages | Where-Object type -eq "message" | ForEach-Object { $_.data | Select-Object source, type, content }
 ```
 
-**What you should see:** on kind on the CPU, with an engine of Qwen3-4B-Instruct-2507 for keys with no tags, at `engineParallel` 1 and a `ctxSize` of 32,768, each of 10 runs took 3 to 5 seconds. The model's first call named the operator `multiply` 6 times and `乘` 4 times, which the calculator refuses, then `*`, and all 10 answered 7,006,652. Asked for `1234 times 5678` instead, its first call named `times` in 4 of 10 runs, and none of those 4 got 7,006,652 from the calculator.
+**What you should see:** the answer, 7,006,652, in 3 to 5 seconds with Qwen3-4B-Instruct-2507 on kind on the CPU. In 10 runs, its first call named the operator `multiply` 6 times and `乘` 4 times, which the calculator refuses, then `*`.
 
 ## How it's wired
 
-Each agent's turn is a request, through the [key sidecar](README.md#point-a-blueprint-at-the-gateway), with the task, the conversation so far, and the agent's tools.
+Each agent's turn is a request through the [key sidecar](README.md#point-a-blueprint-at-the-gateway), with the task, the conversation so far, and the agent's tools.
 
 - **One user for everyone:** AutoGen Studio has no sign-in here, so everyone who reaches its port shares its teams and sessions.
-- **Other pages on localhost:** its API answers pages at `http://localhost:8000`, `:8001`, and `:8081`, and `http://127.0.0.1:8000`, by its CORS settings. While the port-forward runs, another app you serve at one of those addresses can use it. Stop the port-forward when you're done.
+- **Other pages on localhost:** while the port-forward runs, an app you serve at `http://localhost:8000`, `:8001`, or `:8081`, or `http://127.0.0.1:8000`, can use its API. Stop the port-forward when you're done.
 - **Code the model writes:** the gallery's Python tool runs it in AutoGen Studio's own container, as user 1000, in `/app/.coding`, with the pod's access: no internet, but the namespace, the gateway, and DNS. It's contained by Kubernetes, not sandboxed.
 - **The internet:** none, so the web-browsing and deep-research teams, and the webpage, Bing, and Google tools, can't reach the web.
 - **The teams, sessions, and messages:** in AutoGen Studio's database in `/app`, with no volume, so a restart of its pod loses them.
-
-[The blueprint's folder](../../../deploy/blueprints/autogen-studio) sets, in [chart/values.yaml](../../../deploy/blueprints/autogen-studio/chart/values.yaml) and [chart/kustomization.yaml](../../../deploy/blueprints/autogen-studio/chart/kustomization.yaml):
-
-- **The image,** `l8s-bp-autogen-studio:0.5.9`, which step 3 builds: `python:3.12-slim-bookworm`, by digest, in place of the chart's larger `python:3.12-bookworm` by tag. It holds what the chart's start script installs as root, pinned by hash, with Playwright's Chromium, and drops pip, which Trivy flags.
-- **A start script without the installs.** The chart's script runs `apt-get`, `pip install`, and `playwright install` first, which fail as user 1000. The kustomization keeps the rest, which needs `llm.model`.
-- **Memory:** 512 MiB requested, and 2 GiB at most, with a tenth of a CPU, in place of the chart's 2 GiB and a CPU. Its peak on kind was 312 MiB.
 
 ## Remove it
 

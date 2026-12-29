@@ -1,12 +1,6 @@
 # Run the demo
 
-This demo shows one team's private AI on its own hosts:
-
-- A person reads Kubernetes's documentation through a chat in Open WebUI.
-- Claude Code fixes an issue in this repository from a Coder workspace, running a check in the shared code runner.
-- A dashboard shows the hosts' GPUs and the gateway's traffic.
-
-Every request goes through the gateway, with the person's own key, to Lemonade on the hosts' GPUs, never to a cloud model.
+This demo shows one team's private AI on its own hosts. A person reads Kubernetes's documentation through a chat in Open WebUI, Claude Code fixes an issue in this repository from a Coder workspace, and a dashboard shows the hosts' GPUs and the gateway's traffic. Every request goes through the gateway, with the person's own key, to Lemonade on the hosts' GPUs, never to a cloud model.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/demo.dark.svg">
@@ -17,7 +11,7 @@ Every request goes through the gateway, with the person's own key, to Lemonade o
 
 - **Two or more Linux hosts with AMD GPUs** on one LAN, with the ports open that [Run it on several hosts](several-hosts.md) lists. [One host](#on-one-host) or [the CPU](#on-the-cpu) works too.
 - **On the K3s server:** `curl`, `git`, Docker, Helm, `kubectl`, `jq`, and `openssl`.
-- **Room for the [model](#the-demos-settings),** 23.3 GB.
+- **Room for the [model](agents-with-coder.md#on-a-gpu),** 23.3 GB.
 
 ## Set it up
 
@@ -32,9 +26,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
    engineParallel: 2
    ```
 
-   Each host's engine takes about 27.3 GiB of GPU memory, with a second slot for a subagent or another session ([why](agents-with-coder.md#run-the-demo)).
-
-   To issue keys as a cluster admin outside `l8s:operators`, act as a member:
+   Each host's engine takes about 27.3 GiB of GPU memory, with [two slots](agents-with-coder.md#on-a-gpu). To issue keys as a cluster admin outside `l8s:operators`, act as a member:
 
    ```bash
    export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators
@@ -46,7 +38,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
    deploy/coder/demo.sh --distribution k3s --release lemonade
    ```
 
-   It installs Coder, and gives alice a Coder account, a Lemonnetes User, a key, and the workspace `demo`. `deploy/coder/demo.sh --sign-ins` prints each sign-in, with Open WebUI's and Perses's after steps 5 and 6.
+   It sets up Coder and alice's workspace, `demo`, as the [agents playbook](agents-with-coder.md#run-the-demo) says. `deploy/coder/demo.sh --sign-ins` prints each sign-in, with Open WebUI's and Perses's after steps 5 and 6.
 
 3. Turn on the code runner: install agent-sandbox with [Give keys shared tools](shared-tools.md#turn-tools-on) step 1, then turn tools on for keys with no tags, such as alice's:
 
@@ -84,7 +76,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
    claude
    ```
 
-   Trust the folder, and paste [the task](#the-coding-task). Claude Code checks the refusal rule through `code-runner_run`, makes the change and its tests, runs the chart's checks, and commits. On a Strix Halo, it finished 3 of 3 runs in 4 to 21 minutes ([findings](../findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)).
+   Trust the folder, and paste [the task](#the-coding-task). Claude Code checks the refusal rule through `code-runner_run`, makes the change and its tests, runs the chart's checks, and commits ([findings](../findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)).
 4. **What the agent can't do:**
    - **Reach past the gateway,** as `demo.sh`'s last check prints:
 
@@ -168,17 +160,11 @@ Do these steps in order:
 
 ### Watch the requests
 
-Run `l8s watch` on the K3s server, in a terminal beside the demo. It updates live:
-
-- **Engines:** each one's model, host, and tags, its slots, busy ● and free ○, and its latest tokens per second and time to first token, from Lemonade.
-- **Requests:** each request and tool call as it starts, from its person and tags through the gateway to its engine and host, moving while it runs. It settles with its outcome and time, or why it was refused, such as a closed key or no engine at the key's tags.
-- **Hosts:** each host's GPU use over time, with its GPU memory, or on a host with no GPU, the requests that ended there.
-
-Press **f**, **l**, or **h** for one person's, label's, or host's requests, again for the next, **p** to pause, and **q** to quit. Below 100 by 30, or with `--compact`, it draws a compact screen for a video's corner, legible at 60 by 18, beside the dashboards playbook's [`demo` dashboard](dashboards.md#open-it). Without a terminal, or with `--plain`, it prints a line as each request ends. It reads what `l8s status` reads, the gateway's audit lines, and Lemonade's metrics through the gateway, so it never shows a prompt, an answer, or a key.
+Run `l8s watch` on the K3s server, in a terminal beside the demo. It shows each engine's busy and free slots, each request and tool call from its person through the gateway to its engine and host, ending with its outcome, and each host's GPU use. Press **f**, **l**, or **h** for one person's, label's, or host's requests, again for the next, **p** to pause, and **q** to quit. `--plain`, or no terminal, prints a line as each request ends. It never shows a prompt, an answer, or a key.
 
 ## On one host
 
-Get the CLI as the [Quickstart](quickstart.md#1-install) does, and put the Qwen3.6-35B-A3B-GGUF entries from the agents playbook's [Run the demo](agents-with-coder.md#run-the-demo) in demo.yaml. Then run these in place of steps 1 and 2:
+Get the CLI as the [Quickstart](quickstart.md#1-install) does, and put the Qwen3.6-35B-A3B-GGUF entries from the agents playbook's [On a GPU](agents-with-coder.md#on-a-gpu) in demo.yaml. Then run these in place of steps 1 and 2:
 
 ```bash
 l8s install --model Qwen3.6-35B-A3B-GGUF
@@ -199,8 +185,6 @@ Follow [On the CPU](#on-the-cpu) in Rancher Desktop, installed as in the [Quicks
 
 ## The demo's settings
 
-- **Model:** `Qwen3.6-35B-A3B-GGUF`, unsloth's UD-Q4_K_XL GGUF with its F16 `mmproj` file, pinned by the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml).
-- **Claude Code:** the release the workspace's [Dockerfile](../../deploy/coder/claude-code/Dockerfile) pins, with answers capped at 8,192 tokens.
 - **Docs fetcher:** `kubernetes.io`, `helm.sh`, and `docs.github.com`.
 
 **If `l8s forward` can't listen on its port,** K3s's load balancer for a gateway on port 13308 also answers `localhost:13308`. Pass another port to `l8s forward --port`, and the same to `l8s env --gateway-url https://localhost:<port>/v1`.

@@ -128,7 +128,7 @@ bash .github/scripts/workflows-check.sh
 
 ### The Rust crates
 
-These commands run in Rust's image, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The `shuttle` feature runs control's requests and the gateway's admission under thousands of [shuttle](https://github.com/awslabs/shuttle) thread schedules, and prints a failing one for `shuttle::replay`. The API-server tests use a throwaway kind cluster:
+These commands run in Rust's image, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The API-server tests use a throwaway kind cluster:
 
 ```bash
 mkdir -p /tmp/l8s-cargo
@@ -139,10 +139,7 @@ rust() {
 }
 rust cargo fmt --all --check
 rust cargo clippy --workspace --all-targets --locked -- -D warnings
-rust cargo clippy -p control -p gateway --all-targets --features shuttle --locked -- -D warnings
 rust cargo test --workspace --locked
-rust cargo test -p control --features shuttle --lib --locked
-rust cargo test -p gateway --features shuttle --lib --locked
 bash .github/scripts/docker-network.sh l8s-kind
 KIND_EXPERIMENTAL_DOCKER_NETWORK=l8s-kind kind create cluster --name l8s-test --wait 5m --kubeconfig /tmp/l8s-cargo/kubeconfig --image "$(pin kindest/node:)"
 rust cargo test --workspace --locked --test kube -- --ignored

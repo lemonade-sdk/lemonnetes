@@ -6,7 +6,7 @@ area::gateway:
       - any-glob-to-any-file: crates/gateway/**
 area::control:
   - changed-files:
-      - any-glob-to-any-file: [crates/control/**, crates/policy/**, deploy/chart/lemonnetes/crds/**]
+      - any-glob-to-any-file: [crates/control/**, deploy/chart/lemonnetes/crds/**]
 area::cli:
   - changed-files:
       - any-glob-to-any-file: crates/cli/**

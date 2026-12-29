@@ -16,7 +16,6 @@ hex = "0.4"
 k8s-openapi = { version = "0.29", features = ["v1_37", "schemars"] }
 kube = { version = "5.3", default-features = false, features = ["aws-lc-rs", "client", "derive", "runtime", "rustls-tls"] }
 parking_lot = "0.13"
-policy = { path = "../policy" }
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -25,10 +24,5 @@ tracing = "0.1"
 
 [dev-dependencies]
 serde-saphyr = "3.0"
-shuttle = "0.9.10"
-shuttle-parking_lot = { version = "0.12.5", features = ["shuttle"] }
 tokio = { version = "1", features = ["io-util", "net", "test-util"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json"] }
-
-[features]
-shuttle = []

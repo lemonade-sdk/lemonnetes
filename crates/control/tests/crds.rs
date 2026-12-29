@@ -25,3 +25,30 @@ fn the_chart_s_custom_resource_definitions_are_control_s() {
         path.display()
     );
 }
+
+#[test]
+fn every_integer_has_a_format_the_api_server_checks() {
+    let text = serde_json::to_string(&definitions()).unwrap();
+    let formats: Vec<&str> = text
+        .split("\"format\":\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .filter(|format| format.contains("int"))
+        .collect();
+    assert!(
+        formats.iter().all(|f| ["int32", "int64"].contains(f)),
+        "{formats:?}"
+    );
+}
+
+#[test]
+fn every_kind_is_in_category_l8s_for_kubectl_get_l8s() {
+    for definition in definitions() {
+        assert_eq!(
+            definition.spec.names.categories,
+            Some(vec!["l8s".to_owned()]),
+            "{}",
+            definition.spec.names.kind
+        );
+    }
+}

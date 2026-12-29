@@ -239,7 +239,6 @@ dependencies = [
  "k8s-openapi",
  "kube",
  "parking_lot 0.13.0",
- "policy",
  "schemars",
  "serde",
  "serde_json",
@@ -626,7 +625,6 @@ dependencies = [
  "kube",
  "multer",
  "parking_lot 0.13.0",
- "policy",
  "prometheus-client",
  "rustls",
  "serde",
@@ -1413,10 +1411,6 @@ name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
-
-[[package]]
-name = "policy"
-version = "0.1.0"
 
 [[package]]
 name = "portable-atomic"

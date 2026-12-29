@@ -2114,9 +2114,7 @@ mod tests {
                     "capabilities": {"internet": false},
                     "approvedFor": [],
                     "isolation": isolation,
-                    "tools": ["run"],
-                    "descriptions": {"run": "Runs a program."},
-                    "inputSchemas": {"run": {"type": "object"}}
+                    "tools": [{"name": "run", "description": "Runs a program.", "inputSchema": {"type": "object"}}]
                 }
             }))
             .unwrap()
@@ -2380,8 +2378,7 @@ mod tests {
                 "metadata": {"name": "runner", "namespace": namespace},
                 "spec": {"server": {"service": {"name": "lemonade-code-runner"}, "port": 8080},
                     "capabilities": {"internet": false}, "approvedFor": [], "isolation": "perCall",
-                    "tools": ["run"], "descriptions": {"run": "Runs a program."},
-                    "inputSchemas": {"run": {"type": "object"}}}}),
+                    "tools": [{"name": "run", "description": "Runs a program.", "inputSchema": {"type": "object"}}]}}),
         ];
         for object in objects {
             let object: DynamicObject = serde_json::from_value(object).unwrap();
@@ -2453,7 +2450,7 @@ mod tests {
             "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
             "kind": "ModelDeployment",
             "metadata": {"name": "waits", "labels": {"l8s-test": "engines"}},
-            "spec": {"node": "node-a", "model": "m", "trustedFor": []}
+            "spec": {"node": "node-a", "model": "m", "trustedFor": [], "engineService": {"name": "lemonade"}}
         }))
         .unwrap();
         let api: Api<ModelDeployment> = Api::namespaced(client.clone(), namespace);

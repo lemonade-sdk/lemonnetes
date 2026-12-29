@@ -1,5 +1,5 @@
+use crate::policy::{Denial, Label};
 use k8s_openapi::jiff::Timestamp;
-use policy::{Denial, Label};
 use serde_json::{Map, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

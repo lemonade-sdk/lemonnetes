@@ -13,7 +13,7 @@ spec:
         name: view
         display:
           name: View
-          description: "With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps and tool sandboxes a person called; Agents' work is Coder workspaces, supervised, and tool sandboxes an agent called, supervised or unattended; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is sandboxes whose caller is unknown, in both People's and Agents' work."
+          description: "With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps; Agents' work is Coder workspaces, supervised; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is tool sandboxes, whose caller isn't known, in both People's and Agents' work."
         allowAllValue: false
         allowMultiple: false
         defaultValue: host
@@ -27,7 +27,7 @@ spec:
                 label: "Serving (shared)"
               - value: "people|unattributed"
                 label: "People's work"
-              - value: "agents-supervised|agents-unattended|unattributed"
+              - value: "agents-supervised|unattributed"
                 label: "Agents' work"
               - value: system
                 label: Lemonnetes system
@@ -37,7 +37,7 @@ spec:
       spec:
         display:
           name: CPU
-          description: "CPU cores in use on each host, by the View's scope. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps and tool sandboxes a person called; Agents' work is Coder workspaces, supervised, and tool sandboxes an agent called, supervised or unattended; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is sandboxes whose caller is unknown, in both People's and Agents' work."
+          description: "CPU cores in use on each host, by the View's scope. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps; Agents' work is Coder workspaces, supervised; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is tool sandboxes, whose caller isn't known, in both People's and Agents' work."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -61,7 +61,7 @@ spec:
       spec:
         display:
           name: Memory
-          description: "Memory in use on each host, by the View's scope: for pods, their working set. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps and tool sandboxes a person called; Agents' work is Coder workspaces, supervised, and tool sandboxes an agent called, supervised or unattended; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is sandboxes whose caller is unknown, in both People's and Agents' work."
+          description: "Memory in use on each host, by the View's scope: for pods, their working set. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps; Agents' work is Coder workspaces, supervised; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is tool sandboxes, whose caller isn't known, in both People's and Agents' work."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -446,7 +446,7 @@ spec:
       spec:
         display:
           name: Longest wait
-          description: "Through the gateway: the longest wait for a slot at any engine in the last 5 minutes, counting requests still waiting. Yellow from 150 s, red from 300 s, the default gateway.slotWaitSeconds, after which a request is refused as engine_busy."
+          description: "Through the gateway: the longest any request had waited for a slot at any engine, as scraped in the last 5 minutes. Yellow from 150 s, red from 300 s, the default gateway.slotWaitSeconds, after which a request is refused as engine_busy."
         plugin:
           kind: StatChart
           spec:
@@ -467,7 +467,7 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "max(l8s_gateway_engine_longest_wait_seconds)"
+                  query: "max(max_over_time(l8s_gateway_engine_longest_wait_seconds[5m]))"
     gpu-fit:
       kind: Panel
       spec:
@@ -1002,7 +1002,7 @@ spec:
       spec:
         display:
           name: Wait for an engine
-          description: "Through the gateway: how long requests admitted to each engine waited for one of its slots, at p50 and p95 over 5 minutes, and the longest wait in the last 5 minutes, counting requests still waiting; a request that waits gateway.slotWaitSeconds, 300 s by default, is refused as engine_busy and counts here too. A quiet stretch leaves a gap in the 5-minute percentiles, while the 24-hour line keeps the day's value; empty only after a day without requests."
+          description: "Through the gateway: how long requests admitted to each engine waited for one of its slots, at p50 and p95 over 5 minutes, and the longest any waiting request had waited, as scraped in the last 5 minutes; a request that waits gateway.slotWaitSeconds, 300 s by default, is refused as engine_busy and counts here too. A quiet stretch leaves a gap in the 5-minute percentiles, while the 24-hour line keeps the day's value; empty only after a day without requests."
         plugin:
           kind: TimeSeriesChart
           spec:
@@ -1045,7 +1045,7 @@ spec:
               plugin:
                 kind: PrometheusTimeSeriesQuery
                 spec:
-                  query: "max by (engine) (l8s_gateway_engine_longest_wait_seconds)"
+                  query: "max by (engine) (max_over_time(l8s_gateway_engine_longest_wait_seconds[5m]))"
                   seriesNameFormat: "{{engine}} longest in 5 min"
     duration:
       kind: Panel
