@@ -102,7 +102,7 @@ A download Job runs at every install, upgrade, and rollback. Only it, the ROCm b
 </picture>
 
 1. **Lemonade may stop,** draining its open answers, if new engine builds need its devices to install ([Engine builds, by backend](#engine-builds-by-backend)).
-2. **The download Job** downloads the models the volume lacks, installs new engine builds beside the running ones, and checks that each pinned model has exactly its pinned files. It deletes a model you no longer declare at the next upgrade, once its engines have stopped.
+2. **The download Job** downloads the models the volume lacks, installs new engine builds beside the running ones, and checks that each pinned model has exactly its pinned files. It deletes a model you no longer declare at the next upgrade, once its engines have stopped, from the volume and, with several hosts, from zot. With no models declared, it doesn't run, so the last ones stay until you declare one again.
 3. **Helm applies the release.** With Helm 4, `--wait` waits until each engine serves. Helm 3's doesn't, so check `l8s status` after it. On several hosts, or with Helm 3, install without `--wait` ([Troubleshooting](troubleshooting.md)).
 4. **Lemonade picks up the change,** restarting only as [What restarts Lemonade](#what-restarts-lemonade) says.
 5. **With the gateway, Lemonade's pod checks the pins** before it registers each model, and again within 10 s whenever a file changes. Without the gateway, it checks every pin before Lemonade starts.
