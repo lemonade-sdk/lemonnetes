@@ -396,6 +396,34 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '(?s)^set -eu\nodd=\$\(find /pack \\\( -type l -o ! -type f ! -type d \\\) \| head -n1\)\n\[ -z "\$odd" \] \|\| \{ echo "l8s: \$odd in the pack is a link or a special file, so nothing is pushed"; exit 1; \}\nfor image in /pack/\*/; do\n.*path=\$\(cat ref\)'
 
+  - it: deletes the models and builds that neither this revision nor the last that pushed declares, a revision late, and keeps its record of what it declares on the volume
+    template: download.yaml
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'declared=" l8s/builds/llamacpp/cpu l8s/builds/llamacpp/vulkan l8s/models/ggml-org/gemma-3-4b-it-gguf l8s/models/unsloth/qwen3-0.6b-gguf "\nif \[ -f /record/repositories.txt \]; then\n'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'for prefix in l8s/models l8s/builds; do\n'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'oras manifest delete --force --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin "\$registry/\$repository:\$tag"'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'printf ''%s\\n'' \$declared > /record/repositories.txt\n'
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: data
+            mountPath: /record
+            subPath: l8s/registry
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'mkdir -p /var/lib/lemonade/l8s/registry'
+
   - it: tags a build by the llama.cpp release settings name, as well as by Lemonade's image
     template: download.yaml
     set:

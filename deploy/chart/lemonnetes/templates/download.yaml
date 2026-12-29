@@ -308,6 +308,7 @@ spec:
               touch "$LEMONADE_CACHE_DIR/l8s-downloaded"
               {{- end }}
               {{- if .Values.hostKinds }}
+              mkdir -p /var/lib/lemonade/l8s/registry
               {{- include "l8s.script" (list . "pack.sh" (dict "L8S_LIST" "images.txt")) | nindent 14 }}
               {{- end }}
           env:
@@ -354,7 +355,9 @@ spec:
         {{- $images := include "l8s.images" . | fromJson }}
         {{- range $images.models }}{{ $pushed = append $pushed .path }}{{ end }}
         {{- range $images.builds }}{{ if not .family }}{{ $pushed = append $pushed .path }}{{ end }}{{ end }}
-        {{- include "l8s.pushContainer" (list . "l8s-push" $pushed) | nindent 8 }}
+        {{- $declared := list }}
+        {{- range concat (values $images.models) (values $images.builds) }}{{ $declared = append $declared (first (splitList ":" .path)) }}{{ end }}
+        {{- include "l8s.pushContainer" (list . "l8s-push" $pushed $declared) | nindent 8 }}
       {{- end }}
       volumes:
         - name: data

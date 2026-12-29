@@ -1502,10 +1502,15 @@ it names replaced. */}}
 {{- end }}
 
 {{- /* The container that pushes each image a pack left in /pack, as the only holder of user's push
-password, and deletes it: only the images in expected, the paths its Job packs. */}}
+password, and deletes it: only the images in expected, the paths its Job packs. Given the repositories
+its release declares, it also deletes the models and builds that neither those nor its last run's name. */}}
 {{- define "l8s.pushContainer" -}}
 {{- $user := index . 1 }}
 {{- $expected := index . 2 }}
+{{- $declared := list }}
+{{- if gt (len .) 3 }}
+{{- $declared = index . 3 }}
+{{- end }}
 {{- with index . 0 }}
 - name: push
   image: {{ .Values.registry.oras.image }}
@@ -1541,6 +1546,31 @@ password, and deletes it: only the images in expected, the paths its Job packs. 
         cd /
         rm -rf "$image"
       done
+      {{- if $declared }}
+      {{- /* A revision late, as the models' volume, so a rollback still finds the images it pulls. */}}
+      registry=l8s-registry.{{ .Release.Namespace }}.svc:5000
+      declared=" {{ $declared | sortAlpha | uniq | join " " }} "
+      if [ -f /record/repositories.txt ]; then
+        kept="$declared$(tr '\n' ' ' < /record/repositories.txt) "
+        for prefix in l8s/models l8s/builds; do
+          listed=$(oras repo ls --ca-file /etc/l8s-registry/ca.crt "$registry/$prefix") ||
+            { echo "l8s: the registry didn't list $prefix, so what no revision declares there stays"; continue; }
+          for name in $listed; do
+            repository=$prefix/$name
+            case "$kept" in *" $repository "*) continue ;; esac
+            tags=$(oras repo tags --ca-file /etc/l8s-registry/ca.crt "$registry/$repository") ||
+              { echo "l8s: the registry didn't list $repository's tags, so it stays"; continue; }
+            [ -n "$tags" ] || continue
+            for tag in $tags; do
+              oras manifest delete --force --ca-file /etc/l8s-registry/ca.crt --username {{ $user }} --password-stdin "$registry/$repository:$tag" \
+                < /etc/l8s-registry-push/password || echo "l8s: $repository:$tag stays in the registry, for the reason ORAS gives above"
+            done
+            echo "l8s: deleted $repository from the registry, which this revision and the last don't declare"
+          done
+        done
+      fi
+      printf '%s\n' $declared > /record/repositories.txt
+      {{- end }}
   env:
     - name: HOME
       value: /tmp
@@ -1564,6 +1594,11 @@ password, and deletes it: only the images in expected, the paths its Job packs. 
       readOnly: true
     - name: tmp
       mountPath: /tmp
+    {{- if $declared }}
+    - name: data
+      mountPath: /record
+      subPath: l8s/registry
+    {{- end }}
 {{- end }}
 {{- end }}
 
