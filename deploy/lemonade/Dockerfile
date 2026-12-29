@@ -9,7 +9,7 @@ FROM --platform=linux/amd64 ghcr.io/lemonade-sdk/lemonade-server:v2026.52.0@sha2
 
 # lemond and its CLI for each architecture, from the same release's embeddable archives, which Lemonade's release
 # builds from the tag, as it builds its image.
-FROM --platform=$BUILDPLATFORM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS lemond
+FROM --platform=$BUILDPLATFORM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS lemond
 ADD --checksum=sha256:8072987e5696494bd812352b0feda26c42929a16bae5497803072e9b7564af8c \
     https://github.com/lemonade-sdk/lemonade/releases/download/v2026.52.0/lemonade-embeddable-2026.52.0-ubuntu-x64.tar.gz /src/amd64.tar.gz
 ADD --checksum=sha256:6128a3f640904943ba797eb00e170a9e06a2aba95c621c4b70c5469174c62a7c \
@@ -22,7 +22,7 @@ RUN mkdir /out && \
 
 # Packages come from one moment of Debian's snapshot archive, its security updates included, so a rebuild installs the
 # same versions. That's HTTP, since the image has no CA certificates yet, and apt checks the snapshot's signature.
-FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS trixie
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS trixie
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ARG SNAPSHOT=20261216T000000Z
 RUN sed -i -E "s|^URIs: http://deb.debian.org/(debian(-security)?)\$|URIs: http://snapshot.debian.org/archive/\1/$SNAPSHOT|" \

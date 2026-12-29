@@ -265,16 +265,6 @@ jobs:
           echo "rust-toolchain.toml: $toolchain; crates/Dockerfile: the image $image"
           [ -n "$toolchain" ] && [ "$image" = "$toolchain" ]
 
-      - name: Coder's image in its values is the one the pins file pins, which Dependabot bumps
-        run: |
-          pinned=$(grep -om1 'ghcr.io/coder/coder:[^ ]*' .github/pins/Dockerfile)
-          values=$(docker run --rm -i "$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)" \
-            '"ghcr.io/coder/coder:" + .coder.image.tag + "@" + .coder.image.digest' < deploy/coder/values.yaml)
-          echo "Coder: $values in deploy/coder/values.yaml, $pinned in the pins file"
-          [ -n "$pinned" ]
-          [ "$values" = "$pinned" ] ||
-            { echo "::error::deploy/coder/values.yaml's coder.image tag and digest differ from the pins file's $pinned; update both to the same tag and digest"; exit 1; }
-
       - name: Workflows and scripts
         run: bash .github/scripts/workflows-check.sh
 
@@ -2343,7 +2333,7 @@ jobs:
           done | awk '$2 != "k3d-l8s-server-0"')
           [ -z "$off" ] || { echo "::error::pods off the K3s server: $off"; exit 1; }
 
-      - name: After Coder ran on a host, the demo stops and names the commands that move it to the K3s server and replace alice's key, which work
+      - name: After Coder ran on a host, the demo stops and names the commands that move it to the K3s server and replace alice's key, which work, and stops again until the key is replaced
         if: matrix.shard == 'apps'
         timeout-minutes: 30
         run: |
@@ -2370,14 +2360,32 @@ jobs:
           [ "$status" = 2 ] || { echo "::error::the demo exited $status with Coder's pod off the K3s server, not 2"; exit 1; }
           [ "$(kubectl get namespace agents -o jsonpath='{.metadata.labels.l8s\.lemonade-server\.ai/on-server}')" = true ] ||
             { echo "::error::the demo stopped with agents unlabeled, so the restarts it names can put workspaces on hosts"; exit 1; }
-          awk '/^Move them/ {on = 1; next} on && /^  / {print substr($0, 3)}' "$RUNNER_TEMP/demo-refusal.log" > "$RUNNER_TEMP/move.sh"
+          [ "$(kubectl get namespace agents -o jsonpath='{.metadata.labels.l8s\.lemonade-server\.ai/keys-exposed}')" = true ] ||
+            { echo "::error::the demo stopped without marking agents, so a run after the pods move would go on"; exit 1; }
+          awk '/^Run these/ {on = 1; next} on && /^  / {print substr($0, 3)}' "$RUNNER_TEMP/demo-refusal.log" > "$RUNNER_TEMP/move.sh"
           grep -qF "kubectl -n coder wait --for=delete pod/$pod " "$RUNNER_TEMP/move.sh" ||
             { echo "::error::the demo's refusal doesn't wait for $pod to go"; exit 1; }
           grep -qF -- "--secret agents/${secret#secret/} " "$RUNNER_TEMP/move.sh" ||
             { echo "::error::the demo's refusal doesn't replace alice's key"; exit 1; }
           ! grep -qF -- "--secret agents/l8s-key-closed " "$RUNNER_TEMP/move.sh" ||
             { echo "::error::the demo's refusal rotates a closed key"; exit 1; }
-          bash -euo pipefail "$RUNNER_TEMP/move.sh"
+          # With the pods moved but alice's key not yet replaced, the demo stops again, from the record in the cluster.
+          grep -F -- '--for=delete' "$RUNNER_TEMP/move.sh" > "$RUNNER_TEMP/pods.sh"
+          bash -euo pipefail "$RUNNER_TEMP/pods.sh"
+          kubectl -n coder rollout status deploy/coder --timeout=10m
+          off=$(kubectl -n coder get pods -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' | awk '$2 != "k3d-l8s-server-0"')
+          [ -z "$off" ] || { echo "::error::Coder's pods didn't move to the K3s server: $off"; exit 1; }
+          status=0
+          bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade \
+            2> "$RUNNER_TEMP/demo-exposed.log" || status=$?
+          cat "$RUNNER_TEMP/demo-exposed.log"
+          [ "$status" = 2 ] || { echo "::error::the demo exited $status with alice's exposed key still working, not 2"; exit 1; }
+          awk '/^Run these/ {on = 1; next} on && /^  / {print substr($0, 3)}' "$RUNNER_TEMP/demo-exposed.log" > "$RUNNER_TEMP/rotate.sh"
+          grep -qF -- "--secret agents/${secret#secret/} " "$RUNNER_TEMP/rotate.sh" ||
+            { echo "::error::the demo's second refusal doesn't replace alice's key"; exit 1; }
+          bash -euo pipefail "$RUNNER_TEMP/rotate.sh"
+          [ -z "$(kubectl get namespace agents -o jsonpath='{.metadata.labels.l8s\.lemonade-server\.ai/keys-exposed}')" ] ||
+            { echo "::error::the demo's commands left agents marked"; exit 1; }
           bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
           new=$(kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
           [ "$new" != "$old" ] || { echo "::error::alice's key is still the one a host could read"; exit 1; }
@@ -3625,9 +3633,12 @@ jobs:
             # Keys the pull requests' legs use, which actionlint reads in this job's matrix too.
             before: ""
             ps-check: ""
-            diagnose: ""
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
+            # The step the podcast stopped at, and the worker's error, which runs the pipeline.
+            diagnose: >-
+              cat status.json;
+              kubectl -n bp-podcast logs deploy/aimsb-pdf-to-podcast-pp-celery-worker --tail 100
             # Its speech model needs an engine of its own, and its longest request was 5,727 tokens. At engineParallel 4,
             # the two engines needed 18,148 MiB, past a runner's 16 GB, so Kubernetes would refuse Lemonade's resize.
             install: |

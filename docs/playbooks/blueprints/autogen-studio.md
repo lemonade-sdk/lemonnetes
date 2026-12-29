@@ -31,13 +31,13 @@
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-autogen-studio.tar,rewrite-timestamp=true,name=l8s-bp-autogen-studio:0.5.9 deploy/blueprints/autogen-studio/image
-   tar -xOf l8s-bp-autogen-studio.tar index.json | jq -e '.manifests[0].digest == "sha256:e69551d2dc24461b784b268458a6b13ef9feddf3476c58b57040d5933eb59fae"'
+   tar -xOf l8s-bp-autogen-studio.tar index.json | jq -e '.manifests[0].digest == "sha256:4ee861b4aa72fae0ad1b43f4e6219d38422e5f74ceb02890c6ac816d81ed8113"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-autogen-studio.tar,rewrite-timestamp=true,name=l8s-bp-autogen-studio:0.5.9 deploy/blueprints/autogen-studio/image
-   if ((tar -xOf l8s-bp-autogen-studio.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:e69551d2dc24461b784b268458a6b13ef9feddf3476c58b57040d5933eb59fae") { throw "l8s-bp-autogen-studio.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-autogen-studio.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:4ee861b4aa72fae0ad1b43f4e6219d38422e5f74ceb02890c6ac816d81ed8113") { throw "l8s-bp-autogen-studio.tar isn't the image this playbook names" }
    ```
 
 4. Install it, and wait for it. The same lines run in either shell:
