@@ -453,7 +453,7 @@ printf '%s\n' "$codex_config" | sed '/^\[shell_environment_policy\]/,$d' > "$out
 for dir in codex codex-unlocked; do
   echo 'You are a coding agent. Use the tool you are given to do exactly what the user asks, then reply briefly.' > "$out/$dir/short.md"
   printf '%s\n' 'model_provider = "l8s"' '[model_providers.l8s]' 'name = "Lemonnetes"' "base_url = \"$url/v1\"" \
-    'wire_api = "responses"' '[model_providers.l8s.auth]' 'command = "printenv"' 'args = ["ANTHROPIC_AUTH_TOKEN"]' \
+    'wire_api = "responses"' 'env_key = "ANTHROPIC_AUTH_TOKEN"' \
     > "$out/$dir/requirements.toml"
 done
 env_output() {
