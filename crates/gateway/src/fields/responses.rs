@@ -405,7 +405,6 @@ pub(crate) fn within_responses_shapes<'a>(
             .filter_map(|tool| serde_json::from_str::<String>(tool.name?.get()).ok())
             .collect(),
     };
-    within_chat_shapes(extra, &supplied)?;
     let tools = tools_in(fields).filter(|tools| *tools != "null");
     if tools.is_some_and(|tools| !serde_json::from_str::<All<ResponsesTool>>(tools).is_ok_and(|all| all.0)) {
         return Err(Refusal::new(
@@ -430,6 +429,8 @@ pub(crate) fn within_responses_shapes<'a>(
         }
         None => Namespaced::default(),
     };
+    // With the namespaces' flat names, which extra_params' tool choice may name too.
+    within_chat_shapes(extra, &supplied)?;
     // A continuation offers what tools it likes, and its earlier calls of a namespace's functions
     // reach the engine flat all the same.
     let input = fields
