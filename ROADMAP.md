@@ -91,6 +91,8 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 - **OTLP traces,** when a team runs an in-cluster collector, with Lemonade's options that hide content forced on.
 - **Air-gapped installs,** when a team's hosts have no internet: K3s, images, builds, and models from a mirror the team runs.
 - **Staged downloads,** when a request meets a missing file during a download again: the download Job fetches a file whose pin changed beside the one Lemonade serves, checks it, and only then swaps it in, so the served file is never missing.
+- **Size limits on Lemonade's and the download Job's scratch volumes,** once their use is measured through audio uploads, a long uptime, and a one-host ROCm install, whose build may unpack in the Job's `/tmp`. Measured so far: kilobytes idle, and 22 MiB in a Vulkan build's install.
+- **The chart's pods in their own user namespace** (`hostUsers: false`), once CI's whole matrix passes with it, Windows included. It runs on kind, k3d, and k0s.
 - **Rights after their policy,** when the chart can grant them after the policy loads. At an install, Helm creates control's rights to patch pods before the admission policy that limits them to Lemonade's, so for seconds they reach every pod in the namespace.
 - **A DNS allowlist,** with cloud models, or when a review requires it ([#35](https://github.com/lemonade-sdk/lemonnetes/issues/35)).
 - **An outside security review,** before Lemonnetes is more than a prototype.
