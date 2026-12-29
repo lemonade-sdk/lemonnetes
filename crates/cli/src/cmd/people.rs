@@ -202,6 +202,7 @@ pub async fn create_key(
 /// Saves `key` as `user`'s in `saved`, readable only by you, and gives the ID of the saved key it
 /// replaced, which still works.
 pub fn save_key(saved: &Path, user: &str, key: &str) -> Result<Option<String>, String> {
+    let _held = held(saved)?;
     let path = saved.join(user);
     let replaced = fs::read_to_string(&path)
         .ok()
@@ -210,10 +211,36 @@ pub fn save_key(saved: &Path, user: &str, key: &str) -> Result<Option<String>, S
     Ok(replaced)
 }
 
+/// The lock beside `saved`, held until dropped, so one l8s's read and replace or delete of a saved key
+/// never interleaves with another's.
+fn held(saved: &Path) -> Result<fs::File, String> {
+    let mut made = fs::DirBuilder::new();
+    made.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
+    made.create(saved)
+        .map_err(|e| format!("{}: {e}", saved.display()))?;
+    let mut name = saved.file_name().unwrap_or_default().to_owned();
+    name.push(".lock");
+    let path = saved.with_file_name(name);
+    let lock = fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    lock.lock()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(lock)
+}
+
 /// Deletes the keys saved in `saved` that `closed`, given the person and the key, says no longer
 /// work.
 pub fn delete_saved(saved: &Path, closed: impl Fn(&str, &str) -> bool) -> Result<(), String> {
+    if !saved.exists() {
+        return Ok(());
+    }
+    let _held = held(saved)?;
     for entry in fs::read_dir(saved).into_iter().flatten().flatten() {
+        // A key a save is still writing.
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
         let path = entry.path();
         let Ok(key) = fs::read_to_string(&path) else {
             continue;
@@ -707,6 +734,37 @@ mod tests {
         for bad in ["", "d", "0d", "-1d", "30", "5m", "1 month"] {
             assert!(lifetime(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_key_saved_while_a_close_reads_the_saved_keys_stays() {
+        let saved = std::env::temp_dir()
+            .join(format!("l8s-saved-race-{}", std::process::id()))
+            .join("lemonade");
+        let _ = fs::remove_dir_all(&saved);
+        save_key(&saved, "alice", "l8s-old").unwrap();
+        let old = String::from(KeyHash::of("l8s-old"));
+        // As another l8s key create would: it holds the lock while it replaces alice's key.
+        let lock = fs::File::create(saved.with_file_name("lemonade.lock")).unwrap();
+        lock.lock().unwrap();
+        let closing = {
+            let saved = saved.clone();
+            std::thread::spawn(move || {
+                delete_saved(&saved, |_, key| String::from(KeyHash::of(key)) == old)
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let waited = saved.join("alice").exists();
+        write_private(&saved.join("alice"), b"l8s-new\n").unwrap();
+        lock.unlock().unwrap();
+        closing.join().unwrap().unwrap();
+        let kept = fs::read_to_string(saved.join("alice"));
+        fs::remove_dir_all(saved.parent().unwrap()).unwrap();
+        assert!(
+            waited,
+            "the close deleted alice's key while another l8s held the lock"
+        );
+        assert_eq!(kept.unwrap(), "l8s-new\n");
     }
 
     #[test]

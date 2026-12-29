@@ -724,16 +724,15 @@ impl Watcher {
         streams
     }
 
-    /// Acts on `message`, and returns whether to quit.
-    fn handle(&mut self, message: Message) -> bool {
+    /// Acts on `message`, and returns whether to quit, or why it can't go on, as when its output
+    /// fails.
+    fn handle(&mut self, message: Message) -> Result<bool, String> {
         match message {
             Message::Line { pod, text } => {
                 for row in self.app.trace.take(&pod, &text) {
                     if self.plain {
                         let line = row.plain(&self.app.snapshot.people, &self.zone);
-                        if crate::write_out(format_args!("{line}\n")).is_err() {
-                            return true;
-                        }
+                        crate::write_out(format_args!("{line}\n"))?;
                     }
                 }
             }
@@ -762,16 +761,14 @@ impl Watcher {
                 if self.plain {
                     for row in ended {
                         let line = row.plain(&self.app.snapshot.people, &self.zone);
-                        if crate::write_out(format_args!("{line}\n")).is_err() {
-                            return true;
-                        }
+                        crate::write_out(format_args!("{line}\n"))?;
                     }
                 }
                 self.app.refresh(*snapshot);
             }
-            Message::Key(key) => return self.app.press(key),
+            Message::Key(key) => return Ok(self.app.press(key)),
         }
-        false
+        Ok(false)
     }
 }
 
@@ -852,8 +849,10 @@ pub async fn watch(client: Client, settings: &Settings, look: Look) -> Result<()
     let ended = loop {
         tokio::select! {
             message = receiver.recv() => {
-                if message.is_none_or(|message| watcher.handle(message)) {
-                    break Ok(());
+                match message.map_or(Ok(true), |message| watcher.handle(message)) {
+                    Ok(false) => {}
+                    Ok(true) => break Ok(()),
+                    Err(e) => break Err(e),
                 }
             }
             _ = frames.tick(), if terminal.is_some() => {
@@ -1022,7 +1021,7 @@ mod tests {
                 pod: pod.to_owned(),
                 text: line.to_owned(),
             };
-            assert!(!watcher.handle(line));
+            assert!(!watcher.handle(line).unwrap());
         }
         let read = Snapshot::read(client, &settings).await;
         assert!(
@@ -1032,7 +1031,11 @@ mod tests {
             "{:?}",
             read.problems
         );
-        assert!(!watcher.handle(Message::Snapshot(Box::new(read), started)));
+        assert!(
+            !watcher
+                .handle(Message::Snapshot(Box::new(read), started))
+                .unwrap()
+        );
         let open = watcher.app.trace.rows().filter(|row| row.ended.is_none());
         assert_eq!(open.count(), 3);
     }
@@ -1064,18 +1067,26 @@ mod tests {
         };
         let lines: Vec<&str> = LOG.lines().take(12).collect();
         for text in &lines[..9] {
-            assert!(!watcher.handle(line(text)));
+            assert!(!watcher.handle(line(text)).unwrap());
         }
-        assert!(!watcher.handle(Message::Snapshot(Box::new(listed(&[])), started)));
+        assert!(
+            !watcher
+                .handle(Message::Snapshot(Box::new(listed(&[])), started))
+                .unwrap()
+        );
         for text in &lines[9..11] {
-            assert!(!watcher.handle(line(text)));
+            assert!(!watcher.handle(line(text)).unwrap());
         }
         let followed = Message::Followed {
             pod: pod.to_owned(),
             error: None,
         };
-        assert!(!watcher.handle(followed));
-        assert!(!watcher.handle(Message::Snapshot(Box::new(listed(&[])), started)));
+        assert!(!watcher.handle(followed).unwrap());
+        assert!(
+            !watcher
+                .handle(Message::Snapshot(Box::new(listed(&[])), started))
+                .unwrap()
+        );
         let ended: Vec<_> = watcher
             .app
             .trace
@@ -1125,7 +1136,7 @@ mod tests {
                 pod: pod.to_owned(),
                 text,
             };
-            assert!(!watcher.handle(line));
+            assert!(!watcher.handle(line).unwrap());
         }
         let ended: Vec<_> = watcher
             .app
@@ -1223,15 +1234,16 @@ mod tests {
                 zone: TimeZone::UTC,
                 app: screen::App::new(listed(), TimeZone::UTC),
             };
-            for (n, text) in lines.into_iter().enumerate() {
-                let text = text.replace(".000100Z", &format!(".00010{n}Z"));
-                assert!(!watcher.handle(Message::Line {
+            let lines = lines
+                .into_iter()
+                .enumerate()
+                .map(|(n, text)| Message::Line {
                     pod: pod.to_owned(),
-                    text,
-                }));
-            }
-            for _ in 0..2 {
-                assert!(!watcher.handle(Message::Snapshot(Box::new(listed()), started)));
+                    text: text.replace(".000100Z", &format!(".00010{n}Z")),
+                });
+            let snapshots = (0..2).map(|_| Message::Snapshot(Box::new(listed()), started));
+            for message in lines.chain(snapshots) {
+                assert_eq!(watcher.handle(message), Ok(false));
             }
             let rows: Vec<String> = watcher
                 .app

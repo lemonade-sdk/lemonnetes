@@ -257,6 +257,10 @@ jobs:
           pinned=$(sed -n 's/^pub const HELM_VERSION: &str = "\(v[0-9.]*\)";$/\1/p' "$cli")
           echo "Helm: $helm in the workspace, $pinned in l8s, $HELM_VERSION in CI"
           [ "$helm" = "$HELM_VERSION" ] && [ "$pinned" = "$HELM_VERSION" ]
+          # The docs name the cache directory l8s keeps its Helm in.
+          for doc in docs/playbooks/quickstart.md docs/playbooks/lemonade-on-kubernetes.md; do
+            grep -qF "l8s/helm-$HELM_VERSION" "$doc" || { echo "::error file=$doc::Name l8s's Helm as helm-$HELM_VERSION"; exit 1; }
+          done
           grep -q "$(sed -n 's/^  HELM_SHA256: //p' .github/workflows/release.yml)" deploy/coder/claude-code/Dockerfile
           for archive in linux-amd64.tar.gz linux-arm64.tar.gz darwin-amd64.tar.gz darwin-arm64.tar.gz windows-amd64.zip windows-arm64.zip; do
             sum=$(curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 "https://get.helm.sh/helm-$HELM_VERSION-$archive.sha256sum" | cut -d' ' -f1)
@@ -3223,8 +3227,7 @@ jobs:
     steps:
       - *checkout
 
-      - *helm
-
+      # No Helm of its own: step 4 runs Open WebUI's helm install with the Helm l8s fetched, as the Quickstart says.
       - *kind
 
       - *download-build
@@ -3268,7 +3271,7 @@ jobs:
           cp "$RUNNER_TEMP/build/l8s" "$work/l8s"
           cd "$work"
 
-          # 1. Install, then check every part. The Helm install is setup-helm's, at the same version and SHA-256.
+          # 1. Install, then check every part.
           source "$dir/try-it/1.sh"
           source "$dir/install/1.sh" | tee status.txt
           grep -qE '^Download +done' status.txt
@@ -3297,6 +3300,8 @@ jobs:
 
           # 4. Open WebUI, with this pull request's settings file, behind the second terminal's port-forward.
           source "$dir/browser/1.sh"
+          # The runner's image has a Helm of its own, so this checks that the Quickstart's line puts l8s's first.
+          [ "$(command -v helm)" = "$HOME/.cache/l8s/helm-$HELM_VERSION/helm" ] || { echo "::error::helm is $(command -v helm), not l8s's"; exit 1; }
           source "$dir/open-webui/1.sh"
           source "$dir/open-webui/2.sh"
           bash -euo pipefail "$dir/browser/2.sh" > "$RUNNER_TEMP/port-forward-open-webui.log" 2>&1 &

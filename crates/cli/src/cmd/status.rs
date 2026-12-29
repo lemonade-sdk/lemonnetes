@@ -954,23 +954,12 @@ pub async fn logs(
 ) -> Result<(), String> {
     let (selector, container) = part.pods(settings);
     let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
-    let mut listed = ListParams::default().labels(&selector);
-    if let Some(host) = host {
-        listed = listed.fields(&format!("spec.nodeName={host}"));
-    }
     let listed = pods
-        .list(&listed)
+        .list(&ListParams::default().labels(&selector))
         .await
         .map_err(|e| format!("listing pods: {e}"))?
         .items;
-    let pod = newest(&listed).ok_or_else(|| {
-        format!(
-            "no {} pod{} in {}: l8s status says why",
-            container,
-            host.map_or_else(String::new, |h| format!(" on {h}")),
-            settings.namespace
-        )
-    })?;
+    let pod = log_pod(&listed, host, container, &settings.namespace)?;
     let params = LogParams {
         container: Some(container.to_owned()),
         follow,
@@ -987,6 +976,36 @@ pub async fn logs(
         outln!("{line}");
     }
     Ok(())
+}
+
+/// The newest of `pods` on `host`; with none given, Lemonade's on the one host it runs on, since each
+/// host's says something else, and any other part's newest.
+fn log_pod(
+    pods: &[Pod],
+    host: Option<&str>,
+    container: &str,
+    namespace: &str,
+) -> Result<String, String> {
+    let node = |pod: &Pod| pod.spec.as_ref().and_then(|s| s.node_name.clone());
+    let hosts: BTreeSet<String> = pods.iter().filter_map(node).collect();
+    if host.is_none() && container == "lemonade" && hosts.len() > 1 {
+        let hosts: Vec<String> = hosts.into_iter().collect();
+        return Err(format!(
+            "{container} runs on {}: pick one with --host",
+            hosts.join(" and ")
+        ));
+    }
+    let on: Vec<Pod> = pods
+        .iter()
+        .filter(|pod| host.is_none_or(|host| node(pod).as_deref() == Some(host)))
+        .cloned()
+        .collect();
+    newest(&on).ok_or_else(|| {
+        format!(
+            "no {container} pod{} in {namespace}: l8s status says why",
+            host.map_or_else(String::new, |h| format!(" on {h}"))
+        )
+    })
 }
 
 /// Keeps in `failure` why the latest download pod not among `ended` failed: its files that differ
@@ -1164,6 +1183,31 @@ mod tests {
                 .as_ref()
                 .is_err_and(|e| e.starts_with(&format!("listening on [::1]:{port}: "))),
             "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn logs_on_several_hosts_ask_which_one() {
+        let several = [
+            pod("lemonade-host-1", "host-1", "2026-12-07T00:00:00Z"),
+            pod("lemonade-host-2", "host-2", "2026-12-07T00:01:00Z"),
+        ];
+        assert_eq!(
+            log_pod(&several, None, "lemonade", "lemonade"),
+            Err("lemonade runs on host-1 and host-2: pick one with --host".to_owned())
+        );
+        assert_eq!(
+            log_pod(&several, Some("host-1"), "lemonade", "lemonade"),
+            Ok("lemonade-host-1".to_owned())
+        );
+        assert_eq!(
+            log_pod(&several[..1], None, "lemonade", "lemonade"),
+            Ok("lemonade-host-1".to_owned())
+        );
+        // A gateway's replicas say the same, so its newest serves.
+        assert_eq!(
+            log_pod(&several, None, "gateway", "lemonade"),
+            Ok("lemonade-host-2".to_owned())
         );
     }
 

@@ -72,7 +72,7 @@ impl Request {
             dry_run,
         };
         let namespace = &self.namespace;
-        let (url, ca, excluded) = gateway(own.clone(), settings).await?;
+        let (url, ca, excluded) = gateway(own.clone(), settings, self.internet).await?;
         let target = KeySecret {
             namespace: namespace.clone(),
             name: self.secret.clone(),
@@ -422,12 +422,14 @@ fn network_policy(settings: &Settings, internet: Option<(&str, &[String])>) -> V
     })
 }
 
-/// The gateway's URL in the cluster, at the Service name its certificate names, its `ca.crt`, and
-/// the ranges `--internet` leaves out, once the chart's `MutatingAdmissionPolicy` is there to give
-/// pods that CA; the chart writes those ranges on it, as its download's policy leaves them out.
+/// The gateway's URL in the cluster, at the Service name its certificate names, its `ca.crt`, and,
+/// for `internet`, the ranges `--internet` leaves out, once the chart's `MutatingAdmissionPolicy`
+/// is there to give pods that CA; the chart writes those ranges on it, as its download's policy
+/// leaves them out.
 async fn gateway(
     own: Client,
     settings: &Settings,
+    internet: bool,
 ) -> Result<(String, Vec<u8>, Vec<String>), String> {
     let (ca, leaf) = gateway_certificates(own.clone(), settings).await?;
     let host = settings.gateway_host();
@@ -452,13 +454,24 @@ async fn gateway(
     let found = found.ok_or_else(|| format!(
         "no MutatingAdmissionPolicy {policy}, which gives pods the gateway's CA: install the chart with clusterResources=true, or ask a cluster admin to apply its templates/cluster.yaml"
     ))?;
-    let excluded = found
+    Ok((
+        gateway_url(&host, service_port(&service)),
+        ca,
+        excluded(&found, internet)?,
+    ))
+}
+
+/// The ranges `--internet` leaves out, as `policy`'s annotation lists them, for `internet` alone.
+fn excluded(policy: &MutatingAdmissionPolicy, internet: bool) -> Result<Vec<String>, String> {
+    if !internet {
+        return Ok(Vec::new());
+    }
+    policy
         .annotations()
         .get(EXCLUDED)
         .and_then(|listed| serde_json::from_str::<Vec<String>>(listed).ok())
         .filter(|listed| !listed.is_empty())
-        .ok_or_else(|| format!("MutatingAdmissionPolicy {policy} has no {EXCLUDED}, the private ranges --internet leaves out: upgrade the release with this l8s's l8s install first"))?;
-    Ok((gateway_url(&host, service_port(&service)), ca, excluded))
+        .ok_or_else(|| format!("MutatingAdmissionPolicy {} has no {EXCLUDED}, the private ranges --internet leaves out: upgrade the release with this l8s's l8s install first", policy.name_any()))
 }
 
 /// The gateway's CA alone, and followed by Mozilla's public CAs, each in PEM.
@@ -485,6 +498,26 @@ mod tests {
     use kube::api::DeleteParams;
 
     use crate::config::Flags;
+
+    #[test]
+    fn only_internet_needs_the_ranges_on_the_gateway_s_ca_policy() {
+        let policy = |annotations: Value| -> MutatingAdmissionPolicy {
+            serde_json::from_value(json!({
+                "metadata": {"name": "l8s-lemonade-lemonade-gateway-ca", "annotations": annotations},
+                "spec": {}
+            }))
+            .unwrap()
+        };
+        let older = policy(json!({}));
+        assert_eq!(excluded(&older, false), Ok(Vec::new()));
+        assert!(
+            excluded(&older, true)
+                .unwrap_err()
+                .starts_with("MutatingAdmissionPolicy l8s-lemonade-lemonade-gateway-ca has no")
+        );
+        let ranges = policy(json!({EXCLUDED: r#"["10.0.0.0/8"]"#}));
+        assert_eq!(excluded(&ranges, true), Ok(vec!["10.0.0.0/8".to_owned()]));
+    }
 
     #[test]
     fn the_bundle_holds_the_gateway_s_ca_then_every_public_one() {

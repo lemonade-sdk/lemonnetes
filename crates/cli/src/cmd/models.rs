@@ -233,7 +233,11 @@ fn chart_dir(settings: &Settings) -> Result<PathBuf, String> {
         || "chart".to_owned(),
         |version| format!("chart-{}-{version}", &named[..16]),
     ));
-    if released.is_some() && dir.join("lemonnetes").join("catalog.yaml").is_file() {
+    if released.is_some()
+        && ["catalog.yaml", "values.yaml"]
+            .iter()
+            .all(|file| dir.join("lemonnetes").join(file).is_file())
+    {
         return Ok(dir.join("lemonnetes"));
     }
     if dir.exists() {
@@ -733,6 +737,32 @@ mod tests {
         fs::create_dir_all(&cached).unwrap();
         fs::write(cached.join("catalog.yaml"), "models: {}\n").unwrap();
         let found = chart_dir(&other);
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(found.is_err(), "{found:?}");
+    }
+
+    #[test]
+    fn a_cached_chart_missing_its_values_is_pulled_again() {
+        let dir = std::env::temp_dir().join(format!("l8s-catalog-half-{}", std::process::id()));
+        let reference = "oci://registry.example/a/lemonnetes";
+        let settings = Settings {
+            // No Helm to pull with, so a chart not in the cache fails rather than reach a registry.
+            helm: dir.join("no-helm"),
+            ..crate::test_support::settings(
+                Flags {
+                    chart: Some(reference.to_owned()),
+                    chart_version: Some("1.0.0".to_owned()),
+                    ..Flags::default()
+                },
+                dir.join("config"),
+                dir.join("cache"),
+            )
+        };
+        let named = hex::encode(digest(&SHA256, reference.as_bytes()));
+        let cached = dir.join(format!("cache/chart-{}-1.0.0/lemonnetes", &named[..16]));
+        fs::create_dir_all(&cached).unwrap();
+        fs::write(cached.join("catalog.yaml"), "models: {}\n").unwrap();
+        let found = chart_dir(&settings);
         fs::remove_dir_all(&dir).unwrap();
         assert!(found.is_err(), "{found:?}");
     }

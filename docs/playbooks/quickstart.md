@@ -144,10 +144,11 @@ l8s chat --model Qwen3-0.6B-GGUF "Hello"
 
 Open WebUI is a chat app for the browser. It runs in the **cluster**, the computers Kubernetes manages, here just this one, in its own **namespace**, a named part of the cluster with its own rules: Open WebUI reaches the gateway, and nothing outside the cluster.
 
-Its steps use `kubectl` and Helm. On Linux, point them at your cluster:
+Its steps use `kubectl` and Helm. On Linux, point them at your cluster, and put the Helm `l8s` fetched on your `PATH`:
 
 ```bash
 export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
+export PATH=${XDG_CACHE_HOME:-$HOME/.cache}/l8s/helm-v4.3.3:$PATH
 ```
 
 Then, in the same terminal, run steps 1 and 2 of [Open WebUI](connect-apps.md#open-webui). `l8s connect` gives Open WebUI a key of alice's, and prints an `env:` block for people building apps; Open WebUI's settings file already has it, so skip it.
