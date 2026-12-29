@@ -10,7 +10,7 @@ groups:
           summary: "{{ $value }} of the Users in {{ $labels.namespace }} were deleted within the last hour, more than remain."
           description: "A delete in the wrong namespace does this. Deleting a User revokes it and its keys: recreate the Users and issue new keys."
           runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/dashboards.md#what-each-graph-shows
-      # Within 30 days of the end of the certificate the gateway serves. For an hour first, so cert-manager's renewal, 30 days before the end by default, doesn't raise it. Without cert-manager, a helm upgrade makes a new one.
+      # Within 30 days of the end of the certificate the gateway serves. For an hour first, so cert-manager's renewal, 30 days before the end by default, doesn't raise it.
       - alert: L8sCertificateExpiring
         expr: min by (namespace) (l8s_gateway_certificate_expiration_timestamp_seconds) - time() < 30 * 86400
         for: 1h
@@ -18,7 +18,7 @@ groups:
           severity: warning
         annotations:
           summary: "The gateway's certificate in {{ $labels.namespace }} expires in {{ $value | humanizeDuration }}."
-          description: "With cert-manager, its renewal failed: check the Certificate's events. Without it, a helm upgrade makes a new certificate, which apps must trust again."
+          description: "With cert-manager, its renewal failed: check the Certificate's events. With your own Secret, from tls.existingSecret, renew the certificate in it, which the gateway serves within minutes. With the chart's own, a helm upgrade makes a new certificate, which apps must trust again."
           runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/troubleshooting.md#apps-fail-with-an-expired-certificate
       # While control's watches aren't current, the gateway refuses every request. For 2 minutes, past a start's first listing.
       - alert: L8sControlStale

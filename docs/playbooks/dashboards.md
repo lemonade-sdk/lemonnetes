@@ -150,7 +150,7 @@ kubectl -n monitoring port-forward svc/kube-prometheus-stack-prometheus 9090
 Each alert fires when:
 
 - **`L8sUsersDropped`:** more than half of the Users are deleted within an hour, which revokes them, as a delete in the wrong namespace does.
-- **`L8sCertificateExpiring`:** the gateway's certificate has been within 30 days of its end for an hour. With cert-manager, renewal failed. Without it, a `helm upgrade` makes a new certificate, which apps must trust again.
+- **`L8sCertificateExpiring`:** the gateway's certificate has been within 30 days of its end for an hour. With cert-manager, renewal failed. With your own Secret, from `tls.existingSecret`, renew the certificate in it. With the chart's own, a `helm upgrade` makes a new certificate, which apps must trust again.
 - **`L8sControlStale`:** control hasn't been current for 2 minutes, so the gateway refuses every request. Its log names the failing watch.
 - **`L8sInvalidKeys`:** more than 1 request a second with an unknown key, for 5 minutes: a scan, or a script retrying a revoked key, since the OpenAI and Anthropic SDKs don't retry a refused key.
 - **`L8sLemonadeUnreachable`:** the gateway hasn't reached an engine Service's Lemonade for 5 minutes, longer than a download's restart.

@@ -38,7 +38,7 @@ Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s
 
 ### Apps fail with an expired certificate
 
-`l8s status` shows when it expires. Upgrade for a new one:
+`l8s status` shows when it expires. With your own Secret, from `tls.existingSecret`, renew the certificate in it; the gateway serves the new one within minutes, with no restart. With cert-manager's, check the Certificate's events. With the chart's own, upgrade for a new one:
 
 ```bash
 helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values

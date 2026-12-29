@@ -59,7 +59,7 @@ tests:
               namespace: lemonade
             exp_annotations:
               summary: "The gateway's certificate in lemonade expires in 29d 0h 0m 0s."
-              description: "With cert-manager, its renewal failed: check the Certificate's events. Without it, a helm upgrade makes a new certificate, which apps must trust again."
+              description: "With cert-manager, its renewal failed: check the Certificate's events. With your own Secret, from tls.existingSecret, renew the certificate in it, which the gateway serves within minutes. With the chart's own, a helm upgrade makes a new certificate, which apps must trust again."
               runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/troubleshooting.md#apps-fail-with-an-expired-certificate
   - name: a certificate renewed 30 days before its end stays quiet
     interval: 1m
