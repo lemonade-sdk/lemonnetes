@@ -6,11 +6,18 @@ use crate::fields::tests::*;
 #[test]
 fn an_answer_gives_back_the_model_as_the_client_named_it() {
     let answer = br#"{"model": "user.engine", "choices": [{"message": {"content": "42"}}]}"#;
-    let given: Value =
-        serde_json::from_str(&for_client(answer, "Qwen3-0.6B").unwrap().unwrap()).unwrap();
+    let given: Value = serde_json::from_str(
+        &for_client(answer, "Qwen3-0.6B", &Namespaced::default())
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
     let want = json!({"model": "Qwen3-0.6B", "choices": [{"message": {"content": "42"}}]});
     assert_eq!(given, want);
-    assert_eq!(for_client(b"data: not json", "m"), Err(Unreadable));
+    assert_eq!(
+        for_client(b"data: not json", "m", &Namespaced::default()),
+        Err(Unreadable)
+    );
 }
 
 #[test]
@@ -34,7 +41,7 @@ fn each_streamed_event_names_only_the_model_the_client_asked_for_and_is_otherwis
             r#"{"type":"message_start","message":{"model":"Qwen3-0.6B","message":{"model":"user.engine-finance"}}}"#,
         ),
     ] {
-        let sent = for_client(event.as_bytes(), "Qwen3-0.6B");
+        let sent = for_client(event.as_bytes(), "Qwen3-0.6B", &Namespaced::default());
         assert_eq!(sent, Ok(Some(given.to_owned())), "{event}");
     }
     for event in [
@@ -42,7 +49,7 @@ fn each_streamed_event_names_only_the_model_the_client_asked_for_and_is_otherwis
         r#"{"type":"message_delta","message":"user.engine"}"#,
     ] {
         assert_eq!(
-            for_client(event.as_bytes(), "Qwen3-0.6B"),
+            for_client(event.as_bytes(), "Qwen3-0.6B", &Namespaced::default()),
             Ok(None),
             "{event}"
         );
@@ -93,12 +100,12 @@ fn no_answer_says_how_much_of_its_prompt_was_cached_or_how_long_it_took() {
             .replace("$t", TIMINGS)
             .replace("$p", progress)
             .replace("$c", context);
-        let sent = for_client(answer.as_bytes(), "Qwen3-0.6B").unwrap();
+        let sent = for_client(answer.as_bytes(), "Qwen3-0.6B", &Namespaced::default()).unwrap();
         assert_eq!(sent.as_deref(), Some(given), "{answer}");
     }
     let text = r#"{"choices":[{"delta":{"content":"\"timings\": {\"cache_n\": 1}"}}]}"#;
     assert_eq!(
-        for_client(text.as_bytes(), "m"),
+        for_client(text.as_bytes(), "m", &Namespaced::default()),
         Ok(None),
         "content stays as it came"
     );
@@ -110,7 +117,7 @@ fn no_answer_says_how_much_of_its_prompt_was_cached_or_how_long_it_took() {
     ] {
         let unread = unread.replace("$t", TIMINGS);
         assert_eq!(
-            for_client(unread.as_bytes(), "m"),
+            for_client(unread.as_bytes(), "m", &Namespaced::default()),
             Err(Unreadable),
             "{unread}"
         );
@@ -183,4 +190,55 @@ fn only_an_event_with_generated_output_carries_it() {
     ] {
         assert!(!carries_output(event.as_bytes()), "{event}");
     }
+}
+
+/// The names a Codex request gave its MCP server's tool, as the gateway checked it.
+pub(crate) fn codex_namespaced() -> Namespaced {
+    let body = r#"{"model": "m", "input": "hi", "tools": [{"type": "namespace", "name": "mcp__l8s", "tools": [{"type": "function", "name": "run_code"}]}]}"#;
+    crate::fields::check(crate::fields::Route::Responses, body.as_bytes())
+        .unwrap()
+        .namespaced
+}
+
+#[test]
+fn a_call_of_a_namespaces_function_goes_back_named_as_the_client_named_it() {
+    let call = |name: &str| {
+        format!(
+            r#"{{"type":"function_call","id":"fc_1","call_id":"c1","name":"{name}","arguments":"{{}}","status":"completed"}}"#
+        )
+    };
+    let flat = call("mcp__l8s__run_code");
+    let back = json!({"type": "function_call", "id": "fc_1", "call_id": "c1", "name": "run_code", "arguments": "{}", "status": "completed", "namespace": "mcp__l8s"});
+    let other = call("shell");
+    for (answer, want) in [
+        (
+            format!(
+                r#"{{"id":"resp_1","object":"response","model":"user.engine","output":[{flat},{other}]}}"#
+            ),
+            json!({"id": "resp_1", "object": "response", "model": "Qwen3-0.6B", "output": [back, serde_json::from_str::<Value>(&other).unwrap()]}),
+        ),
+        (
+            format!(r#"{{"type":"response.output_item.added","output_index":0,"item":{flat}}}"#),
+            json!({"type": "response.output_item.added", "output_index": 0, "item": back}),
+        ),
+        (
+            format!(r#"{{"type":"response.output_item.done","output_index":0,"item":{flat}}}"#),
+            json!({"type": "response.output_item.done", "output_index": 0, "item": back}),
+        ),
+        (
+            format!(
+                r#"{{"type":"response.completed","response":{{"id":"resp_1","model":"user.engine","output":[{flat}]}}}}"#
+            ),
+            json!({"type": "response.completed", "response": {"id": "resp_1", "model": "Qwen3-0.6B", "output": [back]}}),
+        ),
+    ] {
+        let given = for_client(answer.as_bytes(), "Qwen3-0.6B", &codex_namespaced());
+        let given: Value = serde_json::from_str(&given.unwrap().unwrap()).unwrap();
+        assert_eq!(given, want, "{answer}");
+    }
+    let event = format!(r#"{{"type":"response.output_item.done","item":{other}}}"#);
+    assert_eq!(
+        for_client(event.as_bytes(), "m", &codex_namespaced()),
+        Ok(None)
+    );
 }

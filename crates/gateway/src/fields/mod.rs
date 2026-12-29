@@ -21,6 +21,8 @@ use media::within_bounds;
 use messages::{SystemRole, within_messages_shapes};
 use responses::{InputItems, STATEFUL_FIELDS, within_responses_shapes};
 
+pub use responses::Namespaced;
+
 pub use answer::{Unreadable, carries_output, engine_error, for_client};
 pub use engine::for_engine;
 pub use json::within_depth;
@@ -129,11 +131,18 @@ struct OnlyEnableThinking {
     _on: bool,
 }
 
+/// Fields an engine's body gets in place of the request's own: each value, or `None` to leave one
+/// out.
+pub(crate) type Replaced = Vec<(&'static str, Option<String>)>;
+
 pub struct Checked<'a> {
     route: Route,
     body: Body<'a>,
     pub model: String,
     pub(crate) tools: bool,
+    pub namespaced: Namespaced,
+    /// What goes to the engine in place of the body's own fields of those names.
+    set: Replaced,
 }
 
 enum Body<'a> {
@@ -300,12 +309,18 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
         ));
     }
     // After the system role's refusal, which Claude Code retries on.
-    match route {
-        Route::ChatCompletions => within_chat_shapes(&fields, &chat_tool_names(raw("tools")))?,
+    let (set, namespaced) = match route {
+        Route::ChatCompletions => {
+            within_chat_shapes(&fields, &chat_tool_names(raw("tools")))?;
+            (Vec::new(), Namespaced::default())
+        }
         Route::Responses => within_responses_shapes(&fields, &extra)?,
-        Route::Messages => within_messages_shapes(&fields)?,
-        _ => {}
-    }
+        Route::Messages => {
+            within_messages_shapes(&fields)?;
+            (Vec::new(), Namespaced::default())
+        }
+        _ => (Vec::new(), Namespaced::default()),
+    };
     // Read from the array's text, already valid JSON, so a long one isn't built.
     let tools = raw("tools")
         .and_then(|tools| tools.strip_prefix('['))
@@ -315,6 +330,8 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
         body: Body::Json(fields),
         model,
         tools,
+        namespaced,
+        set,
     })
 }
 
@@ -331,6 +348,7 @@ impl Checked<'_> {
                 if self.route == Route::Responses {
                     set.push(("store", Some("false".to_owned())));
                 }
+                set.extend(self.set.iter().cloned());
                 object(fields, &set).into_bytes()
             }
             Body::Form { boundary, parts } => {

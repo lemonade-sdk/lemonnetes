@@ -12,7 +12,7 @@ use http_body_util::BodyExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Instant, Sleep};
 
-use crate::fields;
+use crate::fields::{self, Namespaced};
 use crate::{Body, BoxError, MAX_ANSWER};
 
 /// The most of an answer the gateway holds for a client reading slower than its engine writes, so
@@ -97,6 +97,7 @@ where
 
 pub struct Events {
     model: String,
+    namespaced: Namespaced,
     line: Vec<u8>,
     /// Whether the last line ended at a carriage return, so a line feed next ends it too.
     after_cr: bool,
@@ -110,9 +111,10 @@ pub struct Events {
 }
 
 impl Events {
-    pub fn new(model: String) -> Self {
+    pub fn new(model: String, namespaced: Namespaced) -> Self {
         Self {
             model,
+            namespaced,
             line: Vec::new(),
             after_cr: false,
             event: None,
@@ -194,7 +196,7 @@ impl Events {
             }
         }
         let given = if field == b"data" && value != b"[DONE]" {
-            fields::for_client(value, &self.model)?
+            fields::for_client(value, &self.model, &self.namespaced)?
         } else {
             None
         };
@@ -242,8 +244,8 @@ impl<B> Passed<B> {
         }
     }
 
-    pub(crate) fn events(mut self, model: String, pings: bool) -> Self {
-        self.events = Some(Events::new(model));
+    pub(crate) fn events(mut self, model: String, namespaced: Namespaced, pings: bool) -> Self {
+        self.events = Some(Events::new(model, namespaced));
         self.ping = pings.then(|| Box::pin(tokio::time::sleep(PING_EVERY)));
         self
     }

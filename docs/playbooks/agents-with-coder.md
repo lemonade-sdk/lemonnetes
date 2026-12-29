@@ -192,7 +192,7 @@ Git over `coder ssh` moves your checkout into `demo` and the agent's commits out
 ## Add another agent
 
 - **The image:** build it as [deploy/coder/claude-code](../../deploy/coder/claude-code/Dockerfile) does: uid 1000, home `/home/coder`, and `/etc/claude-code/ask.json` and `agentic.json`, which can hold `{}` for another agent. Coder's registry modules that install an agent at start need the internet.
-- **The API:** point an OpenAI-API agent at `https://lemonade.lemonade.svc:13308/v1`, for `/v1/chat/completions` or `/v1/responses`, with the key from the same Secret, trusting `/etc/l8s/ca.crt` for the gateway only. Responses takes only function tools, messages, function calls and their outputs, and reasoning.
+- **The API:** point an OpenAI-API agent at `https://lemonade.lemonade.svc:13308/v1`, for `/v1/chat/completions` or `/v1/responses`, with the key from the same Secret, trusting `/etc/l8s/ca.crt` for the gateway only. Responses takes only messages, function calls and their outputs, and reasoning, so not Codex's `custom_tool_call`; its tools are functions, or namespaces of functions, as Codex sends an MCP server's.
 - **Update checks:** turn them off, such as OpenClaw's `update.checkOnStart`; the network blocks them.
 
 Then copy [deploy/coder/template](../../deploy/coder/template) under another name for people to pick, or add a `coder_app` for the agent to the template, beside Codex's and Claude Code's.

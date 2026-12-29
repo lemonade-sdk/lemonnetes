@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use crate::admit::Dispatched;
 use crate::budget::{MAX_BODY, Received, holding};
-use crate::fields::{self, Route};
+use crate::fields::{self, Namespaced, Route};
 use crate::refusal::Refusal;
 use crate::stream::{End, Ended, Passed, pumped};
 use crate::{Body, BoxError, Gateway, MAX_ANSWER};
@@ -92,23 +92,32 @@ impl Gateway {
         // known. A JSON body is checked in place, then built now, so one padded with whitespace
         // holds only what goes on while it waits; its engine's name and sampling go in once the
         // engine is known, which may not be the one it first waits for.
-        let (requested, agent, sent_type, form, compact) = if route == Route::Transcriptions {
-            let content_type = content_type.as_ref().and_then(|v| v.to_str().ok());
-            let checked = fields::check_form(route, content_type, body).await?;
-            let found = (checked.model.clone(), checked.tools, checked.content_type());
-            (found.0, found.1, found.2, Some(checked), Vec::new())
-        } else {
-            let json = body;
-            let checked = fields::check(route, &json)?;
-            let compact = checked.body_for("");
-            (
-                checked.model.clone(),
-                checked.tools,
-                checked.content_type(),
-                None,
-                compact,
-            )
-        };
+        let (requested, agent, sent_type, form, compact, namespaced) =
+            if route == Route::Transcriptions {
+                let content_type = content_type.as_ref().and_then(|v| v.to_str().ok());
+                let checked = fields::check_form(route, content_type, body).await?;
+                let found = (checked.model.clone(), checked.tools, checked.content_type());
+                (
+                    found.0,
+                    found.1,
+                    found.2,
+                    Some(checked),
+                    Vec::new(),
+                    Namespaced::default(),
+                )
+            } else {
+                let json = body;
+                let checked = fields::check(route, &json)?;
+                let compact = checked.body_for("");
+                (
+                    checked.model.clone(),
+                    checked.tools,
+                    checked.content_type(),
+                    None,
+                    compact,
+                    checked.namespaced,
+                )
+            };
         // What it holds is its allocation, which may be more than its length, with room for a
         // name and a model card's sampling, as a charge can't grow while it waits.
         let held = if form.is_some() {
@@ -281,7 +290,8 @@ impl Gateway {
                     _ = end(ended);
                     Ok(())
                 });
-                let body = Passed::new(incoming, silence, None, Some(end)).events(requested, pings);
+                let body = Passed::new(incoming, silence, None, Some(end))
+                    .events(requested, namespaced, pings);
                 Response::new(pumped(body, held))
             } else {
                 let end: End = Box::new(move |ended| end(ended).map_err(BoxError::from));
@@ -302,7 +312,7 @@ impl Gateway {
                 )
             })?
             .to_bytes();
-            let answer = match fields::for_client(&answer, &requested) {
+            let answer = match fields::for_client(&answer, &requested, &namespaced) {
                 Ok(given) => given.map_or(answer, Bytes::from),
                 Err(fields::Unreadable) => {
                     return Err(unreachable(

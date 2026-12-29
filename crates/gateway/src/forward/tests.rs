@@ -717,3 +717,49 @@ fn a_streamed_answer_that_errs_or_ends_short_reaches_its_client_as_sent_and_ends
         .collect();
     assert_eq!(ended, expected, "{log}");
 }
+
+#[tokio::test]
+async fn a_codex_namespace_tool_reaches_the_engine_flat_and_its_call_comes_back_namespaced() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
+    let tools = r#"[{"type":"namespace","name":"mcp__l8s","tools":[{"type":"function","name":"run_code","parameters":{"type":"object"}}]}]"#;
+    let call = |name: &str| {
+        format!(
+            r#"{{"type":"function_call","id":"fc_1","call_id":"c1","name":"{name}","arguments":"{{}}"}}"#
+        )
+    };
+    let (flat, back) = (
+        call("mcp__l8s__run_code"),
+        r#""name":"run_code","arguments":"{}","namespace":"mcp__l8s""#,
+    );
+    let json = format!(r#"{{"id":"resp_1","object":"response","model":"x","output":[{flat}]}}"#);
+    let events = format!(
+        "event: response.output_item.done\ndata: {{\"type\":\"response.output_item.done\",\"item\":{flat}}}\n\nevent: response.completed\ndata: {{\"type\":\"response.completed\",\"response\":{{\"id\":\"resp_1\",\"model\":\"x\",\"output\":[{flat}]}}}}\n\n"
+    );
+    for (stream, media, answer) in [
+        (false, "application/json", json),
+        (true, "text/event-stream", events),
+    ] {
+        let body = format!(
+            r#"{{"model":"Qwen3-0.6B","input":"run it","stream":{stream},"tools":{tools}}}"#
+        );
+        let (call, sent) = through(&gateway, &engine, post("/v1/responses", KEY, body)).await;
+        assert!(
+            sent.text.contains(r#""name":"mcp__l8s__run_code""#),
+            "{}",
+            sent.text
+        );
+        assert!(!sent.text.contains("namespace"), "{}", sent.text);
+        sent.answer(200, media, &answer).await;
+        let response = call.await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{media}");
+        let given = response.into_body().collect().await.unwrap().to_bytes();
+        let given = String::from_utf8(given.to_vec()).unwrap();
+        assert_eq!(
+            given.matches(back).count(),
+            if stream { 2 } else { 1 },
+            "{given}"
+        );
+        assert!(!given.contains("mcp__l8s__run_code"), "{given}");
+    }
+}

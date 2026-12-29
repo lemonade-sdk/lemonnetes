@@ -30,6 +30,7 @@ use kube::runtime::{reflector, watcher};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use crate::fields::Namespaced;
 use crate::stream::{End, Passed};
 
 use crate::*;
@@ -105,7 +106,11 @@ pub(crate) fn streamed<B>(
         seen.lock().unwrap().push(ended.whole);
         Ok(())
     });
-    let body = Passed::new(inner, timeout, None, Some(end)).events("Qwen3-0.6B".to_owned(), pings);
+    let body = Passed::new(inner, timeout, None, Some(end)).events(
+        "Qwen3-0.6B".to_owned(),
+        Namespaced::default(),
+        pings,
+    );
     (body, ends)
 }
 

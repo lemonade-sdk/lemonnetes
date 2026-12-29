@@ -8,7 +8,7 @@ use http::StatusCode;
 use serde_json::value::RawValue;
 
 use crate::fields::chat::beyond_one_answer;
-use crate::fields::{Body, Checked, Route, field_not_served};
+use crate::fields::{Body, Checked, Namespaced, Route, field_not_served};
 use crate::refusal::Refusal;
 
 /// An image's pixels, at most: the largest default of Lemonade's stable-diffusion.cpp models,
@@ -201,6 +201,8 @@ pub async fn check_form(
         body: Body::Form { boundary, parts },
         model,
         tools: false,
+        namespaced: Namespaced::default(),
+        set: Vec::new(),
     })
 }
 

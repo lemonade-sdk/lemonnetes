@@ -143,7 +143,7 @@ fn a_carriage_return_ends_a_streamed_line_as_a_line_feed_does() {
             format!("{out}\r\ndata: [DONE]\r\n\r\n"),
         ),
     ] {
-        let mut events = Events::new("Qwen3-0.6B".to_owned());
+        let mut events = Events::new("Qwen3-0.6B".to_owned(), Namespaced::default());
         let mut passed = Vec::new();
         for chunk in chunks.split('|') {
             passed.extend(events.read(chunk.as_bytes()).unwrap());
@@ -308,7 +308,7 @@ async fn the_first_token_clock_starts_at_the_first_generated_output_on_every_api
             Ok(())
         });
         let mut body = Passed::new(StreamBody::new(Box::pin(frames)), IDLE, None, Some(end))
-            .events("Qwen3-0.6B".to_owned(), true);
+            .events("Qwen3-0.6B".to_owned(), Namespaced::default(), true);
         let mut pings = 0;
         while let Some(frame) = body.frame().await {
             pings += usize::from(frame.unwrap().into_data().unwrap().as_ref() == PING);
