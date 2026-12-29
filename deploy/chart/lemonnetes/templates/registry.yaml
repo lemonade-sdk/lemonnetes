@@ -96,8 +96,9 @@ spec:
           protocol: TCP
 {{- if .Values.hostKinds }}
 ---
-{{- /* Commits the download Job's pending record of what the registry must keep, last of the post hooks, so only once
-the release and every other hook, as the start Job, have succeeded: Helm stops at the first that fails. */}}
+{{- /* Commits the download Job's pending record of what the registry keeps, last of the post hooks, so only once the
+release and every other hook, as the start Job, have succeeded: Helm stops at the first that fails. A failure here
+leaves the record as it was, which keeps more, so it never fails the release. */}}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -132,22 +133,53 @@ spec:
             - -c
             - |
               set -eu
-              [ ! -f /record/pending.txt ] || mv /record/pending.txt /record/repositories.txt
+              record=l8s-registry.{{ .Release.Namespace }}.svc:5000/l8s/registry-record
+              tags=$(oras repo tags --ca-file /etc/l8s-registry/ca.crt "$record") || tags=
+              case " $(printf '%s ' $tags)" in
+                *" pending "*) ;;
+                *) echo "l8s: the registry holds no pending record to commit"; exit 0 ;;
+              esac
+              cd /tmp
+              : > record.txt
+              { oras tag --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin "$record:pending" committed \
+                  < /etc/l8s-registry-push/password > /dev/null &&
+                oras push --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin "$record:pending" record.txt \
+                  < /etc/l8s-registry-push/password > /dev/null; } ||
+                echo "l8s: the registry's record stays as it was, for the reason ORAS gives above, so the next upgrade keeps more"
+          env:
+            - name: HOME
+              value: /tmp
           resources:
             requests:
               cpu: 10m
-              memory: 16Mi
-            limits:
               memory: 32Mi
+            limits:
+              memory: 128Mi
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           volumeMounts:
-            - name: data
-              mountPath: /record
-              subPath: l8s/registry
+            - name: registry-ca
+              mountPath: /etc/l8s-registry
+              readOnly: true
+            - name: registry-push
+              mountPath: /etc/l8s-registry-push
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
-        - name: data
-          persistentVolumeClaim:
-            claimName: {{ .Release.Name }}-models
+        - name: registry-ca
+          secret:
+            secretName: l8s-registry-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: registry-push
+          secret:
+            secretName: l8s-registry-push
+            items:
+              - key: password
+                path: password
+        - name: tmp
+          emptyDir: {}
 {{- end }}
 {{- end }}

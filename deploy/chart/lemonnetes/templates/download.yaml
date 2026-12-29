@@ -310,7 +310,6 @@ spec:
               touch "$LEMONADE_CACHE_DIR/l8s-downloaded"
               {{- end }}
               {{- if .Values.hostKinds }}
-              mkdir -p /var/lib/lemonade/l8s/registry
               {{- include "l8s.script" (list . "pack.sh" (dict "L8S_LIST" "images.txt")) | nindent 14 }}
               {{- end }}
           env:
@@ -395,4 +394,8 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        {{- if .Values.hostKinds }}
+        - name: push-tmp
+          emptyDir: {}
+        {{- end }}
 {{- end }}

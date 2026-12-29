@@ -1244,7 +1244,7 @@ tests:
           value: Job
       - notMatchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'oras push'
+          pattern: 'for image in /pack'
         template: download.yaml
         documentSelector:
           path: kind

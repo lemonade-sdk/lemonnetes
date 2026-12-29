@@ -483,7 +483,12 @@ tests:
                 - {key: registry-ca.crt, path: ca.crt}
       - lengthEqual:
           path: spec.template.spec.volumes
-          count: 6
+          count: 7
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: push-tmp
+            emptyDir: {}
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: '--username l8s-rocm-push --password-stdin'

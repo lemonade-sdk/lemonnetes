@@ -1511,8 +1511,9 @@ it names replaced. */}}
 {{- end }}
 
 {{- /* The container that pushes each image a pack left in /pack, as the only holder of user's push
-password, and deletes it: only the images in expected, the paths its Job packs. Given the repositories
-its release declares, it also deletes the models and builds that neither those nor its last run's name. */}}
+password, and deletes it: only the images in expected, the paths its Job packs. Its /tmp is its Job's push-tmp, which
+the pack's writer can't reach. Given the repositories its release declares, it also deletes the models and builds that
+no revision since the last successful one declares. */}}
 {{- define "l8s.pushContainer" -}}
 {{- $user := index . 1 }}
 {{- $expected := index . 2 }}
@@ -1560,15 +1561,26 @@ its release declares, it also deletes the models and builds that neither those n
       {{- end }}
       {{- if $collects }}
       {{- /* A revision late, as the models' volume: kept are this revision's, the last successful one's, and those of every
-      attempt since, whose workloads a failed hook may have left, so a rollback or a retry still finds the images it pulls. */}}
+      attempt since, whose workloads a failed hook may have left, so a rollback or a retry still finds the images it pulls.
+      The record lives in the registry, which the download, running downloaded code, can read but not write. */}}
       registry=l8s-registry.{{ .Release.Namespace }}.svc:5000
+      record=$registry/l8s/registry-record
       declared=" {{ $declared | sortAlpha | uniq | join " " }} "
-      {{- /* Its Job's download makes the record's folder, so a release that never downloaded has none to write. */}}
-      [ -w /record ] || { echo "l8s: this release hasn't downloaded yet, so the registry keeps what it holds"; exit 0; }
+      repositories=$(oras repo ls --ca-file /etc/l8s-registry/ca.crt "$registry/l8s") ||
+        { echo "l8s: the registry didn't list its repositories, so it deletes and records nothing"; exit 1; }
       pending=
-      [ ! -f /record/pending.txt ] || pending=$(tr '\n' ' ' < /record/pending.txt)
-      if [ -f /record/repositories.txt ]; then
-        kept="$declared$(tr '\n' ' ' < /record/repositories.txt) $pending "
+      if printf '%s\n' $repositories | grep -qx registry-record; then
+        tags=$(oras repo tags --ca-file /etc/l8s-registry/ca.crt "$record") ||
+          { echo "l8s: the registry didn't list its record's tags, so it deletes and records nothing"; exit 1; }
+        for tag in $tags; do
+          case $tag in committed | pending) ;; *) continue ;; esac
+          oras pull --ca-file /etc/l8s-registry/ca.crt -o "/tmp/$tag" "$record:$tag" > /dev/null ||
+            { echo "l8s: the registry's $tag record didn't download, so it deletes and records nothing"; exit 1; }
+        done
+        [ ! -f /tmp/pending/record.txt ] || pending=$(tr '\n' ' ' < /tmp/pending/record.txt)
+      fi
+      if [ -f /tmp/committed/record.txt ]; then
+        kept="$declared$(tr '\n' ' ' < /tmp/committed/record.txt) $pending "
         for prefix in l8s/models l8s/builds; do
           listed=$(oras repo ls --ca-file /etc/l8s-registry/ca.crt "$registry/$prefix") ||
             { echo "l8s: the registry didn't list $prefix, so what no revision declares there stays"; continue; }
@@ -1590,8 +1602,10 @@ its release declares, it also deletes the models and builds that neither those n
         done
       fi
       {{- /* The registry-record Job commits it once the release and every other post hook succeed, so a failed upgrade's retry still keeps what's deployed. */}}
-      printf '%s\n' $declared $pending | sort -u > /record/pending.txt.new
-      mv /record/pending.txt.new /record/pending.txt
+      printf '%s\n' $declared $pending | sort -u > /tmp/record.txt
+      (cd /tmp && oras push --ca-file /etc/l8s-registry/ca.crt --username {{ $user }} --password-stdin "$record:pending" record.txt \
+        < /etc/l8s-registry-push/password > /dev/null) ||
+        { echo "l8s: the registry didn't take the record of what it keeps, for the reason ORAS gives above"; exit 1; }
       {{- end }}
   env:
     - name: HOME
@@ -1616,13 +1630,8 @@ its release declares, it also deletes the models and builds that neither those n
     - name: registry-push
       mountPath: /etc/l8s-registry-push
       readOnly: true
-    - name: tmp
+    - name: push-tmp
       mountPath: /tmp
-    {{- if $collects }}
-    - name: data
-      mountPath: /record
-      subPath: l8s/registry
-    {{- end }}
 {{- end }}
 {{- end }}
 

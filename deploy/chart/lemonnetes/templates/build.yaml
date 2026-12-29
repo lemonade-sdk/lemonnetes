@@ -127,6 +127,8 @@ spec:
           emptyDir: {}
         - name: tmp
           emptyDir: {}
+        - name: push-tmp
+          emptyDir: {}
         {{- /* Not zot's Secret, which also holds its key, nor the server's push password: a host's node reads
         the Secrets its pods mount. */}}
         - name: registry-ca

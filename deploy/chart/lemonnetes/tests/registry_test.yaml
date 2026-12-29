@@ -396,7 +396,7 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '(?s)^set -eu\nodd=\$\(find /pack \\\( -type l -o ! -type f ! -type d \\\) \| head -n1\)\n\[ -z "\$odd" \] \|\| \{ echo "l8s: \$odd in the pack is a link or a special file, so nothing is pushed"; exit 1; \}\nfor image in /pack/\*/; do\n.*path=\$\(cat ref\)'
 
-  - it: deletes the models and builds that neither this revision nor the last that succeeded declares, a revision late, and leaves what it declares on the volume as pending
+  - it: deletes the models and builds that no revision since the last that succeeded declares, a revision late, and records what it declares in the registry as pending
     template: download.yaml
     documentSelector:
       path: kind
@@ -404,13 +404,13 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'declared=" l8s/builds/llamacpp/cpu l8s/builds/llamacpp/vulkan l8s/models/ggml-org/gemma-3-4b-it-gguf l8s/models/unsloth/qwen3-0.6b-gguf "\n\[ -w /record \] \|\| \{ echo "l8s: this release hasn''t downloaded yet, so the registry keeps what it holds"; exit 0; \}\npending='
+          pattern: 'record=\$registry/l8s/registry-record\ndeclared=" l8s/builds/llamacpp/cpu l8s/builds/llamacpp/vulkan l8s/models/ggml-org/gemma-3-4b-it-gguf l8s/models/unsloth/qwen3-0.6b-gguf "\n'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'for prefix in l8s/models l8s/builds; do\n'
+          pattern: 'oras pull --ca-file /etc/l8s-registry/ca.crt -o "/tmp/\$tag" "\$record:\$tag"'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'pending=\n\[ ! -f /record/pending.txt \] \|\| pending=\$\(tr ''\\n'' '' '' < /record/pending.txt\)\nif \[ -f /record/repositories.txt \]; then\n  kept="\$declared\$\(tr ''\\n'' '' '' < /record/repositories.txt\) \$pending "\n'
+          pattern: 'if \[ -f /tmp/committed/record.txt \]; then\n  kept="\$declared\$\(tr ''\\n'' '' '' < /tmp/committed/record.txt\) \$pending "\n  for prefix in l8s/models l8s/builds; do\n'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'oras manifest delete --force --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin "\$registry/\$repository:\$tag"'
@@ -419,16 +419,35 @@ tests:
           pattern: '\n *done\n *\[ -z "\$failed" \] \|\| continue\n *echo "l8s: deleted \$repository from the registry'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'printf ''%s\\n'' \$declared \$pending \| sort -u > /record/pending.txt.new\nmv /record/pending.txt.new /record/pending.txt\n'
-      - contains:
+          pattern: 'printf ''%s\\n'' \$declared \$pending \| sort -u > /tmp/record.txt\n\(cd /tmp && oras push --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin "\$record:pending" record.txt'
+
+  - it: keeps the push container's record and scratch files off every volume the download, which runs downloaded code, can write
+    template: download.yaml
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - equal:
           path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - {name: data, mountPath: /pack, subPath: l8s/pack}
+            - {name: registry-ca, mountPath: /etc/l8s-registry, readOnly: true}
+            - {name: registry-push, mountPath: /etc/l8s-registry-push, readOnly: true}
+            - {name: push-tmp, mountPath: /tmp}
+      - contains:
+          path: spec.template.spec.volumes
           content:
-            name: data
-            mountPath: /record
-            subPath: l8s/registry
-      - matchRegex:
+            name: push-tmp
+            emptyDir: {}
+      - notContains:
+          path: spec.template.spec.initContainers[0].volumeMounts
+          content:
+            name: push-tmp
+            mountPath: /tmp
+          any: true
+      - notMatchRegex:
           path: spec.template.spec.initContainers[0].command[2]
-          pattern: 'mkdir -p /var/lib/lemonade/l8s/registry'
+          pattern: 'l8s/registry'
 
   - it: with no models, still runs the push container alone, which deletes from the registry what no revision since the last declares, and pushes nothing
     template: download.yaml
@@ -448,21 +467,15 @@ tests:
           count: 1
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '^set -eu\nregistry=l8s-registry.lemonade.svc:5000\ndeclared="  "\n'
-      - notContains:
+          pattern: '^set -eu\nregistry=l8s-registry.lemonade.svc:5000\nrecord=\$registry/l8s/registry-record\ndeclared="  "\n'
+      - equal:
           path: spec.template.spec.containers[0].volumeMounts
-          content:
-            name: data
-            mountPath: /pack
-            subPath: l8s/pack
-      - contains:
-          path: spec.template.spec.containers[0].volumeMounts
-          content:
-            name: data
-            mountPath: /record
-            subPath: l8s/registry
+          value:
+            - {name: registry-ca, mountPath: /etc/l8s-registry, readOnly: true}
+            - {name: registry-push, mountPath: /etc/l8s-registry-push, readOnly: true}
+            - {name: push-tmp, mountPath: /tmp}
 
-  - it: commits the download's pending record only after an install, upgrade, or rollback succeeds, so a failed upgrade's retry keeps what the deployed revision mounts
+  - it: commits the pending record in the registry only after an install, upgrade, or rollback and every other post hook succeed, so a failed upgrade's retry keeps what the deployed revision mounts
     template: registry.yaml
     documentSelector:
       path: metadata.name
@@ -476,29 +489,27 @@ tests:
       - equal:
           path: metadata.annotations["helm.sh/hook-weight"]
           value: "20"
-      - equal:
+      - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          value: |
-            set -eu
-            [ ! -f /record/pending.txt ] || mv /record/pending.txt /record/repositories.txt
+          pattern: 'oras tag --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin "\$record:pending" committed'
       - equal:
           path: spec.template.spec.containers[0].volumeMounts
           value:
-            - {name: data, mountPath: /record, subPath: l8s/registry}
+            - {name: registry-ca, mountPath: /etc/l8s-registry, readOnly: true}
+            - {name: registry-push, mountPath: /etc/l8s-registry-push, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
       - equal:
           path: spec.template.spec.volumes
           value:
-            - {name: data, persistentVolumeClaim: {claimName: lemonade-models}}
+            - {name: registry-ca, secret: {secretName: l8s-registry-tls, items: [{key: ca.crt, path: ca.crt}]}}
+            - {name: registry-push, secret: {secretName: l8s-registry-push, items: [{key: password, path: password}]}}
+            - {name: tmp, emptyDir: {}}
       - equal:
           path: spec.template.spec.automountServiceAccountToken
           value: false
       - equal:
           path: spec.template.metadata.labels["app.kubernetes.io/component"]
           value: download
-      - equal:
-          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms
-          value:
-            - matchFields: [{key: metadata.name, operator: In, values: [server-a]}]
 
   - it: tags a build by the llama.cpp release settings name, as well as by Lemonade's image
     template: download.yaml
