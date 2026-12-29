@@ -668,7 +668,8 @@ new objects in place of the old, and no live object changes its label. */}}
 {{- $fixed := "" }}
 {{- range include "l8s.models" $root | fromJsonArray }}
 {{- if eq .name $name }}
-{{- $fixed = toJson (dict "name" $name "source" (.source | default "huggingface") "checkpoints" .checkpoints "approvedFor" (include "l8s.approvedFor" (list $root $name) | fromJsonArray)) }}
+{{- /* checkpointsAs renames a Model whose checkpoints were a map, which can't become a list in place. */}}
+{{- $fixed = toJson (dict "name" $name "source" (.source | default "huggingface") "checkpoints" .checkpoints "checkpointsAs" "list" "approvedFor" (include "l8s.approvedFor" (list $root $name) | fromJsonArray)) }}
 {{- end }}
 {{- end }}
 {{- printf "%s-%s" $root.Release.Name (regexReplaceAll "[^a-z0-9.-]+" (lower $name) "-") | trunc 244 | trimSuffix "-" | trimSuffix "." }}-{{ sha256sum $fixed | trunc 8 }}

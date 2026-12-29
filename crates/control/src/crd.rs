@@ -150,6 +150,9 @@ pub struct ServiceRef {
 )]
 #[x_kube(validation = Rule::new("self.source == oldSelf.source && self.checkpoints == oldSelf.checkpoints && self.approvedFor == oldSelf.approvedFor")
     .message("source, checkpoints, and approvedFor are immutable: create a new Model"))]
+#[x_kube(validation = Rule::new("self.checkpoints.exists(c, c.role == 'main')")
+    .message("every model has a main checkpoint")
+    .field_path(".checkpoints"))]
 #[serde(rename_all = "camelCase")]
 pub struct ModelSpec {
     /// The model name clients request, and the `NAME` Lemonade registers it under (`user.NAME`,
@@ -176,8 +179,11 @@ pub struct ModelSpec {
     #[schemars(length(min = 1, max = 63))]
     pub source: String,
     /// Each file the model needs, by its role in Lemonade (`main`, `mmproj`, `vae`, and so on).
-    #[schemars(with = "Checkpoints")]
-    pub checkpoints: BTreeMap<String, Checkpoint>,
+    #[schemars(
+        length(min = 1, max = 32),
+        extend("x-kubernetes-list-type" = "map", "x-kubernetes-list-map-keys" = ["role"])
+    )]
+    pub checkpoints: Vec<Checkpoint>,
     /// Tags whose data this model is approved to receive. Each engine of it serves the tags both
     /// here and in its own `trustedFor`, and only sessions of exactly that label.
     #[schemars(with = "Tags")]
@@ -248,6 +254,9 @@ fn huggingface() -> String {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Checkpoint {
+    /// The role, in Lemonade's spelling.
+    #[schemars(length(min = 1, max = 63), pattern(r"^[a-z0-9_]+$"))]
+    pub role: String,
     /// Lemonade's checkpoint, such as `unsloth/Qwen3-0.6B-GGUF:Q4_0`.
     #[schemars(length(min = 1, max = 512))]
     pub checkpoint: String,
@@ -274,30 +283,6 @@ impl JsonSchema for Options {
         json_schema!({
             "type": "object",
             "x-kubernetes-preserve-unknown-fields": true,
-        })
-    }
-}
-
-/// The schema of `ModelSpec::checkpoints`: roles in Lemonade's spelling, `main` among them.
-struct Checkpoints;
-
-impl JsonSchema for Checkpoints {
-    fn schema_name() -> Cow<'static, str> {
-        "Checkpoints".into()
-    }
-
-    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
-        json_schema!({
-            "type": "object",
-            "maxProperties": 32,
-            "additionalProperties": generator.subschema_for::<Checkpoint>(),
-            "x-kubernetes-validations": [
-                {"rule": "'main' in self", "message": "every model has a main checkpoint"},
-                {
-                    "rule": "self.all(role, role.size() <= 63 && role.matches('^[a-z0-9_]+$'))",
-                    "message": "a role is lowercase letters, digits, and underscores",
-                },
-            ],
         })
     }
 }

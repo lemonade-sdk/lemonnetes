@@ -454,7 +454,8 @@
                     "x-kubernetes-list-type": "set"
                   },
                   "checkpoints": {
-                    "additionalProperties": {
+                    "description": "Each file the model needs, by its role in Lemonade (`main`, `mmproj`, `vae`, and so on).",
+                    "items": {
                       "description": "One role's files: Lemonade's checkpoint for it, and each file it resolves to, pinned.",
                       "properties": {
                         "checkpoint": {
@@ -484,26 +485,28 @@
                           "nullable": true,
                           "pattern": "^[0-9a-f]{40}$",
                           "type": "string"
+                        },
+                        "role": {
+                          "description": "The role, in Lemonade's spelling.",
+                          "maxLength": 63,
+                          "minLength": 1,
+                          "pattern": "^[a-z0-9_]+$",
+                          "type": "string"
                         }
                       },
                       "required": [
-                        "checkpoint"
+                        "checkpoint",
+                        "role"
                       ],
                       "type": "object"
                     },
-                    "description": "Each file the model needs, by its role in Lemonade (`main`, `mmproj`, `vae`, and so on).",
-                    "maxProperties": 32,
-                    "type": "object",
-                    "x-kubernetes-validations": [
-                      {
-                        "message": "every model has a main checkpoint",
-                        "rule": "'main' in self"
-                      },
-                      {
-                        "message": "a role is lowercase letters, digits, and underscores",
-                        "rule": "self.all(role, role.size() <= 63 && role.matches('^[a-z0-9_]+$'))"
-                      }
-                    ]
+                    "maxItems": 32,
+                    "minItems": 1,
+                    "type": "array",
+                    "x-kubernetes-list-map-keys": [
+                      "role"
+                    ],
+                    "x-kubernetes-list-type": "map"
                   },
                   "labels": {
                     "description": "Lemonade's labels for this model, such as `vision` or `embeddings`.",
@@ -645,6 +648,11 @@
                   {
                     "message": "source, checkpoints, and approvedFor are immutable: create a new Model",
                     "rule": "self.source == oldSelf.source && self.checkpoints == oldSelf.checkpoints && self.approvedFor == oldSelf.approvedFor"
+                  },
+                  {
+                    "fieldPath": ".checkpoints",
+                    "message": "every model has a main checkpoint",
+                    "rule": "self.checkpoints.exists(c, c.role == 'main')"
                   }
                 ]
               },

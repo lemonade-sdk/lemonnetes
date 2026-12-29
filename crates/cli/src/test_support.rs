@@ -88,7 +88,7 @@ pub(crate) fn model(served_as: &str, approved_for: &[&str]) -> control::crd::Mod
         "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
         "kind": "Model",
         "metadata": {"name": "qwen-model"},
-        "spec": {"name": served_as, "recipe": "llamacpp", "checkpoints": {}, "approvedFor": approved_for}
+        "spec": {"name": served_as, "recipe": "llamacpp", "checkpoints": [], "approvedFor": approved_for}
     }))
     .unwrap()
 }

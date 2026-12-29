@@ -612,8 +612,8 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         .await;
     let object = |kind: &str, name: &str, spec: Value| json!({"apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": kind, "metadata": {"name": name}, "spec": spec});
     let pinned = "ab".repeat(32);
-    let checkpoint = |file: &str, sha256: &str| json!({"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {file: sha256}});
-    let main = json!({"main": checkpoint("Qwen3-0.6B-Q4_0.gguf", &pinned)});
+    let checkpoint = |role: &str, file: &str, sha256: &str| json!({"role": role, "checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {file: sha256}});
+    let main = json!([checkpoint("main", "Qwen3-0.6B-Q4_0.gguf", &pinned)]);
     let a_model = |checkpoints: Value, more: Value| {
         let mut spec = json!({"name": MODEL, "recipe": "llamacpp", "checkpoints": checkpoints, "approvedFor": []});
         spec.as_object_mut()
@@ -750,7 +750,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         (
             &model_kind,
             a_model(
-                json!({"main": checkpoint("Qwen3-0.6B-Q4_0.gguf", "latest")}),
+                json!([checkpoint("main", "Qwen3-0.6B-Q4_0.gguf", "latest")]),
                 json!({}),
             ),
             "should match",
@@ -759,7 +759,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         (
             &model_kind,
             a_model(
-                json!({"main": checkpoint("../secrets.gguf", &pinned)}),
+                json!([checkpoint("main", "../secrets.gguf", &pinned)]),
                 json!({}),
             ),
             "no part of it is . or starts with ..",
@@ -768,7 +768,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         (
             &model_kind,
             a_model(
-                json!({"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {}}}),
+                json!([{"role": "main", "checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {}}]),
                 json!({}),
             ),
             "files",
@@ -777,7 +777,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         (
             &model_kind,
             a_model(
-                json!({"mmproj": checkpoint("mmproj.gguf", &pinned)}),
+                json!([checkpoint("mmproj", "mmproj.gguf", &pinned)]),
                 json!({}),
             ),
             "every model has a main checkpoint",
@@ -786,10 +786,25 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         (
             &model_kind,
             a_model(
-                json!({"main": checkpoint("a.gguf", &pinned), "Main-2": checkpoint("b.gguf", &pinned)}),
+                json!([
+                    checkpoint("main", "a.gguf", &pinned),
+                    checkpoint("Main-2", "b.gguf", &pinned)
+                ]),
                 json!({}),
             ),
-            "a role is lowercase letters",
+            "should match",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(
+                json!([
+                    checkpoint("main", "a.gguf", &pinned),
+                    checkpoint("main", "b.gguf", &pinned)
+                ]),
+                json!({}),
+            ),
+            "Duplicate value",
             None,
         ),
         (
@@ -854,7 +869,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
             Create(object(
                 "Model",
                 "unpinned",
-                json!({"name": "Qwen3-0.6B-vLLM", "recipe": "vllm", "approvedFor": [], "checkpoints": {"main": {"checkpoint": "Qwen/Qwen3-0.6B"}}}),
+                json!({"name": "Qwen3-0.6B-vLLM", "recipe": "vllm", "approvedFor": [], "checkpoints": [{"role": "main", "checkpoint": "Qwen/Qwen3-0.6B"}]}),
             )),
             "",
             Some(("/spec/source", json!("huggingface"))),
@@ -869,7 +884,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
             &model_kind,
             Merge(
                 "qwen3",
-                json!({"spec": {"checkpoints": {"main": checkpoint("Qwen3-0.6B-Q4_0.gguf", &"cd".repeat(32))}}}),
+                json!({"spec": {"checkpoints": [checkpoint("main", "Qwen3-0.6B-Q4_0.gguf", &"cd".repeat(32))]}}),
             ),
             "immutable",
             None,

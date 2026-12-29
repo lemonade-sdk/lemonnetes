@@ -89,14 +89,12 @@ pub fn model(name: &str, served: &str, approved_for: &[&str]) -> Model {
             recipe_options: None,
             labels: Vec::new(),
             source: "huggingface".to_owned(),
-            checkpoints: BTreeMap::from([(
-                "main".to_owned(),
-                Checkpoint {
-                    checkpoint: "unsloth/Qwen3-0.6B-GGUF:Q4_0".to_owned(),
-                    files: BTreeMap::from([("Qwen3-0.6B-Q4_0.gguf".to_owned(), "ab".repeat(32))]),
-                    revision: None,
-                },
-            )]),
+            checkpoints: vec![Checkpoint {
+                role: "main".to_owned(),
+                checkpoint: "unsloth/Qwen3-0.6B-GGUF:Q4_0".to_owned(),
+                files: BTreeMap::from([("Qwen3-0.6B-Q4_0.gguf".to_owned(), "ab".repeat(32))]),
+                revision: None,
+            }],
             approved_for: approved_for.iter().map(|c| (*c).to_owned()).collect(),
             thinking: None,
             sampling: None,
