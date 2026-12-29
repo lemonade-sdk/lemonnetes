@@ -416,11 +416,16 @@ pub(crate) fn within_responses_shapes<'a>(
     }
     let mut set = Vec::new();
     let namespaced = match tools.map(flattened).transpose()?.flatten() {
+        Some(_) if tools_in(extra).is_some() => {
+            return Err(Refusal::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+                "extra_params' tools replace the request's, so a namespace among the request's tools would go unserved: send it without extra_params' tools",
+            ));
+        }
         Some((tools, namespaced)) => {
             set.push(("tools", Some(tools)));
-            if tools_in(extra).is_none() {
-                supplied.extend(namespaced.0.keys().cloned());
-            }
+            supplied.extend(namespaced.0.keys().cloned());
             namespaced
         }
         None => Namespaced::default(),
