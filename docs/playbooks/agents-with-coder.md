@@ -67,6 +67,13 @@ Then run the script again with `--release lemonade`. It downloads the model's 23
 - **Another model:** take its pins as in [Declare models](models.md#declare-models), with a `ctxSize` of 32,768 or more for the agents' instructions and tools.
 - **The prompt cache:** people with the same tags share it ([security.md](../security.md#threats)).
 
+How fast it runs, at this setting ([findings](../findings.md#through-the-gateway-on-a-strix-halos-gpu-codex-passed-three-tasks-in-3-of-3-runs-each-faster-than-claude-code-at-two-and-claude-code-counted-its-context-152-times-low)):
+
+- **Codex or Claude Code:** Codex fixed a failing test in 101 s at the median, against Claude Code's 331 s, and explained and refactored a function in 370 s against 522 s; Claude Code added an option faster, in 322 s against 414 s.
+- **Room in the slot:** a request, compaction's included, must fit the agent's slot, and `demo.sh` sets `context_tokens` to the whole slot. Codex counts real tokens. Claude Code counts on its own estimate, which ran 1.52 times low, until Lemonade reports streamed usage ([lemonade#4613](https://github.com/lemonade-sdk/lemonade/pull/4613)), and it compacted with 3,076 tokens of the slot left. Give it a `context_tokens` below `ctxSize` for sessions that read large files.
+- **A first read is slow:** reading a new 64,450 tokens of files took 101.6 s to the first token. Later turns reuse the cache, and their first token came in under 1.1 s at the median.
+- **Agents per engine:** more sessions than slots evict each other's cache, so each turn re-reads its whole context: 17.4 s a turn at 17K tokens, against 0.49 s alone ([findings](../findings.md#within-a-label-conversations-that-outnumber-an-engines-slots-evict-each-others-cache-unless-the-host-memory-cache-can-hold-them)). An engine's slots, not its people, set how many agents it serves at speed.
+
 ## Give a person an agent
 
 Here you give bob a workspace with bob's own key. From the repository's root, set up the CLIs in `.demo`, and act as `l8s-demo` in `l8s:operators`, as `demo.sh` does, which needs the right to impersonate the group:
