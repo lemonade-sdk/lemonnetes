@@ -17,6 +17,7 @@ zot:
           - matchFields: [{key: metadata.name, operator: In, values: [server-a]}]
 hostKinds:
   gpu:
+    backend: vulkan
     devices: {amd.com/gpu: 1}
     deviceGroups: [992]
   cpu:

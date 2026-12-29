@@ -173,13 +173,7 @@ tests:
       - matchRegex:
           path: data["model-1.json"]
           pattern: '"source": "modelscope"'
-
-  - it: pins each role's files by their paths in the repository, for sha256sum -c
-    template: download.yaml
-    documentIndex: 0
-    set:
-      models: *declared
-    asserts:
+      # pins each role's files by their paths in the repository, for sha256sum -c
       - equal:
           path: data["model-0-main.sha256"]
           value: |
@@ -298,27 +292,6 @@ tests:
             user.Whisper-Large-v3-Turbo main listed model-0-main.sha256
             user.kokoro-v1 main index model-1-main.sha256
 
-  - it: takes the catalog's speech models, kokoro's pinned by its index and the files the index names
-    template: download.yaml
-    documentIndex: 0
-    set:
-      models: [Whisper-Large-v3-Turbo, kokoro-v1]
-    asserts:
-      - matchRegex:
-          path: data["model-0.json"]
-          pattern: '"main": "ggerganov/whisper.cpp:ggml-large-v3-turbo.bin"'
-      - equal:
-          path: data["model-1-main.sha256"]
-          value: |
-            c2fb8a8173680fed91dba2b15d835e5b90630ded75953f40d23f9cefe76ceb75  index.json
-            7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5  kokoro-v1.0.onnx
-            bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d  voices-v1.0.bin
-      - equal:
-          path: data["models.txt"]
-          value: |
-            user.Whisper-Large-v3-Turbo main listed model-0-main.sha256
-            user.kokoro-v1 main index model-1-main.sha256
-
   - it: takes a full entry under a catalog name in place of the catalog's
     template: download.yaml
     documentIndex: 0
@@ -346,103 +319,6 @@ tests:
           value: |
             33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb  Qwen3-0.6B-Q4_0.gguf
 
-  - it: refuses a name the catalog doesn't have
-    template: download.yaml
-    set:
-      models: [Qwen3-5B]
-    asserts:
-      - failedTemplate:
-          errorPattern: "models names Qwen3-5B, which isn't in the chart's catalog.yaml"
-
-  - it: refuses a model listed twice
-    template: download.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 610
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q8_0
-              files:
-                Qwen3-0.6B-Q8_0.gguf: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
-    asserts:
-      - failedTemplate:
-          errorPattern: models lists Qwen3-0.6B twice
-
-  - it: refuses a pin that isn't a SHA-256
-    template: configmap.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: 33BCC570
-    asserts:
-      - failedTemplate:
-          errorPattern: "at '/models/0/checkpoints/main/files/Qwen3-0.6B-Q4_0.gguf': '33BCC570' does not match pattern"
-
-  - it: refuses a top_k past what llama-server and control read
-    template: download.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          thinking: optional
-          thinkingSampling: {top_k: 5000000000}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: 33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb
-    asserts:
-      - failedTemplate:
-          errorPattern: "at '/models/0/thinkingSampling/top_k': maximum"
-
-  - it: refuses a model named like an engine in Lemonade, whose drain control tells from a model's own registration by name
-    template: download.yaml
-    set:
-      models:
-        - name: lemonade-finance-37a08529
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorMessage: "models names lemonade-finance-37a08529, which has the shape of an engine's name in Lemonade, lemonade-<engine>-<8 hex digits>; give the model another name"
-
   - it: takes a model whose name only starts as an engine's does
     template: deployment.yaml
     set:
@@ -461,44 +337,6 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
-
-  - it: refuses a model without a main checkpoint
-    template: configmap.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            mmproj:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-    asserts:
-      - failedTemplate:
-          errorPattern: "missing property 'main'"
-
-  - it: refuses a file path that leaves the repository
-    template: configmap.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                ../../etc/passwd: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-    asserts:
-      - failedTemplate:
-          errorPattern: "'../../etc/passwd' does not match pattern"
 
   - it: pins a hidden file, as a kokoro index may name one
     template: download.yaml
@@ -523,47 +361,6 @@ tests:
             bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  .voices.bin
             aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  index.json
             cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  onnx/.model.onnx
-
-  - it: refuses a file path with a part that is . or starts with ..
-    template: configmap.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                onnx/./model.onnx: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-                ..hidden: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
-    asserts:
-      - failedTemplate:
-          errorPattern: "'onnx/./model.onnx' does not match pattern"
-      - failedTemplate:
-          errorPattern: "'..hidden' does not match pattern"
-
-  - it: refuses a name with a space
-    template: configmap.yaml
-    set:
-      models:
-        - name: Qwen3 0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-    asserts:
-      - failedTemplate:
-          errorPattern: "at '/models/0/name': 'Qwen3 0.6B' does not match pattern"
 
   - it: pins a vLLM model's snapshot by its revision and each of its files, as Lemonade lists the snapshot directory
     template: download.yaml
@@ -611,57 +408,6 @@ tests:
           value: |
             user.Qwen3-0.6B-vLLM main listed model-0-main.sha256
 
-  - it: refuses a vLLM model without its files' pins, saying how to pin them
-    template: download.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B-vLLM
-          recipe: vllm
-          weightsMiB: 1434
-          kvCacheKiBPerToken: 112
-          checkpoints:
-            main:
-              checkpoint: Qwen/Qwen3-0.6B
-              revision: 0123456789abcdef0123456789abcdef01234567
-    asserts:
-      - failedTemplate:
-          errorMessage: "model Qwen3-0.6B-vLLM runs on vLLM, whose files the chart checks as it does every other model's: give checkpoints.main its revision, the Hugging Face commit, and its files, each file of that snapshot with its SHA-256, as the models playbook's Declare models section shows"
-
-  - it: refuses a vLLM model without its snapshot's revision, saying how to pin it
-    template: download.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B-vLLM
-          recipe: vllm
-          weightsMiB: 1434
-          kvCacheKiBPerToken: 112
-          checkpoints:
-            main:
-              checkpoint: Qwen/Qwen3-0.6B
-              files:
-                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-    asserts:
-      - failedTemplate:
-          errorMessage: "model Qwen3-0.6B-vLLM runs on vLLM, whose files the chart checks as it does every other model's: give checkpoints.main its revision, the Hugging Face commit, and its files, each file of that snapshot with its SHA-256, as the models playbook's Declare models section shows"
-
-  - it: refuses a revision that isn't a full commit
-    template: configmap.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B-vLLM
-          recipe: vllm
-          weightsMiB: 1434
-          kvCacheKiBPerToken: 112
-          checkpoints:
-            main:
-              checkpoint: Qwen/Qwen3-0.6B
-              revision: main
-              files:
-                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-    asserts:
-      - failedTemplate:
-          errorPattern: "at '/models/0/checkpoints/main/revision': 'main' does not match pattern"
-
   - it: pins a llama.cpp model's revision too, beside its files, when values give one
     template: download.yaml
     documentIndex: 0
@@ -683,57 +429,3 @@ tests:
           path: data["model-0-main.revision"]
           value: |
             0123456789abcdef0123456789abcdef01234567
-
-  - it: refuses a llama.cpp model without pins
-    template: configmap.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-    asserts:
-      - failedTemplate:
-          errorPattern: "at '/models/0/checkpoints/main': missing property 'files'"
-
-  - it: refuses a recipe that isn't Lemonade's, or that Lemonade runs as a container of its own
-    template: configmap.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B-Halogen
-          recipe: halogen
-          weightsMiB: 1434
-          kvCacheKiBPerToken: 112
-          checkpoints:
-            main:
-              checkpoint: Qwen/Qwen3-0.6B
-        - name: Qwen3-0.6B
-          recipe: ollama
-          checkpoints:
-            main:
-              checkpoint: qwen3:0.6b
-    asserts:
-      - failedTemplate:
-          errorPattern: "at '/models/0/recipe': value must be one of 'llamacpp', 'llamacpp-hrx', 'vllm', 'flm', 'whispercpp', 'kokoro', 'sd-cpp'"
-      - failedTemplate:
-          errorPattern: "at '/models/1/recipe': value must be one of"
-
-  - it: refuses a model of the other engines without pins
-    template: configmap.yaml
-    set:
-      models:
-        - name: kokoro-v1
-          recipe: kokoro
-          weightsMiB: 338
-          computeMiB: 2850
-          checkpoints:
-            main:
-              checkpoint: mikkoph/kokoro-onnx
-    asserts:
-      - failedTemplate:
-          errorPattern: "at '/models/0/checkpoints/main': missing property 'files'"

@@ -33,14 +33,6 @@ kubernetesProvider:
       kind: Node
       metadata: {name: host-b, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
 tests:
-  - it: refuses an upgrade that would move zot off the port its hosts pull from, and says how to keep it
-    template: registry.yaml
-    set:
-      registry.address: registry.example:30500
-    asserts:
-      - failedTemplate:
-          errorPattern: "registry.address, registry.example:30500, names port 30500, but zot would listen on zot.service.nodePort, 30050: .* keep the hosts' port with zot.service.nodePort: 30500"
-
   - it: keeps the port a release's hosts pull from when its values name it
     template: registry.yaml
     set:
@@ -48,15 +40,6 @@ tests:
       zot.service.nodePort: 30500
     asserts:
       - notFailedTemplate: {}
-
-  - it: refuses to move a LoadBalancer's node port off the one its hosts pull from
-    template: registry.yaml
-    set:
-      registry.address: registry.example:30500
-      zot.service.type: LoadBalancer
-    asserts:
-      - failedTemplate:
-          errorPattern: "registry.address, registry.example:30500, names port 30500, but zot would listen on zot.service.nodePort, 30050"
 
   - it: leaves a LoadBalancer registry on the port its Service names
     template: registry.yaml
@@ -104,7 +87,7 @@ tests:
   - it: keeps the push password and its hash across upgrades
     template: registry.yaml
     kubernetesProvider:
-      scheme:
+      scheme: &secretScheme
         "v1/Secret":
           gvr: {version: v1, resource: secrets}
           namespaced: true
@@ -144,10 +127,7 @@ tests:
   - it: adds the ROCm build Jobs' credential, which writes only ROCm builds, on an upgrade from a release without it, keeping the push password
     template: registry.yaml
     kubernetesProvider:
-      scheme:
-        "v1/Secret":
-          gvr: {version: v1, resource: secrets}
-          namespaced: true
+      scheme: *secretScheme
       objects:
         - kind: Secret
           apiVersion: v1
@@ -181,10 +161,7 @@ tests:
   - it: hashes both passwords again, keeping them, when zot's htpasswd lacks the ROCm build Jobs' user
     template: registry.yaml
     kubernetesProvider:
-      scheme:
-        "v1/Secret":
-          gvr: {version: v1, resource: secrets}
-          namespaced: true
+      scheme: *secretScheme
       objects:
         - kind: Secret
           apiVersion: v1
@@ -265,22 +242,6 @@ tests:
             ports:
               - {port: 5000, protocol: TCP}
 
-  - it: refuses zot without the addresses nodes pull from
-    template: registry.yaml
-    set:
-      registry.clients: []
-    asserts:
-      - failedTemplate:
-          errorPattern: "with zot, set registry.clients"
-
-  - it: refuses a client address without its prefix length
-    template: registry.yaml
-    set:
-      registry.clients: [192.0.2.0]
-    asserts:
-      - failedTemplate:
-          errorPattern: "registry.clients.0.*does not match pattern"
-
   - it: runs zot on one host too, on the server by its Node's name, so the first upgrade with hostKinds finds it there to push to
     set:
       hostKinds: null
@@ -304,17 +265,6 @@ tests:
         documentSelector:
           path: kind
           value: Job
-
-  - it: refuses zot on one host unless it's pinned to the server's Node by name
-    template: registry.yaml
-    set:
-      hostKinds: null
-      engines: []
-      node: node-a
-      deviceGroups: [992]
-    asserts:
-      - failedTemplate:
-          errorPattern: "pin zot to the node registry.address names by its Node's name, .*values: \\[node-a\\]"
 
   - it: tags a repository's image by its pinned revision too, so a new revision packs a new image, and leaves an unpinned one's tag
     template: download.yaml

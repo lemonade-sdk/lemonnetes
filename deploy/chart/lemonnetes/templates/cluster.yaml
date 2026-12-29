@@ -38,8 +38,21 @@ metadata:
     rbac.authorization.k8s.io/aggregate-to-admin: "true"
 rules:
   - apiGroups: ["l8s.lemonade-server.ai"]
-    resources: ["users", "sessions", "models", "modeldeployments", "modeldeployments/status", "tools", "tools/status"]
+    resources: ["users", "sessions", "models", "models/status", "modeldeployments", "modeldeployments/status", "tools", "tools/status"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+---
+# Namespace viewers read the engines' objects too, but not people's Users or their keys' Sessions.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}-view
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    rbac.authorization.k8s.io/aggregate-to-view: "true"
+rules:
+  - apiGroups: ["l8s.lemonade-server.ai"]
+    resources: ["models", "models/status", "modeldeployments", "modeldeployments/status", "tools", "tools/status"]
+    verbs: ["get", "list", "watch"]
 ---
 # Only l8s:operators issue keys, each to exactly one User, who never changes.
 apiVersion: admissionregistration.k8s.io/v1
@@ -92,7 +105,7 @@ metadata:
 value: {{ .Values.priority }}
 preemptionPolicy: Never
 globalDefault: false
-description: Lemonnetes's gateway and Lemonade, in {{ .Release.Namespace }}
+description: Lemonnetes's gateway, Lemonade, and tools, in {{ .Release.Namespace }}
 {{- end }}
 {{- if .Values.tools.enabled }}
 {{- $sandboxes := include "l8s.sandboxNamespace" . }}
@@ -356,7 +369,7 @@ spec:
 {{- if .Values.hostKinds }}
 {{- with include "l8s.mirrorPods" . | trim }}
 {{- if lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicy" "" (printf "%s-no-node-pods" $name) }}
-{{- fail (printf "these pods are mirrors of hosts' static pods, which the no-node-pods policy refuses only as they're created, so they keep the labels NetworkPolicy trusts: %s. Delete each, such as with kubectl -n <namespace> delete pod <name>; the policy keeps its kubelet from creating it again, and its static pod, which runs on, has no Pod for NetworkPolicy to admit" (splitList "\n" . | join ", ")) }}
+{{- fail (printf "delete these mirror pods of hosts' static pods, which predate the no-node-pods policy: %s (kubectl -n <namespace> delete pod <name>)" (splitList "\n" . | join ", ")) }}
 {{- end }}
 {{- end }}
 ---

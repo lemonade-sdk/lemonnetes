@@ -139,17 +139,26 @@ jobs:
             echo ---
             helm template lemonade deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
           } > "$RUNNER_TEMP/chart.yaml"
+          # The several-hosts playbook's values that keep a release's registry on port 30500, which the chart otherwise refuses.
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/several-hosts.md "## Upgrade" "$RUNNER_TEMP/zot-port" --language yaml --containing nodePort --count 1
+          helm template lemonade deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true \
+            --set registry.address=registry.example:30500 -f "$RUNNER_TEMP/zot-port/1.yaml" --kube-version "$k3s" > /dev/null
           # With apiKey.existingSecret set, as GitOps tools need it, a second render matches the first.
           helm template lemonade deploy/chart/lemonnetes -f "$every" | diff "$RUNNER_TEMP/every.yaml" -
-          # The PodMonitor's schema comes from the CRDs catalog. Lemonnetes's own kinds and agent-sandbox's have none
-          # there; the API server validates them in the end-to-end jobs.
+          # The PodMonitor's schema comes from the CRDs catalog, and Lemonnetes's own kinds' from its CRDs. agent-sandbox's
+          # have none there; the API server validates them in the end-to-end jobs.
           for kubernetes in 1.36.0 "${k3s#v}"; do
-            bash .github/scripts/kubeconform.sh "$kubernetes" Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool < "$RUNNER_TEMP/chart.yaml"
+            bash .github/scripts/kubeconform.sh "$kubernetes" SandboxTemplate,SandboxWarmPool < "$RUNNER_TEMP/chart.yaml"
           done
-          # The unit tests run in the agents' workspace image, without its Claude Code, offline, as an agent there runs them.
+          # A namespace admin creates each Role the chart makes, which RBAC allows only for rights the admin aggregation holds.
+          missing=$(comm -13 <(yq -N 'select(.metadata.labels["rbac.authorization.k8s.io/aggregate-to-admin"] == "true") | .rules[].resources[]' "$RUNNER_TEMP/chart.yaml" | sort -u) \
+            <(yq -N 'select(.kind == "Role") | .rules[] | select(.apiGroups[] == "l8s.lemonade-server.ai") | .resources[]' "$RUNNER_TEMP/chart.yaml" | sort -u))
+          [ -z "$missing" ] || { echo "::error::Roles grant $missing, which templates/cluster.yaml's admin aggregation lacks"; exit 1; }
+          # The unit tests and the refusals table run in the agents' workspace image, without its Claude Code, offline, as
+          # an agent there runs them.
           docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
           docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart \
-            l8s-workspace-tools helm unittest lemonnetes
+            l8s-workspace-tools sh -c 'helm unittest lemonnetes && sh lemonnetes/tests/refusals.sh lemonnetes'
           # A bot writes the catalog, so its models give engines only the arguments the chart allows: every model
           # renders, and a catalog changed to give any other is refused.
           names=$(yq -o=json -I=0 '[.models[].name]' deploy/chart/lemonnetes/catalog.yaml)
@@ -159,10 +168,6 @@ jobs:
           for change in \
             '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).recipeOptions.llamacpp_args = "--kv-unified"' \
             '(.models[] | select(.name == "Qwen-Image-GGUF")).recipeOptions.sdcpp_args = "--diffusion-fa --slot-save-path /tmp"' \
-            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).sampling.repeat_last_n = 0' \
-            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).sampling.temperature = "0.7 --kv-unified"' \
-            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).thinking = "--kv-unified"' \
-            '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).ctxSize = "8192 --kv-unified"' \
             '(.models[] | select(.name == "Qwen3-0.6B-GGUF")).recipeOptions.save_options = true'; do
             changed=$(mktemp -d)
             cp -r deploy/chart/lemonnetes "$changed/"
@@ -173,26 +178,6 @@ jobs:
             fi
             grep -F "the chart's catalog gives model" "$changed/error"
           done
-          # The engines' values past their schema are refused before anything renders, each naming the value.
-          model='{"name": "m", "recipe": "llamacpp", "checkpoints": {"main": {"checkpoint": "example/m-GGUF:Q4_0"}}'
-          while IFS='|' read -r at bad; do
-            if helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set-json "$bad" > /dev/null 2> "$RUNNER_TEMP/schema"; then
-              echo "values $bad rendered"
-              exit 1
-            fi
-            grep -F "at '$at'" "$RUNNER_TEMP/schema"
-          done <<EOF
-          /gpuMemoryMiB|gpuMemoryMiB=-1
-          /gpuMemoryMiB|gpuMemoryMiB=64042.5
-          /hostKinds/gpu/gpuMemoryMiB|hostKinds={"gpu": {"gpuMemoryMiB": -1}}
-          /engineOverheadMiB|engineOverheadMiB=-1
-          /engines/0/thinking|engines=[{"name": "q", "model": "m", "tags": [], "thinking": "on"}]
-          /models/0/ctxSize|models=[$model, "ctxSize": 256}]
-          /models/0/sampling|models=[$model, "sampling": {"repeat_penalty": 1.1}}]
-          /models/0/thinkingSampling|models=[$model, "thinkingSampling": {"repeat_penalty": 1.1}}]
-          /models/0/sampling/top_k|models=[$model, "sampling": {"top_k": -1}}]
-          /models/0/thinkingSampling/top_k|models=[$model, "thinkingSampling": {"top_k": -1}}]
-          EOF
           # promtool from the Prometheus the dashboards playbook installs, on the chart's alerts, the dashboard's queries, and
           # the stack's recording rules; the dashboard's tests must use its queries word for word, with Perses's
           # $__rate_interval at 1m, as dashboards.sh queries it.
@@ -1280,6 +1265,8 @@ jobs:
           echo "Lemonade lists these models without the gateway: $(jq -c '[.data[].id]' <<< "$models")"
           jq -e '.data | length > 0' <<< "$models"
           [ -z "$(kubectl -n lemonade get deploy lemonade-gateway --ignore-not-found -o name)" ]
+          helm -n lemonade test lemonade --logs | tee "$RUNNER_TEMP/helm-test.log"
+          grep -q 'lists its models with its key alone$' "$RUNNER_TEMP/helm-test.log"
           # The playbook's port-forward holds the step's output open until it ends.
           pkill -f 'port-forward svc/lemonade 13308'
 

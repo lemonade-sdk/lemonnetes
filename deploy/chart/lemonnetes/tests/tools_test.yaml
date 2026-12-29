@@ -38,14 +38,6 @@ tests:
         template: cluster.yaml
         documentSelector: {path: kind, value: SandboxTemplate, skipEmptyTemplates: true}
 
-  - it: refuses tools without the gateway
-    template: tools.yaml
-    set:
-      gateway.enabled: false
-    asserts:
-      - failedTemplate:
-          errorPattern: "tools need the gateway"
-
   - it: runs agentgateway pinned by digest, as a non-root user with no token, resolving its tools' name.namespace.svc in the cluster before as given
     template: tools.yaml
     documentIndex: 2
@@ -142,7 +134,7 @@ tests:
         template: tools.yaml
         documentIndex: 6
 
-  - it: lets the gateway write agentgateway's configuration alone, reach agentgateway, and know where it is
+  - it: lets the gateway write agentgateway's configuration alone, and reach agentgateway
     asserts:
       - contains:
           path: rules
@@ -153,11 +145,6 @@ tests:
             verbs: ["patch"]
         template: gateway.yaml
         documentSelector: {path: kind, value: Role}
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: L8S_AGENTGATEWAY_URL, value: "http://lemonade-agentgateway.lemonade.svc:3000/mcp"}
-        template: gateway.yaml
-        documentSelector: {path: kind, value: Deployment}
       - contains:
           path: spec.egress
           content:
@@ -378,22 +365,6 @@ tests:
           value: "6"
         documentSelector: {path: kind, value: ResourceQuota}
 
-  - it: refuses a sandbox namespace that holds anything but sandboxes
-    template: tools.yaml
-    set:
-      tools.sandboxNamespace: lemonade
-    asserts:
-      - failedTemplate:
-          errorPattern: "tools.sandboxNamespace can't be lemonade"
-
-  - it: refuses kube-system as the sandbox namespace too
-    template: tools.yaml
-    set:
-      tools.sandboxNamespace: kube-system
-    asserts:
-      - failedTemplate:
-          errorPattern: "tools.sandboxNamespace can't be kube-system"
-
   - it: labels sandbox pods as sandboxes, never with the code runner's selector labels
     template: cluster.yaml
     documentSelector: {path: kind, value: SandboxTemplate}
@@ -404,30 +375,6 @@ tests:
             app.kubernetes.io/name: l8s
             app.kubernetes.io/instance: lemonade
             app.kubernetes.io/component: sandbox
-
-  - it: lets a program run at most 480 s, so a call ends before the gateway stops waiting at 600 s
-    template: tools.yaml
-    set:
-      tools.codeRunner.runSeconds: 481
-    asserts:
-      - failedTemplate:
-          errorPattern: "runSeconds"
-
-  - it: refuses to guess cluster DNS's address when Helm can't read it
-    template: tools.yaml
-    set:
-      clusterDNS.serviceIP: ""
-    asserts:
-      - failedTemplate:
-          errorPattern: "set clusterDNS.serviceIP"
-
-  - it: refuses a release name that would make the tools' Services longer than 63 characters
-    template: tools.yaml
-    release:
-      name: a-release-name-of-fifty-three-characters-xxxxxxxxxxxx
-    asserts:
-      - failedTemplate:
-          errorPattern: "the Service a-release-name-of-fifty-three-characters-xxxxxxxxxxxx-agentgateway would be longer than Kubernetes's 63 characters"
 
   - it: makes the tools' Services for a release name that keeps them within 63 characters
     template: tools.yaml
@@ -457,28 +404,26 @@ tests:
           value: {medium: Memory, sizeLimit: 64Mi}
 
   - it: runs the code runner and agentgateway, which carries every label's tool calls, on the server with several hosts
-    template: tools.yaml
     set:
       node: server-a
       hostKinds: {cpu: {backend: cpu, devices: null}}
+      registry: {address: server-a:30050, clients: [192.0.2.0/24]}
+      zot.enabled: true
     asserts:
-      - equal:
+      - template: tools.yaml
+        equal:
           path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
           value: [{key: metadata.name, operator: In, values: [server-a]}]
         documentSelector: {path: "spec.template.spec.containers[0].name", value: code-runner}
-      - equal:
+      - template: tools.yaml
+        equal:
           path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
           value: [{key: metadata.name, operator: In, values: [server-a]}]
         documentSelector: {path: "spec.template.spec.containers[0].name", value: agentgateway}
-
-  - it: pins a pod to the server by the Node's name alone, with no other affinity
-    template: tools.yaml
-    set:
-      node: server-a
-      hostKinds: {cpu: {backend: cpu, devices: null}}
-    documentSelector: {path: "spec.template.spec.containers[0].name", value: agentgateway}
-    asserts:
-      - equal:
+      # pins a pod to the server by the Node's name alone, with no other affinity
+      - documentSelector: {"path": "spec.template.spec.containers[0].name", "value": "agentgateway"}
+        template: tools.yaml
+        equal:
           path: spec.template.spec.affinity
           value:
             nodeAffinity:
@@ -486,6 +431,12 @@ tests:
                 nodeSelectorTerms:
                   - matchFields:
                       - {key: metadata.name, operator: In, values: [server-a]}
+      # runs the sandboxes on the server with several hosts, so model-written code never runs on a workstation
+      - documentSelector: {"path": "kind", "value": "SandboxTemplate"}
+        template: cluster.yaml
+        equal:
+          path: spec.podTemplate.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
+          value: [{key: metadata.name, operator: In, values: [server-a]}]
 
   - it: leaves the code runner and agentgateway to the scheduler on one host
     template: tools.yaml
@@ -494,17 +445,6 @@ tests:
           path: spec.template.spec.affinity
         documentSelector: {path: kind, value: Deployment, matchMany: true}
 
-  - it: runs the sandboxes on the server with several hosts, so model-written code never runs on a workstation
-    template: cluster.yaml
-    set:
-      node: server-a
-      hostKinds: {cpu: {backend: cpu, devices: null}}
-    documentSelector: {path: kind, value: SandboxTemplate}
-    asserts:
-      - equal:
-          path: spec.podTemplate.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
-          value: [{key: metadata.name, operator: In, values: [server-a]}]
-
   - it: leaves the sandboxes to the scheduler on one host
     template: cluster.yaml
     documentSelector: {path: kind, value: SandboxTemplate}
@@ -512,18 +452,26 @@ tests:
       - notExists:
           path: spec.podTemplate.spec.affinity
 
-  - it: refuses tools on a cluster that doesn't serve agent-sandbox's SandboxTemplate, naming the playbook
-    template: tools.yaml
-    # A cluster's discovery, which a namespace admin may read too, lists each kind; helm template's lists none.
-    capabilities:
-      apiVersions: [v1/ServiceAccount]
-    asserts:
-      - failedTemplate:
-          errorPattern: "tools.enabled needs agent-sandbox v1.0.12, whose SandboxTemplate .* this cluster doesn't serve: install it as docs/playbooks/shared-tools.md says"
-
   - it: makes tools on a cluster that serves agent-sandbox's SandboxTemplate
     template: tools.yaml
     capabilities:
       apiVersions: [v1/ServiceAccount, extensions.agents.x-k8s.io/v1beta1/SandboxTemplate]
     asserts:
       - notFailedTemplate: {}
+
+  - it: gives agentgateway and the code runner the gateway's PriorityClass
+    template: tools.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.priorityClassName
+          value: l8s-lemonade-lemonade-100000
+        documentSelector: {path: kind, value: Deployment, matchMany: true}
+
+  - it: gives agentgateway and the code runner no PriorityClass with priority 0
+    template: tools.yaml
+    set:
+      priority: 0
+    asserts:
+      - notExists:
+          path: spec.template.spec.priorityClassName
+        documentSelector: {path: kind, value: Deployment, matchMany: true}

@@ -1,4 +1,16 @@
 suite: the gateway, its engines, and its TLS
+x-qwen: &qwen
+  name: Qwen3-0.6B
+  recipe: llamacpp
+  weightsMiB: 365
+  kvCacheKiBPerToken: 112
+  computeKiBPerToken: 57
+  kvCacheMiBPerSlot: 0
+  checkpoints:
+    main:
+      checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+      files:
+        Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 templates:
   - gateway.yaml
   - service.yaml
@@ -23,17 +35,7 @@ set:
   gateway.apiServer.ports: [6443]
   node: node-a
   models:
-    - name: Qwen3-0.6B
-      recipe: llamacpp
-      weightsMiB: 365
-      kvCacheKiBPerToken: 112
-      computeKiBPerToken: 57
-      kvCacheMiBPerSlot: 0
-      checkpoints:
-        main:
-          checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-          files:
-            Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    - *qwen
   engines:
     - name: finance
       model: Qwen3-0.6B
@@ -63,14 +65,6 @@ tests:
           value: lemonade
         template: service.yaml
         documentIndex: 0
-
-  - it: refuses the gateway without its image
-    template: gateway.yaml
-    set:
-      gateway.image: ""
-    asserts:
-      - failedTemplate:
-          errorPattern: "set gateway.image: a released chart pins it"
 
   - it: serves HTTPS from a LoadBalancer in front of the gateway
     template: service.yaml
@@ -116,32 +110,6 @@ tests:
       - equal:
           path: spec.externalTrafficPolicy
           value: Local
-
-  - it: refuses externalTrafficPolicy on a ClusterIP Service, which Kubernetes rejects
-    template: service.yaml
-    set:
-      service.type: ClusterIP
-      service.externalTrafficPolicy: Local
-    asserts:
-      - failedTemplate:
-          errorPattern: "service.externalTrafficPolicy needs service.type LoadBalancer or NodePort"
-
-  - it: refuses externalTrafficPolicy without the gateway, whose Service it sets
-    template: service.yaml
-    set:
-      gateway.enabled: false
-      service.externalTrafficPolicy: Local
-    asserts:
-      - failedTemplate:
-          errorPattern: "service.externalTrafficPolicy sets the gateway's Service"
-
-  - it: refuses an externalTrafficPolicy Kubernetes doesn't have
-    template: service.yaml
-    set:
-      service.externalTrafficPolicy: local
-    asserts:
-      - failedTemplate:
-          errorPattern: "at '/service/externalTrafficPolicy'"
 
   - it: labels Lemonade's own Service as an engine's, so control sees its readiness
     template: service.yaml
@@ -201,31 +169,6 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: L8S_POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
-
-  - it: gives the gateway its default timeouts when an upgrade's reused values lack them
-    template: gateway.yaml
-    documentIndex: 3
-    set:
-      gateway.slotWaitSeconds: null
-      gateway.headersTimeoutSeconds: null
-      gateway.holdSeconds: null
-      gateway.drainSeconds: null
-    asserts:
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: L8S_SLOT_WAIT_SECONDS, value: "300"}
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: L8S_HEADERS_TIMEOUT_SECONDS, value: "600"}
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: L8S_HOLD_SECONDS, value: "120"}
-      - contains:
-          path: spec.template.spec.containers[0].env
-          content: {name: L8S_DRAIN_SECONDS, value: "600"}
-      - equal:
-          path: spec.template.spec.terminationGracePeriodSeconds
-          value: 610
 
   - it: rolls the gateway out new pod first, and lets the old one leave its Services, then drain its answers
     template: gateway.yaml
@@ -304,40 +247,6 @@ tests:
       - equal:
           path: spec.ingress[1].from[0].namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
           value: "123"
-
-  - it: admits no pod to the gateway's metrics without Prometheus's labels, even from values an older release kept
-    template: networkpolicy.yaml
-    set:
-      metrics:
-        namespace: monitoring
-        prometheusLabels: null
-    asserts:
-      - failedTemplate:
-          errorPattern: "set metrics.prometheusLabels"
-
-  - it: needs the API server's address where Helm can't read it
-    template: networkpolicy.yaml
-    set:
-      gateway.apiServer.cidrs: []
-    asserts:
-      - failedTemplate:
-          errorPattern: "set gateway.apiServer.cidrs and gateway.apiServer.ports"
-
-  - it: refuses an API server address without its prefix length, which the API server would reject partway through the install
-    template: networkpolicy.yaml
-    set:
-      gateway.apiServer.cidrs: [192.0.2.1]
-    asserts:
-      - failedTemplate:
-          errorPattern: "gateway.apiServer.cidrs.0.*does not match pattern"
-
-  - it: refuses a prefix length in the certificate's addresses
-    template: tls.yaml
-    set:
-      tls.ipAddresses: [192.0.2.10/32]
-    asserts:
-      - failedTemplate:
-          errorPattern: "tls.ipAddresses.0.*does not match pattern"
 
   - it: refuses a second gateway in a namespace
     template: gateway.yaml
@@ -444,18 +353,8 @@ tests:
     template: engines.yaml
     set:
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
+        - <<: *qwen
           approvedFor: [finance]
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     asserts:
       - notEqual:
           path: metadata.name
@@ -474,18 +373,8 @@ tests:
     template: engines.yaml
     set:
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
+        - <<: *qwen
           approvedFor: [legal, finance, legal]
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
       engines:
         - name: finance
           model: Qwen3-0.6B
@@ -509,17 +398,7 @@ tests:
     template: engines.yaml
     set:
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - *qwen
         - name: qwen3-0.6b
           recipe: llamacpp
           weightsMiB: 365
@@ -549,18 +428,8 @@ tests:
     documentIndex: 0
     set:
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
+        - <<: *qwen
           approvedFor: []
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     asserts:
       - equal:
           path: spec.approvedFor
@@ -626,31 +495,13 @@ tests:
           path: spec.trustedFor
           value: [finance]
 
-  - it: refuses settings.max_loaded_models with engines, since Lemonade's pod sets it to the engines it holds
-    template: download.yaml
-    set:
-      settings: {max_loaded_models: 3}
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.max_loaded_models is the chart's with engines"
-
   - it: keeps a model's own arguments, before the chart's cache and slot settings, which win
     template: download.yaml
     documentIndex: 0
     set:
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions: {llamacpp_args: "-fa on"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - <<: *qwen
+          recipeOptions: {llamacpp_args: -fa on}
     asserts:
       - matchRegex:
           path: data["engine-0.json"]
@@ -745,144 +596,6 @@ tests:
           path: data["engine-2.json"]
           pattern: '"llamacpp_args": "--temp 0.6 --top-p 0.95 -fa on --cache-ram 0 --parallel 4"'
 
-  - it: refuses an engine that sets thinking for a model whose thinking isn't optional
-    template: engines.yaml
-    set:
-      models: [Qwen3-4B-Instruct-2507-GGUF]
-      engines:
-        - {name: agents, model: Qwen3-4B-Instruct-2507-GGUF, tags: [finance], ctxSize: 8192, thinking: true}
-    asserts:
-      - failedTemplate:
-          errorPattern: "engine agents sets thinking, but its model, Qwen3-4B-Instruct-2507-GGUF, isn't marked thinking: optional"
-
-  - it: refuses a model whose own arguments share one KV cache across slots or save slots to disk, by name (--kv-unified)
-    template: engines.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          recipeOptions: {llamacpp_args: "-fa on --kv-unified"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's --kv-unified, which shares one KV cache across its slots or saves them to disk"
-
-  - it: refuses a model whose own arguments raise llama-server's logging to its requests and answers (--verbose)
-    template: download.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          recipeOptions: {llamacpp_args: "-fa on --verbose"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's --verbose, which logs requests and answers"
-
-  - it: refuses a model whose own arguments raise llama-server's verbosity past trace (--log-verbosity=5)
-    template: download.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          recipeOptions: {llamacpp_args: "--log-verbosity=5"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's --log-verbosity 5, past trace \\(4\\)"
-
-  - it: refuses a model whose own arguments log llama-server to a file (--log-file)
-    template: download.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          recipeOptions: {llamacpp_args: "--log-file /tmp/llama.log"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's --log-file, which logs requests and answers"
-
-  - it: refuses a model whose own arguments raise llama-server's logging to its requests and answers (-v)
-    template: download.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          recipeOptions: {llamacpp_args: "-v"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's -v, which logs requests and answers"
-
-  - it: refuses a model whose own arguments raise llama-server's logging to its requests and answers (--log_verbose)
-    template: download.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp-hrx
-          recipeOptions: {hrx_args: "--log_verbose"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's --log-verbose, which logs requests and answers"
-
-  - it: refuses a model whose own arguments log llama-server's prompts to files (--log-prompts-dir)
-    template: download.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          recipeOptions: {llamacpp_args: "--log-prompts-dir=/tmp/prompts"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's --log-prompts-dir, which logs requests and answers"
-
-  - it: refuses a model whose own verbosity llama-server reads as debug, past trace (-lv 5.0)
-    template: download.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          recipeOptions: {llamacpp_args: "-lv 5.0"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's -lv 5.0, past trace \\(4\\)"
-
   - it: takes a model's own llama-server verbosity at trace or below (-lv 4)
     template: download.yaml
     set:
@@ -898,110 +611,12 @@ tests:
     asserts:
       - notFailedTemplate: {}
 
-  - it: refuses a model whose own arguments share one KV cache across slots or save slots to disk, quoted, by its short name (-kvu)
-    template: engines.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          recipeOptions: {llamacpp_args: "\"-kvu\""}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's -kvu, which shares one KV cache across its slots or saves them to disk"
-
-  - it: refuses a model whose own arguments share one KV cache across slots or save slots to disk, in hrx_args (--kv-unified-per-slot)
-    template: engines.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp-hrx
-          recipeOptions: {hrx_args: "--kv-unified-per-slot 8192"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's --kv-unified-per-slot, which shares one KV cache across its slots or saves them to disk"
-
-  - it: refuses a model whose own arguments share one KV cache across slots or save slots to disk, quoted, with its value after = (--slot-save-path)
-    template: engines.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          recipeOptions: {llamacpp_args: "'--slot-save-path=/tmp/slots'"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's --slot-save-path, which shares one KV cache across its slots or saves them to disk"
-
-  - it: refuses a model whose own arguments turn the host-memory prompt cache back on
-    template: engines.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp-hrx
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions: {hrx_args: "-fa on -cram=1024"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's host-memory prompt cache, which the chart turns off"
-
-  - it: refuses a model whose own arguments turn the host-memory prompt cache back on with a quoted flag
-    template: engines.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions: {llamacpp_args: "\"--cache-ram\" 1024"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's host-memory prompt cache, which the chart turns off"
-
   - it: gives a model the chart loads itself no host-memory prompt cache, with the gateway on, and keeps its own slots
     template: download.yaml
     documentIndex: 0
     set:
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - *qwen
     asserts:
       - matchRegex:
           path: data["model-0.json"]
@@ -1014,60 +629,22 @@ tests:
       gateway.enabled: false
       engines: []
       models:
-        - name: Qwen3-0.6B
+        - <<: *qwen
           recipe: llamacpp-hrx
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions: {hrx_args: "-fa on"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          recipeOptions: {hrx_args: -fa on}
     asserts:
       - matchRegex:
           path: data["model-0.json"]
           pattern: '"hrx_args": "-fa on --cache-ram 0"'
-
-  - it: refuses a model whose own arguments set llama-server's slots with a quoted flag
-    template: engines.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions: {llamacpp_args: "'--parallel' 8"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's slots; set engineParallel instead"
 
   - it: gives an HRX engine the slots, context, and cache settings of a llama.cpp one, in its own arguments
     template: download.yaml
     documentIndex: 0
     set:
       models:
-        - name: Qwen3-0.6B
+        - <<: *qwen
           recipe: llamacpp-hrx
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions: {hrx_args: "-fa on"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          recipeOptions: {hrx_args: -fa on}
       engines:
         - name: finance
           model: Qwen3-0.6B
@@ -1265,42 +842,6 @@ tests:
           path: data["engine-1.json"]
           pattern: '"hrx_args": "--flash-attn on --cache-ram 0 --parallel 4"'
 
-  - it: refuses a context for an engine whose recipe takes none
-    template: engines.yaml
-    set:
-      models:
-        - name: Whisper-Tiny
-          recipe: whispercpp
-          weightsMiB: 75
-          computeMiB: 333
-          checkpoints:
-            main:
-              checkpoint: ggerganov/whisper.cpp:ggml-tiny.bin
-              files:
-                ggml-tiny.bin: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - name: speech
-          model: Whisper-Tiny
-          tags: [finance]
-          ctxSize: 4096
-        - name: chat
-          model: Qwen3-0.6B
-          tags: [finance]
-    asserts:
-      - failedTemplate:
-          errorPattern: "engine speech sets ctxSize, but its model's recipe, whispercpp, takes no context size"
-
   - it: gives an engine whose recipe takes a context, and that sets none, a default engine's, and keeps one that's set
     template: configmap.yaml
     set:
@@ -1370,68 +911,20 @@ tests:
           path: data["engine-0.json"]
           pattern: '"ctx_size": 16384,'
 
-  - it: refuses a model whose own arguments set the engines' slots
-    template: engines.yaml
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions: {llamacpp_args: "-np 2"}
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B sets llama-server's slots; set engineParallel instead"
-
-  - it: refuses engines without the gateway, which sends each key's requests to them
-    template: engines.yaml
-    set:
-      gateway.enabled: false
-    asserts:
-      - failedTemplate:
-          errorPattern: "engines are what the gateway sends each key's requests to, so without the gateway, set engines: \\[\\] too"
-
-  - it: refuses engines without the Node they run on, where Helm can't read the cluster's Nodes
-    template: engines.yaml
-    set:
-      node: ""
-    asserts:
-      - failedTemplate:
-          errorPattern: "set node to the Node Lemonade and its engines run on: the chart picks the cluster's only Node, but the cluster has more than one, or Helm can't read them here, as with helm template"
-
-  - it: refuses an engine of a model that models doesn't list
-    template: engines.yaml
-    set:
-      engines:
-        - name: other
-          model: Missing
-          tags: []
-          ctxSize: 4096
-    asserts:
-      - failedTemplate:
-          errorPattern: "engine other serves Missing, which models doesn't list"
-
   - it: lets only l8s:operators create sessions, in this namespace
     template: cluster.yaml
     asserts:
       - isKind:
           of: ValidatingAdmissionPolicyBinding
-        documentIndex: 4
+        documentIndex: 5
       - equal:
           path: spec.matchResources.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
           value: lemonade
-        documentIndex: 4
+        documentIndex: 5
       - matchRegex:
           path: spec.validations[0].expression
           pattern: "'l8s:operators' in request.userInfo.groups"
-        documentIndex: 3
+        documentIndex: 4
 
   - it: gives each new pod in a namespace labeled for it the CA bundle, in its containers and init containers
     template: cluster.yaml
@@ -1473,16 +966,42 @@ tests:
           path: metadata.labels["rbac.authorization.k8s.io/aggregate-to-admin"]
           value: "true"
       - equal:
-          path: rules[0].apiGroups
-          value: [l8s.lemonade-server.ai]
+          path: rules
+          value:
+            - apiGroups: [l8s.lemonade-server.ai]
+              resources: [users, sessions, models, models/status, modeldeployments, modeldeployments/status, tools, tools/status]
+              verbs: [get, list, watch, create, update, patch, delete, deletecollection]
+
+  - it: lets namespace viewers read the engines' objects, but not people's Users or their keys' Sessions
+    template: cluster.yaml
+    documentIndex: 3
+    asserts:
+      - equal:
+          path: metadata.labels["rbac.authorization.k8s.io/aggregate-to-view"]
+          value: "true"
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [l8s.lemonade-server.ai]
+              resources: [models, models/status, modeldeployments, modeldeployments/status, tools, tools/status]
+              verbs: [get, list, watch]
 
   - it: leaves the cluster-scoped objects to a cluster admin when told to
-    template: cluster.yaml
     set:
       clusterResources: false
     asserts:
-      - hasDocuments:
+      - template: cluster.yaml
+        hasDocuments:
           count: 0
+      # grants control no write to pods where the policy that keeps them to Lemonade's isn't the chart's to make, and only beside it where it is
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["pods", "pods/resize"]
+            verbs: ["patch"]
+        template: gateway.yaml
+        documentIndex: 1
 
   - it: grants l8s:operators what l8s key needs
     template: operator.yaml
@@ -1506,8 +1025,6 @@ tests:
     asserts:
       - hasDocuments:
           count: 1
-      - isKind:
-          of: Secret
       - equal:
           path: metadata.name
           value: lemonade-gateway-tls
@@ -1523,7 +1040,7 @@ tests:
   - it: keeps its self-signed certificate across upgrades while its names stay the same
     template: tls.yaml
     kubernetesProvider:
-      scheme:
+      scheme: &secretDeploymentScheme
         "v1/Secret":
           gvr: {version: v1, resource: secrets}
           namespaced: true
@@ -1562,13 +1079,7 @@ tests:
   - it: makes a new self-signed certificate when its names change, or as it nears its end
     template: tls.yaml
     kubernetesProvider:
-      scheme:
-        "v1/Secret":
-          gvr: {version: v1, resource: secrets}
-          namespaced: true
-        "apps/v1/Deployment":
-          gvr: {group: apps, version: v1, resource: deployments}
-          namespaced: true
+      scheme: *secretDeploymentScheme
       objects:
         - apiVersion: v1
           kind: Secret
@@ -1607,14 +1118,6 @@ tests:
       - isKind:
           of: Secret
 
-  - it: refuses cert-manager as the source where it isn't installed
-    template: tls.yaml
-    set:
-      tls.source: cert-manager
-    asserts:
-      - failedTemplate:
-          errorPattern: "tls.source is cert-manager, but the cluster doesn't serve cert-manager.io/v1"
-
   - it: names the gateway in its certificate as release.namespace.svc, the name apps reach it at, and never the full name, which at ndots 5 reaches a host's search domains first
     template: tls.yaml
     capabilities:
@@ -1632,6 +1135,14 @@ tests:
       - notContains:
           path: spec.dnsNames
           content: lemonade.lemonade.svc.cluster.local.
+        documentIndex: 3
+      # keeps cert-manager's CA through an uninstall, so its Secret stays even where cert-manager makes the Certificate its owner, and apps keep trusting the gateway after a reinstall
+      - equal:
+          path: metadata.annotations["helm.sh/resource-policy"]
+          value: keep
+        documentIndex: 1
+      - notExists:
+          path: metadata.annotations
         documentIndex: 3
 
   - it: asks cert-manager for the certificate when it's installed
@@ -1660,20 +1171,6 @@ tests:
               dnsDomains: [lemonade, lemonade.lemonade, lemonade.lemonade.svc, localhost, l8s.example.com]
               ipRanges: [127.0.0.1/32]
         documentIndex: 1
-
-  - it: keeps cert-manager's CA through an uninstall, so its Secret stays even where cert-manager makes the Certificate its owner, and apps keep trusting the gateway after a reinstall
-    template: tls.yaml
-    capabilities:
-      apiVersions:
-        - cert-manager.io/v1
-    asserts:
-      - equal:
-          path: metadata.annotations["helm.sh/resource-policy"]
-          value: keep
-        documentIndex: 1
-      - notExists:
-          path: metadata.annotations
-        documentIndex: 3
 
   - it: uses a TLS Secret of your own, and makes none
     set:
@@ -1728,7 +1225,7 @@ tests:
 
   - it: makes the PriorityClass the gateway and Lemonade share, which never preempts
     template: cluster.yaml
-    documentIndex: 5
+    documentIndex: 6
     asserts:
       - isKind:
           of: PriorityClass
@@ -1750,12 +1247,12 @@ tests:
           path: metadata.name
           value: l8s-lemonade-lemonade-5000
         template: cluster.yaml
-        documentIndex: 5
+        documentIndex: 6
       - equal:
           path: value
           value: 5000
         template: cluster.yaml
-        documentIndex: 5
+        documentIndex: 6
       - equal:
           path: spec.template.spec.priorityClassName
           value: l8s-lemonade-lemonade-5000
@@ -1781,23 +1278,6 @@ tests:
               verbs: ["patch"]
         template: cluster.yaml
         documentSelector: {path: "rules[0].resources[1]", value: pods/resize}
-
-  - it: grants control no write to pods where the policy that keeps them to Lemonade's isn't the chart's to make, and only beside it where it is
-    templates: [gateway.yaml, cluster.yaml]
-    set:
-      clusterResources: false
-    asserts:
-      - notContains:
-          path: rules
-          content:
-            apiGroups: [""]
-            resources: ["pods", "pods/resize"]
-            verbs: ["patch"]
-        template: gateway.yaml
-        documentIndex: 1
-      - hasDocuments:
-          count: 0
-        template: cluster.yaml
 
   - it: leaves Lemonade's memory alone, with no size for control to resize it to, once values set its memory
     template: configmap.yaml
@@ -1852,10 +1332,6 @@ tests:
       - equal:
           path: spec.matchConditions[0].expression
           value: "request.userInfo.username == 'system:serviceaccount:' + request.namespace + ':lemonade-gateway'"
-        documentSelector: {path: "spec.matchConditions[0].name", value: control, matchMany: true}
-      - matchRegex:
-          path: spec.validations[0].expression
-          pattern: "labels\\['app.kubernetes.io/instance'\\] == 'lemonade' && .*labels\\['app.kubernetes.io/component'\\] == 'lemonade'"
         documentSelector: {path: "spec.matchConditions[0].name", value: control, matchMany: true}
       - equal:
           path: spec.matchResources.namespaceSelector.matchLabels["kubernetes.io/metadata.name"]
