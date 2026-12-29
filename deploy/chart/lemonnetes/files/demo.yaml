@@ -1,4 +1,4 @@
-# The chart copies each item's panel in from files/dashboard.yaml, by its $ref.
+# Each item: a panel of files/dashboard.yaml, which the chart copies in, then its x, y, width, and height.
 kind: Dashboard
 metadata:
   name: demo
@@ -12,21 +12,6 @@ spec:
     - kind: Grid
       spec:
         items:
-          - x: 0
-            "y": 0
-            width: 10
-            height: 7
-            content:
-              "$ref": "#/spec/panels/requests"
-          - x: 10
-            "y": 0
-            width: 7
-            height: 7
-            content:
-              "$ref": "#/spec/panels/engine-requests"
-          - x: 17
-            "y": 0
-            width: 7
-            height: 7
-            content:
-              "$ref": "#/spec/panels/gpu-busy"
+          - [requests, 0, 0, 10, 7]
+          - [engine-requests, 10, 0, 7, 7]
+          - [gpu-busy, 17, 0, 7, 7]

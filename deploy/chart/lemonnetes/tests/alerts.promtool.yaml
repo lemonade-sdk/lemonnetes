@@ -20,6 +20,8 @@ tests:
               namespace: lemonade
             exp_annotations:
               summary: "6 of the Users in lemonade were deleted within the last hour, more than remain."
+              description: "A delete in the wrong namespace does this. Deleting a User revokes it and its keys: recreate the Users and issue new keys."
+              runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/dashboards.md#what-each-graph-shows
   - name: fewer than half deleted, a restart of the gateway, and a namespace's first Users stay quiet
     interval: 1m
     input_series:
@@ -57,6 +59,8 @@ tests:
               namespace: lemonade
             exp_annotations:
               summary: "The gateway's certificate in lemonade expires in 29d 0h 0m 0s."
+              description: "With cert-manager, its renewal failed: check the Certificate's events. With your own Secret, from tls.existingSecret, renew the certificate in it, which the gateway serves within minutes. With the chart's own, a helm upgrade makes a new certificate, which apps must trust again."
+              runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/troubleshooting.md#apps-fail-with-an-expired-certificate
   - name: a certificate renewed 30 days before its end stays quiet
     interval: 1m
     input_series:
@@ -90,6 +94,8 @@ tests:
               namespace: lemonade
             exp_annotations:
               summary: "Control in lemonade hasn't been current for 2 minutes, so the gateway refuses every request; check its log and its access to the API server."
+              description: "The gateway's log names the watch that fails, such as one the API server's new address or the gateway's RBAC refuses."
+              runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/troubleshooting.md#every-request-gets-503-unavailable-after-the-api-servers-address-changed
       - eval_time: 17m
         alertname: L8sControlStale
         exp_alerts: []
@@ -110,6 +116,8 @@ tests:
               namespace: lemonade
             exp_annotations:
               summary: "2 requests a second in lemonade came with an unknown key, for 5 minutes: a scan, or a script retrying a revoked key."
+              description: "A script retrying a closed or expired key, or a scan, which can't guess one: give the script a new key, or block the scan's source."
+              runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/troubleshooting.md#errors-from-the-gateway
   - name: a person's mistyped key, and one burst, stay quiet
     interval: 1m
     input_series:
@@ -144,6 +152,8 @@ tests:
               engine_service: lemonade-lemonade
             exp_annotations:
               summary: "The gateway in lemonade hasn't reached Lemonade behind lemonade-lemonade for 5 minutes."
+              description: "Lemonade is down, restarting for longer than a download, or refusing the gateway's key: l8s status shows its pod."
+              runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/dashboards.md#what-each-graph-shows
   - name: busy refusals for 10 minutes
     interval: 1m
     input_series:
@@ -161,6 +171,8 @@ tests:
               namespace: lemonade
             exp_annotations:
               summary: "The gateway in lemonade has refused requests as gateway_busy for 10 minutes, 100m a second: its body budget stays full."
+              description: "Slow request bodies, or queues behind full engines at several labels, hold the 128 MiB body budget: see Request bodies held."
+              runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/troubleshooting.md#requests-are-slow-or-get-engine_busy
   - name: one burst of busy refusals stays quiet
     interval: 1m
     input_series:
@@ -174,6 +186,51 @@ tests:
       - eval_time: 20m
         alertname: L8sGatewayBusy
         exp_alerts: []
+  - name: a gateway that's up stays quiet, and one that's down, or gone, raises an alert after 5 minutes
+    interval: 1m
+    input_series:
+      - series: up{job="lemonade/lemonade-gateway", namespace="lemonade", pod="lemonade-gateway-a"}
+        values: 1x10 0x10
+      - series: up{job="lemonade/lemonade-lemonade", namespace="lemonade", pod="lemonade-gateway-a"}
+        values: 1x20
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: L8sGatewayDown
+        exp_alerts: []
+      - eval_time: 14m
+        alertname: L8sGatewayDown
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: L8sGatewayDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: lemonade/lemonade-gateway
+            exp_annotations:
+              summary: "The gateway lemonade/lemonade-gateway hasn't answered Prometheus for 5 minutes, so no request reaches an engine."
+              description: "l8s status shows the gateway's pod: crash-looping, unscheduled, or its image not pulled."
+              runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/dashboards.md#what-each-graph-shows
+  - name: no gateway target of this release raises an alert after 5 minutes, though another namespace's gateway is up
+    interval: 1m
+    input_series:
+      - series: up{job="lemonade/lemonade-lemonade", namespace="lemonade", pod="lemonade-gateway-a"}
+        values: 1x20
+      - series: up{job="team/team-gateway", namespace="team", pod="team-gateway-a"}
+        values: 1x20
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: L8sGatewayDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: L8sGatewayDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: lemonade/lemonade-gateway
+            exp_annotations:
+              summary: "The gateway lemonade/lemonade-gateway hasn't answered Prometheus for 5 minutes, so no request reaches an engine."
+              description: "l8s status shows the gateway's pod: crash-looping, unscheduled, or its image not pulled."
+              runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/dashboards.md#what-each-graph-shows
   - name: more than 5% of requests answered with a 5xx for 10 minutes
     interval: 1m
     input_series:
@@ -196,6 +253,8 @@ tests:
               namespace: lemonade
             exp_annotations:
               summary: "9.091% of the requests in lemonade have been answered with a 5xx for 10 minutes; Troubleshooting's table names each code's cause."
+              description: "Troubleshooting's table of the gateway's errors gives each code's cause and fix, such as engine_error for an error Lemonade answered."
+              runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/troubleshooting.md#errors-from-the-gateway
   - name: 5xx under 5%, and 4xx at any share, stay quiet
     interval: 1m
     input_series:

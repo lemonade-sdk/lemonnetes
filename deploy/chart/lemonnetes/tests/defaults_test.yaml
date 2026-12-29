@@ -22,7 +22,7 @@ tests:
       engines: null
       models: [Qwen3-4B-Instruct-2507-GGUF, Qwen3-Embedding-0.6B-GGUF]
     kubernetesProvider:
-      scheme:
+      scheme: &nodeScheme
         "v1/Node":
           gvr: {version: v1, resource: nodes}
           namespaced: false
@@ -100,10 +100,7 @@ tests:
     set:
       node: ""
     kubernetesProvider:
-      scheme:
-        "v1/Node":
-          gvr: {version: v1, resource: nodes}
-          namespaced: false
+      scheme: *nodeScheme
       objects:
         - kind: Node
           apiVersion: v1
@@ -123,10 +120,7 @@ tests:
     set:
       node: ""
     kubernetesProvider:
-      scheme:
-        "v1/Node":
-          gvr: {version: v1, resource: nodes}
-          namespaced: false
+      scheme: *nodeScheme
       objects:
         - kind: Node
           apiVersion: v1

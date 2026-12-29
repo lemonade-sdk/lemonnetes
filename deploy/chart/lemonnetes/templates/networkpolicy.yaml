@@ -12,16 +12,18 @@ spec:
   policyTypes:
     - Ingress
     - Egress
-  {{- if .Values.gateway.enabled }}
-  # Only the gateway reaches Lemonade.
+  # Only the gateway reaches Lemonade, or without it, helm test's pod; a port-forward isn't a pod's traffic.
   ingress:
     - from:
         - podSelector:
             matchLabels:
+              {{- if .Values.gateway.enabled }}
               {{- include "l8s.gatewaySelectorLabels" . | nindent 14 }}
+              {{- else }}
+              {{- dict "app.kubernetes.io/name" "l8s" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "test" | toYaml | nindent 14 }}
+              {{- end }}
       ports:
         - port: http
-  {{- end }}
 {{- if .Values.gateway.enabled }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -40,14 +42,14 @@ spec:
   ingress:
     - ports:
         - port: https
-    {{- with (.Values.metrics).namespace }}
+    {{- with .Values.metrics.namespace }}
     - from:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: {{ . | quote }}
           podSelector:
             matchLabels:
-              {{- required "set metrics.prometheusLabels, the labels of your Prometheus's pods" $.Values.metrics.prometheusLabels | toYaml | nindent 14 }}
+              {{- toYaml $.Values.metrics.prometheusLabels | nindent 14 }}
       ports:
         - port: metrics
     {{- end }}
