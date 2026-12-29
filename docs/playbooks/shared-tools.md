@@ -92,7 +92,7 @@ apiVersion: l8s.lemonade-server.ai/v1alpha1
 kind: Tool
 metadata: {name: notes}
 spec:
-  server: {service: {name: notes}, port: 8000, path: /mcp}
+  server: {serviceName: notes, port: 8000, path: /mcp}
   capabilities: {internet: false}
   approvedFor: [finance]
   isolation: PerCall

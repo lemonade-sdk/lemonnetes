@@ -626,9 +626,9 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
     unserved["spec"]
         .as_object_mut()
         .unwrap()
-        .remove("engineService");
+        .remove("engineServiceName");
     let runner = json!({
-        "server": {"service": {"name": "runner"}, "port": 8080},
+        "server": {"serviceName": "runner", "port": 8080},
         "capabilities": {"internet": false},
         "approvedFor": ["finance"],
         "isolation": "PerCall",
@@ -689,7 +689,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         (
             &deployment_kind,
             Create(unserved),
-            "spec.engineService: Required value",
+            "spec.engineServiceName: Required value",
             None,
         ),
         (
@@ -708,7 +708,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
             &deployment_kind,
             Merge(
                 DEPLOYMENT,
-                json!({"spec": {"engineService": {"name": "elsewhere"}}}),
+                json!({"spec": {"engineServiceName": "elsewhere"}}),
             ),
             "a ModelDeployment never changes",
             None,
@@ -1190,7 +1190,7 @@ async fn a_tool_from_before_its_tools_field_takes_them_at_its_next_upgrade() {
                 "kind": "Tool",
                 "metadata": {"name": "docs"},
                 "spec": {
-                    "server": {"service": {"name": "docs"}, "port": 8080},
+                    "server": {"serviceName": "docs", "port": 8080},
                     "capabilities": {"internet": true},
                     "approvedFor": [],
                     "isolation": "PerCall",
@@ -1736,7 +1736,7 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
     let runner: Tool = serde_json::from_value(json!({
             "metadata": {"name": "runner"},
             "spec": {
-                "server": {"service": {"name": "runner"}, "port": 8080},
+                "server": {"serviceName": "runner", "port": 8080},
                 "capabilities": {"internet": false},
                 "approvedFor": ["finance"],
                 "isolation": "PerCall",

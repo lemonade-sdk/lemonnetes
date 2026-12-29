@@ -128,36 +128,33 @@ tests:
             nodeName: host-a
             modelName: lemonade-qwen3-0.6b-2c8d34df
             trustedFor: []
-            engineService:
-              name: lemonade-lemonade-host-a
+            engineServiceName: lemonade-lemonade-host-a
             hostKind: gpu
         documentSelector:
           path: metadata.name
-          value: lemonade-qwen-63b8724f
+          value: lemonade-qwen-e9e8871b
       - equal:
           path: spec
           value:
             nodeName: host-a
             modelName: lemonade-gemma-3-4b-762c3b81
             trustedFor: [finance]
-            engineService:
-              name: lemonade-lemonade-host-a
+            engineServiceName: lemonade-lemonade-host-a
             hostKind: gpu
         documentSelector:
           path: metadata.name
-          value: lemonade-gemma-7c735176
+          value: lemonade-gemma-4394d024
       - equal:
           path: spec
           value:
             nodeName: host-b
             modelName: lemonade-qwen3-0.6b-2c8d34df
             trustedFor: []
-            engineService:
-              name: lemonade-lemonade-host-b
+            engineServiceName: lemonade-lemonade-host-b
             hostKind: cpu
         documentSelector:
           path: metadata.name
-          value: lemonade-qwen-ebe1bcc2
+          value: lemonade-qwen-9ec37b46
       # host-b's unprefixed tag label trusts it for nothing, so the finance engine isn't there.
       - equal:
           path: spec.modelName
@@ -235,7 +232,7 @@ tests:
           value: host-c
         template: engines.yaml
         documentSelector:
-          path: spec.engineService.name
+          path: spec.engineServiceName
           value: lemonade-lemonade-host-c
           matchMany: true
       # Both engines on host-c, which the cluster admin trusts for finance, so of two labels, and the finance one

@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use control::crd::{
-    Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, ServiceRef, Session,
-    SessionSpec, Tool, User, UserSpec,
+    Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, Session, SessionSpec, Tool,
+    User, UserSpec,
 };
 use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, KeyHash, Stores};
 use http::header::AUTHORIZATION;
@@ -250,9 +250,7 @@ impl World {
                 let service = format!("lemonade-lemonade-{i}");
                 deployment.metadata = meta(&format!("engine-finance-{i}"));
                 deployment.spec.node_name = format!("node-{i}");
-                deployment.spec.engine_service = ServiceRef {
-                    name: service.clone(),
-                };
+                deployment.spec.engine_service_name = service.clone();
                 node.metadata.name = Some(format!("node-{i}"));
                 node.metadata.uid = Some(format!("uid-node-{i}"));
                 slice.metadata = sliced(&service);
@@ -302,9 +300,7 @@ impl World {
             let service = format!("lemonade-{label}");
             deployment.metadata = meta(&format!("engine-{label}"));
             deployment.spec.trusted_for = vec![(*label).to_owned()];
-            deployment.spec.engine_service = ServiceRef {
-                name: service.clone(),
-            };
+            deployment.spec.engine_service_name = service.clone();
             slice.metadata = sliced(&service);
             put(&mut world.deployments, deployment);
             put(&mut world.slices, slice);
@@ -543,9 +539,7 @@ pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node
             node_name: "node-a".to_owned(),
             model_name: "qwen3".to_owned(),
             trusted_for: vec!["finance".to_owned()],
-            engine_service: ServiceRef {
-                name: "lemonade-lemonade".to_owned(),
-            },
+            engine_service_name: "lemonade-lemonade".to_owned(),
             host_kind: None,
         },
         status: None,

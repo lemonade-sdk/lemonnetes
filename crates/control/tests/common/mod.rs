@@ -5,8 +5,8 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use control::crd::{
-    Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, ServiceRef, Session,
-    SessionSpec, Tool, User, UserSpec,
+    Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, Session, SessionSpec, Tool,
+    User, UserSpec,
 };
 use control::policy::Denial;
 use control::{
@@ -112,9 +112,7 @@ pub fn deployment(name: &str, node: &str, trusted_for: &[&str]) -> ModelDeployme
             node_name: node.to_owned(),
             model_name: "qwen3".to_owned(),
             trusted_for: trusted_for.iter().map(|c| (*c).to_owned()).collect(),
-            engine_service: ServiceRef {
-                name: name.to_owned(),
-            },
+            engine_service_name: name.to_owned(),
             host_kind: None,
         },
         status: None,

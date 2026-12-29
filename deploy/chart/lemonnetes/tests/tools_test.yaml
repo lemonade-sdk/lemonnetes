@@ -200,7 +200,7 @@ tests:
       - equal:
           path: spec
           value:
-            server: {service: {name: lemonade-code-runner}, port: 8080}
+            server: {serviceName: lemonade-code-runner, port: 8080}
             capabilities: {internet: false}
             approvedFor: [finance, legal]
             isolation: PerCall

@@ -52,7 +52,7 @@ fn control() -> Control {
         let tool: Tool = serde_json::from_value(json!({
             "metadata": meta(name),
             "spec": {
-                "server": {"service": {"name": name}, "port": 8080},
+                "server": {"serviceName": name, "port": 8080},
                 "capabilities": {"internet": internet},
                 "approvedFor": ["finance"],
                 "isolation": "PerCall",

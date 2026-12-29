@@ -332,7 +332,7 @@ impl Control {
         if node.spec.as_ref().and_then(|s| s.unschedulable) == Some(true) {
             return Err(Unready::NodeCordoned);
         }
-        let service = spec.engine_service.name.clone();
+        let service = spec.engine_service_name.clone();
         let slices = self.slices(&service);
         if slices.is_empty() {
             return Err(Unready::NoEndpointSlices { service });
@@ -958,7 +958,7 @@ impl Control {
                 continue;
             };
             let endpoint = services
-                .entry(deployment.spec.engine_service.name.clone())
+                .entry(deployment.spec.engine_service_name.clone())
                 .or_default();
             if endpoint.is_none() {
                 *endpoint = self.endpoint(&deployment, &engine).ok();

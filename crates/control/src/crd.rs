@@ -108,8 +108,10 @@ pub struct ModelDeploymentSpec {
     pub trusted_for: Vec<String>,
     /// The Service in front of the engine pod, in this namespace: the engine is ready when its
     /// `EndpointSlices`, whoever keeps them, list ready endpoints on `nodeName` and on no other Node,
-    /// and the gateway connects to one of them, at its port named `http`.
-    pub engine_service: ServiceRef,
+    /// and the gateway connects to one of them, at its port named `http`. A DNS label: the gateway
+    /// puts it in a URL.
+    #[schemars(length(min = 1, max = 63), pattern(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"))]
+    pub engine_service_name: String,
     /// With several hosts, the kind of host the chart placed the engine on by `nodeName`'s labels.
     /// Control then serves it only while `nodeName` is labeled
     /// `node-restriction.kubernetes.io/l8s-host-kind` with this kind, and
@@ -121,14 +123,6 @@ pub struct ModelDeploymentSpec {
         pattern(r"^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$")
     )]
     pub host_kind: Option<String>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, KubeSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ServiceRef {
-    /// A Service's name, a DNS label: the gateway puts it in a URL.
-    #[schemars(length(min = 1, max = 63), pattern(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"))]
-    pub name: String,
 }
 
 /// An approved model, named by `metadata.name`, in Lemonade's own terms: its recipe, labels, and
@@ -394,8 +388,10 @@ pub struct ApprovedTool {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, KubeSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolServer {
-    /// The Service in front of the server, in this namespace.
-    pub service: ServiceRef,
+    /// The Service in front of the server, in this namespace. A DNS label: the gateway puts it in a
+    /// URL.
+    #[schemars(length(min = 1, max = 63), pattern(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"))]
+    pub service_name: String,
     #[schemars(range(min = 1, max = 65535))]
     pub port: i32,
     /// The MCP endpoint's path.

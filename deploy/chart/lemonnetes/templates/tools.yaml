@@ -265,8 +265,7 @@ metadata:
     {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
 spec:
   server:
-    service:
-      name: {{ $runner }}
+    serviceName: {{ $runner }}
     port: 8080
   capabilities:
     internet: false

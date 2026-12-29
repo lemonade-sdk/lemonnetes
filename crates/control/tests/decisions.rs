@@ -12,7 +12,7 @@ use common::{
     World, code, denial, deployment, endpoint_slice, key_hash, model, name, node, put, remove,
     session, user, user_with_uid,
 };
-use control::crd::{HOST_KIND_LABEL, ModelDeployment, ServiceRef, User};
+use control::crd::{HOST_KIND_LABEL, ModelDeployment, User};
 use control::policy::Denial;
 use control::{
     Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, STALE_AFTER, TraceId,
@@ -835,9 +835,7 @@ async fn dispatch_returns_the_endpoint_it_authorized_not_the_one_seen_at_opening
 
     let mut moved = deployment(DEPLOYMENT, NODE, &["finance"]);
     moved.metadata.uid = Some("uid-engine-test-again".to_owned());
-    moved.spec.engine_service = ServiceRef {
-        name: "engine-moved".to_owned(),
-    };
+    moved.spec.engine_service_name = "engine-moved".to_owned();
     put(&mut world.deployments, moved);
     let mut slice = endpoint_slice("engine-moved", NODE, true);
     for e in slice.endpoints.iter_mut().flatten() {
@@ -1611,9 +1609,7 @@ async fn a_retagged_engine_cuts_its_open_answers_and_any_other_change_lets_them_
     let mut model = replacement();
     model.spec.model_name = "other".to_owned();
     let mut service = replacement();
-    service.spec.engine_service = ServiceRef {
-        name: "engine-elsewhere".to_owned(),
-    };
+    service.spec.engine_service_name = "engine-elsewhere".to_owned();
     let mut deleting = replacement();
     deleting.spec.trusted_for = vec!["legal".to_owned()];
     deleting.meta_mut().deletion_timestamp = Some(Time(Timestamp::now()));

@@ -1133,14 +1133,11 @@ mod tests {
             ["properties"]
             .as_object_mut()
             .unwrap()
-            .remove("engineService");
+            .remove("engineServiceName");
         let theirs: CustomResourceDefinition = serde_json::from_value(theirs).unwrap();
         assert_eq!(
             missing_fields(&ours, &theirs),
-            [
-                "v1alpha1 spec.engineService",
-                "v1alpha1 spec.engineService.name"
-            ]
+            ["v1alpha1 spec.engineServiceName"]
         );
     }
 

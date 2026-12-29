@@ -141,8 +141,7 @@ tests:
           path: spec
           value:
             server:
-              service:
-                name: lemonade-docs-fetch
+              serviceName: lemonade-docs-fetch
               port: 8080
             capabilities:
               internet: true

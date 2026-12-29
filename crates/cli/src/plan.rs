@@ -2110,7 +2110,7 @@ mod tests {
                 "kind": "Tool",
                 "metadata": {"name": isolation, "namespace": "lemonade"},
                 "spec": {
-                    "server": {"service": {"name": "lemonade-code-runner"}, "port": 8080},
+                    "server": {"serviceName": "lemonade-code-runner", "port": 8080},
                     "capabilities": {"internet": false},
                     "approvedFor": [],
                     "isolation": isolation,
@@ -2376,7 +2376,7 @@ mod tests {
                 "subjects": [{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": user}]}),
             json!({"apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": "Tool",
                 "metadata": {"name": "runner", "namespace": namespace},
-                "spec": {"server": {"service": {"name": "lemonade-code-runner"}, "port": 8080},
+                "spec": {"server": {"serviceName": "lemonade-code-runner", "port": 8080},
                     "capabilities": {"internet": false}, "approvedFor": [], "isolation": "PerCall",
                     "tools": [{"name": "run", "description": "Runs a program.", "inputSchema": {"type": "object"}}]}}),
         ];
@@ -2450,7 +2450,7 @@ mod tests {
             "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
             "kind": "ModelDeployment",
             "metadata": {"name": "waits", "labels": {"l8s-test": "engines"}},
-            "spec": {"nodeName": "node-a", "modelName": "m", "trustedFor": [], "engineService": {"name": "lemonade"}}
+            "spec": {"nodeName": "node-a", "modelName": "m", "trustedFor": [], "engineServiceName": "lemonade"}
         }))
         .unwrap();
         let api: Api<ModelDeployment> = Api::namespaced(client.clone(), namespace);

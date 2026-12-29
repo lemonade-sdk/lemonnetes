@@ -537,7 +537,7 @@ impl Engine {
             model: model.map_or_else(|| engine.spec.model_name.clone(), |m| m.spec.name.clone()),
             tags: status::engine_tags(&engine, model),
             speed: speeds.get(&name).copied(),
-            service: Some(engine.spec.engine_service.name),
+            service: Some(engine.spec.engine_service_name),
             host: engine.spec.node_name,
         }
     }

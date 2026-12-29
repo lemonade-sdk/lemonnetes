@@ -702,7 +702,7 @@ otherwise every tag its engines serve. */}}
 {{- define "l8s.deploymentSpec" -}}
 {{- $root := index . 0 }}
 {{- $engine := index . 1 }}
-{{- $spec := dict "nodeName" $engine.node "modelName" (include "l8s.modelObject" (list $root $engine.model)) "trustedFor" ($engine.tags | default list | uniq | sortAlpha) "engineService" (dict "name" $engine.service) }}
+{{- $spec := dict "nodeName" $engine.node "modelName" (include "l8s.modelObject" (list $root $engine.model)) "trustedFor" ($engine.tags | default list | uniq | sortAlpha) "engineServiceName" $engine.service }}
 {{- with $engine.hostKind }}
 {{- $_ := set $spec "hostKind" . }}
 {{- end }}

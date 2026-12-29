@@ -745,7 +745,7 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
         "kind": "Tool",
         "metadata": {"name": "canary"},
         "spec": {
-            "server": {"service": {"name": "lemonade-canary"}, "port": 8080},
+            "server": {"serviceName": "lemonade-canary", "port": 8080},
             "capabilities": {"internet": False},
             "approvedFor": [],
             "isolation": "PerCall",

@@ -248,8 +248,7 @@ metadata:
     {{- include "l8s.docsFetchLabels" . | nindent 4 }}
 spec:
   server:
-    service:
-      name: {{ $fetch }}
+    serviceName: {{ $fetch }}
     port: 8080
   capabilities:
     internet: true

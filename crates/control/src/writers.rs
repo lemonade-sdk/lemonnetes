@@ -775,7 +775,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_status_write_under_way_when_control_stops_writing_publishes_no_event() {
-        let deployment = r#"{"apiVersion":"l8s.lemonade-server.ai/v1alpha1","kind":"ModelDeployment","metadata":{"name":"engine","namespace":"lemonade","uid":"uid-engine"},"spec":{"nodeName":"node-a","modelName":"qwen3","trustedFor":[],"engineService":{"name":"engine"}}}"#;
+        let deployment = r#"{"apiVersion":"l8s.lemonade-server.ai/v1alpha1","kind":"ModelDeployment","metadata":{"name":"engine","namespace":"lemonade","uid":"uid-engine"},"spec":{"nodeName":"node-a","modelName":"qwen3","trustedFor":[],"engineServiceName":"engine"}}"#;
         let (control, _, client, requests) = stopping_api_server("200 OK", deployment).await;
         let context = Arc::new(Context {
             control,
@@ -813,7 +813,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn a_tool_of_an_older_shape_is_logged_by_uid_with_the_fix() {
-        let list = r#"{"apiVersion":"l8s.lemonade-server.ai/v1alpha1","kind":"ToolList","metadata":{},"items":[{"metadata":{"name":"docs","namespace":"lemonade","uid":"uid-docs"},"spec":{"server":{"service":{"name":"docs"},"port":8080},"capabilities":{"internet":true},"approvedFor":[],"isolation":"PerCall","tools":["fetch"]}}]}"#;
+        let list = r#"{"apiVersion":"l8s.lemonade-server.ai/v1alpha1","kind":"ToolList","metadata":{},"items":[{"metadata":{"name":"docs","namespace":"lemonade","uid":"uid-docs"},"spec":{"server":{"serviceName": "docs","port":8080},"capabilities":{"internet":true},"approvedFor":[],"isolation":"PerCall","tools":["fetch"]}}]}"#;
         let (control, _, client, _) = stopping_api_server("200 OK", list).await;
         let written = Written::default();
         let writer = written.clone();
@@ -1091,7 +1091,7 @@ mod tests {
         let (control, _) = control_through(client.clone());
         let deployment: ModelDeployment = serde_json::from_value(json!({
             "metadata": {"name": "engine", "namespace": "lemonade", "uid": "uid-engine"},
-            "spec": {"nodeName": "node-a", "modelName": "qwen3", "trustedFor": [], "engineService": {"name": "engine"}},
+            "spec": {"nodeName": "node-a", "modelName": "qwen3", "trustedFor": [], "engineServiceName": "engine"},
         }))
         .unwrap();
         let context = Arc::new(Context {

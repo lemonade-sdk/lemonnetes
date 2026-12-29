@@ -66,7 +66,7 @@ pub struct Candidate {
     /// When the `Model` it serves was created.
     pub model_created: Option<Timestamp>,
     pub node: String,
-    /// The address and port of the ready endpoint, on `node`, of the deployment's `engineService`.
+    /// The address and port of the ready endpoint, on `nodeName`, of the deployment's `engineServiceName`.
     pub endpoint: String,
     /// With a `Model` whose thinking is optional, its card's sampling for each mode.
     pub thinking: Option<ThinkingSwitch>,

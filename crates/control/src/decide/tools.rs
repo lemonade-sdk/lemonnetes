@@ -32,7 +32,7 @@ impl Control {
         &self,
         tool: &Tool,
     ) -> (&'static str, bool, &'static str, String) {
-        let service = &tool.spec.server.service.name;
+        let service = &tool.spec.server.service_name;
         let slices = self.slices(service);
         let any_ready = slices
             .iter()
@@ -159,7 +159,7 @@ impl Control {
                 "name": name,
                 "mcp": {"host": format!(
                     "http://{}.{namespace}.svc.{cluster_domain}.:{}{}",
-                    server.service.name, server.port, server.path
+                    server.service_name, server.port, server.path
                 )},
             }));
             let approved = Label::new(&tool.spec.approved_for);
@@ -336,7 +336,7 @@ mod tests {
         serde_json::from_value(json!({
             "metadata": meta(name),
             "spec": {
-                "server": {"service": {"name": name}, "port": 8080},
+                "server": {"serviceName": name, "port": 8080},
                 "capabilities": {"internet": internet},
                 "approvedFor": approved_for,
                 "isolation": "PerCall",
