@@ -120,19 +120,24 @@ fn rebuilt<'a>(
                 }
             }
             "item" if !namespaced.is_empty() => {
-                if let Some(call) = named_back(value, namespaced) {
+                if let Some(call) = named_back(value, namespaced)? {
                     set.push(("item", Some(call)));
                 }
             }
             "output" if !namespaced.is_empty() => {
-                if let Ok(items) = serde_json::from_str::<Vec<&RawValue>>(value.get())
-                    && items.iter().any(|item| named_back(item, namespaced).is_some())
-                {
-                    let items: Vec<String> = items
+                if let Ok(items) = serde_json::from_str::<Vec<&RawValue>>(value.get()) {
+                    let named: Vec<Option<String>> = items
                         .iter()
-                        .map(|item| named_back(item, namespaced).unwrap_or_else(|| item.get().to_owned()))
-                        .collect();
-                    set.push(("output", Some(format!("[{}]", items.join(",")))));
+                        .map(|item| named_back(item, namespaced))
+                        .collect::<Result<_, _>>()?;
+                    if named.iter().any(Option::is_some) {
+                        let items: Vec<String> = named
+                            .into_iter()
+                            .zip(&items)
+                            .map(|(named, item)| named.unwrap_or_else(|| item.get().to_owned()))
+                            .collect();
+                        set.push(("output", Some(format!("[{}]", items.join(",")))));
+                    }
                 }
             }
             field if CACHE_FIELDS.contains(&field) => set.push((field, None)),
@@ -144,19 +149,27 @@ fn rebuilt<'a>(
 
 /// A function call of a namespace's function, named back as the client named it: its own name,
 /// and its namespace.
-fn named_back(item: &RawValue, namespaced: &Namespaced) -> Option<String> {
-    let fields = top_level(item.get().as_bytes()).ok()?;
+fn named_back(item: &RawValue, namespaced: &Namespaced) -> Result<Option<String>, Unreadable> {
+    if !item.get().starts_with('{') {
+        return Ok(None);
+    }
+    // An object that doesn't read, as with a field twice, may hold a call under its flat name.
+    let fields = top_level(item.get().as_bytes()).map_err(|_| Unreadable)?;
     let text = |name: &str| {
         let raw = fields.iter().find(|(k, _)| k == name)?.1;
         serde_json::from_str::<String>(raw.get()).ok()
     };
-    if text("type")? != "function_call" {
-        return None;
+    if text("type").as_deref() != Some("function_call") {
+        return Ok(None);
     }
-    let flat = text("name")?;
-    let (namespace, name) = namespaced.of(&flat)?;
+    let Some((namespace, name)) = text("name").and_then(|flat| namespaced.of(&flat)) else {
+        return Ok(None);
+    };
     let text = |value: &str| Some(Value::String(value.to_owned()).to_string());
-    Some(object(&fields, &[("name", text(name)), ("namespace", text(namespace))]))
+    Ok(Some(object(
+        &fields,
+        &[("name", text(name)), ("namespace", text(namespace))],
+    )))
 }
 
 /// `usage` without its counts of cached tokens. The Messages API leaves cached tokens out of

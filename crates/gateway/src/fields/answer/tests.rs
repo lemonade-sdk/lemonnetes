@@ -233,3 +233,19 @@ fn a_call_of_a_namespaces_function_goes_back_named_as_the_client_named_it() {
     let event = format!(r#"{{"type":"response.output_item.done","item":{other}}}"#);
     assert_eq!(for_client(event.as_bytes(), "m", &codex_namespaced()), Ok(None));
 }
+
+#[test]
+fn a_call_of_a_namespaces_function_that_cant_be_read_to_name_back_is_unreadable() {
+    // A field twice in the call, as the fuzz target found.
+    let call = r#"{"type":"function_call","id":"fc_1","created":1,"created":1,"call_id":"c1","name":"mcp__l8s__run_code","arguments":"{}"}"#;
+    for answer in [
+        format!(r#"{{"id":"resp_1","object":"response","output":[{call}]}}"#),
+        format!(r#"{{"type":"response.output_item.done","item":{call}}}"#),
+    ] {
+        assert_eq!(
+            for_client(answer.as_bytes(), "m", &codex_namespaced()),
+            Err(Unreadable),
+            "{answer}"
+        );
+    }
+}
