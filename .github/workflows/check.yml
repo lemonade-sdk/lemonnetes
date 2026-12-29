@@ -1089,6 +1089,41 @@ jobs:
           source .github/scripts/annotate-failures.sh "dashboards"
           bash .github/scripts/dashboards.sh
 
+      - name: Codex in alice's agentic workspace runs a program with the code runner, through the gateway's /mcp
+        if: matrix.shard == 'apps'
+        timeout-minutes: 25
+        env:
+          # Qwen3-0.6B called the tool in 2 of 5 tries with Codex's prompt, and Qwen3-4B in 5 of 5.
+          CODEX_MODEL: Qwen3-4B-Instruct-2507-GGUF
+        run: |
+          source .github/scripts/annotate-failures.sh "Codex and the code runner"
+          sandbox=$RUNNER_TEMP/sandbox
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/shared-tools.md "## Turn tools on" "$sandbox" --language bash --containing 'sandbox-with-extensions.yaml' --count 2
+          (cd "$RUNNER_TEMP" && bash -euo pipefail "$sandbox/1.sh" && bash -euo pipefail "$sandbox/2.sh")
+          kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
+          models=$(yq -o json -I0 '.models + [strenv(CODEX_MODEL)]' deploy/coder/demo.yaml)
+          engines=$(yq -o json -I0 '.engines + [{"name": "codex", "model": strenv(CODEX_MODEL), "tags": [], "ctxSize": 32768}]' deploy/coder/demo.yaml)
+          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --timeout 30m --reset-then-reuse-values --set tools.enabled=true \
+            --set-json "models=$models" --set-json "engines=$engines"
+          for deploy in $(kubectl -n lemonade get deploy -o name); do
+            kubectl -n lemonade rollout status "$deploy" --timeout=15m
+          done
+          kubectl -n lemonade wait --for=condition=Ready modeldeployments --all --timeout=10m
+          export CODER_CONFIG_DIR=$PWD/.demo/coder-config CODER_USE_KEYRING=false PATH=$PWD/.demo/bin:$PATH
+          # In ask mode, Codex's exec cancels an MCP call, which needs a person's approval.
+          coder restart demo --yes --always-prompt --parameter "git_name=Alice Example" --parameter git_email=alice@example.com \
+            --parameter permissions=agentic
+          for _ in $(seq 60); do
+            [ "$(coder list -o json | jq -b -r '.[] | select(.name == "demo") | .latest_build.resources[].agents[]?.status')" = connected ] && break
+            sleep 5
+          done
+          coder ssh demo -- codex exec --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check -m "$CODEX_MODEL" \
+            "'Run the Python code \`print(6 * 7)\` with the code runner tool, and reply with its output.'" < /dev/null > "$RUNNER_TEMP/codex.json"
+          jq -c 'select(.type == "item.completed") | .item' "$RUNNER_TEMP/codex.json" | cut -c 1-500
+          jq -se 'any(.[]; .type == "item.completed" and .item.type == "mcp_tool_call" and .item.server == "l8s"
+            and .item.status == "completed" and (.item.result | tostring | test("42")))' "$RUNNER_TEMP/codex.json" > /dev/null ||
+            { echo "::error::Codex didn't run print(6 * 7) with the code runner through the gateway's /mcp"; exit 1; }
+
       - name: Roll back to the base chart
         if: matrix.shard == 'upgrade' && steps.base.outputs.chart
         run: |
