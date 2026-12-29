@@ -2,7 +2,7 @@
 # Its tools without Claude Code and Codex, as CI checks them: docker build --target tools deploy/coder/claude-code
 FROM docker.io/helmunittest/helm-unittest:4.3.2-1.3.0@sha256:417b0cd795f7448a0489d4434997b032074a8c89268abc35f37a334621dd224e AS unittest
 
-FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS tools
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS tools
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 # Packages come from one moment of Debian's snapshot archive, its security updates included, so a rebuild installs the
 # same versions. That's HTTP, since the image has no CA certificates yet, and apt checks the snapshot's signature.
