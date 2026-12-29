@@ -46,9 +46,7 @@ impl From<Denial> for ErrorReply {
         let code = match denial {
             Denial::SessionExpired => ErrorCode::InvalidApiKey,
             Denial::NodeNotReady { .. } | Denial::DeploymentNotReady { .. } => ErrorCode::NotReady,
-            Denial::UnknownRequest | Denial::RequestNotUnstarted | Denial::RequestNotStarted => {
-                ErrorCode::BadCall
-            }
+            Denial::UnknownRequest | Denial::RequestNotUnstarted | Denial::RequestNotStarted => ErrorCode::BadCall,
             _ => ErrorCode::Denied,
         };
         Self {

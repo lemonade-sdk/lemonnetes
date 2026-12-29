@@ -26,21 +26,17 @@ use serde_json::{Value, json};
 
 use crate::cluster::fits::{Fits, may_run_on};
 use crate::cluster::helm::{HELM_VERSION, check_release, fetch_helm, helm_output, pinned};
-use crate::cmd::install::{
-    CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, Removals, device_plugin_runs,
-};
+use crate::cmd::install::{CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, Removals, device_plugin_runs};
 use crate::cmd::node::Admission;
 use crate::cmd::status::{self, condition};
 use crate::cmd::uninstall::{
-    delete_join_firewall_rules, delete_keys, delete_leftovers, delete_service_lb_label, pods_first,
-    restore_kernel,
+    delete_join_firewall_rules, delete_keys, delete_leftovers, delete_service_lb_label, pods_first, restore_kernel,
 };
 use crate::config::{File, Settings};
 use crate::host::gpu::GPU_ISOLATION_RULE;
 use crate::host::k3s::{KERNEL_BEFORE, KUBELET_SYSCTLS_FILE};
 use crate::host::rancher_desktop::{
-    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, check_rancher_desktop,
-    rancher_desktop_settings,
+    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, check_rancher_desktop, rancher_desktop_settings,
 };
 use crate::progress::{self, Waiting};
 
@@ -155,9 +151,7 @@ impl Run {
             let dir = path.parent().unwrap_or(Path::new("."));
             fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             let output = fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let errors = output
-                .try_clone()
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+            let errors = output.try_clone().map_err(|e| format!("{}: {e}", path.display()))?;
             command.stdout(output).stderr(errors);
         }
         let partial = match &self.stdout {
@@ -188,9 +182,7 @@ impl Run {
                     passing.extend(child.stderr.take().map(|err| pass_on(err, waiting, false)));
                 }
                 if let (Some(bytes), Some(mut stdin)) = (&checked, child.stdin.take()) {
-                    stdin
-                        .write_all(bytes)
-                        .map_err(|e| format!("{program}: {e}"))?;
+                    stdin.write_all(bytes).map_err(|e| format!("{program}: {e}"))?;
                 }
                 self.wait(&mut child, program, waiting)
             });
@@ -220,12 +212,7 @@ impl Run {
 
     /// Waits for `child`, which runs `program`, and stops it past the deadline; meanwhile, the
     /// last line of the command's log, if it has one, says through `waiting` why it still waits.
-    fn wait(
-        &self,
-        child: &mut Child,
-        program: &str,
-        waiting: Option<&Waiting>,
-    ) -> Result<ExitStatus, String> {
+    fn wait(&self, child: &mut Child, program: &str, waiting: Option<&Waiting>) -> Result<ExitStatus, String> {
         let Some((limit, stuck)) = self.deadline else {
             return child.wait().map_err(|e| format!("{program}: {e}"));
         };
@@ -233,10 +220,7 @@ impl Run {
             let status = child.wait().map_err(|e| format!("{program}: {e}"))?;
             // timeout's own codes: 124 once it stopped the command, 137 once it killed it.
             return match status.code() {
-                Some(124 | 137) => Err(format!(
-                    "{program} didn't return within {}; {stuck}",
-                    spoken(limit)
-                )),
+                Some(124 | 137) => Err(format!("{program} didn't return within {}; {stuck}", spoken(limit))),
                 _ => Ok(status),
             };
         }
@@ -260,10 +244,7 @@ impl Run {
                 if child.kill().is_ok() {
                     let _ = child.wait();
                 }
-                return Err(format!(
-                    "{program} didn't return within {}; {stuck}",
-                    spoken(limit)
-                ));
+                return Err(format!("{program} didn't return within {}; {stuck}", spoken(limit)));
             }
             std::thread::sleep(Duration::from_millis(200));
         }
@@ -276,10 +257,7 @@ fn pass_on(from: impl Read + Send + 'static, waiting: &Waiting, stdout: bool) ->
     let waiting = waiting.clone();
     std::thread::spawn(move || {
         for line in BufReader::new(from).split(b'\n').map_while(Result::ok) {
-            waiting.pass_on(
-                String::from_utf8_lossy(&line).trim_end_matches('\r'),
-                stdout,
-            );
+            waiting.pass_on(String::from_utf8_lossy(&line).trim_end_matches('\r'), stdout);
         }
     })
 }
@@ -306,10 +284,7 @@ pub fn checked_read(path: &Path, sha256: &str) -> Result<Vec<u8>, String> {
     let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let got = hex::encode(digest(&SHA256, &bytes));
     if got != sha256 {
-        return Err(format!(
-            "{} has SHA-256 {got}, not the pinned {sha256}",
-            path.display()
-        ));
+        return Err(format!("{} has SHA-256 {got}, not the pinned {sha256}", path.display()));
     }
     Ok(bytes)
 }
@@ -335,8 +310,7 @@ fn partial(path: &Path) -> Result<(fs::File, PathBuf), String> {
     made.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
-    made.create(dir)
-        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    made.create(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let name = path
         .file_name()
         .ok_or_else(|| format!("{} names no file", path.display()))?
@@ -355,12 +329,7 @@ fn partial(path: &Path) -> Result<(fs::File, PathBuf), String> {
 impl fmt::Display for Run {
     /// The command as an equivalent shell line.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut line = self
-            .command()
-            .iter()
-            .map(|a| quote(a))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let mut line = self.command().iter().map(|a| quote(a)).collect::<Vec<_>>().join(" ");
         if self.root {
             line = format!("sudo {line}");
         }
@@ -373,11 +342,7 @@ impl fmt::Display for Run {
             write!(line, " > {} 2>&1", quote(&path.display().to_string()))?;
         }
         match &self.stdout {
-            Some(path) => write!(
-                f,
-                "(umask 077; {line} > {})",
-                quote(&path.display().to_string())
-            ),
+            Some(path) => write!(f, "(umask 077; {line} > {})", quote(&path.display().to_string())),
             None => f.write_str(&line),
         }
     }
@@ -512,17 +477,9 @@ pub struct DevicePlugin {
 }
 
 impl fmt::Display for Kube {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one arm for each kind of step, each its own sentence"
-    )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Kube::WaitNode => write!(
-                f,
-                "wait for a Node to be Ready, for at most {}",
-                spoken(NODE_TIMEOUT)
-            ),
+            Kube::WaitNode => write!(f, "wait for a Node to be Ready, for at most {}", spoken(NODE_TIMEOUT)),
             Kube::DevicePlugin(plugin) => write!(
                 f,
                 "unless a DaemonSet already runs ROCm's device plugin or a Node offers amd.com/gpu: {}, then sha256 {} == {}, then {}",
@@ -531,9 +488,7 @@ impl fmt::Display for Kube {
                 plugin.sha256,
                 plugin.install
             ),
-            Kube::ProxySecret {
-                namespace, name, ..
-            } => write!(
+            Kube::ProxySecret { namespace, name, .. } => write!(
                 f,
                 "apply Secret {namespace}/{name}, holding the proxy's URL with its password, for the download and build Jobs"
             ),
@@ -541,10 +496,7 @@ impl fmt::Display for Kube {
                 f,
                 "apply Namespace {name}, labeled pod-security.kubernetes.io/enforce=restricted"
             ),
-            Kube::Rollout {
-                namespace,
-                deployment,
-            } => write!(
+            Kube::Rollout { namespace, deployment } => write!(
                 f,
                 "wait for Deployment {namespace}/{deployment} to roll out, if the release has it, for at most {}, unless its pod requests more memory than any Node it may run on has",
                 spoken(ROLLOUT_TIMEOUT)
@@ -559,19 +511,15 @@ impl fmt::Display for Kube {
                 crate::cluster::grow::REGISTRY_TLS,
                 config.display()
             ),
-            Kube::LabelNode { .. }
-            | Kube::UnlabelNode { .. }
-            | Kube::Admit { .. }
-            | Kube::UnannotateNode { .. } => self.fmt_node(f),
+            Kube::LabelNode { .. } | Kube::UnlabelNode { .. } | Kube::Admit { .. } | Kube::UnannotateNode { .. } => {
+                self.fmt_node(f)
+            }
             Kube::StatefulSetReady { namespace, name } => write!(
                 f,
                 "wait for StatefulSet {namespace}/{name}'s pods to be ready, for at most {}",
                 spoken(NODE_TIMEOUT)
             ),
-            Kube::ScaleToZero {
-                namespace,
-                deployment,
-            } => write!(
+            Kube::ScaleToZero { namespace, deployment } => write!(
                 f,
                 "scale Deployment {namespace}/{deployment} to 0, and wait for its pods to go, for at most {}",
                 spoken(NODE_TIMEOUT)
@@ -637,10 +585,7 @@ impl Kube {
                 value,
                 uid,
             } => match uid {
-                Some(uid) => write!(
-                    f,
-                    "label Node {node} {label}={value}, while its UID is {uid}"
-                ),
+                Some(uid) => write!(f, "label Node {node} {label}={value}, while its UID is {uid}"),
                 None => write!(f, "label Node {node} {label}={value}"),
             },
             Kube::UnlabelNode { node, label } => write!(f, "remove Node {node}'s label {label}"),
@@ -654,10 +599,7 @@ impl Kube {
                     f,
                     "admit Node {node}, UID {uid}, joined with ID {join_id}, in ConfigMap {namespace}/{config_map}"
                 ),
-                None => write!(
-                    f,
-                    "admit Node {node} no longer, in ConfigMap {namespace}/{config_map}"
-                ),
+                None => write!(f, "admit Node {node} no longer, in ConfigMap {namespace}/{config_map}"),
             },
             Kube::UnannotateNode { node, annotation } => {
                 write!(f, "remove Node {node}'s annotation {annotation}")
@@ -745,10 +687,7 @@ impl Step {
     pub fn upgrades(&self, release: &str) -> bool {
         match self {
             Step::HelmUpgrade(_) => true,
-            Step::Helm(run) => {
-                run.argv.get(1).is_some_and(|a| a == "upgrade")
-                    && run.argv.iter().any(|a| a == release)
-            }
+            Step::Helm(run) => run.argv.get(1).is_some_and(|a| a == "upgrade") && run.argv.iter().any(|a| a == release),
             _ => false,
         }
     }
@@ -828,10 +767,7 @@ impl fmt::Display for Step {
                 "{}: the registry's CA, unless it's there, with its key readable by you alone and never on the cluster",
                 dir.join(crate::host::registry::CA_CERT).display()
             ),
-            Step::Removes(removals) => write!(
-                f,
-                "the upgrade removes {removals}, as --allow-removal allows"
-            ),
+            Step::Removes(removals) => write!(f, "the upgrade removes {removals}, as --allow-removal allows"),
             Step::Remove(paths) => write!(
                 f,
                 "remove {}",
@@ -873,10 +809,7 @@ impl fmt::Display for Plan {
             .iter()
             .filter(|s| {
                 matches!(s, Step::Run(run) if run.root)
-                    || matches!(
-                        s,
-                        Step::Kernel | Step::JoinFirewall | Step::GpuIsolationLeft
-                    )
+                    || matches!(s, Step::Kernel | Step::JoinFirewall | Step::GpuIsolationLeft)
             })
             .peekable();
         if root.peek().is_none() {
@@ -960,8 +893,7 @@ impl Plan {
                 Step::Private { path, text, .. } => write_private(path, text.as_bytes())?,
                 Step::CpuSlots(path) => {
                     let release = &settings.release;
-                    let set = match helm_output(settings, &["get", "values", release, "-o", "json"])
-                    {
+                    let set = match helm_output(settings, &["get", "values", release, "-o", "json"]) {
                         Ok(values) => serde_json::from_str::<Value>(&values)
                             .map_err(|e| format!("helm get values {release}: {e}"))?
                             .get("engineParallel")
@@ -984,8 +916,7 @@ impl Plan {
                     if client.is_none() {
                         client = Some(settings.client(false).await?);
                     }
-                    fits.check(client.clone().ok_or("no client")?, settings)
-                        .await?;
+                    fits.check(client.clone().ok_or("no client")?, settings).await?;
                 }
                 Step::Release(here) => check_release(settings, here.as_deref())?,
                 Step::K3sNetworks(kubeconfig) => {
@@ -1034,10 +965,7 @@ async fn admit(
             },
             ..ConfigMap::default()
         };
-        match api
-            .create(&kube::api::PostParams::default(), &created)
-            .await
-        {
+        match api.create(&kube::api::PostParams::default(), &created).await {
             Ok(_) => {}
             Err(kube::Error::Api(status)) if status.code == 409 => {}
             Err(e) => return Err(failed(e)),
@@ -1069,15 +997,8 @@ fn save(path: &Path, input: &Input) -> Result<(), String> {
 /// Runs `run`, Helm's upgrade of the release `settings` name, which waits on the chart's hooks,
 /// such as the model download, while `client`, if l8s has one yet, reads what the release's pods
 /// do.
-async fn helm_upgrade(
-    run: &Run,
-    settings: &Settings,
-    client: Option<Client>,
-) -> Result<(), String> {
-    let waiting = Waiting::start(format!(
-        "waiting for Helm to upgrade release {}",
-        settings.release
-    ));
+async fn helm_upgrade(run: &Run, settings: &Settings, client: Option<Client>) -> Result<(), String> {
+    let waiting = Waiting::start(format!("waiting for Helm to upgrade release {}", settings.release));
     let ended = match &client {
         Some(client) => progress::ended_pods(client, &settings.namespace, &settings.release).await,
         None => BTreeSet::new(),
@@ -1094,9 +1015,7 @@ async fn helm_upgrade(
         ));
         let task = tokio::spawn(async move {
             loop {
-                if let Some(state) =
-                    progress::release_state(&narrator, &namespace, &release, &ended).await
-                {
+                if let Some(state) = progress::release_state(&narrator, &namespace, &release, &ended).await {
                     waiting.update(&state);
                 }
                 tokio::time::sleep(progress::POLL).await;
@@ -1114,9 +1033,7 @@ async fn helm_upgrade(
         failures.abort();
         // A hook that failed as Helm returned says why in its log's last lines.
         if ran.is_err()
-            && let Some(state) =
-                progress::release_state(&client, &settings.namespace, &settings.release, &ended)
-                    .await
+            && let Some(state) = progress::release_state(&client, &settings.namespace, &settings.release, &ended).await
         {
             waiting.update(&state);
         }
@@ -1124,18 +1041,16 @@ async fn helm_upgrade(
     ran.map(|()| waiting.done(&format!("Helm upgraded release {}", settings.release)))
         .map_err(|e| {
             let failure = progress::lock(&failure).take();
-            let failure = failure.map_or_else(String::new, |lines| {
-                format!("\nThe download Job failed:\n{lines}")
-            });
+            let failure = failure.map_or_else(String::new, |lines| format!("\nThe download Job failed:\n{lines}"));
             format!("{e}{}{failure}", last_seen(&waiting))
         })
 }
 
 /// Where a wait that failed stood, as the cluster last said.
 fn last_seen(waiting: &Waiting) -> String {
-    waiting.seen().map_or_else(String::new, |seen| {
-        format!("; when l8s last looked, {seen}")
-    })
+    waiting
+        .seen()
+        .map_or_else(String::new, |seen| format!("; when l8s last looked, {seen}"))
 }
 
 /// Applies Namespace `name`, enforcing the restricted Pod Security Standard.
@@ -1150,11 +1065,7 @@ async fn apply_namespace(client: Client, name: &str) -> Result<(), String> {
     };
     let api = Api::<Namespace>::all(client);
     match api
-        .patch(
-            name,
-            &PatchParams::apply(FIELD_MANAGER),
-            &Patch::Apply(&namespace),
-        )
+        .patch(name, &PatchParams::apply(FIELD_MANAGER), &Patch::Apply(&namespace))
         .await
     {
         Ok(_) => Ok(()),
@@ -1212,12 +1123,7 @@ async fn device_plugin(client: Client, plugin: &DevicePlugin) -> Result<(), Stri
 }
 
 /// Applies the Secret `name` in `namespace`, with `url`, the proxy's, under its key `url`.
-async fn apply_proxy_secret(
-    client: Client,
-    namespace: &str,
-    name: &str,
-    url: &Input,
-) -> Result<(), String> {
+async fn apply_proxy_secret(client: Client, namespace: &str, name: &str, url: &Input) -> Result<(), String> {
     let Input::Bytes { bytes, .. } = url else {
         return Err("the proxy's Secret takes the URL l8s holds, not a file".to_owned());
     };
@@ -1230,11 +1136,7 @@ async fn apply_proxy_secret(
         ..Secret::default()
     };
     Api::<Secret>::namespaced(client, namespace)
-        .patch(
-            name,
-            &PatchParams::apply(FIELD_MANAGER).force(),
-            &Patch::Apply(&secret),
-        )
+        .patch(name, &PatchParams::apply(FIELD_MANAGER).force(), &Patch::Apply(&secret))
         .await
         .map(drop)
         .map_err(|e| format!("applying Secret {namespace}/{name}: {e}"))
@@ -1250,9 +1152,7 @@ impl Kube {
                 value,
                 uid,
             } => label_node(client, node, label, json!(value), uid.as_deref()).await,
-            Kube::UnlabelNode { node, label } => {
-                label_node(client, node, label, Value::Null, None).await
-            }
+            Kube::UnlabelNode { node, label } => label_node(client, node, label, Value::Null, None).await,
             _ => Ok(()),
         }
     }
@@ -1261,29 +1161,15 @@ impl Kube {
         match self {
             Kube::WaitNode => wait_node(client).await,
             Kube::Namespace(name) => apply_namespace(client, name).await,
-            Kube::ProxySecret {
-                namespace,
-                name,
-                url,
-            } => apply_proxy_secret(client, namespace, name, url).await,
-            Kube::Rollout {
-                namespace,
-                deployment,
-            } => {
+            Kube::ProxySecret { namespace, name, url } => apply_proxy_secret(client, namespace, name, url).await,
+            Kube::Rollout { namespace, deployment } => {
                 let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
                 match api.get_opt(deployment).await.map(|d| d.is_some()) {
                     Ok(false) => Ok(()),
                     Ok(true) => {
-                        let waiting = Waiting::start(format!(
-                            "waiting for Deployment {namespace}/{deployment} to roll out"
-                        ));
-                        rollout(
-                            client,
-                            namespace,
-                            std::slice::from_ref(deployment),
-                            &waiting,
-                        )
-                        .await?;
+                        let waiting =
+                            Waiting::start(format!("waiting for Deployment {namespace}/{deployment} to roll out"));
+                        rollout(client, namespace, std::slice::from_ref(deployment), &waiting).await?;
                         waiting.done(&format!("Deployment {namespace}/{deployment} rolled out"));
                         Ok(())
                     }
@@ -1297,11 +1183,7 @@ impl Kube {
                     .await
                     .map_err(|e| format!("reading the cluster's version: {e}"))?,
             ),
-            Kube::Crds {
-                path,
-                chart,
-                namespace,
-            } => apply_definitions(client, path, chart, namespace).await,
+            Kube::Crds { path, chart, namespace } => apply_definitions(client, path, chart, namespace).await,
             Kube::Leftovers {
                 namespace,
                 release,
@@ -1309,22 +1191,13 @@ impl Kube {
             } => delete_leftovers(client, namespace, release, *models).await,
             Kube::Keys { namespace, release } => delete_keys(client, namespace, release).await,
             Kube::ServiceLb => delete_service_lb_label(client).await,
-            Kube::Lemonades {
-                namespace,
-                selector,
-            } => lemonades(client, namespace, selector).await,
+            Kube::Lemonades { namespace, selector } => lemonades(client, namespace, selector).await,
             Kube::EnableLb => enable_lb(client).await,
             Kube::RegistryTls {
                 config,
                 host,
                 namespace,
-            } => {
-                create(
-                    client,
-                    &crate::cluster::grow::tls_secret(config, host, namespace)?,
-                )
-                .await
-            }
+            } => create(client, &crate::cluster::grow::tls_secret(config, host, namespace)?).await,
             Kube::LabelNode { .. } | Kube::UnlabelNode { .. } => self.label(client).await,
             Kube::Admit {
                 namespace,
@@ -1332,23 +1205,11 @@ impl Kube {
                 node,
                 admission,
             } => admit(client, namespace, config_map, node, admission.as_ref()).await,
-            Kube::UnannotateNode { node, annotation } => {
-                unannotate_node(client, node, annotation).await
-            }
-            Kube::ScaleToZero {
-                namespace,
-                deployment,
-            } => scale_to_zero(client, namespace, deployment).await,
-            Kube::StatefulSetReady { namespace, name } => {
-                stateful_set_ready(client, namespace, name).await
-            }
-            Kube::Engines {
-                namespace,
-                selector,
-            } => {
-                let waiting = Waiting::start(format!(
-                    "waiting for the release's engines in {namespace} to be Ready"
-                ));
+            Kube::UnannotateNode { node, annotation } => unannotate_node(client, node, annotation).await,
+            Kube::ScaleToZero { namespace, deployment } => scale_to_zero(client, namespace, deployment).await,
+            Kube::StatefulSetReady { namespace, name } => stateful_set_ready(client, namespace, name).await,
+            Kube::Engines { namespace, selector } => {
+                let waiting = Waiting::start(format!("waiting for the release's engines in {namespace} to be Ready"));
                 engines_ready(client, namespace, selector, &waiting).await?;
                 waiting.done(&format!("the release's engines in {namespace} are Ready"));
                 Ok(())
@@ -1379,18 +1240,13 @@ async fn lemonades(client: Client, namespace: &str, selector: &str) -> Result<()
 
 /// Creates the object `manifest` holds, unless one of its name is there.
 async fn create(client: Client, manifest: &[u8]) -> Result<(), String> {
-    let object: kube::api::DynamicObject =
-        serde_json::from_slice(manifest).map_err(|e| e.to_string())?;
+    let object: kube::api::DynamicObject = serde_json::from_slice(manifest).map_err(|e| e.to_string())?;
     let types = object.types.clone().ok_or("the manifest has no kind")?;
     let (group, version) = types
         .api_version
         .split_once('/')
         .unwrap_or(("", types.api_version.as_str()));
-    let resource = kube::api::ApiResource::from_gvk(&kube::api::GroupVersionKind::gvk(
-        group,
-        version,
-        &types.kind,
-    ));
+    let resource = kube::api::ApiResource::from_gvk(&kube::api::GroupVersionKind::gvk(group, version, &types.kind));
     let name = object.metadata.name.clone().unwrap_or_default();
     let namespace = object.metadata.namespace.clone().unwrap_or_default();
     let api: Api<kube::api::DynamicObject> = Api::namespaced_with(client, &namespace, &resource);
@@ -1408,11 +1264,7 @@ async fn stateful_set_ready(client: Client, namespace: &str, name: &str) -> Resu
         loop {
             if let Ok(set) = sets.get(name).await {
                 let wanted = set.spec.replicas.unwrap_or(1);
-                let ready = set
-                    .status
-                    .as_ref()
-                    .and_then(|s| s.ready_replicas)
-                    .unwrap_or(0);
+                let ready = set.status.as_ref().and_then(|s| s.ready_replicas).unwrap_or(0);
                 if ready >= wanted {
                     return;
                 }
@@ -1422,12 +1274,7 @@ async fn stateful_set_ready(client: Client, namespace: &str, name: &str) -> Resu
     };
     tokio::time::timeout(NODE_TIMEOUT, ready)
         .await
-        .map_err(|_| {
-            format!(
-                "StatefulSet {name} wasn't ready after {}",
-                spoken(NODE_TIMEOUT)
-            )
-        })
+        .map_err(|_| format!("StatefulSet {name} wasn't ready after {}", spoken(NODE_TIMEOUT)))
 }
 
 /// Scales Deployment `deployment` in `namespace` to none, and waits up to `NODE_TIMEOUT` for its
@@ -1488,14 +1335,7 @@ async fn enable_lb(client: Client) -> Result<(), String> {
         .await
         .map_err(|_| format!("no K3s server Node after {}", spoken(NODE_TIMEOUT)))?;
     for name in servers.into_iter().filter_map(|node| node.metadata.name) {
-        label_node(
-            nodes.clone().into_client(),
-            &name,
-            ENABLE_LB,
-            json!("true"),
-            None,
-        )
-        .await?;
+        label_node(nodes.clone().into_client(), &name, ENABLE_LB, json!("true"), None).await?;
     }
     Ok(())
 }
@@ -1513,13 +1353,7 @@ async fn unannotate_node(client: Client, node: &str, annotation: &str) -> Result
 /// Sets `label` to `value` on Node `node`, or with null, removes it.
 /// Sets, or with a null `value` removes, Node `node`'s `label`; with `uid`, only while the Node has
 /// that UID, which the patch carries, so the API server refuses it for a Node made again.
-async fn label_node(
-    client: Client,
-    node: &str,
-    label: &str,
-    value: Value,
-    uid: Option<&str>,
-) -> Result<(), String> {
+async fn label_node(client: Client, node: &str, label: &str, value: Value, uid: Option<&str>) -> Result<(), String> {
     let mut metadata = serde_json::Map::new();
     metadata.insert("labels".to_owned(), json!({label: value}));
     if let Some(uid) = uid {
@@ -1534,15 +1368,11 @@ async fn label_node(
         .await
     {
         Ok(_) => Ok(()),
-        Err(kube::Error::Api(status))
-            if uid.is_some() && (status.code == 409 || status.code == 422) =>
-        {
-            Err(format!(
-                "Node {node} isn't the one l8s chose, whose UID was {}: it was made again under that name, so l8s labels nothing; add it again with l8s node add or l8s node admit ({})",
-                uid.unwrap_or_default(),
-                status.message
-            ))
-        }
+        Err(kube::Error::Api(status)) if uid.is_some() && (status.code == 409 || status.code == 422) => Err(format!(
+            "Node {node} isn't the one l8s chose, whose UID was {}: it was made again under that name, so l8s labels nothing; add it again with l8s node add or l8s node admit ({})",
+            uid.unwrap_or_default(),
+            status.message
+        )),
         Err(e) => Err(format!("setting Node {node}'s label {label}: {e}")),
     }
 }
@@ -1600,12 +1430,7 @@ async fn wait_node(client: Client) -> Result<(), String> {
 /// Waits for each of `deployments` in `namespace` to roll out, for at most `ROLLOUT_TIMEOUT` in
 /// all, saying through `waiting` why a pod isn't ready, and stops sooner once the scheduler finds
 /// no Node with the memory one of their pods requests.
-async fn rollout(
-    client: Client,
-    namespace: &str,
-    deployments: &[String],
-    waiting: &Waiting,
-) -> Result<(), String> {
+async fn rollout(client: Client, namespace: &str, deployments: &[String], waiting: &Waiting) -> Result<(), String> {
     let api: Api<Deployment> = Api::namespaced(client.clone(), namespace);
     let all = async {
         for deployment in deployments {
@@ -1681,12 +1506,7 @@ async fn rollout(
 
 /// Waits for every `ModelDeployment` in `namespace` that `selector` picks to be Ready, for at most
 /// `ROLLOUT_TIMEOUT`, saying through `waiting` which it waits for and why.
-async fn engines_ready(
-    client: Client,
-    namespace: &str,
-    selector: &str,
-    waiting: &Waiting,
-) -> Result<(), String> {
+async fn engines_ready(client: Client, namespace: &str, selector: &str, waiting: &Waiting) -> Result<(), String> {
     let api: Api<ModelDeployment> = Api::namespaced(client, namespace);
     let started = Instant::now();
     loop {
@@ -1706,10 +1526,7 @@ async fn engines_ready(
         if started.elapsed() >= ROLLOUT_TIMEOUT {
             return Err(format!(
                 "{} weren't Ready in {}; l8s status says why",
-                said.iter()
-                    .map(|(e, _)| e.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                said.iter().map(|(e, _)| e.as_str()).collect::<Vec<_>>().join(", "),
                 spoken(ROLLOUT_TIMEOUT)
             ));
         }
@@ -1739,10 +1556,7 @@ pub fn unready(engines: &[ModelDeployment]) -> Vec<(String, String)> {
                 .flat_map(|s| &s.conditions)
                 .find(|c| c.type_ == "Ready")
                 .map_or("not yet seen by the gateway", |c| c.reason.as_str());
-            (
-                engine.metadata.name.clone().unwrap_or_default(),
-                reason.to_owned(),
-            )
+            (engine.metadata.name.clone().unwrap_or_default(), reason.to_owned())
         })
         .collect()
 }
@@ -1796,9 +1610,7 @@ pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
                 c.type_ == "PodScheduled"
                     && c.status == "False"
                     && c.reason.as_deref() == Some("Unschedulable")
-                    && c.message
-                        .as_deref()
-                        .is_some_and(|m| m.contains("Insufficient memory"))
+                    && c.message.as_deref().is_some_and(|m| m.contains("Insufficient memory"))
             })
             .and_then(|c| c.message.clone())
             .map(|message| (pod, message))
@@ -1869,12 +1681,7 @@ pub fn is_ready(node: &Node) -> bool {
 
 /// Applies the custom resource definitions in `path` server-side as helm, taking their fields, except
 /// those the CRD chart's release owns, which must be at the version of the chart in `chart`'s metadata.
-async fn apply_definitions(
-    client: Client,
-    path: &Path,
-    chart: &Path,
-    namespace: &str,
-) -> Result<(), String> {
+async fn apply_definitions(client: Client, path: &Path, chart: &Path, namespace: &str) -> Result<(), String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let definitions: Vec<CustomResourceDefinition> =
         serde_saphyr::from_multiple(&text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1895,11 +1702,7 @@ async fn apply_definitions(
         };
         // An apply as helm drops the ownership a Helm release's own apply wrote, which its next upgrade needs.
         if let Some(existing) = existing
-            && let Some(release) = existing
-                .metadata
-                .annotations
-                .as_ref()
-                .and_then(|a| a.get(HELM_RELEASE))
+            && let Some(release) = existing.metadata.annotations.as_ref().and_then(|a| a.get(HELM_RELEASE))
         {
             let namespace = existing
                 .metadata
@@ -1907,12 +1710,7 @@ async fn apply_definitions(
                 .as_ref()
                 .and_then(|a| a.get("meta.helm.sh/release-namespace"))
                 .map_or("lemonade", String::as_str);
-            match existing
-                .metadata
-                .labels
-                .as_ref()
-                .and_then(|l| l.get(CHART_VERSION))
-            {
+            match existing.metadata.labels.as_ref().and_then(|l| l.get(CHART_VERSION)) {
                 None => {
                     return Err(format!(
                         "Helm release {release}, in {namespace}, owns CustomResourceDefinition {name}, and isn't the CRD chart, which labels each definition with its version: move the definitions to the CRD chart as other-distributions.md says"
@@ -1952,19 +1750,12 @@ async fn apply_definitions(
 async fn unreadable(client: &Client, namespace: &str) -> Result<Vec<String>, String> {
     let sessions = listed(client, ApiResource::erase::<Session>(&()), namespace).await?;
     let tools = listed(client, ApiResource::erase::<Tool>(&()), namespace).await?;
-    Ok(refusals(
-        failing::<Session>(&sessions),
-        failing::<Tool>(&tools),
-    ))
+    Ok(refusals(failing::<Session>(&sessions), failing::<Tool>(&tools)))
 }
 
 /// Every object of `resource` on the cluster, or, for someone who may list them only in
 /// `namespace`, the release's, those there.
-async fn listed(
-    client: &Client,
-    resource: ApiResource,
-    namespace: &str,
-) -> Result<Vec<DynamicObject>, String> {
+async fn listed(client: &Client, resource: ApiResource, namespace: &str) -> Result<Vec<DynamicObject>, String> {
     let params = ListParams::default();
     let listed = match Api::<DynamicObject>::all_with(client.clone(), &resource)
         .list(&params)
@@ -2022,10 +1813,8 @@ struct ChartVersion {
 impl ChartVersion {
     /// The metadata at `path`, as helm show chart printed it.
     fn read(path: &Path) -> Result<Self, String> {
-        serde_saphyr::from_str(
-            &fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?,
-        )
-        .map_err(|e| format!("{}: {e}", path.display()))
+        serde_saphyr::from_str(&fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?)
+            .map_err(|e| format!("{}: {e}", path.display()))
     }
 
     /// Refuses a cluster at `info` older than a `>=` `kubeVersion` allows, before l8s changes it;
@@ -2075,19 +1864,15 @@ mod tests {
 
     #[test]
     fn a_cluster_older_than_the_chart_s_kube_version_is_refused() {
-        let version =
-            |major: &str, minor: &str, git: &str| k8s_openapi::apimachinery::pkg::version::Info {
-                major: major.to_owned(),
-                minor: minor.to_owned(),
-                git_version: git.to_owned(),
-                ..Default::default()
-            };
+        let version = |major: &str, minor: &str, git: &str| k8s_openapi::apimachinery::pkg::version::Info {
+            major: major.to_owned(),
+            minor: minor.to_owned(),
+            git_version: git.to_owned(),
+            ..Default::default()
+        };
         let chart: ChartVersion = serde_saphyr::from_str(
-            &fs::read_to_string(
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../deploy/chart/lemonnetes/Chart.yaml"),
-            )
-            .unwrap(),
+            &fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes/Chart.yaml"))
+                .unwrap(),
         )
         .unwrap();
         let takes = |info| chart.takes(&info);
@@ -2096,7 +1881,9 @@ mod tests {
         assert_eq!(takes(version("", "", "v1.37.2+k3s1")), Ok(()));
         let refused = takes(version("1", "35", "v1.35.1")).unwrap_err();
         assert!(
-            refused.starts_with("the cluster runs Kubernetes 1.35, and the chart takes >=1.36.0-0, so l8s changed nothing there"),
+            refused.starts_with(
+                "the cluster runs Kubernetes 1.35, and the chart takes >=1.36.0-0, so l8s changed nothing there"
+            ),
             "{refused}"
         );
         assert!(takes(version("", "", "v1.35.2+k3s1")).is_err());
@@ -2154,9 +1941,7 @@ mod tests {
     #[test]
     #[ignore = "run by a_step_s_output_goes_to_standard_error_so_standard_output_holds_only_l8s_s_own"]
     fn a_step_that_prints() {
-        Run::new(["sh", "-c", "echo l8s-step-printed"])
-            .run(None)
-            .unwrap();
+        Run::new(["sh", "-c", "echo l8s-step-printed"]).run(None).unwrap();
     }
 
     #[cfg(unix)]
@@ -2203,10 +1988,7 @@ mod tests {
                 .unwrap()
         };
         let before = make().await;
-        nodes
-            .delete(&name, &kube::api::DeleteParams::default())
-            .await
-            .unwrap();
+        nodes.delete(&name, &kube::api::DeleteParams::default()).await.unwrap();
         let after = make().await;
         let label = |uid: &str| Kube::LabelNode {
             node: name.clone(),
@@ -2218,9 +2000,7 @@ mod tests {
         let unlabeled = nodes.get(&name).await;
         let set = label(&after).run(client.clone()).await;
         let labeled = nodes.get(&name).await;
-        let deleted = nodes
-            .delete(&name, &kube::api::DeleteParams::default())
-            .await;
+        let deleted = nodes.delete(&name, &kube::api::DeleteParams::default()).await;
         let labels = |node: Node| node.metadata.labels.unwrap_or_default();
         let (unlabeled, labeled) = (labels(unlabeled.unwrap()), labels(labeled.unwrap()));
         set.unwrap();
@@ -2229,9 +2009,7 @@ mod tests {
         assert!(refused.contains("made again"), "{refused}");
         assert!(!unlabeled.contains_key("l8s.lemonade-server.ai/plan-test"));
         assert_eq!(
-            labeled
-                .get("l8s.lemonade-server.ai/plan-test")
-                .map(String::as_str),
+            labeled.get("l8s.lemonade-server.ai/plan-test").map(String::as_str),
             Some("true")
         );
     }
@@ -2241,10 +2019,7 @@ mod tests {
     async fn a_rollout_past_every_node_s_memory_stops_within_a_minute_on_a_real_cluster() {
         let client = test_cluster().await;
         let namespace = "l8s-plan-test-memory";
-        Kube::Namespace(namespace.to_owned())
-            .run(client.clone())
-            .await
-            .unwrap();
+        Kube::Namespace(namespace.to_owned()).run(client.clone()).await.unwrap();
         let deployment: Deployment = serde_json::from_value(serde_json::json!({
             "apiVersion": "apps/v1",
             "kind": "Deployment",
@@ -2300,8 +2075,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
-    async fn a_namespace_another_tool_set_to_another_pod_security_level_is_named_and_left_as_it_is()
-    {
+    async fn a_namespace_another_tool_set_to_another_pod_security_level_is_named_and_left_as_it_is() {
         let client = test_cluster().await;
         let name = "l8s-plan-test-privileged";
         let namespaces = Api::<Namespace>::all(client.clone());
@@ -2322,8 +2096,7 @@ mod tests {
             .await
             .unwrap();
         let refused = Kube::Namespace(name.to_owned()).run(client.clone()).await;
-        let level =
-            namespaces.get(name).await.unwrap().metadata.labels.unwrap()[PSA_ENFORCE].clone();
+        let level = namespaces.get(name).await.unwrap().metadata.labels.unwrap()[PSA_ENFORCE].clone();
         namespaces
             .delete(name, &kube::api::DeleteParams::default())
             .await
@@ -2365,7 +2138,8 @@ mod tests {
             .await
             .unwrap_err();
         assert!(
-            refused.starts_with("the K3s on this host runs its pods and Services outside 198.18.0.0/16 and 198.19.0.0/17"),
+            refused
+                .starts_with("the K3s on this host runs its pods and Services outside 198.18.0.0/16 and 198.19.0.0/17"),
             "{refused}"
         );
     }
@@ -2374,17 +2148,13 @@ mod tests {
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn a_namespace_admin_s_upgrade_reads_the_tools_of_its_own_namespace() {
         let client = test_cluster().await;
-        let crds = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
+        let crds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
         let chart = crds.parent().unwrap().parent().unwrap().join("Chart.yaml");
         apply_definitions(client.clone(), &crds, &chart, "default")
             .await
             .unwrap();
         let namespace = "l8s-plan-test-listed";
-        Kube::Namespace(namespace.to_owned())
-            .run(client.clone())
-            .await
-            .unwrap();
+        Kube::Namespace(namespace.to_owned()).run(client.clone()).await.unwrap();
         let user = "l8s-plan-test-namespace-admin";
         let apply = PatchParams::apply("l8s-plan-test").force();
         let objects = [
@@ -2405,19 +2175,12 @@ mod tests {
             let object: DynamicObject = serde_json::from_value(object).unwrap();
             let kind = object.types.clone().unwrap();
             let (group, version) = kind.api_version.split_once('/').unwrap();
-            let resource = ApiResource::from_gvk(&kube::api::GroupVersionKind::gvk(
-                group, version, &kind.kind,
-            ));
+            let resource = ApiResource::from_gvk(&kube::api::GroupVersionKind::gvk(group, version, &kind.kind));
             // The definitions may take a moment to serve.
             for tried in 0..30 {
-                let applied =
-                    Api::<DynamicObject>::namespaced_with(client.clone(), namespace, &resource)
-                        .patch(
-                            object.metadata.name.as_deref().unwrap(),
-                            &apply,
-                            &Patch::Apply(&object),
-                        )
-                        .await;
+                let applied = Api::<DynamicObject>::namespaced_with(client.clone(), namespace, &resource)
+                    .patch(object.metadata.name.as_deref().unwrap(), &apply, &Patch::Apply(&object))
+                    .await;
                 match applied {
                     Ok(_) => break,
                     Err(e) if tried == 29 => panic!("{e}"),
@@ -2439,11 +2202,7 @@ mod tests {
             .delete(namespace, &kube::api::DeleteParams::default())
             .await
             .unwrap();
-        let names: Vec<String> = tools
-            .unwrap()
-            .into_iter()
-            .filter_map(|t| t.metadata.name)
-            .collect();
+        let names: Vec<String> = tools.unwrap().into_iter().filter_map(|t| t.metadata.name).collect();
         assert_eq!(names, ["runner"]);
     }
 
@@ -2451,8 +2210,7 @@ mod tests {
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn an_engine_wait_off_a_terminal_says_again_once_a_minute_while_nothing_changes() {
         let client = test_cluster().await;
-        let crds = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
+        let crds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
         apply_definitions(
             client.clone(),
             &crds,
@@ -2462,10 +2220,7 @@ mod tests {
         .await
         .unwrap();
         let namespace = "l8s-plan-test-engines";
-        Kube::Namespace(namespace.to_owned())
-            .run(client.clone())
-            .await
-            .unwrap();
+        Kube::Namespace(namespace.to_owned()).run(client.clone()).await.unwrap();
         // An engine no gateway reads, so its reason stays the same.
         let engine: ModelDeployment = serde_json::from_value(serde_json::json!({
             "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
@@ -2518,10 +2273,7 @@ mod tests {
     async fn a_rollout_off_a_terminal_says_why_its_pod_waits_then_that_it_rolled_out() {
         let client = test_cluster().await;
         let namespace = "l8s-plan-test-narrate";
-        Kube::Namespace(namespace.to_owned())
-            .run(client.clone())
-            .await
-            .unwrap();
+        Kube::Namespace(namespace.to_owned()).run(client.clone()).await.unwrap();
         // pause -v prints its version and returns, so the pod turns Ready once the probe's delay ends.
         let deployment: Deployment = serde_json::from_value(serde_json::json!({
             "apiVersion": "apps/v1",
@@ -2568,22 +2320,18 @@ mod tests {
         rolled.unwrap();
         let text = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
         assert!(elapsed >= Duration::from_secs(20), "{elapsed:?}");
-        assert!(
-            text.chars().all(|c| c == '\n' || !c.is_control()),
-            "{text:?}"
-        );
+        assert!(text.chars().all(|c| c == '\n' || !c.is_control()), "{text:?}");
         let lines: Vec<&str> = text.lines().collect();
         assert!(
-            lines.iter().any(|line| line.contains(
-                " waiting for Deployment l8s-plan-test-narrate/slow to roll out: pod slow-"
-            ) && line.ends_with(": pause is starting")),
+            lines.iter().any(|line| line
+                .contains(" waiting for Deployment l8s-plan-test-narrate/slow to roll out: pod slow-")
+                && line.ends_with(": pause is starting")),
             "{text}"
         );
         assert!(lines.len() <= 4, "{text}");
         let last = lines.last().unwrap();
         assert!(
-            last.starts_with("l8s: 20")
-                && last.contains("Z Deployment l8s-plan-test-narrate/slow rolled out, after "),
+            last.starts_with("l8s: 20") && last.contains("Z Deployment l8s-plan-test-narrate/slow rolled out, after "),
             "{text}"
         );
     }
@@ -2625,10 +2373,9 @@ mod tests {
             "7698Mi",
             serde_json::json!({"type": "PodScheduled", "status": "True"}),
         );
-        old.metadata.deletion_timestamp =
-            Some(k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
-                k8s_openapi::jiff::Timestamp::UNIX_EPOCH,
-            ));
+        old.metadata.deletion_timestamp = Some(k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
+            k8s_openapi::jiff::Timestamp::UNIX_EPOCH,
+        ));
         let new = pod("lemonade-7c9f8d6b5d-new01", "7698Mi", short.clone());
         assert!(matches!(
             short_of_memory(&[old, new], &[node("7.0.0-42-generic", "16Gi")]),
@@ -2654,10 +2401,7 @@ mod tests {
             serde_json::json!({"type": "PodScheduled", "status": "False", "reason": "Unschedulable",
                 "message": "0/1 nodes are available: 1 node(s) had untolerated taint {node.kubernetes.io/not-ready: }."}),
         );
-        assert_eq!(
-            short_of_memory(&[taint], &[node("7.0.0-42-generic", "16Gi")]),
-            None
-        );
+        assert_eq!(short_of_memory(&[taint], &[node("7.0.0-42-generic", "16Gi")]), None);
         // A request of exactly a Node's allocatable memory fits it once the Node's other pods free it.
         assert!(matches!(
             short_of_memory(
@@ -2667,8 +2411,7 @@ mod tests {
             Some(ShortOfMemory::ForNow(_))
         ));
         // With no Node's allocatable memory read, as when listing Nodes failed, nothing says it can never fit.
-        let unread: Node =
-            serde_json::from_value(serde_json::json!({"metadata": {"name": "host-a"}})).unwrap();
+        let unread: Node = serde_json::from_value(serde_json::json!({"metadata": {"name": "host-a"}})).unwrap();
         for nodes in [&[][..], std::slice::from_ref(&unread)] {
             assert!(matches!(
                 short_of_memory(&[pod("too-big-6f7c9d", "1000Ti", short.clone())], nodes),
@@ -2760,10 +2503,7 @@ mod tests {
         cat.stdin_sha256 = Some("a573c7e7cc74098d02593499cb6aa84f226f9382000f3a4fa5aa56b01f2bba97");
         cat.run(None).unwrap();
         assert_eq!(fs::read_to_string(&out).unwrap(), "echo k3s\n");
-        assert_eq!(
-            fs::metadata(&out).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        assert_eq!(fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o600);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2814,10 +2554,7 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
         write_private(&path, b"{}\n").unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n");
-        assert_eq!(
-            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
-            0o600
-        );
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -2861,14 +2598,8 @@ mod tests {
         let pids = fs::read_to_string(&pids).unwrap();
         assert_eq!(pids.lines().count(), 2, "{pids}");
         let gone = Instant::now();
-        while pids
-            .lines()
-            .any(|pid| Path::new("/proc").join(pid).exists())
-        {
-            assert!(
-                gone.elapsed() < Duration::from_secs(5),
-                "{pids} outlived the deadline"
-            );
+        while pids.lines().any(|pid| Path::new("/proc").join(pid).exists()) {
+            assert!(gone.elapsed() < Duration::from_secs(5), "{pids} outlived the deadline");
             std::thread::sleep(Duration::from_millis(100));
         }
         fs::remove_dir_all(&dir).unwrap();
@@ -2883,17 +2614,11 @@ mod tests {
         fails.log = Some(log.clone());
         assert_eq!(
             fails.to_string(),
-            format!(
-                "sh -c 'echo out; echo err >&2; exit 3' > {} 2>&1",
-                log.display()
-            )
+            format!("sh -c 'echo out; echo err >&2; exit 3' > {} 2>&1", log.display())
         );
         assert_eq!(
             fails.run(None).unwrap_err(),
-            format!(
-                "{fails} failed: exit status: 3; its output is in {}",
-                log.display()
-            )
+            format!("{fails} failed: exit status: 3; its output is in {}", log.display())
         );
         assert_eq!(fs::read_to_string(&log).unwrap(), "out\nerr\n");
         let mut again = Run::new(["echo", "again"]);
@@ -2976,8 +2701,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG, Helm, and the internet"]
     async fn a_failed_upgrade_says_why_its_download_failed_though_helm_s_rollback_deleted_it() {
-        let kubeconfig = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let kubeconfig = std::env::var("L8S_KUBECONFIG").expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
         let dir = std::env::temp_dir().join(format!("l8s-rollback-{}", std::process::id()));
         let settings = Settings {
             helm: crate::test_support::helm(),
@@ -3102,20 +2826,13 @@ metadata:
         owned.metadata.annotations = Some(
             [
                 (HELM_RELEASE.to_owned(), "lemonnetes-crds".to_owned()),
-                (
-                    "meta.helm.sh/release-namespace".to_owned(),
-                    "lemonade".to_owned(),
-                ),
+                ("meta.helm.sh/release-namespace".to_owned(), "lemonade".to_owned()),
             ]
             .into(),
         );
-        api.patch(
-            name,
-            &PatchParams::apply("helm").force(),
-            &Patch::Apply(&owned),
-        )
-        .await
-        .unwrap();
+        api.patch(name, &PatchParams::apply("helm").force(), &Patch::Apply(&owned))
+            .await
+            .unwrap();
         let dir = std::env::temp_dir().join(format!("l8s-test-owned-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("crds.yaml");
@@ -3140,24 +2857,14 @@ metadata:
         // A release that owns it, but isn't the CRD chart, which labels each definition with its version.
         let mut foreign = owned.clone();
         foreign.metadata.labels = None;
-        api.patch(
-            name,
-            &PatchParams::apply("helm").force(),
-            &Patch::Apply(&foreign),
-        )
-        .await
-        .unwrap();
-        let unlabeled = apply("0.1.0-alpha").run(client.clone()).await;
-        api.delete(name, &kube::api::DeleteParams::default())
+        api.patch(name, &PatchParams::apply("helm").force(), &Patch::Apply(&foreign))
             .await
             .unwrap();
+        let unlabeled = apply("0.1.0-alpha").run(client.clone()).await;
+        api.delete(name, &kube::api::DeleteParams::default()).await.unwrap();
         fs::remove_dir_all(&dir).unwrap();
         same.unwrap();
-        let release = after
-            .metadata
-            .annotations
-            .unwrap_or_default()
-            .remove(HELM_RELEASE);
+        let release = after.metadata.annotations.unwrap_or_default().remove(HELM_RELEASE);
         assert_eq!(release.as_deref(), Some("lemonnetes-crds"));
         let refused = newer.unwrap_err();
         assert!(
@@ -3175,16 +2882,13 @@ metadata:
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn the_chart_s_definitions_apply_over_another_manager_s_and_again() {
         let client = test_cluster().await;
-        let crds = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
+        let crds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
         let api: Api<CustomResourceDefinition> = Api::all(client.clone());
-        let mut users = serde_saphyr::from_multiple::<CustomResourceDefinition>(
-            &fs::read_to_string(&crds).unwrap(),
-        )
-        .unwrap()
-        .into_iter()
-        .find(|d| d.metadata.name.as_deref() == Some("users.l8s.lemonade-server.ai"))
-        .unwrap();
+        let mut users = serde_saphyr::from_multiple::<CustomResourceDefinition>(&fs::read_to_string(&crds).unwrap())
+            .unwrap()
+            .into_iter()
+            .find(|d| d.metadata.name.as_deref() == Some("users.l8s.lemonade-server.ai"))
+            .unwrap();
         users.spec.versions[0].additional_printer_columns = None;
         api.patch(
             "users.l8s.lemonade-server.ai",
@@ -3204,11 +2908,7 @@ metadata:
             .unwrap();
         }
         let applied = api.get("users.l8s.lemonade-server.ai").await.unwrap();
-        assert!(
-            applied.spec.versions[0]
-                .additional_printer_columns
-                .is_some()
-        );
+        assert!(applied.spec.versions[0].additional_printer_columns.is_some());
         let managers: Vec<String> = applied
             .metadata
             .managed_fields

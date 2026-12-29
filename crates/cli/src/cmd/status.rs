@@ -37,10 +37,7 @@ use crate::progress;
 
 /// The `Ready` condition's message when it isn't `True`.
 pub fn condition(status: Option<&ResourceStatus>, kind: &str) -> Result<(), String> {
-    let found = status
-        .into_iter()
-        .flat_map(|s| &s.conditions)
-        .find(|c| c.type_ == kind);
+    let found = status.into_iter().flat_map(|s| &s.conditions).find(|c| c.type_ == kind);
     match found {
         Some(c) if c.status == "True" => Ok(()),
         Some(c) => Err(c.message.clone()),
@@ -77,10 +74,7 @@ pub fn why_not_ready(pod: &Pod) -> Option<String> {
                 .and_then(|s| s.terminated.as_ref())
                 .and_then(|t| t.reason.as_deref())
                 .map_or(String::new(), |r| format!(", last ended {r}"));
-            let message = waiting
-                .message
-                .as_deref()
-                .map_or(String::new(), |m| format!(": {m}"));
+            let message = waiting.message.as_deref().map_or(String::new(), |m| format!(": {m}"));
             return Some(format!("{} {reason}{last}{message}", container.name));
         }
         if state.and_then(|s| s.running.as_ref()).is_some() {
@@ -123,10 +117,7 @@ async fn tables(client: Client, settings: &Settings) -> Result<(String, bool), S
     );
     let lemonades = lemonades?;
     let (mut hosts, hosts_ready) = hosts(client.clone(), &nodes, &lemonades).await;
-    hosts.push_str(&admission(
-        &nodes,
-        crate::cmd::node::admitted(client.clone()).await,
-    ));
+    hosts.push_str(&admission(&nodes, crate::cmd::node::admitted(client.clone()).await));
     let (parts, parts_ready) = parts(client.clone(), settings).await?;
     let (engines, engines_ready) = engines(client.clone(), settings, &lemonades, &queues).await?;
     let mut problems = checks::problems(client.clone(), settings, &nodes).await;
@@ -149,32 +140,21 @@ async fn tables(client: Client, settings: &Settings) -> Result<(String, bool), S
     };
     let failing = problems.iter().any(|p| p.failing);
     Ok((
-        [
-            hosts,
-            parts,
-            engines,
-            certificate,
-            Problems(&problems).to_string(),
-        ]
-        .into_iter()
-        .filter(|t| !t.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n"),
+        [hosts, parts, engines, certificate, Problems(&problems).to_string()]
+            .into_iter()
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
         hosts_ready && parts_ready && engines_ready && !failing,
     ))
 }
 
 /// What to say of the hosts that joined but no cluster admin admitted, of `nodes` and `admitted`,
 /// the admitted hosts' admissions, or why they're unknown, such as to someone who can't read them.
-fn admission(
-    nodes: &[Node],
-    admitted: Result<BTreeMap<String, crate::cmd::node::Admission>, String>,
-) -> String {
+fn admission(nodes: &[Node], admitted: Result<BTreeMap<String, crate::cmd::node::Admission>, String>) -> String {
     match admitted {
-        Ok(admitted) => {
-            crate::cmd::node::unadmitted_note(&crate::cluster::kinds::unadmitted(nodes, &admitted))
-                .map_or_else(String::new, |note| format!("{note}.\n"))
-        }
+        Ok(admitted) => crate::cmd::node::unadmitted_note(&crate::cluster::kinds::unadmitted(nodes, &admitted))
+            .map_or_else(String::new, |note| format!("{note}.\n")),
         Err(e) => format!("Admitted hosts: unknown, {e}\n"),
     }
 }
@@ -191,15 +171,13 @@ async fn hosts(
         let name = node.metadata.name.clone().unwrap_or_default();
         let client = client.clone();
         async move {
-            gpu_cards(client, &name, lemonades)
-                .await
-                .map(|(cards, seen)| {
-                    if cards.is_empty() {
-                        format!("none {seen}")
-                    } else {
-                        Memory(&cards).to_string()
-                    }
-                })
+            gpu_cards(client, &name, lemonades).await.map(|(cards, seen)| {
+                if cards.is_empty() {
+                    format!("none {seen}")
+                } else {
+                    Memory(&cards).to_string()
+                }
+            })
         }
     }))
     .await;
@@ -271,20 +249,16 @@ async fn parts(client: Client, settings: &Settings) -> Result<(String, bool), St
         .map_err(|e| format!("listing Deployments: {e}"))?
         .items
         .into_iter()
-        .map(|deployment| {
-            match deployment
-                .labels()
-                .get("l8s.lemonade-server.ai/host")
-                .cloned()
-            {
+        .map(
+            |deployment| match deployment.labels().get("l8s.lemonade-server.ai/host").cloned() {
                 Some(host) => (
                     format!("Lemonade on {host}"),
                     deployment,
                     format!("{lemonade},l8s.lemonade-server.ai/host={host}"),
                 ),
                 None => ("Lemonade".to_owned(), deployment, lemonade.clone()),
-            }
-        })
+            },
+        )
         .collect();
     parts.sort_by(|a, b| a.0.cmp(&b.0));
     if parts.is_empty() {
@@ -301,19 +275,11 @@ async fn parts(client: Client, settings: &Settings) -> Result<(String, bool), St
         .await
         .map_err(|e| format!("reading Deployment {gateway}: {e}"))?
     {
-        parts.push((
-            "Gateway".to_owned(),
-            deployment,
-            settings.selector("gateway"),
-        ));
+        parts.push(("Gateway".to_owned(), deployment, settings.selector("gateway")));
     }
     for (part, deployment, pods_selector) in parts {
         let want = deployment.spec.replicas.unwrap_or(1);
-        let have = deployment
-            .status
-            .as_ref()
-            .and_then(|s| s.ready_replicas)
-            .unwrap_or(0);
+        let have = deployment.status.as_ref().and_then(|s| s.ready_replicas).unwrap_or(0);
         let mut why = String::new();
         if !is_serving(&deployment) {
             ready = false;
@@ -392,12 +358,7 @@ async fn engines(
                     .await
                     .ok()
                     .flatten()
-                    .and_then(|m| {
-                        m.annotations()
-                            .get("l8s.lemonade-server.ai/memory-mib")?
-                            .parse()
-                            .ok()
-                    }),
+                    .and_then(|m| m.annotations().get("l8s.lemonade-server.ai/memory-mib")?.parse().ok()),
                 None => None,
             };
             if let (Some(node), Some(why)) = (
@@ -416,14 +377,11 @@ pub async fn declared_engines(
     client: Client,
     settings: &Settings,
 ) -> Result<(Vec<ModelDeployment>, BTreeMap<String, Model>), String> {
-    let models = list_kind(
-        &Api::<Model>::namespaced(client.clone(), &settings.namespace),
-        "Models",
-    )
-    .await?
-    .into_iter()
-    .filter_map(|m| Some((m.metadata.name.clone()?, m)))
-    .collect();
+    let models = list_kind(&Api::<Model>::namespaced(client.clone(), &settings.namespace), "Models")
+        .await?
+        .into_iter()
+        .filter_map(|m| Some((m.metadata.name.clone()?, m)))
+        .collect();
     let engines = list_kind(
         &Api::<ModelDeployment>::namespaced(client, &settings.namespace),
         "ModelDeployments",
@@ -453,9 +411,7 @@ pub fn short_of_memory_to_register(pod: &Pod, wanted: Option<u64>) -> Option<Str
             format!(
                 "; the resize is {}{}",
                 c.reason.as_deref().unwrap_or("pending").to_lowercase(),
-                c.message
-                    .as_deref()
-                    .map_or_else(String::new, |m| format!(": {m}"))
+                c.message.as_deref().map_or_else(String::new, |m| format!(": {m}"))
             )
         });
     Some(format!(
@@ -472,11 +428,7 @@ pub fn engine_tags(engine: &ModelDeployment, model: Option<&Model>) -> String {
         None => trusted,
     }
     .to_string();
-    if label.is_empty() {
-        "public".to_owned()
-    } else {
-        label
-    }
+    if label.is_empty() { "public".to_owned() } else { label }
 }
 
 /// The engines' table, each on its host, from their `ModelDeployments` and their Models, with each one's context, slots, and load from its host's Lemonade, and its
@@ -549,9 +501,7 @@ fn engine_table(
                 known(registered.and_then(|r| r.slots))
             ),
             known(queue.map(|q| q.waiting)),
-            queue
-                .and_then(|q| q.longest_wait)
-                .map_or("?".to_owned(), live::wait),
+            queue.and_then(|q| q.longest_wait).map_or("?".to_owned(), live::wait),
             if why.is_ok() { "yes" } else { "no" }.to_owned(),
             why.err().unwrap_or_default(),
         ]);
@@ -584,10 +534,7 @@ impl Shell {
                 // [char] codes, which also leaves no quote but ' to double.
                 let mut pieces: Vec<String> = Vec::new();
                 for unit in value.encode_utf16() {
-                    let Some(byte) = u8::try_from(unit)
-                        .ok()
-                        .filter(|b| (b' '..=b'~').contains(b))
-                    else {
+                    let Some(byte) = u8::try_from(unit).ok().filter(|b| (b' '..=b'~').contains(b)) else {
                         pieces.push(format!("[char]0x{unit:04X}"));
                         continue;
                     };
@@ -640,8 +587,7 @@ pub fn certified_address(leaf: &[u8], addresses: &[String]) -> Result<String, St
         .next()
         .ok_or("the gateway's Secret holds no certificate")?
         .map_err(|e| format!("the gateway's certificate: {e:?}"))?;
-    let certificate =
-        EndEntityCert::try_from(&der).map_err(|e| format!("the gateway's certificate: {e}"))?;
+    let certificate = EndEntityCert::try_from(&der).map_err(|e| format!("the gateway's certificate: {e}"))?;
     let mut named = Vec::new();
     for address in addresses {
         let Ok(name) = ServerName::try_from(address.as_str()) else {
@@ -682,10 +628,7 @@ pub fn gateway_url(address: &str, port: u16) -> String {
 }
 
 /// The Secret the gateway mounts its certificate from, with its name; none without a gateway.
-async fn gateway_secret(
-    client: Client,
-    settings: &Settings,
-) -> Result<Option<(String, Secret)>, String> {
+async fn gateway_secret(client: Client, settings: &Settings) -> Result<Option<(String, Secret)>, String> {
     let namespace = &settings.namespace;
     let gateway = format!("{}-gateway", settings.release);
     let Some(deployment) = Api::<Deployment>::namespaced(client.clone(), namespace)
@@ -712,10 +655,7 @@ async fn gateway_secret(
 }
 
 /// The gateway's Secret's `ca.crt`, the certificate apps trust, and `tls.crt`, the gateway's own.
-pub async fn gateway_certificates(
-    client: Client,
-    settings: &Settings,
-) -> Result<(Vec<u8>, Vec<u8>), String> {
+pub async fn gateway_certificates(client: Client, settings: &Settings) -> Result<(Vec<u8>, Vec<u8>), String> {
     let (secret_name, secret) = gateway_secret(client, settings).await?.ok_or_else(|| {
         format!(
             "reading Deployment {}-gateway: it doesn't exist in {}",
@@ -744,8 +684,7 @@ fn certificate_line(
         .next()
         .ok_or("tls.crt holds no certificate")?
         .map_err(|e| format!("tls.crt: {e:?}"))?;
-    let certificate =
-        x509_cert::Certificate::from_der(&der).map_err(|e| format!("tls.crt: {e}"))?;
+    let certificate = x509_cert::Certificate::from_der(&der).map_err(|e| format!("tls.crt: {e}"))?;
     let date = |seconds: i64| {
         Timestamp::from_second(seconds)
             .map(|t| t.strftime("%Y-%m-%d").to_string())
@@ -781,10 +720,9 @@ async fn save_ca(client: Client, settings: &Settings, dry_run: bool) -> Result<P
     let (ca, _) = gateway_certificates(client, settings)
         .await
         .map_err(|e| format!("{e}; ask your admin for it, and pass it with --ca"))?;
-    let path = settings.cluster_dir().join(format!(
-        "ca-{}-{}.pem",
-        settings.namespace, settings.release
-    ));
+    let path = settings
+        .cluster_dir()
+        .join(format!("ca-{}-{}.pem", settings.namespace, settings.release));
     if dry_run {
         eprintln!("l8s: would save the certificate in {}", path.display());
         return Ok(path);
@@ -854,10 +792,7 @@ pub async fn app_url(settings: &Settings) -> Result<(String, bool), String> {
     let mut service = read().await?;
     // K3s's ServiceLB, on the K3s l8s set up, publishes the address a little after the install.
     let deadline = std::time::Instant::now() + LOAD_BALANCER_WAIT;
-    while settings.file.k3s.is_some()
-        && awaits_ingress(&service)
-        && std::time::Instant::now() < deadline
-    {
+    while settings.file.k3s.is_some() && awaits_ingress(&service) && std::time::Instant::now() < deadline {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         service = read().await?;
     }
@@ -871,24 +806,18 @@ pub async fn app_url(settings: &Settings) -> Result<(String, bool), String> {
         return Ok((gateway_url("localhost", port), false));
     }
     let (_, leaf) = gateway_certificates(client, settings).await?;
-    Ok((
-        gateway_url(&certified_address(&leaf, &addresses)?, port),
-        false,
-    ))
+    Ok((gateway_url(&certified_address(&leaf, &addresses)?, port), false))
 }
 
 /// Lines that set what apps read: the gateway's URLs, for models and for tools, the key, and the
 /// certificate to trust.
-pub async fn env(
-    settings: &Settings,
-    shell: Shell,
-    user: Option<String>,
-    dry_run: bool,
-) -> Result<String, String> {
+pub async fn env(settings: &Settings, shell: Shell, user: Option<String>, dry_run: bool) -> Result<String, String> {
     let key = saved_key(settings, user.as_deref())?;
     // PowerShell runs a person's next line after a failed one, so with no key, nothing is set.
     if key.is_none() && shell == Shell::Powershell {
-        return Err("no key for OPENAI_API_KEY: l8s key create --user <name> saves one, or set $env:L8S_KEY".to_owned());
+        return Err(
+            "no key for OPENAI_API_KEY: l8s key create --user <name> saves one, or set $env:L8S_KEY".to_owned(),
+        );
     }
     let (url, forwarded) = app_url(settings).await?;
     let ca = match &settings.ca {
@@ -904,9 +833,7 @@ pub async fn env(
     ));
     match key {
         Some(key) => out.push_str(&shell.set("OPENAI_API_KEY", &key)),
-        None => eprintln!(
-            "l8s: no key for OPENAI_API_KEY: l8s key create --user <name> saves one, or set L8S_KEY"
-        ),
+        None => eprintln!("l8s: no key for OPENAI_API_KEY: l8s key create --user <name> saves one, or set L8S_KEY"),
     }
     out.push_str(&shell.set("L8S_CA", &ca));
     out.push_str(&shell.set("NODE_EXTRA_CA_CERTS", &ca));
@@ -942,11 +869,7 @@ impl Part {
 /// The newest of `pods`, so a restart shows the new pod's log.
 pub fn newest(pods: &[Pod]) -> Option<String> {
     pods.iter()
-        .max_by(|a, b| {
-            a.metadata
-                .creation_timestamp
-                .cmp(&b.metadata.creation_timestamp)
-        })
+        .max_by(|a, b| a.metadata.creation_timestamp.cmp(&b.metadata.creation_timestamp))
         .and_then(|p| p.metadata.name.clone())
 }
 
@@ -987,12 +910,7 @@ pub async fn logs(
 
 /// The newest of `pods` on `host`; with none given, Lemonade's on the one host it runs on, since each
 /// host's says something else, and any other part's newest.
-fn log_pod(
-    pods: &[Pod],
-    host: Option<&str>,
-    container: &str,
-    namespace: &str,
-) -> Result<String, String> {
+fn log_pod(pods: &[Pod], host: Option<&str>, container: &str, namespace: &str) -> Result<String, String> {
     let node = |pod: &Pod| pod.spec.as_ref().and_then(|s| s.node_name.clone());
     let hosts: BTreeSet<String> = pods.iter().filter_map(node).collect();
     if host.is_none() && container == "lemonade" && hosts.len() > 1 {
@@ -1032,11 +950,7 @@ pub async fn download_failures(
         .filter_map(|pod| async move { pod.ok() })
         .filter(|pod| {
             let failed = pod.status.as_ref().and_then(|s| s.phase.as_deref()) == Some("Failed");
-            let new = pod
-                .metadata
-                .name
-                .as_ref()
-                .is_some_and(|n| !ended.contains(n));
+            let new = pod.metadata.name.as_ref().is_some_and(|n| !ended.contains(n));
             std::future::ready(failed && new)
         });
     let mut failed = std::pin::pin!(failed);
@@ -1106,9 +1020,7 @@ async fn localhost(port: u16) -> Result<Vec<TcpListener>, String> {
     match TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await {
         Ok(v6) => Ok(vec![v4, v6]),
         // Another program there would get the apps that try ::1 first.
-        Err(e) if e.kind() == ErrorKind::AddrInUse => {
-            Err(format!("listening on [::1]:{port}: {e}"))
-        }
+        Err(e) if e.kind() == ErrorKind::AddrInUse => Err(format!("listening on [::1]:{port}: {e}")),
         Err(_) => Ok(vec![v4]),
     }
 }
@@ -1122,11 +1034,7 @@ async fn serve(listener: TcpListener, pods: Api<Pod>, selector: String) -> Resul
         tokio::spawn(async move {
             let forwarded = async {
                 let listed = pods
-                    .list(
-                        &ListParams::default()
-                            .labels(&selector)
-                            .fields("status.phase=Running"),
-                    )
+                    .list(&ListParams::default().labels(&selector).fields("status.phase=Running"))
                     .await
                     .map_err(|e| e.to_string())?;
                 let pod = listed
@@ -1134,10 +1042,7 @@ async fn serve(listener: TcpListener, pods: Api<Pod>, selector: String) -> Resul
                     .first()
                     .and_then(|p| p.metadata.name.clone())
                     .ok_or("the gateway isn't running")?;
-                let mut forwarder = pods
-                    .portforward(&pod, &[13308])
-                    .await
-                    .map_err(|e| e.to_string())?;
+                let mut forwarder = pods.portforward(&pod, &[13308]).await.map_err(|e| e.to_string())?;
                 let mut upstream = forwarder.take_stream(13308).ok_or("no stream")?;
                 tokio::io::copy_bidirectional(&mut connection, &mut upstream)
                     .await
@@ -1160,13 +1065,13 @@ pub fn tls_config(ca: &[u8]) -> Result<rustls::ClientConfig, String> {
             .add(certificate.map_err(|e| format!("the gateway's CA: {e:?}"))?)
             .map_err(|e| format!("the gateway's CA: {e}"))?;
     }
-    Ok(rustls::ClientConfig::builder_with_provider(
-        rustls::crypto::aws_lc_rs::default_provider().into(),
+    Ok(
+        rustls::ClientConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
+            .with_safe_default_protocol_versions()
+            .map_err(|e| e.to_string())?
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
     )
-    .with_safe_default_protocol_versions()
-    .map_err(|e| e.to_string())?
-    .with_root_certificates(roots)
-    .with_no_client_auth())
 }
 
 #[cfg(test)]
@@ -1202,19 +1107,13 @@ mod tests {
             }))
             .unwrap()
         };
-        assert!(awaits_ingress(&service(
-            "LoadBalancer",
-            serde_json::json!([])
-        )));
+        assert!(awaits_ingress(&service("LoadBalancer", serde_json::json!([]))));
         assert!(!awaits_ingress(&service(
             "LoadBalancer",
             serde_json::json!([{"ip": "192.0.2.10"}])
         )));
         assert!(!awaits_ingress(&service("NodePort", serde_json::json!([]))));
-        assert!(!awaits_ingress(&service(
-            "ClusterIP",
-            serde_json::json!([])
-        )));
+        assert!(!awaits_ingress(&service("ClusterIP", serde_json::json!([]))));
     }
 
     #[test]
@@ -1262,18 +1161,9 @@ mod tests {
             "status": {"loadBalancer": {}}
         }));
         assert_eq!(ingress_addresses(&pending), Vec::<String>::new());
-        assert_eq!(
-            gateway_url("192.0.2.10", 13308),
-            "https://192.0.2.10:13308/v1"
-        );
-        assert_eq!(
-            gateway_url("2001:db8::10", 13308),
-            "https://[2001:db8::10]:13308/v1"
-        );
-        assert_eq!(
-            gateway_url("ai.example.com", 13308),
-            "https://ai.example.com:13308/v1"
-        );
+        assert_eq!(gateway_url("192.0.2.10", 13308), "https://192.0.2.10:13308/v1");
+        assert_eq!(gateway_url("2001:db8::10", 13308), "https://[2001:db8::10]:13308/v1");
+        assert_eq!(gateway_url("ai.example.com", 13308), "https://ai.example.com:13308/v1");
     }
 
     #[test]
@@ -1284,10 +1174,7 @@ mod tests {
             certified_address(leaf, &given(&["192.0.2.11", "192.0.2.10"])).unwrap(),
             "192.0.2.10"
         );
-        assert_eq!(
-            certified_address(leaf, &given(&["lemonade"])).unwrap(),
-            "lemonade"
-        );
+        assert_eq!(certified_address(leaf, &given(&["lemonade"])).unwrap(), "lemonade");
         assert_eq!(
             certified_address(leaf, &given(&["192.0.2.11", "198.51.100.7"])).unwrap_err(),
             "the gateway's certificate names lemonade, localhost, 127.0.0.1, 192.0.2.10, but none of its load balancer's addresses, 192.0.2.11, 198.51.100.7; pass --gateway-url with an address it names"
@@ -1325,15 +1212,13 @@ mod tests {
         let settings = crate::test_support::settings(crate::config::Flags::default(), "", "");
         assert_eq!(
             Part::Download.pods(&settings),
-            (
-                "batch.kubernetes.io/job-name=lemonade-download".to_owned(),
-                "download"
-            )
+            ("batch.kubernetes.io/job-name=lemonade-download".to_owned(), "download")
         );
         assert_eq!(
             Part::Lemonade.pods(&settings),
             (
-                "app.kubernetes.io/name=l8s,app.kubernetes.io/instance=lemonade,app.kubernetes.io/component=lemonade".to_owned(),
+                "app.kubernetes.io/name=l8s,app.kubernetes.io/instance=lemonade,app.kubernetes.io/component=lemonade"
+                    .to_owned(),
                 "lemonade"
             )
         );
@@ -1360,9 +1245,7 @@ mod tests {
         );
         assert_eq!(
             Shell::Powershell.set("L8S_CA", r"C:\Users\José\AppData\Roaming\l8s\ca.pem"),
-            r"$env:L8S_CA = 'C:\Users\Jos' + [char]0x00E9 + '\AppData\Roaming\l8s\ca.pem'"
-                .to_owned()
-                + "\n"
+            r"$env:L8S_CA = 'C:\Users\Jos' + [char]0x00E9 + '\AppData\Roaming\l8s\ca.pem'".to_owned() + "\n"
         );
         assert_eq!(
             Shell::Powershell.set("A", "\u{1F34B}\n"),
@@ -1404,12 +1287,10 @@ mod tests {
         let leaf = include_bytes!("../../tests/fixtures/gateway.pem");
         let now = Timestamp::from_second(1_797_422_400).unwrap();
         let certificate_line = |tls: &[u8], annotations: &BTreeMap<String, String>| {
-            certificate_line(tls, annotations, "lemonade-gateway-tls", now).map(
-                |(line, problem)| {
-                    assert_eq!(problem, None);
-                    line
-                },
-            )
+            certificate_line(tls, annotations, "lemonade-gateway-tls", now).map(|(line, problem)| {
+                assert_eq!(problem, None);
+                line
+            })
         };
         let annotations = |pairs: &[(&str, &str)]| {
             pairs
@@ -1447,10 +1328,7 @@ mod tests {
     fn an_engine_s_tags_are_the_label_control_serves_it_at() {
         let tags = |trusted_for: &[&str], approved_for: &[&str]| {
             let engine = engine("lemonade-qwen-1", "host-1", "qwen-model", trusted_for, &[]);
-            let models = BTreeMap::from([(
-                "qwen-model".to_owned(),
-                model("Qwen3.6-35B-A3B", approved_for),
-            )]);
+            let models = BTreeMap::from([("qwen-model".to_owned(), model("Qwen3.6-35B-A3B", approved_for))]);
             let (listed, _) = engine_table(
                 &[engine],
                 &models,
@@ -1459,16 +1337,10 @@ mod tests {
                 &BTreeMap::new(),
             );
             let row = listed.lines().nth(1).unwrap().to_owned();
-            assert!(
-                row.starts_with("lemonade-qwen-1  host-1  Qwen3.6-35B-A3B  "),
-                "{row}"
-            );
+            assert!(row.starts_with("lemonade-qwen-1  host-1  Qwen3.6-35B-A3B  "), "{row}");
             row.split_whitespace().nth(3).unwrap().to_owned()
         };
-        assert_eq!(
-            tags(&["legal", "finance"], &["finance", "legal"]),
-            "finance,legal"
-        );
+        assert_eq!(tags(&["legal", "finance"], &["finance", "legal"]), "finance,legal");
         assert_eq!(tags(&["legal", "finance"], &["finance"]), "finance");
         assert_eq!(tags(&["finance"], &["legal"]), "public");
     }
@@ -1516,8 +1388,7 @@ mod tests {
                 longest_wait: Some(std::time::Duration::from_secs(292)),
             },
         )]));
-        let (listed, ready) =
-            engine_table(&engines, &models, &lemonades, &queues, &BTreeMap::new());
+        let (listed, ready) = engine_table(&engines, &models, &lemonades, &queues, &BTreeMap::new());
         assert!(!ready);
         assert_eq!(
             listed,
@@ -1570,12 +1441,8 @@ mod tests {
             short_of_memory_to_register(&lemonade(Some("4915"), None), Some(4915)),
             None
         );
-        assert_eq!(
-            short_of_memory_to_register(&lemonade(None, None), None),
-            None
-        );
-        let short =
-            short_of_memory_to_register(&lemonade(None, Some("Infeasible")), Some(4915)).unwrap();
+        assert_eq!(short_of_memory_to_register(&lemonade(None, None), None), None);
+        let short = short_of_memory_to_register(&lemonade(None, Some("Infeasible")), Some(4915)).unwrap();
         assert_eq!(
             short,
             "registering once Lemonade's pod has the 4915 MiB its engines need; it has 0 MiB; the resize is infeasible: Node didn't have enough capacity: memory"
@@ -1594,7 +1461,8 @@ mod tests {
 
     #[test]
     fn admission_someone_can_t_read_is_unknown_and_status_goes_on() {
-        let forbidden = "reading ConfigMap kube-system/l8s-admitted-hosts: configmaps \"l8s-admitted-hosts\" is forbidden";
+        let forbidden =
+            "reading ConfigMap kube-system/l8s-admitted-hosts: configmaps \"l8s-admitted-hosts\" is forbidden";
         assert_eq!(
             admission(&[], Err(forbidden.to_owned())),
             format!("Admitted hosts: unknown, {forbidden}\n")
@@ -1604,8 +1472,7 @@ mod tests {
         }))
         .unwrap();
         assert!(
-            admission(&[joined], Ok(BTreeMap::new()))
-                .starts_with("host-2 joined, but no cluster admin admitted it"),
+            admission(&[joined], Ok(BTreeMap::new())).starts_with("host-2 joined, but no cluster admin admitted it"),
         );
         assert_eq!(admission(&[], Ok(BTreeMap::new())), "");
     }

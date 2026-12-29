@@ -139,9 +139,7 @@ class Inputs:
 
     def read(self, section: str, key: str):
         if key not in self.recorded[section]:
-            sys.exit(
-                f"the recorded inputs lack {section} {key}: run catalog.py without --offline"
-            )
+            sys.exit(f"the recorded inputs lack {section} {key}: run catalog.py without --offline")
         return self.recorded[section][key]
 
     def models(self, tag: str) -> dict:
@@ -231,13 +229,10 @@ class Inputs:
             self.recorded["headers"][key] = {
                 k: v
                 for k, v in metadata.items()
-                if v is not None
-                and (k == "general.architecture" or k.startswith(f"{arch}."))
+                if v is not None and (k == "general.architecture" or k.startswith(f"{arch}."))
             }
             # llama-server passes enable_thinking to every chat template, true unless --reasoning off.
-            self.recorded["templates"][key] = "enable_thinking" in (
-                metadata.get("tokenizer.chat_template") or ""
-            )
+            self.recorded["templates"][key] = "enable_thinking" in (metadata.get("tokenizer.chat_template") or "")
         return self.read("headers", key)
 
     def switches_thinking(self, repo: str, path: str) -> bool:
@@ -248,9 +243,7 @@ class Inputs:
         """The record, one entry a line: each repository's pinned files with their size and pin,
         and its other GGUF files, which Lemonade chooses a variant among, by name alone."""
         self.recorded["measured"] = {
-            pin: sizes
-            for pin, sizes in self.recorded["measured"].items()
-            if pin in self.measured
+            pin: sizes for pin, sizes in self.recorded["measured"].items() if pin in self.measured
         }
         self.recorded["repositories"] = {
             repo: None
@@ -263,9 +256,7 @@ class Inputs:
             for repo, files in sorted(self.listed.items())
         }
         self.recorded["revisions"] = {
-            repo: self.recorded["revisions"][repo]
-            for repo, files in self.listed.items()
-            if files is not None
+            repo: self.recorded["revisions"][repo] for repo, files in self.listed.items() if files is not None
         }
         lines = ["{", f'  "lemonade": {json.dumps(self.recorded["lemonade"])},']
         for section in (
@@ -281,10 +272,7 @@ class Inputs:
             items = self.recorded[section].items()
             if section != "models":
                 items = sorted(items)
-            entries = [
-                f"    {json.dumps(k)}: {json.dumps(v, sort_keys=section != 'models')}"
-                for k, v in items
-            ]
+            entries = [f"    {json.dumps(k)}: {json.dumps(v, sort_keys=section != 'models')}" for k, v in items]
             lines += [
                 f'  "{section}": {{',
                 ",\n".join(entries),
@@ -305,9 +293,7 @@ def variants(paths: list[str]) -> dict[str, list[list[str]]]:
         for path in paths
         if path.lower().endswith(".gguf")
         and "mmproj" not in path.lower()
-        and not re.match(
-            r"(mtp-|dflash-)|.*-mtp-ud-|dflash\.gguf$", path.rsplit("/", 1)[-1].lower()
-        )
+        and not re.match(r"(mtp-|dflash-)|.*-mtp-ud-|dflash\.gguf$", path.rsplit("/", 1)[-1].lower())
     )
     found: dict[str, list[list[str]]] = {}
     folders: dict[str, list[str]] = {}
@@ -353,11 +339,7 @@ def resolve(recipe: str, checkpoint: str, inputs: Inputs) -> list[str]:
         index = json.loads(inputs.text(repo, "index.json"))
         return ["index.json", index["model"], index["voices"]]
     if not variant:
-        candidates = [
-            p
-            for p in paths
-            if p.lower().endswith(".gguf") and "mmproj" not in p.lower()
-        ]
+        candidates = [p for p in paths if p.lower().endswith(".gguf") and "mmproj" not in p.lower()]
         if len(candidates) != 1:
             raise Skip(
                 f"{checkpoint} names no file, and Lemonade takes the first of {len(candidates)} by its listing's order"
@@ -374,11 +356,7 @@ def resolve(recipe: str, checkpoint: str, inputs: Inputs) -> list[str]:
         return matches[0]
     if len(matches) > 1:
         raise Skip(f"{checkpoint} matches several of Lemonade's variants")
-    suffixed = [
-        p
-        for p in paths
-        if p.lower().endswith(f"{variant}.gguf".lower()) and "mmproj" not in p.lower()
-    ]
+    suffixed = [p for p in paths if p.lower().endswith(f"{variant}.gguf".lower()) and "mmproj" not in p.lower()]
     if len(suffixed) == 1:
         return suffixed
     if suffixed:
@@ -387,10 +365,7 @@ def resolve(recipe: str, checkpoint: str, inputs: Inputs) -> list[str]:
     folder = [p for p in ggufs if p.lower().startswith(f"{variant}/".lower())] or [
         p
         for p in ggufs
-        if "/" in p
-        and p.split("/", 1)[0]
-        .lower()
-        .endswith((f"-{variant}".lower(), f"_{variant}".lower()))
+        if "/" in p and p.split("/", 1)[0].lower().endswith((f"-{variant}".lower(), f"_{variant}".lower()))
     ]
     folder.sort()
     if not folder:
@@ -462,9 +437,7 @@ def kv_cache(metadata: dict, mtp: bool) -> int:
     if arch in ENCODERS or arch in SHARED_CACHE_DRAFTS:
         return 0
     # Under MLA, llama.cpp b12973 caches only the compressed K, which V is read from (llama_kv_cache).
-    mla = bool(
-        key.get("attention.key_length_mla") and key.get("attention.value_length_mla")
-    )
+    mla = bool(key.get("attention.key_length_mla") and key.get("attention.value_length_mla"))
     layers = key["block_count"]
     trunk = layers - key.get("nextn_predict_layers", 0)
     heads = key["attention.head_count"]
@@ -478,52 +451,37 @@ def kv_cache(metadata: dict, mtp: bool) -> int:
         full = [not r for r in recurrent[:trunk]]
     elif interval:
         full = [(i + 1) % interval == 0 for i in range(trunk)]
-    elif any(k.startswith("ssm.") for k in key) and not isinstance(
-        key.get("attention.head_count_kv"), list
-    ):
-        raise Skip(
-            f"{arch} mixes attention with recurrent layers its header doesn't mark"
-        )
+    elif any(k.startswith("ssm.") for k in key) and not isinstance(key.get("attention.head_count_kv"), list):
+        raise Skip(f"{arch} mixes attention with recurrent layers its header doesn't mark")
     pattern = key.get("attention.sliding_window_pattern")
     if isinstance(pattern, list):
-        full = [
-            f and not sliding for f, sliding in zip(full, pattern[:trunk], strict=True)
-        ]
+        full = [f and not sliding for f, sliding in zip(full, pattern[:trunk], strict=True)]
     elif key.get("attention.sliding_window"):
         if arch not in SLIDING_PERIOD:
             raise Skip(f"llama.cpp sets which of {arch}'s layers slide in its code")
         period = pattern or SLIDING_PERIOD[arch]
         full = [f and i % period == period - 1 for i, f in enumerate(full)]
     shared = key.get("attention.shared_kv_layers", 0)
-    full = [f and i < layers - shared for i, f in enumerate(full)] + [mtp] * (
-        layers - trunk
-    )
+    full = [f and i < layers - shared for i, f in enumerate(full)] + [mtp] * (layers - trunk)
     total = 0
     for i in range(layers):
         if full[i] and kv_heads[i]:
             head = key["embedding_length"] // heads[i]
             total += (
                 kv_heads[i]
-                * (
-                    key.get("attention.key_length", head)
-                    + (0 if mla else key.get("attention.value_length", head))
-                )
+                * (key.get("attention.key_length", head) + (0 if mla else key.get("attention.value_length", head)))
                 * 2
             )
     return total
 
 
-def entry(
-    name: str, model: dict, inputs: Inputs, slots: int, overhead: int
-) -> tuple[dict, str]:
+def entry(name: str, model: dict, inputs: Inputs, slots: int, overhead: int) -> tuple[dict, str]:
     """A catalog entry for Lemonade's `model`, with engines of `slots` slots, each taking `overhead` MiB of a GPU's
     memory beyond its weights and KV cache, and a note on any value left out."""
     recipe = model["recipe"]
     checkpoints = dict(model.get("checkpoints") or {"main": model["checkpoint"]})
     if "mmproj" in model:
-        checkpoints["mmproj"] = (
-            f"{checkpoints['main'].split(':', 1)[0]}:{model['mmproj']}"
-        )
+        checkpoints["mmproj"] = f"{checkpoints['main'].split(':', 1)[0]}:{model['mmproj']}"
     for role in LAZY.get(recipe, ()):
         checkpoints.pop(role, None)
     pinned: dict[str, dict] = {}
@@ -571,11 +529,7 @@ def entry(
             if role == "main":
                 trained = metadata.get(f"{arch}.context_length", 0)
             try:
-                if (
-                    role == "draft"
-                    and metadata.get(f"{arch}.nextn_predict_layers")
-                    and arch not in SHARED_CACHE_DRAFTS
-                ):
+                if role == "draft" and metadata.get(f"{arch}.nextn_predict_layers") and arch not in SHARED_CACHE_DRAFTS:
                     raise Skip(f"its draft, {arch}, is a next-token-prediction head")
                 kv += kv_cache(metadata, "mtp" in model["labels"])
             except Skip as reason:
@@ -590,11 +544,7 @@ def entry(
                 for c in (DEVICE_CONTEXT, *CONTEXTS)
             }
             device = next((d for d in DEVICES_MIB if engine[DEVICE_CONTEXT] <= d), 0)
-            fits = [
-                c
-                for c in CONTEXTS
-                if c <= trained and per_token * c <= SLOT_KV_KIB and engine[c] <= device
-            ]
+            fits = [c for c in CONTEXTS if c <= trained and per_token * c <= SLOT_KV_KIB and engine[c] <= device]
             if fits and "chat" in model["labels"]:
                 written["ctxSize"] = fits[0]
         if moe:
@@ -610,8 +560,7 @@ def entry(
             # Engines start without thinking where they can, so with the card's set for that mode.
             optional = written.get("thinking") == "Optional"
             chosen = {
-                "sampling": (card.get("nonThinking") if optional else None)
-                or card.get("all"),
+                "sampling": (card.get("nonThinking") if optional else None) or card.get("all"),
                 "thinkingSampling": card.get("thinking") if optional else None,
             }
             for key, values in chosen.items():
@@ -629,9 +578,7 @@ def scalar(value) -> str:
         return "true" if value else "false"
     if isinstance(value, (int, float)):
         return json.dumps(value)
-    if PLAIN.match(value) and not re.match(
-        r"^(true|false|null|yes|no|on|off|[-+.0-9eE]+)$", value, re.IGNORECASE
-    ):
+    if PLAIN.match(value) and not re.match(r"^(true|false|null|yes|no|on|off|[-+.0-9eE]+)$", value, re.IGNORECASE):
         return value
     return json.dumps(value)
 
@@ -685,9 +632,7 @@ def render(models: list[tuple[dict, str]], tag: str) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--tag", help="Lemonade's release [default: the image values.yaml pins]"
-    )
+    parser.add_argument("--tag", help="Lemonade's release [default: the image values.yaml pins]")
     parser.add_argument("--output", type=pathlib.Path, default=CHART / "catalog.yaml")
     parser.add_argument(
         "--inputs",
@@ -709,9 +654,7 @@ def main() -> None:
     ).group(1)
     tag = args.tag or pinned
     slots = int(re.search(r"^engineParallel: (\d+)$", values, re.MULTILINE).group(1))
-    overhead = int(
-        re.search(r"^engineOverheadMiB: (\d+)$", values, re.MULTILINE).group(1)
-    )
+    overhead = int(re.search(r"^engineOverheadMiB: (\d+)$", values, re.MULTILINE).group(1))
     record = json.loads(args.inputs.read_text()) if args.inputs.exists() else {}
     inputs = Inputs(
         record if args.offline else None,
@@ -741,10 +684,7 @@ def main() -> None:
         else:
             chosen[lemonade_name] = model
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        futures = {
-            name: pool.submit(entry, name, model, inputs, slots, overhead)
-            for name, model in chosen.items()
-        }
+        futures = {name: pool.submit(entry, name, model, inputs, slots, overhead) for name, model in chosen.items()}
     models: list[tuple[dict, str]] = []
     for lemonade_name, future in futures.items():
         try:
@@ -758,9 +698,7 @@ def main() -> None:
         f"{len(models)} models from Lemonade {tag}, {sum(1 for _, note in models if note)} with a value not derived. Left out:",
         file=sys.stderr,
     )
-    for reason, lemonade_names in sorted(
-        left_out.items(), key=lambda item: -len(item[1])
-    ):
+    for reason, lemonade_names in sorted(left_out.items(), key=lambda item: -len(item[1])):
         print(f"  {reason}: {', '.join(lemonade_names)}", file=sys.stderr)
 
 

@@ -34,11 +34,7 @@ fn install_keeps_a_packaged_chart_s_full_path_for_later_commands() {
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let chart = stdout
         .split_once("upgrade --install --skip-crds lemonade ")
         .and_then(|(_, rest)| rest.split_whitespace().next())
@@ -63,24 +59,13 @@ fn a_released_chart_pulled_once_lists_its_catalog_offline() {
         fs::copy(chart.join(file), cached.join(file)).unwrap();
     }
     let output = Command::new(env!("CARGO_BIN_EXE_l8s"))
-        .args([
-            "models",
-            "catalog",
-            "--chart",
-            chart_ref,
-            "--version",
-            "9.9.9",
-        ])
+        .args(["models", "catalog", "--chart", chart_ref, "--version", "9.9.9"])
         .env("XDG_CONFIG_HOME", dir.join("config"))
         .env("XDG_CACHE_HOME", dir.join("cache"))
         .env("LOCALAPPDATA", dir.join("cache"))
         .output()
         .unwrap();
     fs::remove_dir_all(&dir).unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(String::from_utf8_lossy(&output.stdout).contains("Qwen3-0.6B-GGUF"));
 }

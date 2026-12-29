@@ -47,10 +47,7 @@ impl Sticky {
             let Some((oldest, at)) = self.uses.pop_front() else {
                 break;
             };
-            if self
-                .engines
-                .get(&oldest)
-                .is_some_and(|(_, last)| *last == at)
+            if self.engines.get(&oldest).is_some_and(|(_, last)| *last == at)
                 && let Some((deployment, _)) = self.engines.remove(&oldest)
             {
                 self.leave(&deployment);
@@ -95,10 +92,7 @@ impl Waits {
     }
 
     pub(crate) fn longest(&self, now: Instant) -> Duration {
-        self.waiting
-            .keys()
-            .next()
-            .map_or(Duration::ZERO, |began| now - *began)
+        self.waiting.keys().next().map_or(Duration::ZERO, |began| now - *began)
     }
 }
 
@@ -120,11 +114,7 @@ impl<'a> Waiting<'a> {
             .waiting
             .entry(began)
             .or_default() += 1;
-        Self {
-            gateway,
-            engine,
-            began,
-        }
+        Self { gateway, engine, began }
     }
 }
 
@@ -133,9 +123,7 @@ impl Drop for Waiting<'_> {
         if let Some(waits) = self.gateway.waits.lock().get_mut(self.engine) {
             waits.end(self.began);
         }
-        self.gateway
-            .metrics
-            .engine_wait(self.engine, self.began.elapsed());
+        self.gateway.metrics.engine_wait(self.engine, self.began.elapsed());
     }
 }
 
@@ -174,9 +162,7 @@ impl Gateway {
                 sticky.engine(session).cloned(),
                 candidates
                     .iter()
-                    .filter_map(|c| {
-                        Some((c.deployment.as_str(), *sticky.sessions.get(&c.deployment)?))
-                    })
+                    .filter_map(|c| Some((c.deployment.as_str(), *sticky.sessions.get(&c.deployment)?)))
                     .collect(),
             )
         };
@@ -242,9 +228,7 @@ impl Gateway {
     }
 
     pub(crate) fn remember(&self, session: String, deployment: String) {
-        self.sticky
-            .lock()
-            .remember(session, deployment, STICKY_SESSIONS);
+        self.sticky.lock().remember(session, deployment, STICKY_SESSIONS);
     }
 
     pub(crate) async fn open_held(
@@ -311,12 +295,7 @@ impl Gateway {
         }
     }
 
-    async fn reread(
-        &self,
-        key: &KeyHash,
-        model: &Name,
-        until: Instant,
-    ) -> Result<Vec<Candidate>, Refusal> {
+    async fn reread(&self, key: &KeyHash, model: &Name, until: Instant) -> Result<Vec<Candidate>, Refusal> {
         match tokio::time::timeout_at(until, self.ready_held(key, model)).await {
             Ok(Ok(ready)) => Ok(ready),
             Ok(Err(reply)) => Err(reply.into()),
@@ -347,8 +326,7 @@ impl Gateway {
         opened: &mut RequestOpened,
         guard: Opened,
     ) -> Result<Dispatched, Refusal> {
-        let busy =
-            |message: String| Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "engine_busy", message);
+        let busy = |message: String| Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "engine_busy", message);
         let until = Instant::now() + self.config.slot_wait;
         let mut room = None;
         loop {
@@ -358,8 +336,7 @@ impl Gateway {
             }
             // Before the candidates are read, so no change after they are goes unseen.
             let changes = self.control.updates();
-            let (candidate, place, running) = match self.admit(&opened.session, &opened.candidates)
-            {
+            let (candidate, place, running) = match self.admit(&opened.session, &opened.candidates) {
                 Placed::Nowhere => return Err(guard.refuse(Refusal::not_ready())),
                 Placed::Busy => {
                     return Err(guard.refuse(busy(format!(
@@ -380,7 +357,9 @@ impl Gateway {
                 if room.is_none() {
                     room = self.waiting_room(tags, bytes);
                     if room.is_none() {
-                        return Err(guard.refuse(busy("too many requests are queued for this label's engines; try again shortly".to_owned())));
+                        return Err(guard.refuse(busy(
+                            "too many requests are queued for this label's engines; try again shortly".to_owned(),
+                        )));
                     }
                 }
                 self.slot(key, model, &candidate.deployment, running, until, changes)
@@ -413,8 +392,7 @@ impl Gateway {
                     });
                 }
                 Err(ErrorReply {
-                    denial: Some(denial),
-                    ..
+                    denial: Some(denial), ..
                 }) if denial.engine_unavailable() => {
                     drop((place, slot));
                     opened.candidates = match self.reread(key, model, until).await {

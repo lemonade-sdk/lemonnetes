@@ -30,9 +30,7 @@ import pytest
 ROOT = pathlib.Path(__file__).parents[2]
 CHART = ROOT / "deploy/chart/lemonnetes"
 # The label header's schema, as the chart ships it.
-validate_label = fastjsonschema.compile(
-    json.loads((CHART / "label.schema.json").read_text())
-)
+validate_label = fastjsonschema.compile(json.loads((CHART / "label.schema.json").read_text()))
 
 
 def label(headers: dict | email.message.Message) -> dict:
@@ -42,9 +40,7 @@ def label(headers: dict | email.message.Message) -> dict:
     return value
 
 
-def server_sent(
-    lines: Iterable[bytes], until: float = float("inf")
-) -> Iterator[tuple[float, dict | str]]:
+def server_sent(lines: Iterable[bytes], until: float = float("inf")) -> Iterator[tuple[float, dict | str]]:
     """Each `data:` event of a streamed answer as it arrives, with its monotonic time: decoded, or `[DONE]` as is. Past
     monotonic `until`, it stops at the next line, a heartbeat's too."""
     for line in lines:
@@ -87,14 +83,10 @@ class Lemonade:
             method=method,
         )
 
-    def send(
-        self, request: urllib.request.Request, *, timeout: float = 60
-    ) -> tuple[int, email.message.Message, bytes]:
+    def send(self, request: urllib.request.Request, *, timeout: float = 60) -> tuple[int, email.message.Message, bytes]:
         """Sends one request, and returns its status, headers, and body as they came."""
         try:
-            with urllib.request.urlopen(
-                request, timeout=timeout, context=self.context
-            ) as response:
+            with urllib.request.urlopen(request, timeout=timeout, context=self.context) as response:
                 return response.status, response.headers, response.read()
         except urllib.error.HTTPError as error:
             return error.code, error.headers, error.read()
@@ -110,9 +102,7 @@ class Lemonade:
         timeout: float = 60,
     ) -> tuple[int, dict, dict]:
         """Sends one request, as `request` builds it, and returns its status, decoded body, and headers."""
-        request = self.request(
-            path, body, key=key, authorized=authorized, method=method
-        )
+        request = self.request(path, body, key=key, authorized=authorized, method=method)
         status, headers, answer = self.send(request, timeout=timeout)
         return status, json.loads(answer or b"{}"), dict(headers)
 
@@ -175,9 +165,7 @@ class Load:
         self.answered: list[Answered] = []
         self.lock = threading.Lock()
         self.stopping = threading.Event()
-        self.threads = [
-            threading.Thread(target=self.loop, daemon=True) for _ in range(threads)
-        ]
+        self.threads = [threading.Thread(target=self.loop, daemon=True) for _ in range(threads)]
 
     def __enter__(self) -> Self:
         for thread in self.threads:
@@ -192,9 +180,7 @@ class Load:
         if folder:
             out = pathlib.Path(folder) / "load" / f"{self.name}.jsonl"
             out.parent.mkdir(exist_ok=True)
-            out.write_text(
-                "".join(json.dumps(dataclasses.asdict(a)) + "\n" for a in self.answered)
-            )
+            out.write_text("".join(json.dumps(dataclasses.asdict(a)) + "\n" for a in self.answered))
 
     def loop(self) -> None:
         while not self.stopping.is_set():
@@ -217,9 +203,7 @@ class Load:
             try:
                 status, _, answer = self.gateway.send(request, timeout=900)
             except (OSError, http.client.HTTPException) as error:
-                return Answered(
-                    started, None, None, time.monotonic(), "error", repr(error)
-                )
+                return Answered(started, None, None, time.monotonic(), "error", repr(error))
             ended = time.monotonic()
             try:
                 finished = (
@@ -237,9 +221,7 @@ class Load:
         finished = False
         done = False
         try:
-            with urllib.request.urlopen(
-                request, timeout=900, context=self.gateway.context
-            ) as answer:
+            with urllib.request.urlopen(request, timeout=900, context=self.gateway.context) as answer:
                 status = answer.status
                 for at, event in server_sent(answer):
                     first = first or at
@@ -255,9 +237,7 @@ class Load:
                             json.dumps(event),
                         )
                     else:
-                        finished |= any(
-                            c.get("finish_reason") for c in event.get("choices", [])
-                        )
+                        finished |= any(c.get("finish_reason") for c in event.get("choices", []))
         except urllib.error.HTTPError as error:
             return Answered(
                 started,
@@ -269,18 +249,14 @@ class Load:
             )
         except (OSError, http.client.HTTPException, ValueError) as error:
             ending = "error" if first is None else "truncated"
-            return Answered(
-                started, status, first, time.monotonic(), ending, repr(error)
-            )
+            return Answered(started, status, first, time.monotonic(), ending, repr(error))
         ending = "whole" if finished and done else "truncated"
         return Answered(started, status, first, time.monotonic(), ending, "")
 
     def whole(self, start: float, end: float) -> list[Answered]:
         """The requests open at any time from monotonic `start` to `end`, in the order they ended, checked all whole."""
         with self.lock:
-            answered = [
-                a for a in self.answered if a.started <= end and a.ended >= start
-            ]
+            answered = [a for a in self.answered if a.started <= end and a.ended >= start]
         broken = [a for a in answered if a.ending != "whole"]
         assert answered and not broken, (
             self.model,
@@ -299,10 +275,7 @@ def ended_as_a_removal_allows(answer: dict, removing: float) -> bool:
     """Whether an answer of a removed engine's key, as `long_answer` in test_updates.py gives it with when it was
     asked, ended whole, or, asked once the removal began at monotonic `removing`, was refused as one of
     `REMOVAL_REFUSALS`."""
-    return answer["whole"] or (
-        answer["started"] >= removing
-        and (answer["status"], answer["code"]) in REMOVAL_REFUSALS
-    )
+    return answer["whole"] or (answer["started"] >= removing and (answer["status"], answer["code"]) in REMOVAL_REFUSALS)
 
 
 def masked(text: str, secrets: dict[str, str]) -> list[str]:
@@ -371,17 +344,11 @@ def restricted(
     }
 
 
-def lemonade_api(
-    path: str, body: dict | None = None, target: str = "deploy/lemonade"
-) -> tuple[int, dict]:
+def lemonade_api(path: str, body: dict | None = None, target: str = "deploy/lemonade") -> tuple[int, dict]:
     """Calls Lemonade's API at `path`, a GET or a POST of `body`, from inside `target`, a pod or a Deployment's, with
     Lemonade's key on curl's stdin rather than in its arguments, and returns the status and the decoded answer."""
     script = 'printf "Authorization: Bearer %s\\n" "$LEMONADE_API_KEY" | curl -s -w "\\n%{http_code}" -H @- "$@"'
-    data = (
-        []
-        if body is None
-        else ["-H", "Content-Type: application/json", "-d", json.dumps(body)]
-    )
+    data = [] if body is None else ["-H", "Content-Type: application/json", "-d", json.dumps(body)]
     answer, _, status = kubectl(
         "exec",
         target,
@@ -400,21 +367,13 @@ def lemonade_api(
 
 def helm(*args: str) -> subprocess.CompletedProcess:
     """Runs helm in the install's namespace, and returns the command, which may have failed."""
-    return subprocess.run(
-        ["helm", "-n", "lemonade", *args], check=False, capture_output=True, text=True
-    )
+    return subprocess.run(["helm", "-n", "lemonade", *args], check=False, capture_output=True, text=True)
 
 
-def upgrade(
-    *flags: str, timeout: str = "20m", **values: object
-) -> subprocess.CompletedProcess:
+def upgrade(*flags: str, timeout: str = "20m", **values: object) -> subprocess.CompletedProcess:
     """Upgrades the install from this checkout's chart, keeping its values but `values`, each set whole, and waits for
     what it changes; the upgrade may have failed."""
-    sets = [
-        arg
-        for name, value in values.items()
-        for arg in ("--set-json", f"{name}={json.dumps(value)}")
-    ]
+    sets = [arg for name, value in values.items() for arg in ("--set-json", f"{name}={json.dumps(value)}")]
     return helm(
         "upgrade",
         "lemonade",
@@ -458,9 +417,7 @@ def gateway_metrics(path: str = "/metrics") -> str:
     port."""
     with (
         forwarded("deploy/lemonade-gateway", 13310) as port,
-        urllib.request.urlopen(
-            f"http://127.0.0.1:{port}{path}", timeout=30
-        ) as response,
+        urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=30) as response,
     ):
         return response.read().decode()
 
@@ -469,9 +426,7 @@ def gateway_metrics(path: str = "/metrics") -> str:
 def forwarded(target: str, port: int) -> Iterator[int]:
     """A kubectl port-forward to `target`'s `port` in the install's namespace, such as `svc/lemonade-code-runner`, open
     while the block runs; it yields the local port on 127.0.0.1."""
-    with listening(
-        ["kubectl", "-n", "lemonade", "port-forward", target, f":{port}"]
-    ) as local:
+    with listening(["kubectl", "-n", "lemonade", "port-forward", target, f":{port}"]) as local:
         yield local
 
 
@@ -498,9 +453,7 @@ def listening(command: list[str]) -> Iterator[int]:
     errors = threading.Thread(target=keep_stderr, daemon=True)
     errors.start()
     first: queue.Queue[str] = queue.Queue()
-    threading.Thread(
-        target=lambda: first.put(forward.stdout.readline()), daemon=True
-    ).start()
+    threading.Thread(target=lambda: first.put(forward.stdout.readline()), daemon=True).start()
     try:
         try:
             line = first.get(timeout=60)
@@ -512,15 +465,8 @@ def listening(command: list[str]) -> Iterator[int]:
         if listened is None:
             stop_tree(forward)
             errors.join(timeout=10)
-            still = (
-                " (its stderr still open 10 s after it stopped)"
-                if errors.is_alive()
-                else ""
-            )
-            pytest.fail(
-                f"the port-forward didn't come up: {line.strip()!r}, "
-                f"{''.join(said).strip()!r}{still}"
-            )
+            still = " (its stderr still open 10 s after it stopped)" if errors.is_alive() else ""
+            pytest.fail(f"the port-forward didn't come up: {line.strip()!r}, {''.join(said).strip()!r}{still}")
         yield int(listened[1])
     finally:
         stop_tree(forward)
@@ -544,9 +490,7 @@ def stop_tree(process: subprocess.Popen) -> None:
     process.wait(timeout=10)
 
 
-def grants(
-    since: datetime.datetime | None = None, label: str | None = None
-) -> list[dict]:
+def grants(since: datetime.datetime | None = None, label: str | None = None) -> list[dict]:
     """The gateway's grants in control's audit, oldest first, from `since` on and at `label` if given. kubectl logs
     --since-time takes whole seconds, so each line's own timestamp drops the grants earlier in `since`'s second."""
     window = [f"--since-time={since.isoformat()}"] if since else []
@@ -560,10 +504,7 @@ def grants(
         if (
             fields.get("l8s.action") == "granted"
             and label in (None, fields.get("l8s.label"))
-            and (
-                since is None
-                or datetime.datetime.fromisoformat(entry["timestamp"]) >= since
-            )
+            and (since is None or datetime.datetime.fromisoformat(entry["timestamp"]) >= since)
         ):
             found.append(fields)
     return found

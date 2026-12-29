@@ -197,14 +197,10 @@ fn refused(status: StatusCode, refusal: &Refusal, id: &Value) -> Response<crate:
     };
     let mut response = full(status, "application/json", body.to_string());
     // A JSON-RPC error sent as a 200 carries no Retry-After: only the 429s and 503s do.
-    if matches!(
-        status,
-        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE
-    ) && let Some(seconds) = refusal.retry_after()
+    if matches!(status, StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE)
+        && let Some(seconds) = refusal.retry_after()
     {
-        response
-            .headers_mut()
-            .insert(RETRY_AFTER, HeaderValue::from(seconds));
+        response.headers_mut().insert(RETRY_AFTER, HeaderValue::from(seconds));
     }
     // The requests counter and the audit read the refusal from here.
     response.extensions_mut().insert(refusal.clone());
@@ -306,14 +302,9 @@ impl Tools {
             .map(|(id, (_, used))| (*id, *used))
             .collect();
         let oldest = if own.len() >= SESSIONS_PER_KEY {
-            own.into_iter()
-                .min_by_key(|(_, used)| *used)
-                .map(|(id, _)| id)
+            own.into_iter().min_by_key(|(_, used)| *used).map(|(id, _)| id)
         } else if sessions.len() >= MAX_SESSIONS {
-            sessions
-                .iter()
-                .min_by_key(|(_, (_, used))| *used)
-                .map(|(id, _)| *id)
+            sessions.iter().min_by_key(|(_, (_, used))| *used).map(|(id, _)| *id)
         } else {
             None
         };
@@ -330,11 +321,7 @@ impl Tools {
 
 /// A message as it goes on: its body, its id, its tool call's admission, and its share of the
 /// body budget, held until the body is sent.
-type Taken = (
-    BoxBody<Bytes, Infallible>,
-    Value,
-    Option<OwnedSemaphorePermit>,
-);
+type Taken = (BoxBody<Bytes, Infallible>, Value, Option<OwnedSemaphorePermit>);
 
 impl Gateway {
     pub(super) async fn call_tools<B>(
@@ -361,12 +348,7 @@ impl Gateway {
         if let Err(reply) = self.control.check_tools(&key, trace_id) {
             let mut refusal = Refusal::from(reply);
             if refusal.status == StatusCode::FORBIDDEN {
-                refusal = Refusal::new(
-                    refusal.status,
-                    refusal.code,
-                    "this key may not use the tools",
-                )
-                .audited();
+                refusal = Refusal::new(refusal.status, refusal.code, "this key may not use the tools").audited();
             }
             return refused(refusal.status, &refusal, &Value::Null);
         }
@@ -415,12 +397,11 @@ impl Gateway {
             let refusal = Refusal::new(status, code, message).audited();
             refused(refusal.status, &refusal, &id)
         };
-        let response =
-            match tokio::time::timeout(TOOL_ANSWER_TIMEOUT, self.client.request(upstream)).await {
-                Ok(Ok(response)) => response,
-                Ok(Err(_)) => return unreachable("tools_unreachable", "the tools didn't answer"),
-                Err(_) => return unreachable("tools_timeout", "the tools took too long"),
-            };
+        let response = match tokio::time::timeout(TOOL_ANSWER_TIMEOUT, self.client.request(upstream)).await {
+            Ok(Ok(response)) => response,
+            Ok(Err(_)) => return unreachable("tools_unreachable", "the tools didn't answer"),
+            Err(_) => return unreachable("tools_timeout", "the tools took too long"),
+        };
         let (parts, incoming) = response.into_parts();
         // Without a session, agentgateway has no route: no tool yet. With one, MCP's 404 tells
         // the client its session ended, so it begins a new one.
@@ -432,10 +413,7 @@ impl Gateway {
             );
             return refused(refusal.status, &refusal, &id);
         }
-        match (
-            &session,
-            parts.headers.get(SESSION).and_then(|v| v.to_str().ok()),
-        ) {
+        match (&session, parts.headers.get(SESSION).and_then(|v| v.to_str().ok())) {
             (None, Some(began)) => tools.began(began, &key),
             (Some(id), _) if method == Method::DELETE && parts.status.is_success() => {
                 tools.ended(id);
@@ -469,15 +447,10 @@ impl Gateway {
             .read(user, request, MAX_MESSAGE)
             .await
             .map_err(|refusal| Box::new(refused(refusal.status, &refusal, &Value::Null)))?;
-        let message = check(&received.body)
-            .map_err(|(refusal, id)| refused(refusal.status, &refusal, &id))?;
+        let message = check(&received.body).map_err(|(refusal, id)| refused(refusal.status, &refusal, &id))?;
         if let Some(list) = message.empty {
             let body = json!({"jsonrpc": "2.0", "id": message.id, "result": {list: []}});
-            return Err(Box::new(full(
-                StatusCode::OK,
-                "application/json",
-                body.to_string(),
-            )));
+            return Err(Box::new(full(StatusCode::OK, "application/json", body.to_string())));
         }
         let size = received.body.len();
         let body = holding(received.body, received.budget, size);
@@ -510,8 +483,7 @@ impl Gateway {
         let Some(held) = tools.admit(key) else {
             // A tool's own failure, as the code runner answers when it's busy: MCP clients throw
             // an HTTP error away as a transport failure, but show a model this.
-            let why =
-                format!("this key already runs {CALLS_PER_KEY} tool calls; try again shortly");
+            let why = format!("this key already runs {CALLS_PER_KEY} tool calls; try again shortly");
             let result = json!({
                 "content": [{"type": "text", "text": json!({"error": why}).to_string()}],
                 "structuredContent": {"error": why},
@@ -519,10 +491,8 @@ impl Gateway {
             });
             let body = json!({"jsonrpc": "2.0", "id": message.id, "result": result});
             let mut busy = full(StatusCode::OK, "application/json", body.to_string());
-            let refusal =
-                Refusal::new(StatusCode::TOO_MANY_REQUESTS, "too_many_tool_calls", why).audited();
-            self.control
-                .refused_tool_call(key, trace_id, call, refusal.code);
+            let refusal = Refusal::new(StatusCode::TOO_MANY_REQUESTS, "too_many_tool_calls", why).audited();
+            self.control.refused_tool_call(key, trace_id, call, refusal.code);
             busy.extensions_mut().insert(refusal);
             return Err(Box::new(busy));
         };

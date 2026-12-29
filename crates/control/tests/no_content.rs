@@ -28,10 +28,7 @@ fn a_name_cannot_carry_free_text() {
 
 #[test]
 fn names_parsed_from_a_request_body_refuse_free_text() {
-    for text in [
-        "please write my essay on the merger",
-        "a secret project codename",
-    ] {
+    for text in ["please write my essay on the merger", "a secret project codename"] {
         assert!(
             serde_json::from_value::<Name>(json!(text)).is_err(),
             "{text:?} accepted"

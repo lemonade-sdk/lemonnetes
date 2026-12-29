@@ -36,12 +36,7 @@ pub(crate) const STATEFUL_FIELDS: [&str; 2] = ["previous_response_id", "conversa
 
 /// Responses API input items that carry their content inline. An item without a type is a
 /// message only if it has a role; otherwise, like `item_reference`, it names a stored item.
-const INPUT_ITEM_TYPES: [&str; 4] = [
-    "message",
-    "function_call",
-    "function_call_output",
-    "reasoning",
-];
+const INPUT_ITEM_TYPES: [&str; 4] = ["message", "function_call", "function_call_output", "reasoning"];
 
 /// What a Responses API input item says about itself, and its tool calls: llama-server keeps a
 /// message item's other fields in the chat message it makes of it.
@@ -95,13 +90,11 @@ impl<'de> Deserialize<'de> for InputItems {
                 let mut refused = None;
                 while let Some(item) = items.next_element::<InputItem<'de>>()? {
                     let calls_shaped = item.tool_calls.is_none_or(|calls| {
-                        serde_json::from_str::<All<ChatToolCall>>(calls.get())
-                            .is_ok_and(|all| all.0)
+                        serde_json::from_str::<All<ChatToolCall>>(calls.get()).is_ok_and(|all| all.0)
                     });
                     let media_inline = [item.content, item.output].iter().flatten().all(|parts| {
                         !parts.get().starts_with('[')
-                            || serde_json::from_str::<All<Entry<ResponsesImage>>>(parts.get())
-                                .is_ok_and(|all| all.0)
+                            || serde_json::from_str::<All<Entry<ResponsesImage>>>(parts.get()).is_ok_and(|all| all.0)
                     });
                     let problem = match (item.kind.as_deref(), item.role.is_some()) {
                         _ if !media_inline => Some(not_inline()),
@@ -160,9 +153,8 @@ impl ResponsesTool<'_> {
                             .bytes()
                             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
                 }) && field("description").is_none_or(|d| d.starts_with('"'))
-                    && field("tools").is_some_and(|tools| {
-                        serde_json::from_str::<All<Function>>(tools).is_ok_and(|all| all.0)
-                    })
+                    && field("tools")
+                        .is_some_and(|tools| serde_json::from_str::<All<Function>>(tools).is_ok_and(|all| all.0))
             }
             _ => false,
         }
@@ -208,11 +200,7 @@ fn flattened(tools: &str) -> Result<Option<(String, Namespaced)>, Refusal> {
     let mut count = 0;
     for (namespace, _, _, fields) in &read {
         count += match (namespace, fields.iter().find(|(k, _)| k == "tools")) {
-            (true, Some((_, inner))) => {
-                serde_json::from_str::<Entries>(inner.get())
-                    .map_err(|_| unread())?
-                    .0
-            }
+            (true, Some((_, inner))) => serde_json::from_str::<Entries>(inner.get()).map_err(|_| unread())?.0,
             _ => 1,
         };
     }
@@ -232,11 +220,7 @@ fn flattened(tools: &str) -> Result<Option<(String, Namespaced)>, Refusal> {
             out.push(tool.get().to_owned());
             continue;
         }
-        let inner = fields
-            .iter()
-            .find(|(k, _)| k == "tools")
-            .ok_or_else(unread)?
-            .1;
+        let inner = fields.iter().find(|(k, _)| k == "tools").ok_or_else(unread)?.1;
         let functions: Vec<&RawValue> = serde_json::from_str(inner.get()).map_err(|_| unread())?;
         for function in functions {
             let function = top_level(function.get().as_bytes())?;
@@ -256,10 +240,7 @@ fn flattened(tools: &str) -> Result<Option<(String, Namespaced)>, Refusal> {
             namespaced.insert(flat, (name.clone(), own));
         }
     }
-    Ok(Some((
-        format!("[{}]", out.join(",")),
-        Namespaced(namespaced),
-    )))
+    Ok(Some((format!("[{}]", out.join(",")), Namespaced(namespaced))))
 }
 
 /// The input items, each function call of a namespace's function named as the engine knows it.
@@ -290,10 +271,7 @@ impl<'de> Deserialize<'de> for FlatInput {
                     match (text("type"), text("namespace"), text("name")) {
                         (Some(kind), Some(namespace), Some(name)) if kind == "function_call" => {
                             let flat = Value::String(format!("{namespace}__{name}")).to_string();
-                            out.push_str(&object(
-                                &fields,
-                                &[("name", Some(flat)), ("namespace", None)],
-                            ));
+                            out.push_str(&object(&fields, &[("name", Some(flat)), ("namespace", None)]));
                         }
                         _ => out.push_str(item.get()),
                     }
@@ -324,12 +302,7 @@ pub(crate) fn within_responses_shapes<'a>(
     fields: &[(String, &'a RawValue)],
     extra: &[(String, &'a RawValue)],
 ) -> Result<(Replaced, Namespaced), Refusal> {
-    let tools_in = |fields: &[(String, &'a RawValue)]| {
-        fields
-            .iter()
-            .find(|(k, _)| k == "tools")
-            .map(|(_, v)| v.get())
-    };
+    let tools_in = |fields: &[(String, &'a RawValue)]| fields.iter().find(|(k, _)| k == "tools").map(|(_, v)| v.get());
     // extra_params' tools replace those converted from the request's own.
     let supplied = match tools_in(extra) {
         Some(tools) => chat_tool_names(Some(tools)),
@@ -348,9 +321,7 @@ pub(crate) fn within_responses_shapes<'a>(
     };
     within_chat_shapes(extra, &supplied)?;
     let tools = tools_in(fields).filter(|tools| *tools != "null");
-    if tools.is_some_and(|tools| {
-        !serde_json::from_str::<All<ResponsesTool>>(tools).is_ok_and(|all| all.0)
-    }) {
+    if tools.is_some_and(|tools| !serde_json::from_str::<All<ResponsesTool>>(tools).is_ok_and(|all| all.0)) {
         return Err(Refusal::new(
             StatusCode::BAD_REQUEST,
             "invalid_body",

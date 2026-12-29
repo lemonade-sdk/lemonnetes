@@ -28,17 +28,13 @@ tests/e2e/test_tools.py:10: AssertionError"""
 
 
 @NEEDS_BASH
-def test_an_annotation_holds_no_argument_or_part_of_a_key_even_cut_short(
-    monkeypatch, capsys
-):
+def test_an_annotation_holds_no_argument_or_part_of_a_key_even_cut_short(monkeypatch, capsys):
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
 
     annotate("tests/e2e/test_tools.py::test_a_tool", FAILURE)
 
     shown = capsys.readouterr().out
-    assert shown.startswith(
-        "\n::error title=tests/e2e/test_tools.py%3A%3Atest_a_tool::"
-    )
+    assert shown.startswith("\n::error title=tests/e2e/test_tools.py%3A%3Atest_a_tool::")
     assert "keys = " not in shown and "gateway = " not in shown
     assert "AssertionError: Bearer <redacted> got 401" in shown
     for hex_run in re.findall(r"[0-9a-fA-F]{8,}", KEY):
@@ -170,9 +166,7 @@ def test_a_step_must_name_itself():
 def test_only_a_composite_actions_step_notes_its_time(action_path):
     env = {**os.environ, "GITHUB_ACTION_PATH": action_path}
 
-    shown = annotations(
-        'source .github/scripts/annotate-failures.sh "install"\necho done\n', env=env
-    )
+    shown = annotations('source .github/scripts/annotate-failures.sh "install"\necho done\n', env=env)
 
     timed = [a for a in shown if a["level"] == "notice" and a["title"] == "timing"]
     assert len(timed) == (1 if action_path else 0), shown
@@ -210,9 +204,7 @@ def test_a_warning_masks_a_minted_key_and_keeps_object_names():
         given=f"{OBJECTS}\nloaded {MINTED}\ncut short: {MINTED[:40]}\n",
     )
 
-    assert annotation["message"] == (
-        f"{OBJECTS}\nloaded <redacted>\ncut short: <redacted>"
-    )
+    assert annotation["message"] == (f"{OBJECTS}\nloaded <redacted>\ncut short: <redacted>")
 
 
 @NEEDS_BASH
@@ -230,6 +222,4 @@ def test_a_warning_masks_a_bearer_token_without_hex_runs(token):
         given=f"Authorization: Bearer {token}\nsent bearer {token}, refused\n",
     )
 
-    assert annotation["message"] == (
-        "Authorization: Bearer <redacted>\nsent bearer <redacted> refused"
-    )
+    assert annotation["message"] == ("Authorization: Bearer <redacted>\nsent bearer <redacted> refused")

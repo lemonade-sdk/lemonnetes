@@ -66,11 +66,7 @@ where
                     Err(error) => Box::new(std::iter::once(Err(error))),
                 };
             for piece in pieces {
-                let size = piece
-                    .as_ref()
-                    .ok()
-                    .and_then(Frame::data_ref)
-                    .map_or(0, Bytes::len);
+                let size = piece.as_ref().ok().and_then(Frame::data_ref).map_or(0, Bytes::len);
                 let taken = tokio::select! {
                     taken = Arc::clone(&room).acquire_many_owned(u32::try_from(size).unwrap_or(u32::MAX)) => taken,
                     () = sender.closed() => return,
@@ -88,9 +84,7 @@ where
         }
     });
     http_body_util::StreamBody::new(futures::stream::poll_fn(move |cx| {
-        receiver
-            .poll_recv(cx)
-            .map(|taken| taken.map(|(frame, _room)| frame))
+        receiver.poll_recv(cx).map(|taken| taken.map(|(frame, _room)| frame))
     }))
     .boxed()
 }
@@ -139,9 +133,8 @@ impl Events {
             }
             if let Some(&end @ (b'\n' | b'\r')) = piece.last() {
                 self.after_cr = end == b'\r';
-                self.take(&mut out, true).map_err(
-                    |fields::Unreadable| "an engine's event wasn't JSON the gateway reads",
-                )?;
+                self.take(&mut out, true)
+                    .map_err(|fields::Unreadable| "an engine's event wasn't JSON the gateway reads")?;
             }
         }
         Ok(out)
@@ -163,8 +156,7 @@ impl Events {
             .strip_suffix(b"\n")
             .or_else(|| line.strip_suffix(b"\r"))
             .unwrap_or(&line);
-        let (field, value) =
-            text.split_at(text.iter().position(|b| *b == b':').unwrap_or(text.len()));
+        let (field, value) = text.split_at(text.iter().position(|b| *b == b':').unwrap_or(text.len()));
         let value = value.strip_prefix(b":").unwrap_or(value);
         let value = value.strip_prefix(b" ").unwrap_or(value);
         let reported = if field == b"data" {
@@ -180,10 +172,7 @@ impl Events {
                 || (field == b"event"
                     && matches!(
                         value,
-                        b"message_stop"
-                            | b"response.completed"
-                            | b"response.incomplete"
-                            | b"response.failed"
+                        b"message_stop" | b"response.completed" | b"response.incomplete" | b"response.failed"
                     ));
             self.event = Some(self.event.unwrap_or(false) || ends);
         }
@@ -227,12 +216,7 @@ pub(crate) struct Passed<B> {
 }
 
 impl<B> Passed<B> {
-    pub(crate) fn new(
-        inner: B,
-        timeout: Duration,
-        held: Option<OwnedSemaphorePermit>,
-        end: Option<End>,
-    ) -> Self {
+    pub(crate) fn new(inner: B, timeout: Duration, held: Option<OwnedSemaphorePermit>, end: Option<End>) -> Self {
         Self {
             inner,
             timeout,
@@ -278,10 +262,7 @@ where
     type Data = Bytes;
     type Error = BoxError;
 
-    fn poll_frame(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, BoxError>>> {
         loop {
             match Pin::new(&mut self.inner).poll_frame(cx) {
                 Poll::Ready(None) => {
@@ -294,9 +275,7 @@ where
                         return Poll::Ready(Some(Ok(Frame::data(Bytes::from(rest)))));
                     }
                     return Poll::Ready(
-                        (!events.ended).then(|| {
-                            Err("the engine ended its answer before its last event".into())
-                        }),
+                        (!events.ended).then(|| Err("the engine ended its answer before its last event".into())),
                     );
                 }
                 Poll::Ready(Some(Ok(frame))) => {
@@ -342,8 +321,7 @@ where
                     }
                     let this = &mut *self;
                     if this.end.is_some()
-                        && let (Some(ping), Some(events)) =
-                            (this.ping.as_mut(), this.events.as_ref())
+                        && let (Some(ping), Some(events)) = (this.ping.as_mut(), this.events.as_ref())
                         && ping.as_mut().poll(cx).is_ready()
                     {
                         ping.as_mut().reset(Instant::now() + PING_EVERY);
@@ -363,9 +341,7 @@ where
 
     fn is_end_stream(&self) -> bool {
         // An unfinished event stream is polled once more, for its error.
-        self.end.is_none()
-            && self.inner.is_end_stream()
-            && self.events.as_ref().is_none_or(|events| events.ended)
+        self.end.is_none() && self.inner.is_end_stream() && self.events.as_ref().is_none_or(|events| events.ended)
     }
 }
 

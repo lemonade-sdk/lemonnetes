@@ -95,11 +95,7 @@ where
         let older = older(&store.state(), &own, now);
         // Pods created in the same second sort by name, so one already writing may meet an older
         // one: it holds again.
-        let next = if older.is_empty() {
-            Writes::Live
-        } else {
-            Writes::Held
-        };
+        let next = if older.is_empty() { Writes::Live } else { Writes::Held };
         control.inner.writes.send_if_modified(|writes| {
             let changes = *writes != Writes::Stopped && *writes != next;
             if changes {
@@ -308,12 +304,7 @@ impl Control {
             vec![config_trigger],
         ));
         tasks.spawn(sweeps(control.clone()));
-        tasks.spawn(judge(
-            deployments,
-            control.clone(),
-            deployments_triggered,
-            pod.clone(),
-        ));
+        tasks.spawn(judge(deployments, control.clone(), deployments_triggered, pod.clone()));
         tasks.spawn(judge(tools, control.clone(), tools_triggered, pod));
         if let Some(agentgateway) = tools_config {
             tasks.spawn(configure_tools(
@@ -355,12 +346,7 @@ impl Judged for Tool {
 
 /// Keeps every `K`'s status current, once control's caches have synced and its writers run, and
 /// again for all of them on each `triggered`, until they stop; reports its Events as from `pod`.
-async fn judge<K: Judged>(
-    api: Api<K>,
-    control: Control,
-    triggered: mpsc::Receiver<()>,
-    pod: Option<String>,
-) {
+async fn judge<K: Judged>(api: Api<K>, control: Control, triggered: mpsc::Receiver<()>, pod: Option<String>) {
     let kind = K::kind(&()).to_string();
     let reporter = Reporter {
         controller: FIELD_MANAGER.to_owned(),
@@ -412,10 +398,7 @@ struct Context<K: Judged> {
 /// already say exactly that, so writing a status doesn't wake the watch into another write.
 /// Other writers' conditions are left alone. A condition written with a reason of `NEEDS_ACTION`
 /// it didn't have is also published as a Warning Event.
-async fn reconcile<K: Judged>(
-    object: Arc<K>,
-    context: Arc<Context<K>>,
-) -> Result<Action, kube::Error> {
+async fn reconcile<K: Judged>(object: Arc<K>, context: Arc<Context<K>>) -> Result<Action, kube::Error> {
     if !context.control.live() {
         return Ok(Action::requeue(RETRY));
     }
@@ -432,10 +415,9 @@ async fn reconcile<K: Judged>(
             let status = if status { "True" } else { "False" }.to_owned();
             let previous = held.iter().find(|c| c.type_ == kind);
             Condition {
-                last_transition_time: previous.filter(|c| c.status == status).map_or_else(
-                    || Time(Timestamp::now()),
-                    |c| c.last_transition_time.clone(),
-                ),
+                last_transition_time: previous
+                    .filter(|c| c.status == status)
+                    .map_or_else(|| Time(Timestamp::now()), |c| c.last_transition_time.clone()),
                 message,
                 observed_generation: object.meta().generation,
                 reason: reason.to_owned(),
@@ -464,9 +446,7 @@ async fn reconcile<K: Judged>(
         }
         let entered = conditions.iter().filter(|c| {
             NEEDS_ACTION.contains(&c.reason.as_str())
-                && !held
-                    .iter()
-                    .any(|h| h.type_ == c.type_ && h.reason == c.reason)
+                && !held.iter().any(|h| h.type_ == c.type_ && h.reason == c.reason)
         });
         for condition in entered {
             let mut note = condition.message.clone();
@@ -479,10 +459,7 @@ async fn reconcile<K: Judged>(
                 action: "Judge".to_owned(),
                 secondary: None,
             };
-            let published = context
-                .recorder
-                .publish(&event, &object.object_ref(&()))
-                .await;
+            let published = context.recorder.publish(&event, &object.object_ref(&())).await;
             if let Err(error) = published {
                 tracing::event!(
                     tracing::Level::WARN,
@@ -495,10 +472,7 @@ async fn reconcile<K: Judged>(
     Ok(Action::await_change())
 }
 
-#[expect(
-    clippy::needless_pass_by_value,
-    reason = "the signature kube's Controller calls"
-)]
+#[expect(clippy::needless_pass_by_value, reason = "the signature kube's Controller calls")]
 fn error_policy<K: Judged>(object: Arc<K>, error: &kube::Error, _: Arc<Context<K>>) -> Action {
     tracing::event!(
         tracing::Level::WARN,
@@ -545,11 +519,7 @@ async fn configure_tools(
         // An apply of what the ConfigMap already holds writes nothing.
         if control.live()
             && let Err(error) = api
-                .patch(
-                    &name,
-                    &PatchParams::apply(FIELD_MANAGER).force(),
-                    &Patch::Apply(patch),
-                )
+                .patch(&name, &PatchParams::apply(FIELD_MANAGER).force(), &Patch::Apply(patch))
                 .await
         {
             tracing::event!(
@@ -589,13 +559,11 @@ mod tests {
     use futures::channel::mpsc;
 
     use super::{
-        Agentgateway, Context, READ_TIMEOUT, Recorder, configure_tools, error_policy, older,
-        reconcile, sweeps,
+        Agentgateway, Context, READ_TIMEOUT, Recorder, configure_tools, error_policy, older, reconcile, sweeps,
     };
     use crate::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User};
     use crate::facts::{
-        Control, PROBE_INTERVAL, PROBE_TIMEOUT, STALE_AFTER, Stores, Writes, api_failure, mirror,
-        probe, watch_failure,
+        Control, PROBE_INTERVAL, PROBE_TIMEOUT, STALE_AFTER, Stores, Writes, api_failure, mirror, probe, watch_failure,
     };
 
     /// Control deleting sessions through `client`, with every kind but `EndpointSlice` listed.
@@ -678,8 +646,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn one_sweep_runs_at_a_time() {
         let (url, accepted) = api_server(true).await;
-        let (control, mut sessions) =
-            control_through(Client::try_from(Config::new(url.parse().unwrap())).unwrap());
+        let (control, mut sessions) = control_through(Client::try_from(Config::new(url.parse().unwrap())).unwrap());
         sessions.apply_watcher_event(&expired("key", false));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
         tokio::spawn(sweeps(control));
@@ -691,8 +658,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_sweep_skips_sessions_being_deleted_and_stops_at_its_first_failure() {
         let (url, accepted) = api_server(false).await;
-        let (control, mut sessions) =
-            control_through(Client::try_from(Config::new(url.parse().unwrap())).unwrap());
+        let (control, mut sessions) = control_through(Client::try_from(Config::new(url.parse().unwrap())).unwrap());
         sessions.apply_watcher_event(&expired("held-by-a-finalizer", true));
         control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
         tokio::spawn(sweeps(control));
@@ -708,8 +674,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn sweeps_end_once_control_stops_writing() {
         let (url, accepted) = api_server(false).await;
-        let (control, mut sessions) =
-            control_through(Client::try_from(Config::new(url.parse().unwrap())).unwrap());
+        let (control, mut sessions) = control_through(Client::try_from(Config::new(url.parse().unwrap())).unwrap());
         control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
         let sweeping = tokio::spawn(sweeps(control.clone()));
         control.stop_writing();
@@ -901,19 +866,12 @@ mod tests {
         let client = slow_api_server(Some(late)).await;
         let (control, _sessions) = control_through(client.clone());
         control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
-        tokio::spawn(probe(
-            Api::<User>::namespaced(client, "lemonade"),
-            control.clone(),
-        ));
+        tokio::spawn(probe(Api::<User>::namespaced(client, "lemonade"), control.clone()));
         let mut failing = 0;
         let started = Instant::now();
         while started.elapsed() < PROBE_INTERVAL * 20 {
             tokio::time::sleep(Duration::from_millis(500)).await;
-            assert!(
-                control.current().is_ok(),
-                "ready after {:?}",
-                started.elapsed()
-            );
+            assert!(control.current().is_ok(), "ready after {:?}", started.elapsed());
             failing += usize::from(control.failing());
         }
         // Failing for the 2 s of each 10 between its probe's timeout and its answer.
@@ -925,10 +883,7 @@ mod tests {
         let client = slow_api_server(None).await;
         let (control, _sessions) = control_through(client.clone());
         control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
-        tokio::spawn(probe(
-            Api::<User>::namespaced(client, "lemonade"),
-            control.clone(),
-        ));
+        tokio::spawn(probe(Api::<User>::namespaced(client, "lemonade"), control.clone()));
         let started = Instant::now();
         while control.current().is_ok() {
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -960,12 +915,7 @@ mod tests {
         let (store, writer) = reflector::store();
         let (events, received) = futures::channel::mpsc::unbounded();
         let changes = received.reflect(writer);
-        tokio::spawn(super::while_older(
-            changes,
-            store,
-            "gw-z".to_owned(),
-            control.clone(),
-        ));
+        tokio::spawn(super::while_older(changes, store, "gw-z".to_owned(), control.clone()));
         for event in [
             watcher::Event::Init,
             watcher::Event::InitApply(pod("gw-z")),
@@ -983,60 +933,36 @@ mod tests {
         };
         assert!(wait(Writes::Live).await, "alone, it writes");
         // Created in the same second, gw-a sorts first by name, and writes once it starts.
-        events
-            .unbounded_send(Ok(watcher::Event::Apply(pod("gw-a"))))
-            .unwrap();
+        events.unbounded_send(Ok(watcher::Event::Apply(pod("gw-a")))).unwrap();
         assert!(wait(Writes::Held).await, "both would write");
     }
 
     #[test]
     fn a_gateway_pod_waits_for_each_older_one_of_its_release_that_may_still_write() {
         let now: Timestamp = "2026-12-28T12:00:00Z".parse().unwrap();
-        let pod =
-            |name: &str, created: &str, release: &str, phase: &str, deleting: Option<&str>| {
-                Arc::new(
-                    serde_json::from_value::<Pod>(json!({
-                        "metadata": {
-                            "name": name,
-                            "creationTimestamp": created,
-                            "deletionTimestamp": deleting,
-                            "labels": {"app.kubernetes.io/instance": release},
-                        },
-                        "status": {"phase": phase},
-                    }))
-                    .unwrap(),
-                )
-            };
+        let pod = |name: &str, created: &str, release: &str, phase: &str, deleting: Option<&str>| {
+            Arc::new(
+                serde_json::from_value::<Pod>(json!({
+                    "metadata": {
+                        "name": name,
+                        "creationTimestamp": created,
+                        "deletionTimestamp": deleting,
+                        "labels": {"app.kubernetes.io/instance": release},
+                    },
+                    "status": {"phase": phase},
+                }))
+                .unwrap(),
+            )
+        };
         let own = pod("gw-b", "2026-12-28T11:00:00Z", "l8s", "Running", None);
         let cases = [
-            (
-                pod("gw-z", "2026-12-28T10:00:00Z", "l8s", "Running", None),
-                vec![None],
-            ),
-            (
-                pod("gw-a", "2026-12-28T11:00:00Z", "l8s", "Pending", None),
-                vec![None],
-            ),
-            (
-                pod("gw-c", "2026-12-28T11:00:00Z", "l8s", "Running", None),
-                vec![],
-            ),
-            (
-                pod("gw-y", "2026-12-28T11:30:00Z", "l8s", "Running", None),
-                vec![],
-            ),
-            (
-                pod("gw-z", "2026-12-28T10:00:00Z", "other", "Running", None),
-                vec![],
-            ),
-            (
-                pod("gw-z", "2026-12-28T10:00:00Z", "l8s", "Failed", None),
-                vec![],
-            ),
-            (
-                pod("gw-z", "2026-12-28T10:00:00Z", "l8s", "Succeeded", None),
-                vec![],
-            ),
+            (pod("gw-z", "2026-12-28T10:00:00Z", "l8s", "Running", None), vec![None]),
+            (pod("gw-a", "2026-12-28T11:00:00Z", "l8s", "Pending", None), vec![None]),
+            (pod("gw-c", "2026-12-28T11:00:00Z", "l8s", "Running", None), vec![]),
+            (pod("gw-y", "2026-12-28T11:30:00Z", "l8s", "Running", None), vec![]),
+            (pod("gw-z", "2026-12-28T10:00:00Z", "other", "Running", None), vec![]),
+            (pod("gw-z", "2026-12-28T10:00:00Z", "l8s", "Failed", None), vec![]),
+            (pod("gw-z", "2026-12-28T10:00:00Z", "l8s", "Succeeded", None), vec![]),
             (
                 pod(
                     "gw-z",

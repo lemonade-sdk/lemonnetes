@@ -303,12 +303,7 @@ impl Trace {
                 Some(self.push(row.settled(at, refused())))
             }
             "request_opened" => {
-                self.push(Row::new(
-                    pod,
-                    at,
-                    fields,
-                    Asked::Model(fields.model.clone()),
-                ));
+                self.push(Row::new(pod, at, fields, Asked::Model(fields.model.clone())));
                 None
             }
             "granted" => {
@@ -320,11 +315,7 @@ impl Trace {
                 if let Some(model) = &fields.model {
                     row.asked = Asked::Model(Some(model.clone()));
                 }
-                row.denied = if forbidden {
-                    fields.denial.clone()
-                } else {
-                    None
-                };
+                row.denied = if forbidden { fields.denial.clone() } else { None };
                 None
             }
             "request_completed" => {
@@ -358,12 +349,8 @@ impl Trace {
                 row.opened = None;
                 Some(self.push(row.settled(at, refused())))
             }
-            "models_listed" => {
-                Some(self.push(Row::new(pod, at, fields, Asked::Models).settled(at, refused())))
-            }
-            "tools_listed" => {
-                Some(self.push(Row::new(pod, at, fields, Asked::Tools).settled(at, refused())))
-            }
+            "models_listed" => Some(self.push(Row::new(pod, at, fields, Asked::Models).settled(at, refused()))),
+            "tools_listed" => Some(self.push(Row::new(pod, at, fields, Asked::Tools).settled(at, refused()))),
             "tool_call" => {
                 let tool = Asked::Tool(fields.tool.clone().unwrap_or_default());
                 let call = Row::new(pod, at, fields, tool);
@@ -389,12 +376,8 @@ impl Trace {
     /// The open request `fields` names on `pod`, or a new one for a request opened before the watch
     /// began.
     fn open(&mut self, pod: &str, at: Timestamp, fields: &Fields) -> Option<&mut Row> {
-        let open = |row: &Row| {
-            row.pod == pod
-                && row.request.is_some()
-                && row.request == fields.request
-                && row.ended.is_none()
-        };
+        let open =
+            |row: &Row| row.pod == pod && row.request.is_some() && row.request == fields.request && row.ended.is_none();
         if !self.rows.iter().any(open) {
             let mut row = Row::new(pod, at, fields, Asked::Model(fields.model.clone()));
             row.opened = None;
@@ -437,9 +420,7 @@ impl Trace {
             let shown = self.shown.get(&row.pod).copied();
             if row.ended.is_none()
                 && matches!(row.asked, Asked::Tool(_))
-                && let Some(at) = row
-                    .opened
-                    .filter(|at| shown.is_some_and(|shown| *at <= shown))
+                && let Some(at) = row.opened.filter(|at| shown.is_some_and(|shown| *at <= shown))
             {
                 row.ended = Some((at, Outcome::Allowed));
                 admitted.push(row.clone());
@@ -607,14 +588,7 @@ impl Snapshot {
                 Vec::new()
             }
         };
-        let hosts = Host::read(
-            client.clone(),
-            &nodes,
-            &lemonades,
-            (&engines, &busy),
-            &mut problems,
-        )
-        .await;
+        let hosts = Host::read(client.clone(), &nodes, &lemonades, (&engines, &busy), &mut problems).await;
         let people = users.map_or_else(
             |e| {
                 problems.push(format!("People: unknown, listing Users: {e}"));
@@ -675,10 +649,7 @@ async fn follow(
             loop {
                 match lines.try_next().await {
                     Ok(Some(text)) => {
-                        let line = Message::Line {
-                            pod: pod.clone(),
-                            text,
-                        };
+                        let line = Message::Line { pod: pod.clone(), text };
                         if sender.send(line).is_err() {
                             return;
                         }
@@ -712,13 +683,7 @@ impl Watcher {
         if self.following.insert(pod.to_owned()) {
             let newest = self.app.trace.seen.get(pod).and_then(BTreeSet::last);
             let since = newest.map_or(self.started, |(at, _)| *at);
-            let follow = follow(
-                self.pods.clone(),
-                pod.to_owned(),
-                since,
-                self.sender.clone(),
-                opened,
-            );
+            let follow = follow(self.pods.clone(), pod.to_owned(), since, self.sender.clone(), opened);
             tokio::spawn(follow);
         }
         streams
@@ -748,11 +713,7 @@ impl Watcher {
             Message::Snapshot(snapshot, now) => {
                 let mut ended = self.app.trace.admit();
                 if let Ok(gateways) = &snapshot.gateways {
-                    let live: BTreeSet<&str> = gateways
-                        .iter()
-                        .chain(&self.following)
-                        .map(String::as_str)
-                        .collect();
+                    let live: BTreeSet<&str> = gateways.iter().chain(&self.following).map(String::as_str).collect();
                     ended.extend(self.app.trace.lose(|pod| !live.contains(pod), now));
                     for pod in gateways {
                         drop(self.follow(pod));
@@ -885,22 +846,15 @@ mod tests {
 
     pub(super) fn people() -> BTreeMap<String, String> {
         BTreeMap::from([
-            (
-                "aae58171-e659-4133-98d0-5cc7376fb90f".to_owned(),
-                "alice".to_owned(),
-            ),
-            (
-                "67326fcf-a63b-4fb9-b59d-6c9993173444".to_owned(),
-                "bob".to_owned(),
-            ),
+            ("aae58171-e659-4133-98d0-5cc7376fb90f".to_owned(), "alice".to_owned()),
+            ("67326fcf-a63b-4fb9-b59d-6c9993173444".to_owned(), "bob".to_owned()),
         ])
     }
 
     #[test]
     #[ignore = "run by the_system_time_zone_is_the_one_tz_names"]
     fn the_system_time_zone_s_offset() {
-        let offset =
-            TimeZone::try_system().map(|zone| zone.to_offset(Timestamp::UNIX_EPOCH).seconds());
+        let offset = TimeZone::try_system().map(|zone| zone.to_offset(Timestamp::UNIX_EPOCH).seconds());
         println!("offset {offset:?}");
     }
 
@@ -967,13 +921,7 @@ mod tests {
     }
 
     fn deployment(trusted_for: &[&str]) -> ModelDeployment {
-        crate::test_support::engine(
-            "lemonade-finance-1",
-            "host-1",
-            "qwen-model",
-            trusted_for,
-            &[],
-        )
+        crate::test_support::engine("lemonade-finance-1", "host-1", "qwen-model", trusted_for, &[])
     }
 
     #[test]
@@ -989,11 +937,7 @@ mod tests {
         let draining = pod(3, 1, 2.5);
         let new = pod(1, 0, 0.5);
         let queues = live::parse_queues(&[draining, new].join("\n"));
-        let engine = Engine::of(
-            deployment(&["finance"]),
-            &BTreeMap::new(),
-            (&queues, &BTreeMap::new()),
-        );
+        let engine = Engine::of(deployment(&["finance"]), &BTreeMap::new(), (&queues, &BTreeMap::new()));
         let queue = Queue {
             slots: Some(4),
             running: 4,
@@ -1008,11 +952,7 @@ mod tests {
         let tags = |trusted_for: &[&str], approved_for: &[&str]| {
             let model = crate::test_support::model("Qwen3-0.6B", approved_for);
             let models = BTreeMap::from([("qwen-model".to_owned(), model)]);
-            let engine = Engine::of(
-                deployment(trusted_for),
-                &models,
-                (&BTreeMap::new(), &BTreeMap::new()),
-            );
+            let engine = Engine::of(deployment(trusted_for), &models, (&BTreeMap::new(), &BTreeMap::new()));
             assert_eq!(engine.model, "Qwen3-0.6B");
             engine.tags
         };
@@ -1057,11 +997,7 @@ mod tests {
             "{:?}",
             read.problems
         );
-        assert!(
-            !watcher
-                .handle(Message::Snapshot(Box::new(read), started))
-                .unwrap()
-        );
+        assert!(!watcher.handle(Message::Snapshot(Box::new(read), started)).unwrap());
         let open = watcher.app.trace.rows().filter(|row| row.ended.is_none());
         assert_eq!(open.count(), 3);
     }
@@ -1221,10 +1157,7 @@ mod tests {
                     audit(Some("search"), one, Some("2")),
                     audit(None, one, Some("1")),
                 ],
-                vec![
-                    format!("tool runner  {refused}"),
-                    "tool search  allowed".to_owned(),
-                ],
+                vec![format!("tool runner  {refused}"), "tool search  allowed".to_owned()],
             ),
             (
                 [
@@ -1232,10 +1165,7 @@ mod tests {
                     audit(Some("search"), other, Some("3")),
                     audit(None, one, Some("3")),
                 ],
-                vec![
-                    format!("tool runner  {refused}"),
-                    "tool search  allowed".to_owned(),
-                ],
+                vec![format!("tool runner  {refused}"), "tool search  allowed".to_owned()],
             ),
             (
                 [
@@ -1260,13 +1190,10 @@ mod tests {
                 zone: TimeZone::UTC,
                 app: screen::App::new(listed(), TimeZone::UTC),
             };
-            let lines = lines
-                .into_iter()
-                .enumerate()
-                .map(|(n, text)| Message::Line {
-                    pod: pod.to_owned(),
-                    text: text.replace(".000100Z", &format!(".00010{n}Z")),
-                });
+            let lines = lines.into_iter().enumerate().map(|(n, text)| Message::Line {
+                pod: pod.to_owned(),
+                text: text.replace(".000100Z", &format!(".00010{n}Z")),
+            });
             let snapshots = (0..2).map(|_| Message::Snapshot(Box::new(listed()), started));
             for message in lines.chain(snapshots) {
                 assert_eq!(watcher.handle(message), Ok(false));
@@ -1300,18 +1227,14 @@ mod tests {
         let client = Client::try_from(kube::Config::new(url.parse().unwrap())).unwrap();
         let nodes: Vec<Node> = ["host-1", "host-2", "host-3"]
             .into_iter()
-            .map(|name| {
-                serde_json::from_value(serde_json::json!({"metadata": {"name": name}})).unwrap()
-            })
+            .map(|name| serde_json::from_value(serde_json::json!({"metadata": {"name": name}})).unwrap())
             .collect();
         let reading = tokio::spawn(async move {
             let (lemonades, busy) = (BTreeMap::new(), BTreeMap::new());
             Host::read(client, &nodes, &lemonades, (&[], &busy), &mut Vec::new()).await
         });
         let all = asks.wait_for(|asked| *asked == 3);
-        let all = tokio::time::timeout(Duration::from_secs(10), all)
-            .await
-            .is_ok();
+        let all = tokio::time::timeout(Duration::from_secs(10), all).await.is_ok();
         reading.abort();
         assert!(all, "only {} of 3 hosts read at once", *asks.borrow());
     }
@@ -1376,10 +1299,7 @@ mod tests {
         }
         for refused in 0..KEPT {
             let at = format!("03:47:{:02}.{:06}Z", 21 + refused / 100, refused % 100);
-            trace.take(
-                "lemonade-gateway-0",
-                &forbidden.replace("03:47:21.499606Z", &at),
-            );
+            trace.take("lemonade-gateway-0", &forbidden.replace("03:47:21.499606Z", &at));
         }
         let ended: Vec<String> = trace
             .take("lemonade-gateway-0", lines[2])
@@ -1437,15 +1357,9 @@ mod tests {
         lines[2] = lines[2].replace("03:47:20.431099Z", "03:47:20.337719Z");
         assert!(lines[0].contains("03:47:20.337719Z") && lines[2].contains("request_completed"));
         let mut trace = Trace::default();
-        let ended: Vec<Row> = lines
-            .iter()
-            .flat_map(|line| trace.take(pod, line))
-            .collect();
+        let ended: Vec<Row> = lines.iter().flat_map(|line| trace.take(pod, line)).collect();
         assert_eq!(ended.len(), 1, "{ended:?}");
-        assert_eq!(
-            ended[0].ended.as_ref().map(|(_, how)| how),
-            Some(&Outcome::Completed)
-        );
+        assert_eq!(ended[0].ended.as_ref().map(|(_, how)| how), Some(&Outcome::Completed));
         for line in &lines {
             assert_eq!(trace.take(pod, line), []);
         }
@@ -1455,10 +1369,7 @@ mod tests {
     #[test]
     fn an_end_without_its_start_still_shows_and_a_removed_person_shows_by_uid() {
         let mut trace = Trace::default();
-        let ended = LOG
-            .lines()
-            .find(|line| line.contains("request_completed"))
-            .unwrap();
+        let ended = LOG.lines().find(|line| line.contains("request_completed")).unwrap();
         let [row] = &trace.take("lemonade-gateway-0", ended)[..] else {
             panic!("{ended}");
         };

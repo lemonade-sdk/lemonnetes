@@ -27,11 +27,7 @@ impl Gateway {
         let (url, forwarded) = app_url(settings).await?;
         let ca = match &settings.ca {
             Some(path) => std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?,
-            None => {
-                gateway_certificates(settings.client(false).await?, settings)
-                    .await?
-                    .0
-            }
+            None => gateway_certificates(settings.client(false).await?, settings).await?.0,
         };
         let url: Uri = url.parse().map_err(|e| format!("{url}: {e}"))?;
         if forwarded {
@@ -42,11 +38,7 @@ impl Gateway {
 
     /// Sends `body`, or a GET without one, to `path` under the gateway's URL, and returns its
     /// answer, refusing one that isn't a success with what the gateway said.
-    async fn send(
-        &self,
-        path: &str,
-        body: Option<&Value>,
-    ) -> Result<hyper::Response<hyper::body::Incoming>, String> {
+    async fn send(&self, path: &str, body: Option<&Value>) -> Result<hyper::Response<hyper::body::Incoming>, String> {
         let host = self.url.host().ok_or("the gateway's URL has no host")?;
         let port = self.url.port_u16().unwrap_or(443);
         // An IPv6 address, as a URL holds it in brackets.
@@ -66,18 +58,12 @@ impl Gateway {
             .map_err(|e| e.to_string())?;
         tokio::spawn(connection);
         let request = Request::builder()
-            .method(if body.is_some() {
-                Method::POST
-            } else {
-                Method::GET
-            })
+            .method(if body.is_some() { Method::POST } else { Method::GET })
             .uri(format!("{}{path}", self.url.path().trim_end_matches('/')))
             .header(HOST, self.url.authority().map_or(host, |a| a.as_str()))
             .header(AUTHORIZATION, format!("Bearer {}", self.key))
             .header(CONTENT_TYPE, "application/json")
-            .body(Full::new(Bytes::from(
-                body.map_or_else(String::new, Value::to_string),
-            )))
+            .body(Full::new(Bytes::from(body.map_or_else(String::new, Value::to_string))))
             .map_err(|e| e.to_string())?;
         let answer = sender
             .send_request(request)
@@ -87,11 +73,7 @@ impl Gateway {
             return Ok(answer);
         }
         let status = answer.status();
-        let said = answer
-            .into_body()
-            .collect()
-            .await
-            .map_err(|e| e.to_string())?;
+        let said = answer.into_body().collect().await.map_err(|e| e.to_string())?;
         Err(format!(
             "the gateway answered {status}: {}",
             String::from_utf8_lossy(&said.to_bytes()).trim()
@@ -101,13 +83,8 @@ impl Gateway {
     /// The models the key reaches, as the gateway lists them.
     async fn models(&self) -> Result<Vec<String>, String> {
         let answer = self.send("/models", None).await?;
-        let listed = answer
-            .into_body()
-            .collect()
-            .await
-            .map_err(|e| e.to_string())?;
-        let listed: Value =
-            serde_json::from_slice(&listed.to_bytes()).map_err(|e| e.to_string())?;
+        let listed = answer.into_body().collect().await.map_err(|e| e.to_string())?;
+        let listed: Value = serde_json::from_slice(&listed.to_bytes()).map_err(|e| e.to_string())?;
         Ok(listed
             .get("data")
             .and_then(Value::as_array)
@@ -141,15 +118,9 @@ impl Events {
             if let Some(error) = event.get("error").filter(|error| !error.is_null()) {
                 let said = error.get("message").and_then(Value::as_str);
                 let said = said.map_or_else(|| error.to_string(), str::to_owned);
-                return (
-                    text,
-                    Some(format!("the model's answer ended in an error: {said}")),
-                );
+                return (text, Some(format!("the model's answer ended in an error: {said}")));
             }
-            if let Some(piece) = event
-                .pointer("/choices/0/delta/content")
-                .and_then(Value::as_str)
-            {
+            if let Some(piece) = event.pointer("/choices/0/delta/content").and_then(Value::as_str) {
                 text.push_str(piece);
             }
         }
@@ -176,16 +147,15 @@ pub async fn chat(
     let text = text.ok_or("say what to ask, such as l8s chat \"Hello\"")?;
     let model = match model {
         Some(model) => model,
-        None => gateway.models().await?.into_iter().next().ok_or(
-            "this key reaches no model yet: l8s status says which engines serve which tags",
-        )?,
+        None => gateway
+            .models()
+            .await?
+            .into_iter()
+            .next()
+            .ok_or("this key reaches no model yet: l8s status says which engines serve which tags")?,
     };
-    let body =
-        json!({"model": model, "stream": true, "messages": [{"role": "user", "content": text}]});
-    let mut answer = gateway
-        .send("/chat/completions", Some(&body))
-        .await?
-        .into_body();
+    let body = json!({"model": model, "stream": true, "messages": [{"role": "user", "content": text}]});
+    let mut answer = gateway.send("/chat/completions", Some(&body)).await?.into_body();
     let mut events = Events::default();
     while let Some(frame) = answer.frame().await {
         let frame = frame.map_err(|e| e.to_string())?;
@@ -224,11 +194,7 @@ mod tests {
             ca: include_bytes!("../../tests/fixtures/gateway.pem").to_vec(),
             key: "l8s-example".to_owned(),
         };
-        let asked = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            gateway.send("/models", None),
-        )
-        .await;
+        let asked = tokio::time::timeout(std::time::Duration::from_secs(30), gateway.send("/models", None)).await;
         silent.abort();
         let Ok(Err(refused)) = asked else {
             panic!("reached it, or still waiting after 30 s");
@@ -238,8 +204,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn a_gateway_at_an_ipv6_address_is_reached_there() {
-        let Ok(listener) = tokio::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)).await
-        else {
+        let Ok(listener) = tokio::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)).await else {
             return;
         };
         let port = listener.local_addr().unwrap().port();

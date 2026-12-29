@@ -20,8 +20,7 @@ BASH = shutil.which(
     path=os.pathsep.join(
         entry
         for entry in os.environ.get("PATH", "").split(os.pathsep)
-        if pathlib.PureWindowsPath(entry).name.lower()
-        not in {"system32", "windowsapps"}
+        if pathlib.PureWindowsPath(entry).name.lower() not in {"system32", "windowsapps"}
     ),
 )
 NEEDS_BASH = pytest.mark.skipif(
@@ -58,12 +57,8 @@ def rendered(template: str) -> str:
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    parser.addoption(
-        "--backend", help="the llama.cpp backend the install runs, such as vulkan"
-    )
-    parser.addoption(
-        "--model", default="Qwen3-0.6B", help="a model the install declares"
-    )
+    parser.addoption("--backend", help="the llama.cpp backend the install runs, such as vulkan")
+    parser.addoption("--model", default="Qwen3-0.6B", help="a model the install declares")
     parser.addoption(
         "--gateway",
         help="the gateway's URL, such as https://localhost:13308, to test it too",
@@ -91,25 +86,17 @@ def declared_engines() -> set[str] | None:
     return {engine["name"] for engine in json.loads(read.stdout).get("engines") or []}
 
 
-def pytest_collection_modifyitems(
-    config: pytest.Config, items: list[pytest.Item]
-) -> None:
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     # A thread, unlike a signal, also ends a hung test on Windows.
     for item in items:
         if item.get_closest_marker("timeout") is None:
             item.add_marker(pytest.mark.timeout(600, method="thread"))
         if item.get_closest_marker("upgrades") and not config.getoption("--upgrades"):
             item.add_marker(
-                pytest.mark.skip(
-                    reason="run with --upgrades, which upgrades the install and rolls it back"
-                )
+                pytest.mark.skip(reason="run with --upgrades, which upgrades the install and rolls it back")
             )
         if item.get_closest_marker("hosts") and not config.getoption("--hosts"):
-            item.add_marker(
-                pytest.mark.skip(
-                    reason="run with --hosts against the k3d install of tests/e2e/hosts.yaml"
-                )
-            )
+            item.add_marker(pytest.mark.skip(reason="run with --hosts against the k3d install of tests/e2e/hosts.yaml"))
     gateway = config.getoption("--gateway")
     if gateway and urllib.parse.urlsplit(gateway).hostname in (
         "localhost",
@@ -123,10 +110,7 @@ def pytest_collection_modifyitems(
     if declared is None:
         return
     missing = [
-        item
-        for item in needing
-        if not {name for m in item.iter_markers("engines") for name in m.args}
-        <= declared
+        item for item in needing if not {name for m in item.iter_markers("engines") for name in m.args} <= declared
     ]
     if missing:
         config.hook.pytest_deselected(items=missing)
@@ -142,11 +126,7 @@ def annotate(title: str, text: str) -> None:
     """Shows `text`, a failure without its frames' arguments and with the tests' keys by name, on the GitHub Actions
     run's page as an error, which anyone can read signed out, through .github/scripts/annotate.sh, which masks the
     rest as it masks CI's other annotations."""
-    if (
-        os.environ.get("GITHUB_ACTIONS") != "true"
-        or ANNOTATIONS["left"] == 0
-        or BASH is None
-    ):
+    if os.environ.get("GITHUB_ACTIONS") != "true" or ANNOTATIONS["left"] == 0 or BASH is None:
         return
     ANNOTATIONS["left"] -= 1
     for name, value in os.environ.items():
@@ -170,9 +150,7 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
         annotate(report.nodeid, report.longreprtext)
 
 
-def pytest_timeout_set_timer(
-    item: pytest.Item, settings: pytest_timeout.Settings
-) -> bool | None:
+def pytest_timeout_set_timer(item: pytest.Item, settings: pytest_timeout.Settings) -> bool | None:
     # pytest-timeout's own thread timer, with an annotation first, since its os._exit skips every report.
     if settings.method != "thread":
         return None
@@ -214,9 +192,7 @@ def lemonade() -> Lemonade:
     base_url = os.environ.get("OPENAI_BASE_URL")
     key = os.environ.get("OPENAI_API_KEY")
     if not base_url or not key:
-        raise pytest.UsageError(
-            "set OPENAI_BASE_URL and OPENAI_API_KEY as the README does"
-        )
+        raise pytest.UsageError("set OPENAI_BASE_URL and OPENAI_API_KEY as the README does")
     return Lemonade(base_url, key)
 
 
@@ -252,9 +228,5 @@ def gateway(pytestconfig: pytest.Config) -> Lemonade:
 @pytest.fixture(scope="session")
 def keys() -> "Keys":
     return Keys(
-        {
-            name.removeprefix("KEY_").lower(): value
-            for name, value in os.environ.items()
-            if name.startswith("KEY_")
-        }
+        {name.removeprefix("KEY_").lower(): value for name, value in os.environ.items() if name.startswith("KEY_")}
     )

@@ -23,11 +23,7 @@ fn a_dry_run_forwards_nothing_and_takes_no_port() {
         .env("LOCALAPPDATA", dir.join("config"))
         .output()
         .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(String::from_utf8_lossy(&output.stdout).starts_with("would forward"));
     fs::remove_dir_all(&dir).unwrap();
 }

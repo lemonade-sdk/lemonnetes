@@ -7,8 +7,7 @@ use control::crd::definitions;
 
 #[test]
 fn the_chart_s_custom_resource_definitions_are_control_s() {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
     let mut want = String::new();
     for definition in definitions() {
         want.push_str("---\n");
@@ -35,10 +34,7 @@ fn every_integer_has_a_format_the_api_server_checks() {
         .filter_map(|rest| rest.split('"').next())
         .filter(|format| format.contains("int"))
         .collect();
-    assert!(
-        formats.iter().all(|f| ["int32", "int64"].contains(f)),
-        "{formats:?}"
-    );
+    assert!(formats.iter().all(|f| ["int32", "int64"].contains(f)), "{formats:?}");
 }
 
 #[test]

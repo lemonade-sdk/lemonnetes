@@ -45,8 +45,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let switched = fields::for_engine(route, &sent, "user.engine", Some(&switch))
         .expect("the engine's body takes a card's sampling");
-    let switched: Sent =
-        serde_json::from_slice(&switched).expect("the switched body is a JSON object");
+    let switched: Sent = serde_json::from_slice(&switched).expect("the switched body is a JSON object");
     assert_eq!(switched.model, "user.engine");
     // The Responses API's added store field can take a body past its field limit.
     match fields::check(route, &sent) {

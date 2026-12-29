@@ -38,9 +38,7 @@ def pins(release: pathlib.Path) -> dict[str, str]:
             continue
         actual = hashlib.sha256((release / name).read_bytes()).hexdigest()
         if actual != listed:
-            raise SystemExit(
-                f"{name} has SHA-256 {actual}, and SHA256SUMS lists {listed}"
-            )
+            raise SystemExit(f"{name} has SHA-256 {actual}, and SHA256SUMS lists {listed}")
         key = name.removeprefix("l8s-").removesuffix(".exe")
         found[key.replace("-", "_").replace(".", "_")] = listed
     return found
@@ -54,9 +52,7 @@ def main():
         required=True,
         help="The directory holding the release's files and SHA256SUMS",
     )
-    parser.add_argument(
-        "--version", required=True, help="The release's version, such as 0.2.0-alpha"
-    )
+    parser.add_argument("--version", required=True, help="The release's version, such as 0.2.0-alpha")
     parser.add_argument(
         "--out",
         type=pathlib.Path,
@@ -68,15 +64,10 @@ def main():
         help="Where the files are served [default: the release's download URL on GitHub]",
     )
     args = parser.parse_args()
-    url = (
-        args.url
-        or f"https://github.com/lemonade-sdk/lemonnetes/releases/download/v{args.version}"
-    )
+    url = args.url or f"https://github.com/lemonade-sdk/lemonnetes/releases/download/v{args.version}"
     values = {"version": args.version, "url": url, **pins(args.release)}
     for template, manifest in MANIFESTS.items():
-        text = string.Template(
-            (PACKAGING / template).read_text(encoding="utf-8")
-        ).substitute(values)
+        text = string.Template((PACKAGING / template).read_text(encoding="utf-8")).substitute(values)
         out = args.out / manifest
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(text, encoding="utf-8", newline="\n")

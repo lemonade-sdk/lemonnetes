@@ -55,18 +55,9 @@ pub(crate) async fn tend(client: Client, control: Control) {
         tokio::time::sleep(RETRY).await;
         Some(((), ()))
     });
-    let mut changes = pin!(stream::select(
-        stream::select(pod_changes, config_map_changes),
-        ticks,
-    ));
+    let mut changes = pin!(stream::select(stream::select(pod_changes, config_map_changes), ticks,));
     while changes.next().await.is_some() {
-        control.lemonade_pods(
-            pod_store
-                .state()
-                .iter()
-                .filter_map(|pod| endpoint(pod))
-                .collect(),
-        );
+        control.lemonade_pods(pod_store.state().iter().filter_map(|pod| endpoint(pod)).collect());
         for pod in pod_store.state() {
             step(&pods, &pod, &config_map_store, &namespace, &control).await;
         }
@@ -148,26 +139,16 @@ pub fn defaults_of(pod: &Pod) -> Option<&str> {
 
 /// Tells `pod` of its `ConfigMap`'s version and of the memory its `lemonade` container runs with,
 /// and resizes its memory request to the one its `ConfigMap` names.
-async fn step(
-    pods: &Api<Pod>,
-    pod: &Pod,
-    config_maps: &Store<ConfigMap>,
-    namespace: &str,
-    control: &Control,
-) {
+async fn step(pods: &Api<Pod>, pod: &Pod, config_maps: &Store<ConfigMap>, namespace: &str, control: &Control) {
     if pod.metadata.deletion_timestamp.is_some() {
         return;
     }
-    let Some(config_map) =
-        defaults_of(pod).and_then(|name| config_maps.get(&ObjectRef::new(name).within(namespace)))
+    let Some(config_map) = defaults_of(pod).and_then(|name| config_maps.get(&ObjectRef::new(name).within(namespace)))
     else {
         return;
     };
     let name = pod.name_any();
-    let wanted_mib: Option<u64> = config_map
-        .annotations()
-        .get(MEMORY)
-        .and_then(|mib| mib.parse().ok());
+    let wanted_mib: Option<u64> = config_map.annotations().get(MEMORY).and_then(|mib| mib.parse().ok());
     let mut told = serde_json::Map::new();
     let version = config_map.resource_version();
     if let Some(version) = version
@@ -319,10 +300,7 @@ mod tests {
 
     #[test]
     fn a_pod_s_config_map_is_found_by_its_defaults_volume_whatever_the_chart_names_it() {
-        for name in [
-            "lemonade-host-a-defaults",
-            "lemonade-host-a-defaults-isolated",
-        ] {
+        for name in ["lemonade-host-a-defaults", "lemonade-host-a-defaults-isolated"] {
             let pod: Pod = serde_json::from_value(json!({"spec": {"containers": [], "volumes": [
                 {"name": "registry-ca", "configMap": {"name": "l8s-registry-ca"}},
                 {"name": "defaults", "configMap": {"name": name}},

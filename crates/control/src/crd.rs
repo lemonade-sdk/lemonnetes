@@ -19,9 +19,7 @@ use crate::Name;
 /// The schema of a resource's list of tags: a set of at most 64, each a `Name`, which the API server
 /// compares in any order and keeps free of repeats.
 #[derive(JsonSchema)]
-pub struct Tags(
-    #[schemars(length(max = 64), extend("x-kubernetes-list-type" = "set"))] pub Vec<Name>,
-);
+pub struct Tags(#[schemars(length(max = 64), extend("x-kubernetes-list-type" = "set"))] pub Vec<Name>);
 
 /// A person, named by `metadata.name`. Deleting it revokes them: their sessions are deleted with
 /// it, and a `User` created again under the same name is someone new, with no keys.
@@ -118,10 +116,7 @@ pub struct ModelDeploymentSpec {
     /// `node-restriction.kubernetes.io/l8s-tag-<tag>=true` for every tag of its label, at each
     /// decision. Unset: control reads none of `nodeName`'s labels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(
-        length(min = 1, max = 63),
-        pattern(r"^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$")
-    )]
+    #[schemars(length(min = 1, max = 63), pattern(r"^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"))]
     pub host_kind: Option<String>,
 }
 
@@ -452,9 +447,7 @@ fn condition_markers(schema: &mut Schema) {
         ),
         ("message", json!({"maxLength": 32768})),
     ] {
-        if let (Some(Value::Object(property)), Value::Object(markers)) =
-            (properties.get_mut(field), markers)
-        {
+        if let (Some(Value::Object(property)), Value::Object(markers)) = (properties.get_mut(field), markers) {
             property.extend(markers);
         }
     }

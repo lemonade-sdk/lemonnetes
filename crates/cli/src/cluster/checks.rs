@@ -89,10 +89,7 @@ pub struct Problem {
 
 impl Problem {
     fn new(text: String) -> Self {
-        Self {
-            failing: false,
-            text,
-        }
+        Self { failing: false, text }
     }
 }
 
@@ -152,10 +149,7 @@ pub fn node_problems(nodes: &[Node]) -> Vec<Problem> {
     let mut found = Vec::new();
     for node in nodes {
         let name = node.name_any();
-        let conditions = node
-            .status
-            .iter()
-            .flat_map(|s| s.conditions.iter().flatten());
+        let conditions = node.status.iter().flat_map(|s| s.conditions.iter().flatten());
         for condition in conditions {
             let message = condition
                 .message
@@ -167,15 +161,15 @@ pub fn node_problems(nodes: &[Node]) -> Vec<Problem> {
                 ("Ready", _) => found.push(Problem::new(format!(
                     "Host {name} isn't Ready: {message}; its engines get no requests until it is"
                 ))),
-                ("MemoryPressure", "True") => found.push(Problem::new(format!(
-                    "Host {name} is short of memory: {message}"
-                ))),
+                ("MemoryPressure", "True") => {
+                    found.push(Problem::new(format!("Host {name} is short of memory: {message}")));
+                }
                 ("DiskPressure", "True") => found.push(Problem::new(format!(
                     "Host {name} is short of disk: {message}; see {TROUBLESHOOTING}, \"The host's disk fills up\""
                 ))),
-                ("PIDPressure", "True") => found.push(Problem::new(format!(
-                    "Host {name} is short of process IDs: {message}"
-                ))),
+                ("PIDPressure", "True") => {
+                    found.push(Problem::new(format!("Host {name} is short of process IDs: {message}")));
+                }
                 _ => {}
             }
         }
@@ -206,8 +200,7 @@ pub fn event_time(event: &Event) -> Option<Timestamp> {
 pub fn newest_warnings(events: &[Event]) -> BTreeMap<(String, String), &Event> {
     let mut newest: BTreeMap<(String, String), &Event> = BTreeMap::new();
     for event in events {
-        if event.type_.as_deref() != Some("Warning") || event.reason.as_deref() == Some("Unhealthy")
-        {
+        if event.type_.as_deref() != Some("Warning") || event.reason.as_deref() == Some("Unhealthy") {
             continue;
         }
         let key = (
@@ -243,9 +236,7 @@ fn settling(pod: &Pod) -> bool {
         .filter(|c| !c.ready)
         .any(|c| {
             let state = c.state.as_ref();
-            let waiting = state
-                .and_then(|s| s.waiting.as_ref())
-                .and_then(|w| w.reason.as_deref());
+            let waiting = state.and_then(|s| s.waiting.as_ref()).and_then(|w| w.reason.as_deref());
             let terminated = state.and_then(|s| s.terminated.as_ref());
             c.restart_count > 0
                 || terminated.is_some_and(|t| t.exit_code != 0)
@@ -298,9 +289,7 @@ pub fn pod_problem(pod: &Pod, warning: Option<&Event>, namespace: &str) -> Optio
         why_not_ready(pod).or_else(|| warning.clone())?
     };
     let mut text = format!("Pod {}: {}", pod.name_any(), why.trim_end_matches('.'));
-    if let Some(warning) =
-        warning.filter(|w| !why.contains(w.split_once(": ").map_or(w.as_str(), |(_, m)| m)))
-    {
+    if let Some(warning) = warning.filter(|w| !why.contains(w.split_once(": ").map_or(w.as_str(), |(_, m)| m))) {
         text = format!("{text}; {}", warning.trim_end_matches('.'));
     }
     // An unscheduled pod has no log yet.
@@ -310,16 +299,9 @@ pub fn pod_problem(pod: &Pod, warning: Option<&Event>, namespace: &str) -> Optio
         .flatten()
         .any(|c| c.type_ == "PodScheduled" && c.status == "False");
     let logs = if unscheduled {
-        format!(
-            "kubectl -n {namespace} describe pod {} says more",
-            pod.name_any()
-        )
+        format!("kubectl -n {namespace} describe pod {} says more", pod.name_any())
     } else {
-        match pod
-            .labels()
-            .get("app.kubernetes.io/component")
-            .map(String::as_str)
-        {
+        match pod.labels().get("app.kubernetes.io/component").map(String::as_str) {
             Some(part @ ("lemonade" | "gateway" | "download")) => {
                 format!("l8s logs {part} says why")
             }
@@ -329,11 +311,7 @@ pub fn pod_problem(pod: &Pod, warning: Option<&Event>, namespace: &str) -> Optio
             ),
         }
     };
-    let lemonade_oom = pod
-        .labels()
-        .get("app.kubernetes.io/component")
-        .map(String::as_str)
-        == Some("lemonade")
+    let lemonade_oom = pod.labels().get("app.kubernetes.io/component").map(String::as_str) == Some("lemonade")
         && status.container_statuses.iter().flatten().any(|c| {
             c.name == "lemonade"
                 && c.last_state
@@ -343,10 +321,7 @@ pub fn pod_problem(pod: &Pod, warning: Option<&Event>, namespace: &str) -> Optio
                     == Some("OOMKilled")
         });
     if lemonade_oom {
-        return Some(Problem::new(format!(
-            "{}; {LEMONADE_OOM}",
-            text.trim_end_matches('.')
-        )));
+        return Some(Problem::new(format!("{}; {LEMONADE_OOM}", text.trim_end_matches('.'))));
     }
     Some(Problem::new(with_advice(&text, namespace, Some(logs))))
 }
@@ -397,16 +372,11 @@ pub fn podless(
     }
     // A ReplicaSet is named for its Deployment and a hash, so lemonade's aren't lemonade-gateway's.
     let of_its_sets = |kind: &str, owner: &str| {
-        kind == "ReplicaSet"
-            && owner
-                .strip_prefix(&prefix)
-                .is_some_and(|hash| !hash.contains('-'))
+        kind == "ReplicaSet" && owner.strip_prefix(&prefix).is_some_and(|hash| !hash.contains('-'))
     };
-    let has_pod = pods.iter().any(|p| {
-        p.owner_references()
-            .iter()
-            .any(|o| of_its_sets(&o.kind, &o.name))
-    });
+    let has_pod = pods
+        .iter()
+        .any(|p| p.owner_references().iter().any(|o| of_its_sets(&o.kind, &o.name)));
     if has_pod {
         return None;
     }
@@ -441,15 +411,8 @@ pub fn why_failed(log: &str) -> Option<String> {
 
 /// A failed Job's problem: when it failed, l8s's own line of its `log` that says why, and what to
 /// do; the log itself may hold a proxy's password, so it's shown only by command.
-pub fn job_problem(
-    name: &str,
-    failed_at: Option<Timestamp>,
-    log: Option<&str>,
-    namespace: &str,
-) -> Problem {
-    let when = failed_at.map_or(String::new(), |t| {
-        format!(" at {}", t.strftime("%Y-%m-%d %H:%M UTC"))
-    });
+pub fn job_problem(name: &str, failed_at: Option<Timestamp>, log: Option<&str>, namespace: &str) -> Problem {
+    let when = failed_at.map_or(String::new(), |t| format!(" at {}", t.strftime("%Y-%m-%d %H:%M UTC")));
     let line = log.and_then(why_failed);
     let fix = if log.is_some_and(|l| l.contains("Couldn't resolve host")) {
         format!(
@@ -463,10 +426,7 @@ pub fn job_problem(
         format!("kubectl -n {namespace} logs job/{name} shows its log")
     };
     Problem::new(match line {
-        Some(line) => format!(
-            "Job {name} failed{when}: {}; {fix}",
-            line.trim_end_matches('.')
-        ),
+        Some(line) => format!("Job {name} failed{when}: {}; {fix}", line.trim_end_matches('.')),
         None => format!("Job {name} failed{when}; {fix}"),
     })
 }
@@ -494,11 +454,10 @@ async fn job_problems(client: Client, settings: &Settings) -> Result<Vec<Problem
             .list(&ListParams::default().labels(&format!("batch.kubernetes.io/job-name={name}")))
             .await
             .map_err(|e| e.to_string())?;
-        let newest = listed.items.iter().max_by(|a, b| {
-            a.metadata
-                .creation_timestamp
-                .cmp(&b.metadata.creation_timestamp)
-        });
+        let newest = listed
+            .items
+            .iter()
+            .max_by(|a, b| a.metadata.creation_timestamp.cmp(&b.metadata.creation_timestamp));
         // The container that ended in failure, an init container's with several hosts.
         let container = newest.and_then(|pod| {
             let status = pod.status.as_ref()?;
@@ -543,10 +502,7 @@ async fn job_problems(client: Client, settings: &Settings) -> Result<Vec<Problem
 pub fn engine_problem(engine: &ModelDeployment) -> Option<Problem> {
     let name = engine.name_any();
     let node = &engine.spec.node_name;
-    let conditions = engine
-        .status
-        .as_ref()
-        .map_or_default(|s| s.conditions.as_slice());
+    let conditions = engine.status.as_ref().map_or_default(|s| s.conditions.as_slice());
     let of = |kind: &str| conditions.iter().find(|c| c.type_ == kind);
     if of("Ready").is_some_and(|c| c.status == "True") {
         return None;
@@ -558,18 +514,14 @@ pub fn engine_problem(engine: &ModelDeployment) -> Option<Problem> {
         )));
     };
     let fix = match condition.reason.as_str() {
-        "ModelNotFound" => {
-            "declare its model in models (docs/playbooks/models.md, \"Declare models\")".to_owned()
-        }
+        "ModelNotFound" => "declare its model in models (docs/playbooks/models.md, \"Declare models\")".to_owned(),
         "DuplicateModelName" => "give each Model its own served name".to_owned(),
-        "NodeNotFound" => {
-            "kubectl get nodes lists the hosts; give the engine one of them".to_owned()
-        }
+        "NodeNotFound" => "kubectl get nodes lists the hosts; give the engine one of them".to_owned(),
         "NodeNotReady" => format!("see host {node} above"),
         "NodeCordoned" => format!("kubectl uncordon {node}, once it's fit"),
-        "NoEndpointSlices" | "EndpointNotReady" => format!(
-            "its Lemonade on {node} isn't ready: see its row above, or l8s logs lemonade --host {node}"
-        ),
+        "NoEndpointSlices" | "EndpointNotReady" => {
+            format!("its Lemonade on {node} isn't ready: see its row above, or l8s logs lemonade --host {node}")
+        }
         _ => String::new(),
     };
     let message = if condition.message.is_empty() {
@@ -674,15 +626,9 @@ fn fields(definition: &CustomResourceDefinition) -> BTreeSet<String> {
 }
 
 /// The fields of `ours` that the cluster's definition, `theirs`, lacks.
-pub fn missing_fields(
-    ours: &CustomResourceDefinition,
-    theirs: &CustomResourceDefinition,
-) -> Vec<String> {
+pub fn missing_fields(ours: &CustomResourceDefinition, theirs: &CustomResourceDefinition) -> Vec<String> {
     let have = fields(theirs);
-    fields(ours)
-        .into_iter()
-        .filter(|f| !have.contains(f))
-        .collect()
+    fields(ours).into_iter().filter(|f| !have.contains(f)).collect()
 }
 
 async fn definition_problems(client: Client) -> Result<Vec<Problem>, String> {
@@ -726,9 +672,7 @@ pub fn certificate_problem(
     let now = now.as_second();
     // The chart marks its own certificate with when to renew it; Helm never replaces one of yours.
     let fix = if renew_after.is_some() {
-        format!(
-            "upgrade for a new one ({TROUBLESHOOTING}, \"Apps fail with an expired certificate\")"
-        )
+        format!("upgrade for a new one ({TROUBLESHOOTING}, \"Apps fail with an expired certificate\")")
     } else {
         format!("put a renewed certificate in Secret {secret}, then give apps its CA if it changed")
     };
@@ -755,9 +699,7 @@ pub fn certificate_problem(
         } else {
             fix
         };
-        return Some(Problem::new(format!(
-            "The gateway's certificate expires {when}: {fix}"
-        )));
+        return Some(Problem::new(format!("The gateway's certificate expires {when}: {fix}")));
     }
     None
 }
@@ -803,9 +745,7 @@ mod tests {
         ];
         let newest = newest_warnings(&events);
         assert_eq!(
-            newest[&("Pod".to_owned(), "lemonade-0".to_owned())]
-                .reason
-                .as_deref(),
+            newest[&("Pod".to_owned(), "lemonade-0".to_owned())].reason.as_deref(),
             Some("FailedMount")
         );
     }
@@ -819,14 +759,9 @@ mod tests {
                 "message": "0/1 nodes are available: 1 Insufficient memory."
             }]}
         }));
-        let event = warning(
-            "FailedScheduling",
-            "0/1 nodes are available: 1 Insufficient memory.",
-        );
+        let event = warning("FailedScheduling", "0/1 nodes are available: 1 Insufficient memory.");
         assert_eq!(
-            pod_problem(&pending, Some(&event), "lemonade")
-                .unwrap()
-                .text,
+            pod_problem(&pending, Some(&event), "lemonade").unwrap().text,
             "Pod lemonade-0: not scheduled: 0/1 nodes are available: 1 Insufficient memory; no host has the memory the pod requests free: free some, or make engines smaller (docs/playbooks/models.md, \"Size engines\")"
         );
     }
@@ -850,19 +785,11 @@ mod tests {
                     "state": {"waiting": {"reason": "ContainerCreating"}}
                 }]}
         }));
-        let stale = warning(
-            "FailedScheduling",
-            "0/1 nodes are available: 1 Insufficient memory.",
-        );
+        let stale = warning("FailedScheduling", "0/1 nodes are available: 1 Insufficient memory.");
         assert_eq!(pod_problem(&found_its_host, Some(&stale), "lemonade"), None);
-        let event = warning(
-            "FailedMount",
-            "MountVolume.SetUp failed for volume \"models\"",
-        );
+        let event = warning("FailedMount", "MountVolume.SetUp failed for volume \"models\"");
         assert_eq!(
-            pod_problem(&creating, Some(&event), "lemonade")
-                .unwrap()
-                .text,
+            pod_problem(&creating, Some(&event), "lemonade").unwrap().text,
             "Pod lemonade-0: FailedMount: MountVolume.SetUp failed for volume \"models\"; kubectl -n lemonade logs lemonade-0 --all-containers says why"
         );
     }
@@ -887,24 +814,16 @@ mod tests {
         );
         // Only Lemonade loads models, so only its own container's OOM points at a model's context.
         assert_eq!(
-            pod_problem(
-                &crashing("lemonade", "lemonade", "OOMKilled"),
-                None,
-                "lemonade"
-            )
-            .unwrap()
-            .text,
+            pod_problem(&crashing("lemonade", "lemonade", "OOMKilled"), None, "lemonade")
+                .unwrap()
+                .text,
             "Pod lemonade-lemonade-1: lemonade CrashLoopBackOff, last ended OOMKilled: back-off 40s; its container ran out of memory, as when Lemonade sizes a model's context past the pod's limit: set a smaller one (docs/playbooks/troubleshooting.md, \"The pod restarts when it loads a model\")"
         );
         for (component, container) in [("gateway", "gateway"), ("lemonade", "register")] {
             assert_eq!(
-                pod_problem(
-                    &crashing(component, container, "OOMKilled"),
-                    None,
-                    "lemonade"
-                )
-                .unwrap()
-                .text,
+                pod_problem(&crashing(component, container, "OOMKilled"), None, "lemonade")
+                    .unwrap()
+                    .text,
                 format!(
                     "Pod lemonade-{component}-1: {container} CrashLoopBackOff, last ended OOMKilled: back-off 40s; its container ran out of memory, past its memory limit or its host's: raise the limit in the release's values, or free memory on the host"
                 )
@@ -921,10 +840,7 @@ mod tests {
                 "state": {"waiting": {"reason": "ContainerCreating"}}
             }]}
         }));
-        let old = warning(
-            "FailedMount",
-            "MountVolume.SetUp failed for volume \"data\"",
-        );
+        let old = warning("FailedMount", "MountVolume.SetUp failed for volume \"data\"");
         assert_eq!(pod_problem(&remade, Some(&old), "lemonade"), None);
     }
 
@@ -982,10 +898,7 @@ mod tests {
             why_failed(log).unwrap(),
             "l8s: Qwen didn't import, for the reason Lemonade gives above."
         );
-        assert_eq!(
-            why_failed("one\ncurl: (6) Couldn't resolve host name\n\n"),
-            None
-        );
+        assert_eq!(why_failed("one\ncurl: (6) Couldn't resolve host name\n\n"), None);
         assert_eq!(
             why_failed("10%\r50%\r100%\rl8s: Lemonade didn't start\n").unwrap(),
             "l8s: Lemonade didn't start"
@@ -1087,29 +1000,13 @@ mod tests {
         };
         // A renewal written late, as a stalled kubelet's is, is no skew: both clocks agree on it.
         let late = [
-            lease(
-                "host-1",
-                "2026-12-16T10:00:00.400000Z",
-                "2026-12-16T10:00:00Z",
-            ),
-            lease(
-                "host-2",
-                "2026-12-16T09:59:20.100000Z",
-                "2026-12-16T09:59:20Z",
-            ),
+            lease("host-1", "2026-12-16T10:00:00.400000Z", "2026-12-16T10:00:00Z"),
+            lease("host-2", "2026-12-16T09:59:20.100000Z", "2026-12-16T09:59:20Z"),
         ];
         assert_eq!(skew(&nodes, &late), Vec::new());
         let apart = [
-            lease(
-                "host-1",
-                "2026-12-16T10:00:00.400000Z",
-                "2026-12-16T10:00:00Z",
-            ),
-            lease(
-                "host-2",
-                "2026-12-16T10:01:30.000000Z",
-                "2026-12-16T10:00:00Z",
-            ),
+            lease("host-1", "2026-12-16T10:00:00.400000Z", "2026-12-16T10:00:00Z"),
+            lease("host-2", "2026-12-16T10:01:30.000000Z", "2026-12-16T10:00:00Z"),
         ];
         let found = skew(&nodes, &apart);
         assert_eq!(found.len(), 1);
@@ -1129,16 +1026,12 @@ mod tests {
             .unwrap();
         assert_eq!(missing_fields(&ours, &ours), Vec::<String>::new());
         let mut theirs = serde_json::to_value(&ours).unwrap();
-        theirs["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]
-            ["properties"]
+        theirs["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"]["properties"]
             .as_object_mut()
             .unwrap()
             .remove("engineServiceName");
         let theirs: CustomResourceDefinition = serde_json::from_value(theirs).unwrap();
-        assert_eq!(
-            missing_fields(&ours, &theirs),
-            ["v1alpha1 spec.engineServiceName"]
-        );
+        assert_eq!(missing_fields(&ours, &theirs), ["v1alpha1 spec.engineServiceName"]);
     }
 
     #[test]
@@ -1147,13 +1040,7 @@ mod tests {
         let day = 86_400;
         let chart_s = Some(1_800_000_000 + 300 * day);
         let problem = |expires: i64, renew_after: Option<i64>, cert_manager: bool| {
-            certificate_problem(
-                expires,
-                renew_after,
-                cert_manager,
-                "lemonade-gateway-tls",
-                now,
-            )
+            certificate_problem(expires, renew_after, cert_manager, "lemonade-gateway-tls", now)
         };
         let expired = problem(1_800_000_000 - day, chart_s, false).unwrap();
         assert!(expired.failing);
@@ -1186,8 +1073,7 @@ mod tests {
     #[test]
     fn a_failed_job_says_when_and_why_but_never_another_program_s_line() {
         let at = Timestamp::from_second(1_797_422_400).unwrap();
-        let log =
-            "Downloading\ncurl: (56) CONNECT via http://alice:hunter2@proxy.example:3128 failed\n";
+        let log = "Downloading\ncurl: (56) CONNECT via http://alice:hunter2@proxy.example:3128 failed\n";
         assert_eq!(
             job_problem("lemonade-download", Some(at), Some(log), "lemonade").text,
             format!(

@@ -78,9 +78,7 @@ def placed() -> dict[str, set[str]]:
     """The nodes each engine's ModelDeployments place it on, by the engine's name."""
     found: dict[str, set[str]] = {}
     for name, node in placements():
-        found.setdefault(name.removeprefix("lemonade-").rsplit("-", 1)[0], set()).add(
-            node
-        )
+        found.setdefault(name.removeprefix("lemonade-").rsplit("-", 1)[0], set()).add(node)
     return found
 
 
@@ -173,9 +171,7 @@ def test_each_host_serves_only_the_tags_a_cluster_admin_trusts_it_for():
         ("kube-system", "local-path-provisioner"),
     ],
 )
-def test_a_controller_whose_token_creates_pods_anywhere_runs_on_the_server_pinned_by_its_node_name(
-    namespace, app
-):
+def test_a_controller_whose_token_creates_pods_anywhere_runs_on_the_server_pinned_by_its_node_name(namespace, app):
     """Its token creates pods in every namespace, so pods that mount any Secret, and a host's root
     could read it there."""
     pods = json.loads(
@@ -199,9 +195,9 @@ def test_a_controller_whose_token_creates_pods_anywhere_runs_on_the_server_pinne
     assert pods
     pin = {"key": "metadata.name", "operator": "In", "values": [SERVER]}
     for pod in pods:
-        terms = pod["spec"]["affinity"]["nodeAffinity"][
-            "requiredDuringSchedulingIgnoredDuringExecution"
-        ]["nodeSelectorTerms"]
+        terms = pod["spec"]["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"][
+            "nodeSelectorTerms"
+        ]
         assert all(pin in term.get("matchFields", []) for term in terms), terms
         assert pod["spec"]["nodeName"] == SERVER, pod["spec"]["nodeName"]
 
@@ -283,9 +279,7 @@ spec:
             )
             if refusal in log.stdout + log.stderr:
                 break
-            assert time.monotonic() < deadline, (
-                "the kubelet logged no refusal by no-node-pods"
-            )
+            assert time.monotonic() < deadline, "the kubelet logged no refusal by no-node-pods"
             time.sleep(2)
         assert not [
             line
@@ -304,9 +298,7 @@ def test_a_host_mounts_each_recipes_build_from_the_registry_and_lemonade_finds_i
         (TRUSTED, {"kokoro", "llamacpp", "whispercpp"}),
         (UNTRUSTED, {"llamacpp"}),
     ]:
-        status, info = lemonade_api(
-            "/api/v1/system-info", target=f"deploy/lemonade-{node}"
-        )
+        status, info = lemonade_api("/api/v1/system-info", target=f"deploy/lemonade-{node}")
         assert status == 200, info
         recipes = info["recipes"]
         installed = {
@@ -335,9 +327,7 @@ def test_a_label_answers_while_one_of_its_hosts_is_stopped(gateway, keys):
     _, second_on = ask(gateway, second, "Say yes.")
     scale(second_on, 0)
     try:
-        status, answer, _ = gateway.retried(
-            "/v1/chat/completions", YES, key=second, seconds=30
-        )
+        status, answer, _ = gateway.retried("/v1/chat/completions", YES, key=second, seconds=30)
         assert status == 200, answer
         for key in [first, second]:
             assert ask(gateway, key, "Say yes.")[1] != second_on
@@ -380,17 +370,14 @@ def test_a_host_whose_model_differs_from_its_pins_registers_none_of_its_engines_
         while "differs from its pins" not in log and time.monotonic() < deadline:
             time.sleep(2)
             log = subprocess.run(
-                ["kubectl", "-n", "lemonade", "logs", f"deploy/lemonade-{node}"]
-                + ["-c", "register"],
+                ["kubectl", "-n", "lemonade", "logs", f"deploy/lemonade-{node}"] + ["-c", "register"],
                 check=False,
                 capture_output=True,
                 text=True,
             ).stdout
         assert "differs from its pins" in log, log
         on_node = [f"modeldeployment/{name}" for name, on in placements() if on == node]
-        kubectl(
-            "wait", *on_node, f"--for=jsonpath={READY}=NotRegistered", "--timeout=1m"
-        )
+        kubectl("wait", *on_node, f"--for=jsonpath={READY}=NotRegistered", "--timeout=1m")
     finally:
         scale(node, 0)
         subprocess.run(
@@ -490,9 +477,7 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
             check=True,
         )
         for n in range(6):
-            holder = restricted(
-                {"name": f"holder-{n}"}, BUSYBOX, SLEEP, **PREFER_UNTRUSTED
-            )
+            holder = restricted({"name": f"holder-{n}"}, BUSYBOX, SLEEP, **PREFER_UNTRUSTED)
             kubectl("-n", namespace, "create", "-f", "-", stdin=json.dumps(holder))
         kubectl(
             "-n",
@@ -503,9 +488,7 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
             "--all",
             "--timeout=2m",
         )
-        placed_on = kubectl(
-            "-n", namespace, "get", "pods", "-o", "jsonpath={.items[*].spec.nodeName}"
-        ).split()
+        placed_on = kubectl("-n", namespace, "get", "pods", "-o", "jsonpath={.items[*].spec.nodeName}").split()
         assert placed_on == [SERVER] * 6, placed_on
         # A pod that names its Node skips the scheduler, and the kubelet there reads its Secrets.
         named = restricted({"name": "named"}, BUSYBOX, SLEEP, nodeName=UNTRUSTED)
@@ -513,9 +496,7 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
             kubectl("-n", namespace, "create", "-f", "-", stdin=json.dumps(named))
         assert "names or is bound to no other Node" in refused.value.stderr
         # Nor may anyone bind one to another Node, as a scheduler does; to the server, they may.
-        unscheduled = restricted(
-            {"name": "unscheduled"}, BUSYBOX, SLEEP, schedulerName="l8s-none"
-        )
+        unscheduled = restricted({"name": "unscheduled"}, BUSYBOX, SLEEP, schedulerName="l8s-none")
         kubectl("-n", namespace, "create", "-f", "-", stdin=json.dumps(unscheduled))
         for node, refused in [(UNTRUSTED, True), (SERVER, False)]:
             bound = subprocess.run(
@@ -541,9 +522,7 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
             )
             if refused:
                 assert bound.returncode != 0, bound.stdout
-                assert "names or is bound to no other Node" in bound.stderr, (
-                    bound.stderr
-                )
+                assert "names or is bound to no other Node" in bound.stderr, bound.stderr
             else:
                 assert bound.returncode == 0, bound.stderr
         # An empty term of a pod's own matches no Node, and the pin mustn't make it match the server.
@@ -567,15 +546,11 @@ def test_pods_holding_keys_stay_on_the_server_when_a_host_takes_its_hostname_lab
                 }
             }
         }
-        unmatched = restricted(
-            {"name": "unmatched"}, BUSYBOX, SLEEP, **windows_or_nothing
-        )
+        unmatched = restricted({"name": "unmatched"}, BUSYBOX, SLEEP, **windows_or_nothing)
         kubectl("-n", namespace, "create", "-f", "-", stdin=json.dumps(unmatched))
-        terms = json.loads(
-            kubectl("-n", namespace, "get", "pod", "unmatched", "-o", "json")
-        )["spec"]["affinity"]["nodeAffinity"][
-            "requiredDuringSchedulingIgnoredDuringExecution"
-        ]["nodeSelectorTerms"]
+        terms = json.loads(kubectl("-n", namespace, "get", "pod", "unmatched", "-o", "json"))["spec"]["affinity"][
+            "nodeAffinity"
+        ]["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]
         pin = {"key": "metadata.name", "operator": "In", "values": [SERVER]}
         assert terms[0]["matchFields"] == [pin], terms
         assert not terms[1].get("matchFields"), terms
@@ -608,20 +583,13 @@ def test_a_pod_where_l8s_connect_put_a_key_runs_on_the_server_and_trusts_the_gat
         )
         app = restricted({"name": "app"}, BUSYBOX, SLEEP, **PREFER_UNTRUSTED)
         kubectl("-n", namespace, "create", "-f", "-", stdin=json.dumps(app))
-        kubectl(
-            "-n", namespace, "wait", "--for=condition=Ready", "pod/app", "--timeout=2m"
-        )
+        kubectl("-n", namespace, "wait", "--for=condition=Ready", "pod/app", "--timeout=2m")
         pod = json.loads(kubectl("-n", namespace, "get", "pod", "app", "-o", "json"))
         assert pod["spec"]["nodeName"] == SERVER, pod["spec"]["nodeName"]
         env = {e["name"]: e["value"] for e in pod["spec"]["containers"][0]["env"]}
         assert env["SSL_CERT_FILE"] == "/etc/l8s-ca-bundle/ca-certificates.crt", env
-        mounted = kubectl(
-            "-n", namespace, "exec", "app", "--", "cat", "/etc/l8s-ca-bundle/ca.crt"
-        )
-        assert (
-            mounted.strip()
-            == pathlib.Path(os.environ["GATEWAY_CA"]).read_text().strip()
-        )
+        mounted = kubectl("-n", namespace, "exec", "app", "--", "cat", "/etc/l8s-ca-bundle/ca.crt")
+        assert mounted.strip() == pathlib.Path(os.environ["GATEWAY_CA"]).read_text().strip()
     finally:
         key = subprocess.run(
             [
@@ -680,9 +648,7 @@ def test_a_provisioner_pod_no_scheduler_takes_is_on_the_server_and_binds_to_no_h
             text=True,
             check=False,
         )
-        node = kubectl(
-            "-n", "kube-system", "get", "pod", name, "-o", "jsonpath={.spec.nodeName}"
-        )
+        node = kubectl("-n", "kube-system", "get", "pod", name, "-o", "jsonpath={.spec.nodeName}")
         assert bound.returncode != 0, bound.stdout
         assert node == SERVER, node
     finally:
@@ -693,14 +659,10 @@ def test_the_registry_lets_anyone_it_admits_pull_the_jobs_push_and_a_rocm_builde
     status, body = registry(f"/v2/{MODEL_IMAGE}/tags/list")
     assert status == 200, body
     for credentials in [[], ["-u", "l8s-push:wrong"]]:
-        status, body = registry(
-            f"/v2/{MODEL_IMAGE}/blobs/uploads/", "-X", "POST", *credentials
-        )
+        status, body = registry(f"/v2/{MODEL_IMAGE}/blobs/uploads/", "-X", "POST", *credentials)
         assert status == 401, body
     # A ROCm build Job's own credential, which a builder host's root can read, writes ROCm builds alone.
-    data = json.loads(kubectl("get", "secret", "l8s-registry-rocm-push", "-o", "json"))[
-        "data"
-    ]
+    data = json.loads(kubectl("get", "secret", "l8s-registry-rocm-push", "-o", "json"))["data"]
     rocm = [
         "-u",
         ":".join(base64.b64decode(data[k]).decode() for k in ["username", "password"]),
@@ -719,9 +681,7 @@ def test_the_registry_lets_anyone_it_admits_pull_the_jobs_push_and_a_rocm_builde
     name = f"reach-{os.urandom(3).hex()}"
     pod = ["kubectl", "-n", "default"]
     try:
-        probe = (
-            "nc -z -w 5 l8s-registry.lemonade.svc 5000 && echo reached || echo blocked"
-        )
+        probe = "nc -z -w 5 l8s-registry.lemonade.svc 5000 && echo reached || echo blocked"
         reach = restricted({"name": name}, BUSYBOX, ["sh", "-c", probe])
         kubectl("-n", "default", "create", "-f", "-", stdin=json.dumps(reach))
         subprocess.run(
@@ -735,9 +695,7 @@ def test_the_registry_lets_anyone_it_admits_pull_the_jobs_push_and_a_rocm_builde
             check=True,
             capture_output=True,
         )
-        reach = subprocess.run(
-            [*pod, "logs", name], capture_output=True, text=True, check=True
-        )
+        reach = subprocess.run([*pod, "logs", name], capture_output=True, text=True, check=True)
     finally:
         subprocess.run([*pod, "delete", "pod", name, "--wait=false"], check=False)
     assert reach.stdout.strip() == "blocked", reach
@@ -747,9 +705,7 @@ def available() -> dict[str, dict]:
     """Each Model's Available condition, by the Model's name."""
     return {
         item["metadata"]["name"]: next(
-            c
-            for c in item.get("status", {}).get("conditions", [])
-            if c["type"] == "Available"
+            c for c in item.get("status", {}).get("conditions", []) if c["type"] == "Available"
         )
         for item in json.loads(kubectl("get", "l8smodel", "-o", "json"))["items"]
     }
@@ -787,11 +743,7 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it():
         assert upgraded.returncode == 0, upgraded.stderr
         try:
             assert placed()["embed"] == {UNTRUSTED}
-            added = [
-                name
-                for name in available()
-                if name.startswith("lemonade-qwen3-embedding-0.6b-")
-            ]
+            added = [name for name in available() if name.startswith("lemonade-qwen3-embedding-0.6b-")]
             assert len(added) == 1, available()
             assert (
                 available()[added[0]]["status"],
@@ -801,9 +753,7 @@ def test_an_upgrade_that_adds_a_model_records_it_once_helm_has_made_it():
             upgraded = upgrade(models=installed["models"], engines=installed["engines"])
             assert upgraded.returncode == 0, upgraded.stderr
     finally:
-        subprocess.run(
-            ["kubectl", "label", "node", UNTRUSTED, f"{TAG_LABEL}embed-"], check=False
-        )
+        subprocess.run(["kubectl", "label", "node", UNTRUSTED, f"{TAG_LABEL}embed-"], check=False)
 
 
 @pytest.mark.upgrades
@@ -819,17 +769,11 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
         assert upgraded.returncode == 0, upgraded.stderr
         assert placed()["legal"] == {TRUSTED, UNTRUSTED}
         # Control may not yet see the new engines ready just after the rollout.
-        status, answer, _ = gateway.retried(
-            "/v1/chat/completions", YES, key=keys["legal"], seconds=30
-        )
+        status, answer, _ = gateway.retried("/v1/chat/completions", YES, key=keys["legal"], seconds=30)
         assert status == 200, answer
         # Removing the label stops requests to the host at once, before the upgrade that removes its engine.
         kubectl("label", "node", UNTRUSTED, f"{TAG_LABEL}legal-")
-        (untrusted,) = [
-            name
-            for name, on in placements()
-            if on == UNTRUSTED and name.startswith("lemonade-legal-")
-        ]
+        (untrusted,) = [name for name, on in placements() if on == UNTRUSTED and name.startswith("lemonade-legal-")]
         kubectl(
             "wait",
             f"modeldeployment/{untrusted}",
@@ -838,17 +782,13 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
         )
         since = datetime.datetime.now(datetime.UTC)
         for _ in range(4):
-            status, answer, _ = gateway.call(
-                "/v1/chat/completions", YES, key=keys["legal"], timeout=300
-            )
+            status, answer, _ = gateway.call("/v1/chat/completions", YES, key=keys["legal"], timeout=300)
             assert status == 200, answer
         granted = grants(since, "legal")
         assert len(granted) == 4, granted
         assert {g["k8s.node.name"] for g in granted} == {TRUSTED}, granted
     finally:
-        subprocess.run(
-            ["kubectl", "label", "node", UNTRUSTED, f"{TAG_LABEL}legal-"], check=False
-        )
+        subprocess.run(["kubectl", "label", "node", UNTRUSTED, f"{TAG_LABEL}legal-"], check=False)
     upgraded = upgrade(engines=[*installed["engines"], legal])
     assert upgraded.returncode == 0, upgraded.stderr
     assert placed()["legal"] == {TRUSTED}
@@ -859,23 +799,15 @@ def test_a_label_a_cluster_admin_adds_places_its_engines_at_the_next_upgrade_and
 
 def lemonades() -> dict[str, str]:
     """Each host's Lemonade pod UID, by its node."""
-    pods = json.loads(
-        kubectl("get", "pods", "-l", "l8s.lemonade-server.ai/host", "-o", "json")
-    )["items"]
-    return {
-        p["spec"]["nodeName"]: p["metadata"]["uid"]
-        for p in pods
-        if not p["metadata"].get("deletionTimestamp")
-    }
+    pods = json.loads(kubectl("get", "pods", "-l", "l8s.lemonade-server.ai/host", "-o", "json"))["items"]
+    return {p["spec"]["nodeName"]: p["metadata"]["uid"] for p in pods if not p["metadata"].get("deletionTimestamp")}
 
 
 @pytest.mark.upgrades
 @pytest.mark.timeout(2400, method="thread")
 def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
     before = lemonades()
-    with Load(
-        gateway, keys["public"], "Qwen3-0.6B", threads=4, name="hosts-engine"
-    ) as load:
+    with Load(gateway, keys["public"], "Qwen3-0.6B", threads=4, name="hosts-engine") as load:
         time.sleep(5)
         started = time.monotonic()
         revision = release()["version"]
@@ -910,13 +842,9 @@ def test_an_engine_of_a_model_a_host_has_restarts_nothing(gateway, keys):
 
 @pytest.mark.upgrades
 @pytest.mark.timeout(2400, method="thread")
-def test_a_model_new_to_a_host_restarts_only_that_host_and_drops_no_request(
-    gateway, keys
-):
+def test_a_model_new_to_a_host_restarts_only_that_host_and_drops_no_request(gateway, keys):
     before = lemonades()
-    with Load(
-        gateway, keys["public"], "Qwen3-0.6B", threads=4, name="hosts-model"
-    ) as load:
+    with Load(gateway, keys["public"], "Qwen3-0.6B", threads=4, name="hosts-model") as load:
         time.sleep(5)
         started = time.monotonic()
         revision = release()["version"]
@@ -939,14 +867,9 @@ def test_a_model_new_to_a_host_restarts_only_that_host_and_drops_no_request(
         finally:
             after = lemonades()
             roll_back(revision)
-    assert after["k3d-l8s-agent-0"] == before["k3d-l8s-agent-0"], (
-        "another host's Lemonade restarted"
-    )
+    assert after["k3d-l8s-agent-0"] == before["k3d-l8s-agent-0"], "another host's Lemonade restarted"
     assert after["k3d-l8s-agent-1"] != before["k3d-l8s-agent-1"], (
         "a model new to its host left its Lemonade running, so its volumes lack the model"
     )
     answered = load.whole(started, ended)
-    print(
-        "the longest wait to a first event was "
-        f"{max(a.first_event - a.started for a in answered):.1f} s"
-    )
+    print(f"the longest wait to a first event was {max(a.first_event - a.started for a in answered):.1f} s")

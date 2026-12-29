@@ -145,11 +145,7 @@ fn an_engine_error_is_read_by_its_kind_in_each_apis_shape_and_nothing_else_is_on
         ),
         ("unknown", r#"{"error":{"message":"no kind"}}"#),
     ] {
-        assert_eq!(
-            engine_error(event.as_bytes()).as_deref(),
-            Some(kind),
-            "{event}"
-        );
+        assert_eq!(engine_error(event.as_bytes()).as_deref(), Some(kind), "{event}");
     }
     for event in [
         r#"{"type":"response.completed","response":{"error":null}}"#,
@@ -212,9 +208,7 @@ fn a_call_of_a_namespaces_function_goes_back_named_as_the_client_named_it() {
     let other = call("shell");
     for (answer, want) in [
         (
-            format!(
-                r#"{{"id":"resp_1","object":"response","model":"user.engine","output":[{flat},{other}]}}"#
-            ),
+            format!(r#"{{"id":"resp_1","object":"response","model":"user.engine","output":[{flat},{other}]}}"#),
             json!({"id": "resp_1", "object": "response", "model": "Qwen3-0.6B", "output": [back, serde_json::from_str::<Value>(&other).unwrap()]}),
         ),
         (
@@ -237,8 +231,5 @@ fn a_call_of_a_namespaces_function_goes_back_named_as_the_client_named_it() {
         assert_eq!(given, want, "{answer}");
     }
     let event = format!(r#"{{"type":"response.output_item.done","item":{other}}}"#);
-    assert_eq!(
-        for_client(event.as_bytes(), "m", &codex_namespaced()),
-        Ok(None)
-    );
+    assert_eq!(for_client(event.as_bytes(), "m", &codex_namespaced()), Ok(None));
 }

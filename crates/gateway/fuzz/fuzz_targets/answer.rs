@@ -53,27 +53,22 @@ fn lines(stream: &[u8]) -> Vec<&[u8]> {
 /// raw JSON, as the gateway keeps them, so a number past f64's range in one is no failure. The
 /// cache's fields are looked up by key, since a reply's text may hold their names.
 fn renamed_well(renamed: &str) {
-    let answer: HashMap<String, &RawValue> =
-        serde_json::from_str(renamed).expect("a renamed answer is a JSON object");
+    let answer: HashMap<String, &RawValue> = serde_json::from_str(renamed).expect("a renamed answer is a JSON object");
     let carried = ["message", "response"]
         .iter()
         .filter_map(|key| answer.get(*key))
         .filter_map(|value| serde_json::from_str::<HashMap<String, &RawValue>>(value.get()).ok());
     for object in [answer.clone()].into_iter().chain(carried) {
-        let items = object.get("output").and_then(|output| {
-            serde_json::from_str::<Vec<HashMap<String, &RawValue>>>(output.get()).ok()
-        });
+        let items = object
+            .get("output")
+            .and_then(|output| serde_json::from_str::<Vec<HashMap<String, &RawValue>>>(output.get()).ok());
         let item = object
             .get("item")
             .and_then(|item| serde_json::from_str::<HashMap<String, &RawValue>>(item.get()).ok());
         for item in items.into_iter().flatten().chain(item) {
-            let text = |key: &str| {
-                item.get(key)
-                    .and_then(|v| serde_json::from_str::<String>(v.get()).ok())
-            };
+            let text = |key: &str| item.get(key).and_then(|v| serde_json::from_str::<String>(v.get()).ok());
             assert!(
-                !(text("type").as_deref() == Some("function_call")
-                    && text("name").as_deref() == Some(FLAT)),
+                !(text("type").as_deref() == Some("function_call") && text("name").as_deref() == Some(FLAT)),
                 "a call reached the client under its flat name: {renamed}"
             );
         }
@@ -85,10 +80,7 @@ fn renamed_well(renamed: &str) {
             );
         }
         for field in ["timings", "prompt_progress"] {
-            assert!(
-                !object.contains_key(field),
-                "{field} reached the client: {renamed}"
-            );
+            assert!(!object.contains_key(field), "{field} reached the client: {renamed}");
         }
         if let Some(usage) = object.get("usage")
             && let Ok(usage) = serde_json::from_str::<HashMap<String, &RawValue>>(usage.get())
@@ -106,8 +98,7 @@ fn renamed_well(renamed: &str) {
             }
         }
     }
-    let again = fields::for_client(renamed.as_bytes(), MODEL, &NAMESPACED)
-        .expect("a rewritten answer reads again");
+    let again = fields::for_client(renamed.as_bytes(), MODEL, &NAMESPACED).expect("a rewritten answer reads again");
     assert_eq!(
         again.as_deref().unwrap_or(renamed),
         renamed,
@@ -142,9 +133,7 @@ fuzz_target!(|data: &[u8]| {
     match fields::for_client(answer, MODEL, &NAMESPACED) {
         Ok(Some(renamed)) if shallow => renamed_well(&renamed),
         // Nothing to rewrite, so the answer goes on as it came.
-        Ok(None) if shallow => {
-            renamed_well(std::str::from_utf8(answer).expect("an answer passed as it came is UTF-8"))
-        }
+        Ok(None) if shallow => renamed_well(std::str::from_utf8(answer).expect("an answer passed as it came is UTF-8")),
         _ => {}
     }
     // serde_json leaves the text of skipped strings unchecked, so this checks JSON's syntax alone.
@@ -164,11 +153,7 @@ fuzz_target!(|data: &[u8]| {
     let mut chunked = Events::new(MODEL.to_owned(), NAMESPACED.clone());
     let mut pieces = Vec::new();
     for chunk in answer.chunks(usize::from(size) % 64 + 1) {
-        pieces.extend(
-            chunked
-                .read(chunk)
-                .expect("a chunk failed to read, the whole didn't"),
-        );
+        pieces.extend(chunked.read(chunk).expect("a chunk failed to read, the whole didn't"));
     }
     pieces.extend(chunked.rest());
     assert_eq!(once, pieces, "chunks read otherwise than the whole");
@@ -199,14 +184,7 @@ fuzz_target!(|data: &[u8]| {
             if fields::within_depth(value).is_ok() {
                 renamed_well(&renamed);
             }
-            Some(
-                [
-                    &text[..text.len() - value.len()],
-                    renamed.as_bytes(),
-                    ending,
-                ]
-                .concat(),
-            )
+            Some([&text[..text.len() - value.len()], renamed.as_bytes(), ending].concat())
         });
         assert_eq!(
             passed,

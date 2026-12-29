@@ -12,8 +12,7 @@ use k8s_openapi::jiff::Timestamp;
 use kube::{Resource, ResourceExt};
 
 use crate::call::{
-    Answer, Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened,
-    ThinkingSwitch,
+    Answer, Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened, ThinkingSwitch,
 };
 use crate::crd::{HOST_KIND_LABEL, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, User};
 use crate::facts::{Control, SERVICE_SLICES};
@@ -41,9 +40,9 @@ impl Requests {
     /// `request`, if `holder`'s session owns it as the same object it was opened under: a
     /// gateway acts only on requests of sessions whose keys pass through it.
     fn of(&mut self, request: u64, holder: &Holder) -> Option<&mut Request> {
-        self.open.get_mut(&request).filter(|r| {
-            r.session == holder.session.name_any() && r.session_uid == holder.session.uid()
-        })
+        self.open
+            .get_mut(&request)
+            .filter(|r| r.session == holder.session.name_any() && r.session_uid == holder.session.uid())
     }
 }
 
@@ -159,11 +158,7 @@ impl Control {
         self.unexpired(&session)?;
         let user = self.owner(&session).map_err(|_| ErrorCode::InvalidApiKey)?;
         let label = Label::new(&session.spec.label);
-        Ok(Holder {
-            session,
-            user,
-            label,
-        })
+        Ok(Holder { session, user, label })
     }
 
     /// Whether `session` is before its `expirationTime`, and that within the maximum lifetime from
@@ -201,9 +196,7 @@ impl Control {
             return Err(Denial::UserRevoked);
         }
         self.get(&self.inner.stores.users, &owner.name)
-            .filter(|u| {
-                u.uid().as_ref() == Some(&owner.uid) && u.meta().deletion_timestamp.is_none()
-            })
+            .filter(|u| u.uid().as_ref() == Some(&owner.uid) && u.meta().deletion_timestamp.is_none())
             .ok_or(Denial::UserRevoked)
     }
 
@@ -216,8 +209,7 @@ impl Control {
             .ok_or(Unaccepted::ModelNotFound)?;
         let older = self.inner.stores.models.find(|other| {
             other.spec.name == model.spec.name
-                && (other.creation_timestamp(), other.name_any())
-                    < (model.creation_timestamp(), model.name_any())
+                && (other.creation_timestamp(), other.name_any()) < (model.creation_timestamp(), model.name_any())
         });
         if older.is_some() {
             return Err(Unaccepted::DuplicateModelName {
@@ -356,20 +348,12 @@ impl Control {
         // A pod that turned ready on another node before control saw it could be anything there.
         if ready.is_empty() {
             Err(Unready::EndpointNotReady { service })
-        } else if ready
-            .iter()
-            .any(|(on, ..)| *on != Some(spec.node_name.as_str()))
-        {
+        } else if ready.iter().any(|(on, ..)| *on != Some(spec.node_name.as_str())) {
             Err(Unready::EndpointOnOtherNode { service })
         } else {
             ready
                 .into_iter()
-                .filter_map(|(_, address, port)| {
-                    Some(SocketAddr::new(
-                        address?.parse().ok()?,
-                        port?.try_into().ok()?,
-                    ))
-                })
+                .filter_map(|(_, address, port)| Some(SocketAddr::new(address?.parse().ok()?, port?.try_into().ok()?)))
                 .min()
                 .map(|endpoint| endpoint.to_string())
                 .ok_or(Unready::EndpointWithoutPort { service })
@@ -378,12 +362,10 @@ impl Control {
 
     /// The `EndpointSlices` of Service `service`, whoever keeps them.
     fn slices(&self, service: &str) -> Vec<Arc<EndpointSlice>> {
-        self.inner.stores.endpoint_slices.state_filter(|slice| {
-            slice
-                .labels()
-                .get(SERVICE_SLICES)
-                .is_some_and(|s| s == service)
-        })
+        self.inner
+            .stores
+            .endpoint_slices
+            .state_filter(|slice| slice.labels().get(SERVICE_SLICES).is_some_and(|s| s == service))
     }
 
     /// Every accepted engine that `wanted` keeps, by name, with its readiness, which is looked
@@ -406,10 +388,7 @@ impl Control {
     }
 
     /// The deployment's `Accepted` and `Ready` conditions, as (type, status, reason, message).
-    pub fn conditions(
-        &self,
-        deployment: &ModelDeployment,
-    ) -> [(&'static str, bool, &'static str, String); 2] {
+    pub fn conditions(&self, deployment: &ModelDeployment) -> [(&'static str, bool, &'static str, String); 2] {
         let [accepted, ready] = CONDITION_TYPES;
         let engine = match self.engine(deployment) {
             Ok(engine) => engine,
@@ -439,17 +418,11 @@ impl Control {
         let (status, reason, message) = match self.readiness(deployment, &engine) {
             Ok(_) => (true, "EngineReady", String::new()),
             Err(Unready::NodeNotFound) => (false, "NodeNotFound", format!("no Node {node}")),
-            Err(Unready::NodeNotTrusted { label }) => (
-                false,
-                "NodeNotTrusted",
-                format!("Node {node} isn't labeled {label}"),
-            ),
-            Err(Unready::NodeNotReady) => {
-                (false, "NodeNotReady", format!("Node {node} isn't Ready"))
+            Err(Unready::NodeNotTrusted { label }) => {
+                (false, "NodeNotTrusted", format!("Node {node} isn't labeled {label}"))
             }
-            Err(Unready::NodeCordoned) => {
-                (false, "NodeCordoned", format!("Node {node} is cordoned"))
-            }
+            Err(Unready::NodeNotReady) => (false, "NodeNotReady", format!("Node {node} isn't Ready")),
+            Err(Unready::NodeCordoned) => (false, "NodeCordoned", format!("Node {node} is cordoned")),
             Err(Unready::NoEndpointSlices { service }) => (
                 false,
                 "NoEndpointSlices",
@@ -468,9 +441,7 @@ impl Control {
             Err(Unready::EndpointWithoutPort { service }) => (
                 false,
                 "EndpointWithoutPort",
-                format!(
-                    "Service {service}'s ready endpoints have no address, or no port named http"
-                ),
+                format!("Service {service}'s ready endpoints have no address, or no port named http"),
             ),
             Err(Unready::WaitingForMemory { endpoint }) => (
                 false,
@@ -489,9 +460,7 @@ impl Control {
             Err(Unready::Unlisted { endpoint }) => (
                 false,
                 "Unlisted",
-                format!(
-                    "an upgrade is changing or removing it at {endpoint}, so it takes no new work"
-                ),
+                format!("an upgrade is changing or removing it at {endpoint}, so it takes no new work"),
             ),
             Err(Unready::NotRegistered { endpoint }) => (
                 false,
@@ -501,10 +470,7 @@ impl Control {
                 ),
             ),
         };
-        [
-            (accepted, true, "Applied", serves),
-            (ready, status, reason, message),
-        ]
+        [(accepted, true, "Applied", serves), (ready, status, reason, message)]
     }
 
     /// Whether `key` holds a live session whose `User` still exists, and who holds it; decides
@@ -578,16 +544,11 @@ impl Control {
     }
 
     /// The ready deployments the session may use, and the unready ones it could.
-    fn candidates(
-        &self,
-        holder: &Holder,
-        model: Option<&Name>,
-    ) -> Result<(Vec<Candidate>, Vec<String>), ErrorReply> {
+    fn candidates(&self, holder: &Holder, model: Option<&Name>) -> Result<(Vec<Candidate>, Vec<String>), ErrorReply> {
         policy::within_clearance(&holder.label, &Label::new(&holder.user.spec.clearance))?;
         let (ready, unready): (Vec<_>, Vec<_>) = self
             .engines(|e| {
-                model.is_none_or(|m| e.served == m.as_str())
-                    && policy::serves(&holder.label, &e.label).is_ok()
+                model.is_none_or(|m| e.served == m.as_str()) && policy::serves(&holder.label, &e.label).is_ok()
             })
             .into_iter()
             .partition(|(_, readiness)| readiness.is_ok());
@@ -618,8 +579,7 @@ impl Control {
     /// engine went reads them again, without opening another or writing an audit line.
     pub fn ready_now(&self, key: &KeyHash, model: &Name) -> Result<Vec<Candidate>, ErrorReply> {
         let holder = self.holder(key)?;
-        self.candidates(&holder, Some(model))
-            .map(|(ready, _)| ready)
+        self.candidates(&holder, Some(model)).map(|(ready, _)| ready)
     }
 
     /// Whether `deployment` is still one of the ready engines the key's session may use for
@@ -656,12 +616,7 @@ impl Control {
     /// as it authorized it, endpoint included, which may have changed since the request
     /// opened. Refused for anything but `Denial::engine_unavailable`, an unstarted request ends
     /// with that refusal.
-    pub fn dispatch(
-        &self,
-        key: &KeyHash,
-        request: u64,
-        deployment: &Name,
-    ) -> Result<Candidate, ErrorReply> {
+    pub fn dispatch(&self, key: &KeyHash, request: u64, deployment: &Name) -> Result<Candidate, ErrorReply> {
         let mut requests = self.inner.requests.lock();
         let holder = match self.holder(key) {
             Ok(holder) => holder,
@@ -675,10 +630,7 @@ impl Control {
                     .is_some_and(|r| r.session == String::from(*key))
                     && let Some(open) = requests.open.remove(&request)
                 {
-                    let denial = self
-                        .still_allowed(&open)
-                        .err()
-                        .unwrap_or(Denial::WatchFailing);
+                    let denial = self.still_allowed(&open).err().unwrap_or(Denial::WatchFailing);
                     Audit {
                         deployment: Some(deployment.as_str()),
                         ..Audit::ended("granted", request, &open)
@@ -697,9 +649,7 @@ impl Control {
             self.place(&holder, deployment.as_str())
                 .and_then(|(engine, endpoint)| match &open.model {
                     Some(model) if *model != engine.served => {
-                        Err(Denial::DeploymentServesOtherModel {
-                            model: model.clone(),
-                        })
+                        Err(Denial::DeploymentServesOtherModel { model: model.clone() })
                     }
                     _ => Ok((engine, endpoint)),
                 })
@@ -747,15 +697,11 @@ impl Control {
         let deployment = self
             .get(&self.inner.stores.deployments, deployment)
             .ok_or(Denial::UnknownDeployment)?;
-        let engine = self
-            .engine(&deployment)
-            .map_err(|_| Denial::UnknownDeployment)?;
+        let engine = self.engine(&deployment).map_err(|_| Denial::UnknownDeployment)?;
         policy::serves(&holder.label, &engine.label)?;
         match self.readiness(&deployment, &engine) {
             Ok(endpoint) => Ok((engine, endpoint)),
-            Err(Unready::NodeNotTrusted { .. }) => {
-                Err(Denial::NodeNotTrusted { node: engine.node })
-            }
+            Err(Unready::NodeNotTrusted { .. }) => Err(Denial::NodeNotTrusted { node: engine.node }),
             Err(Unready::NodeNotFound | Unready::NodeNotReady | Unready::NodeCordoned) => {
                 Err(Denial::NodeNotReady { node: engine.node })
             }
@@ -793,9 +739,7 @@ impl Control {
             });
         }
         if let Some(model) = self.get(&self.inner.stores.models, &started.model) {
-            let now = started
-                .trusted_for
-                .meet(&Label::new(&model.spec.approved_for));
+            let now = started.trusted_for.meet(&Label::new(&model.spec.approved_for));
             policy::serves(&label, &now)?;
         }
         for deployment in self.inner.stores.deployments.state() {
@@ -817,12 +761,7 @@ impl Control {
     /// Ends a started request opened under `key`, whose `answer` is sent or held, and returns
     /// whether its session could still use it. A completion or a failure ends a request once: the
     /// other finds it gone. Ending needs neither a live session nor a current cache.
-    pub fn complete_request(
-        &self,
-        key: &KeyHash,
-        request: u64,
-        answer: Answer,
-    ) -> Result<(), ErrorReply> {
+    pub fn complete_request(&self, key: &KeyHash, request: u64, answer: Answer) -> Result<(), ErrorReply> {
         let mut requests = self.inner.requests.lock();
         let checked = match requests.open.get(&request) {
             Some(r) if r.session == String::from(*key) => match r.started {
@@ -848,23 +787,13 @@ impl Control {
     /// Ends a request opened under `key` that didn't complete, started or not, without checking
     /// it again, and whatever has become of its session, with the kind of `error` its engine
     /// reported, if it reported one.
-    pub fn fail_request(
-        &self,
-        key: &KeyHash,
-        request: u64,
-        error: Option<&str>,
-    ) -> Result<(), ErrorReply> {
+    pub fn fail_request(&self, key: &KeyHash, request: u64, error: Option<&str>) -> Result<(), ErrorReply> {
         self.end_unfinished(key, request, "request_failed", None, error)
     }
 
     /// Ends a request opened under `key` that the gateway refused for `code` once it had opened,
     /// as for a full engine, whatever has become of its session.
-    pub fn refuse_request(
-        &self,
-        key: &KeyHash,
-        request: u64,
-        code: &'static str,
-    ) -> Result<(), ErrorReply> {
+    pub fn refuse_request(&self, key: &KeyHash, request: u64, code: &'static str) -> Result<(), ErrorReply> {
         self.end_unfinished(key, request, "request_refused", Some(code), None)
     }
 
@@ -957,9 +886,7 @@ impl Control {
             let Ok(engine) = self.engine(&deployment) else {
                 continue;
             };
-            let endpoint = services
-                .entry(deployment.spec.engine_service_name.clone())
-                .or_default();
+            let endpoint = services.entry(deployment.spec.engine_service_name.clone()).or_default();
             if endpoint.is_none() {
                 *endpoint = self.endpoint(&deployment, &engine).ok();
             }
@@ -969,9 +896,7 @@ impl Control {
 
     /// How many sessions the cache holds, as `users` counts `User`s: `l8s_sessions`.
     pub fn sessions(&self) -> Option<usize> {
-        self.current()
-            .ok()
-            .map(|()| self.inner.stores.sessions.len())
+        self.current().ok().map(|()| self.inner.stores.sessions.len())
     }
 }
 

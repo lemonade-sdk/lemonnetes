@@ -48,10 +48,7 @@ pub fn lifetime(text: &str) -> Result<SignedDuration, String> {
 }
 
 fn is_key_id(given: &str) -> bool {
-    given.len() == 64
-        && given
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    given.len() == 64 && given.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 fn new_key() -> Result<String, String> {
@@ -86,9 +83,7 @@ fn refusal(error: &kube::Error, doing: &str) -> String {
 fn gateway_refusal(error: &kube::Error, namespace: &str) -> String {
     let doing = format!("finding the gateway in {namespace}");
     match error {
-        kube::Error::Api(status)
-            if status.is_forbidden() && !status.message.contains("cannot impersonate") =>
-        {
+        kube::Error::Api(status) if status.is_forbidden() && !status.message.contains("cannot impersonate") => {
             format!(
                 "{doing}: {OPERATORS} may not read it, as when the gateway is off. Keys need the gateway: turn it on with l8s install --values and a file holding gateway: {{enabled: true}}, or helm upgrade --reset-then-reuse-values --set gateway.enabled=true. The API server said: {}",
                 status.message
@@ -102,10 +97,7 @@ fn gateway_refusal(error: &kube::Error, namespace: &str) -> String {
 async fn max_days(client: Client, namespace: &str) -> Result<i64, String> {
     let gateways: Api<Deployment> = Api::namespaced(client, namespace);
     let listed = gateways
-        .list(
-            &ListParams::default()
-                .labels("app.kubernetes.io/name=l8s,app.kubernetes.io/component=gateway"),
-        )
+        .list(&ListParams::default().labels("app.kubernetes.io/name=l8s,app.kubernetes.io/component=gateway"))
         .await
         .map_err(|e| gateway_refusal(&e, namespace))?;
     let gateway = match listed.items.as_slice() {
@@ -116,10 +108,7 @@ async fn max_days(client: Client, namespace: &str) -> Result<i64, String> {
             ));
         }
         more => {
-            return Err(format!(
-                "{namespace} has {} Lemonnetes gateways, not one",
-                more.len()
-            ));
+            return Err(format!("{namespace} has {} Lemonnetes gateways, not one", more.len()));
         }
     };
     // k8s-openapi's Deployment always has a spec; its pod template's spec is optional.
@@ -162,9 +151,7 @@ pub async fn create_key(
     let owner = match users.get(user).await {
         Ok(owner) => owner,
         Err(kube::Error::Api(status)) if status.is_not_found() => {
-            return Err(format!(
-                "no User {user} in {namespace}: l8s user add {user} makes one"
-            ));
+            return Err(format!("no User {user} in {namespace}: l8s user add {user} makes one"));
         }
         Err(e) => return Err(refusal(&e, &format!("reading User {user}"))),
     };
@@ -218,14 +205,12 @@ fn held(saved: &Path) -> Result<fs::File, String> {
     made.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
-    made.create(saved)
-        .map_err(|e| format!("{}: {e}", saved.display()))?;
+    made.create(saved).map_err(|e| format!("{}: {e}", saved.display()))?;
     let mut name = saved.file_name().unwrap_or_default().to_owned();
     name.push(".lock");
     let path = saved.with_file_name(name);
     let lock = fs::File::create(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    lock.lock()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+    lock.lock().map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(lock)
 }
 
@@ -265,14 +250,10 @@ impl FromStr for KeySecret {
 
     fn from_str(text: &str) -> Result<Self, String> {
         match text.split_once('/') {
-            Some((namespace, name))
-                if !namespace.is_empty() && !name.is_empty() && !name.contains('/') =>
-            {
-                Ok(Self {
-                    namespace: namespace.to_owned(),
-                    name: name.to_owned(),
-                })
-            }
+            Some((namespace, name)) if !namespace.is_empty() && !name.is_empty() && !name.contains('/') => Ok(Self {
+                namespace: namespace.to_owned(),
+                name: name.to_owned(),
+            }),
             _ => Err(format!("{text}: give the Secret as <namespace>/<name>")),
         }
     }
@@ -327,16 +308,10 @@ impl Issuer {
                 .get_opt(&String::from(KeyHash::of(key.trim())))
                 .await
                 .map_err(|e| refusal(&e, &format!("reading the Session of {target}'s key")))?
-                .filter(|s| {
-                    s.metadata.deletion_timestamp.is_none()
-                        && s.spec.expiration_time.0 > Timestamp::now()
-                }),
+                .filter(|s| s.metadata.deletion_timestamp.is_none() && s.spec.expiration_time.0 > Timestamp::now()),
             None => None,
         };
-        Ok(Held {
-            secret: found,
-            live,
-        })
+        Ok(Held { secret: found, live })
     }
 
     /// Issues a key to `user` at `label` into `target`, which holds no live key: `replacing` is
@@ -374,10 +349,10 @@ impl Issuer {
             type_: Some("Opaque".to_owned()),
             ..Secret::default()
         });
-        written.data.get_or_insert_default().insert(
-            SECRET_KEY.to_owned(),
-            ByteString(issued.key.clone().into_bytes()),
-        );
+        written
+            .data
+            .get_or_insert_default()
+            .insert(SECRET_KEY.to_owned(), ByteString(issued.key.clone().into_bytes()));
         let annotations = written.metadata.annotations.get_or_insert_default();
         annotations.insert(ISSUER.to_owned(), self.namespace.clone());
         annotations.insert(EXPIRES.to_owned(), issued.expires_at.to_string());
@@ -413,9 +388,7 @@ impl Issuer {
                 "Would issue a key to {user} at {tags}, expiring at {expires_at}, into Secret {target}; the dry run issued none."
             );
         } else {
-            eprintln!(
-                "Issued a key to {user} at {tags}, expiring at {expires_at}, into Secret {target}."
-            );
+            eprintln!("Issued a key to {user} at {tags}, expiring at {expires_at}, into Secret {target}.");
         }
         Ok(issued)
     }
@@ -430,14 +403,8 @@ impl Issuer {
                 self.namespace
             ));
         };
-        self.write(
-            target,
-            Some(found),
-            holder(&old),
-            old.spec.label.clone(),
-            expires,
-        )
-        .await?;
+        self.write(target, Some(found), holder(&old), old.spec.label.clone(), expires)
+            .await?;
         let id = old.name_any();
         let close = DeleteParams {
             dry_run: self.dry_run,
@@ -502,13 +469,7 @@ pub fn key_to_close() -> Result<String, String> {
     read.map(|()| String::from(KeyHash::of(key.trim())))
 }
 
-pub async fn close_key(
-    client: Client,
-    namespace: &str,
-    saved: &Path,
-    id: String,
-    dry_run: bool,
-) -> Result<(), String> {
+pub async fn close_key(client: Client, namespace: &str, saved: &Path, id: String, dry_run: bool) -> Result<(), String> {
     let sessions = Api::<Session>::namespaced(client, namespace);
     let name = match id {
         id if is_key_id(&id) => id,
@@ -525,9 +486,7 @@ pub async fn close_key(
             match <[String; 1]>::try_from(matching) {
                 Ok([name]) => name,
                 Err(matching) if matching.is_empty() => {
-                    return Err(format!(
-                        "no key's ID starts with {prefix}: l8s key list lists them"
-                    ));
+                    return Err(format!("no key's ID starts with {prefix}: l8s key list lists them"));
                 }
                 Err(matching) => {
                     return Err(format!(
@@ -568,10 +527,7 @@ where
     K: Resource<DynamicType = ()>,
 {
     let request = hyper::Request::get(K::url_path(&(), Some(namespace)))
-        .header(
-            hyper::header::ACCEPT,
-            "application/json;as=Table;v=v1;g=meta.k8s.io",
-        )
+        .header(hyper::header::ACCEPT, "application/json;as=Table;v=v1;g=meta.k8s.io")
         .body(Vec::new())
         .map_err(|e| e.to_string())?;
     let listed: Value = client
@@ -599,31 +555,19 @@ where
             })
             .collect::<Vec<_>>(),
     ];
-    for row in listed
-        .get("rows")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
+    for row in listed.get("rows").and_then(Value::as_array).into_iter().flatten() {
         let cells = row.get("cells").and_then(Value::as_array);
         rows.push(
             columns
                 .iter()
-                .map(
-                    |(at, column)| match cells.and_then(|cells| cells.get(*at)) {
-                        Some(Value::String(date))
-                            if column.get("type").and_then(Value::as_str) == Some("date") =>
-                        {
-                            date.parse::<Timestamp>().map_or_else(
-                                |_| date.clone(),
-                                |then| age(now.duration_since(then).as_secs()),
-                            )
-                        }
-                        Some(Value::String(text)) => text.clone(),
-                        Some(Value::Null) | None => "<none>".to_owned(),
-                        Some(other) => other.to_string(),
-                    },
-                )
+                .map(|(at, column)| match cells.and_then(|cells| cells.get(*at)) {
+                    Some(Value::String(date)) if column.get("type").and_then(Value::as_str) == Some("date") => date
+                        .parse::<Timestamp>()
+                        .map_or_else(|_| date.clone(), |then| age(now.duration_since(then).as_secs())),
+                    Some(Value::String(text)) => text.clone(),
+                    Some(Value::Null) | None => "<none>".to_owned(),
+                    Some(other) => other.to_string(),
+                })
                 .collect(),
         );
     }
@@ -713,10 +657,7 @@ pub async fn remove_user(
         dry_run,
         ..DeleteParams::default()
     };
-    match Api::<User>::namespaced(client, namespace)
-        .delete(name, &params)
-        .await
-    {
+    match Api::<User>::namespaced(client, namespace).delete(name, &params).await {
         Ok(_) => eprintln!("Removed User {name}, and closed all of {name}'s keys."),
         Err(kube::Error::Api(status)) if status.is_not_found() => {
             eprintln!("User {name} was removed already, with all of {name}'s keys.");
@@ -757,9 +698,7 @@ mod tests {
         lock.lock().unwrap();
         let closing = {
             let saved = saved.clone();
-            std::thread::spawn(move || {
-                delete_saved(&saved, |_, key| String::from(KeyHash::of(key)) == old)
-            })
+            std::thread::spawn(move || delete_saved(&saved, |_, key| String::from(KeyHash::of(key)) == old))
         };
         std::thread::sleep(std::time::Duration::from_millis(300));
         let waited = saved.join("alice").exists();
@@ -768,10 +707,7 @@ mod tests {
         closing.join().unwrap().unwrap();
         let kept = fs::read_to_string(saved.join("alice"));
         fs::remove_dir_all(saved.parent().unwrap()).unwrap();
-        assert!(
-            waited,
-            "the close deleted alice's key while another l8s held the lock"
-        );
+        assert!(waited, "the close deleted alice's key while another l8s held the lock");
         assert_eq!(kept.unwrap(), "l8s-new\n");
     }
 
@@ -791,8 +727,7 @@ mod tests {
             (&saved.parent().unwrap().to_owned(), 0o700),
         ] {
             assert_eq!(
-                std::os::unix::fs::PermissionsExt::mode(&fs::metadata(made).unwrap().permissions())
-                    & 0o777,
+                std::os::unix::fs::PermissionsExt::mode(&fs::metadata(made).unwrap().permissions()) & 0o777,
                 mode,
                 "{}",
                 made.display()
@@ -896,10 +831,7 @@ mod tests {
         let impersonation = api_error(
             r#"{"kind":"Status","apiVersion":"v1","metadata":{},"status":"Failure","message":"groups \"l8s:operators\" is forbidden: User \"bob\" cannot impersonate resource \"groups\" in API group \"\" at the cluster scope","reason":"Forbidden","details":{"name":"l8s:operators","kind":"groups"},"code":403}"#,
         );
-        assert!(
-            gateway_refusal(&impersonation, "lemonade")
-                .contains("you may not act in l8s:operators")
-        );
+        assert!(gateway_refusal(&impersonation, "lemonade").contains("you may not act in l8s:operators"));
     }
 
     #[test]

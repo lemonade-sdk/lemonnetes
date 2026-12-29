@@ -85,9 +85,7 @@ fn an_image_or_speech_request_beyond_one_pods_share_of_work_is_refused() {
 #[test]
 fn an_image_of_any_shape_within_the_pixel_budget_is_served_and_others_refused() {
     let size = r#"{"model": "m", "prompt": "p", "size": "$"}"#;
-    let within = [
-        "64x64", "256x256", "1024x576", "576x1024", "768x1344", "2048x512",
-    ];
+    let within = ["64x64", "256x256", "1024x576", "576x1024", "768x1344", "2048x512"];
     checks(ImageGenerations, size, "", &within);
     let beyond = [
         "1024x1088",
@@ -136,9 +134,7 @@ async fn a_form_goes_to_the_engine_rebuilt_from_its_served_parts_with_the_engine
         ],
     );
     let content_type = "multipart/form-data; boundary=b0";
-    let checked = check_form(Transcriptions, Some(content_type), body)
-        .await
-        .unwrap();
+    let checked = check_form(Transcriptions, Some(content_type), body).await.unwrap();
     assert_eq!(checked.model, "Whisper-Tiny");
     assert_eq!(checked.content_type(), content_type);
     let sent = Bytes::from(checked.body_for("user.engine"));
@@ -146,10 +142,7 @@ async fn a_form_goes_to_the_engine_rebuilt_from_its_served_parts_with_the_engine
     let mut read = multer::Multipart::new(sent, "b0");
     let mut parts = Vec::new();
     while let Some(part) = read.next_field().await.unwrap() {
-        let (name, file) = (
-            part.name().unwrap().to_owned(),
-            part.file_name().map(str::to_owned),
-        );
+        let (name, file) = (part.name().unwrap().to_owned(), part.file_name().map(str::to_owned));
         parts.push((name, file, part.bytes().await.unwrap()));
     }
     let file = Some("audio.wav".to_owned());
@@ -166,10 +159,7 @@ async fn a_form_with_a_part_not_served_twice_or_without_a_model_is_refused() {
     let content_type = Some("multipart/form-data; boundary=b0");
     let model = ("model", None, &b"m"[..]);
     for (parts, code) in [
-        (
-            &[model, ("file_path", None, b"/etc/passwd")][..],
-            "field_not_served",
-        ),
+        (&[model, ("file_path", None, b"/etc/passwd")][..], "field_not_served"),
         (&[model, ("model", None, b"other")], "duplicate_field"),
         (&[("file", Some("a.wav"), b"RIFF")], "missing_model"),
         (&[("model", Some("m.wav"), b"m")], "missing_model"),

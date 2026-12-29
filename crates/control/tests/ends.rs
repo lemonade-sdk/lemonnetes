@@ -3,10 +3,7 @@
 
 mod common;
 
-use common::{
-    Captured, DEPLOYMENT, NODE, World, denial, deployment, key_hash, name, put, remove, session,
-    user,
-};
+use common::{Captured, DEPLOYMENT, NODE, World, denial, deployment, key_hash, name, put, remove, session, user};
 use control::policy::Denial;
 use control::{Answer, TraceId};
 use kube::ResourceExt;
@@ -24,10 +21,7 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
         .control
         .dispatch(&key_hash("key-a"), refused, &name(DEPLOYMENT))
         .unwrap();
-    put(
-        &mut world.deployments,
-        deployment(DEPLOYMENT, NODE, &["legal"]),
-    );
+    put(&mut world.deployments, deployment(DEPLOYMENT, NODE, &["legal"]));
     assert_eq!(
         denial(
             world
@@ -42,9 +36,7 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
         world
             .control
             .complete_request(&key_hash("key-a"), refused, Answer::Held),
-        world
-            .control
-            .fail_request(&key_hash("key-a"), refused, None),
+        world.control.fail_request(&key_hash("key-a"), refused, None),
     ] {
         assert_eq!(denial(ended), Denial::UnknownRequest);
     }
@@ -66,11 +58,7 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
         .iter()
         .map(|line| line["l8s.action"].as_str().unwrap().to_owned())
         .collect();
-    assert_eq!(
-        actions,
-        ["request_opened"],
-        "nothing that didn't happen is audited"
-    );
+    assert_eq!(actions, ["request_opened"], "nothing that didn't happen is audited");
 
     // Its session gone, a request still ends, audited by the UIDs it was opened under.
     let bob = user("bob", &["finance"]);
@@ -80,10 +68,7 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
         .unwrap()
         .request;
     remove(&mut world.sessions, session("key-b", &bob, &["finance"]));
-    world
-        .control
-        .fail_request(&key_hash("key-b"), bobs, None)
-        .unwrap();
+    world.control.fail_request(&key_hash("key-b"), bobs, None).unwrap();
     let audit = captured.audit();
     let failed = audit.last().unwrap();
     for (field, value) in [

@@ -5,13 +5,10 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use control::crd::{
-    Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, Session, SessionSpec, Tool,
-    User, UserSpec,
+    Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, Session, SessionSpec, Tool, User, UserSpec,
 };
 use control::policy::Denial;
-use control::{
-    Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, KeyHash, Name, Stores,
-};
+use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, KeyHash, Name, Stores};
 use k8s_openapi::api::core::v1::{Node, NodeCondition, NodeSpec, NodeStatus};
 use k8s_openapi::api::discovery::v1::{Endpoint, EndpointConditions, EndpointPort, EndpointSlice};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
@@ -250,10 +247,7 @@ impl World {
         put(&mut world.sessions, session("key-b", &bob, &["finance"]));
         put(&mut world.users, alice);
         put(&mut world.users, bob);
-        put(
-            &mut world.models,
-            model("qwen3", MODEL, &["finance", "legal"]),
-        );
+        put(&mut world.models, model("qwen3", MODEL, &["finance", "legal"]));
         for (deployment_name, node_name) in [(DEPLOYMENT, NODE), (OTHER_DEPLOYMENT, OTHER_NODE)] {
             put(
                 &mut world.deployments,
@@ -286,8 +280,7 @@ impl World {
 pub fn denial<T: std::fmt::Debug>(result: Result<T, ErrorReply>) -> Denial {
     match result {
         Err(ErrorReply {
-            denial: Some(denial),
-            ..
+            denial: Some(denial), ..
         }) => denial,
         other => panic!("expected a denial, got {other:?}"),
     }

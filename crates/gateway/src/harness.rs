@@ -12,8 +12,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use control::crd::{
-    Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, Session, SessionSpec, Tool,
-    User, UserSpec,
+    Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, Session, SessionSpec, Tool, User, UserSpec,
 };
 use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, KeyHash, Stores};
 use http::header::AUTHORIZATION;
@@ -80,10 +79,7 @@ impl http_body::Body for Stalled {
     type Data = Bytes;
     type Error = Infallible;
 
-    fn poll_frame(
-        self: Pin<&mut Self>,
-        _: &mut Context<'_>,
-    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+    fn poll_frame(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
         self.polled.store(true, Ordering::SeqCst);
         Poll::Pending
     }
@@ -95,22 +91,15 @@ impl http_body::Body for Stalled {
 
 /// An event stream read from `inner`, silent at most `timeout`, with pings if `pings`, and
 /// whether each end was whole.
-pub(crate) fn streamed<B>(
-    inner: B,
-    timeout: Duration,
-    pings: bool,
-) -> (Passed<B>, Arc<StdMutex<Vec<bool>>>) {
+pub(crate) fn streamed<B>(inner: B, timeout: Duration, pings: bool) -> (Passed<B>, Arc<StdMutex<Vec<bool>>>) {
     let ends = Arc::new(StdMutex::new(Vec::new()));
     let seen = Arc::clone(&ends);
     let end: End = Box::new(move |ended| {
         seen.lock().unwrap().push(ended.whole);
         Ok(())
     });
-    let body = Passed::new(inner, timeout, None, Some(end)).events(
-        "Qwen3-0.6B".to_owned(),
-        Namespaced::default(),
-        pings,
-    );
+    let body =
+        Passed::new(inner, timeout, None, Some(end)).events("Qwen3-0.6B".to_owned(), Namespaced::default(), pings);
     (body, ends)
 }
 
@@ -178,9 +167,7 @@ impl World {
         let (nodes, nodes_writer) = reflector::store();
         let (endpoint_slices, slices_writer) = reflector::store();
         let (tools, tools_writer) = reflector::store();
-        let client =
-            kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap()))
-                .unwrap();
+        let client = kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap())).unwrap();
         let stores = Stores {
             users,
             sessions,
@@ -205,19 +192,13 @@ impl World {
 
     /// Every watch listed, and each engine of `registered` registered by the Lemonade at its
     /// engine's address, which takes work only then.
-    pub(crate) fn listed<'a>(
-        self,
-        registered: impl IntoIterator<Item = (&'a Engine, String)>,
-    ) -> Self {
+    pub(crate) fn listed<'a>(self, registered: impl IntoIterator<Item = (&'a Engine, String)>) -> Self {
         self.control.observe::<User>(&Ok(watcher::Event::InitDone));
-        self.control
-            .observe::<Session>(&Ok(watcher::Event::InitDone));
+        self.control.observe::<Session>(&Ok(watcher::Event::InitDone));
         self.control.observe::<Model>(&Ok(watcher::Event::InitDone));
-        self.control
-            .observe::<ModelDeployment>(&Ok(watcher::Event::InitDone));
+        self.control.observe::<ModelDeployment>(&Ok(watcher::Event::InitDone));
         self.control.observe::<Node>(&Ok(watcher::Event::InitDone));
-        self.control
-            .observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
+        self.control.observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
         self.control.observe::<Tool>(&Ok(watcher::Event::InitDone));
         self.control.registrations(
             registered
@@ -242,8 +223,7 @@ impl World {
         let engines: Vec<Engine> = (0..count).map(|_| Engine::bind()).collect();
         let mut world = Self::unlisted();
         for (i, engine) in engines.iter().enumerate() {
-            let (user, mut session, model, mut deployment, mut node, mut slice) =
-                objects(engine.port());
+            let (user, mut session, model, mut deployment, mut node, mut slice) = objects(engine.port());
             if i > 0 {
                 session.metadata.name = Some(String::from(KeyHash::of(OTHER_KEY)));
                 session.metadata.uid = Some("uid-other-session".to_owned());
@@ -279,11 +259,7 @@ impl World {
     /// An engine per label of `labels`, engine-<label>, serving Qwen3-0.6B on node-a, cordoned if
     /// `cordoned`, behind a Service of its own at its engine, and `people`: each a name, the one
     /// label they're cleared for, and their keys there.
-    pub(crate) fn labels(
-        labels: &[&str],
-        people: &[(&str, &str, &[&str])],
-        cordoned: bool,
-    ) -> (Self, Vec<Engine>) {
+    pub(crate) fn labels(labels: &[&str], people: &[(&str, &str, &[&str])], cordoned: bool) -> (Self, Vec<Engine>) {
         let engines: Vec<Engine> = labels.iter().map(|_| Engine::bind()).collect();
         let mut world = Self::unlisted();
         for (i, (label, engine)) in labels.iter().zip(&engines).enumerate() {
@@ -443,10 +419,7 @@ impl Sent {
     pub(crate) async fn answer(mut self, status: u16, content_type: &str, body: &str) {
         let head = format!(
             "HTTP/1.1 {status} {}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\n\r\n",
-            StatusCode::from_u16(status)
-                .unwrap()
-                .canonical_reason()
-                .unwrap_or(""),
+            StatusCode::from_u16(status).unwrap().canonical_reason().unwrap_or(""),
             body.len()
         );
         self.socket.write_all(head.as_bytes()).await.unwrap();
@@ -589,11 +562,7 @@ pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node
 
 /// The requests waiting for a slot of `engine`.
 pub(crate) fn waiting(gateway: &Gateway, engine: &str) -> usize {
-    gateway
-        .waits
-        .lock()
-        .get(engine)
-        .map_or(0, |w| w.waiting.values().sum())
+    gateway.waits.lock().get(engine).map_or(0, |w| w.waiting.values().sum())
 }
 
 /// Asserts that what `logged` holds past its first `at` bytes has one audit line that
@@ -629,8 +598,7 @@ pub(crate) async fn refusal_code(response: Response<Body>) -> String {
 
 pub(crate) const CHAT: &str = r#"{"model": "Qwen3-0.6B", "messages": []}"#;
 /// A chat request of at least 64 bytes, which takes a budget of 128 whole while it's read.
-pub(crate) const LONG_CHAT: &str =
-    r#"{"model": "Qwen3-0.6B", "messages": [{"role": "user", "content": "hello"}]}"#;
+pub(crate) const LONG_CHAT: &str = r#"{"model": "Qwen3-0.6B", "messages": [{"role": "user", "content": "hello"}]}"#;
 
 /// Waits until `ends` holds an end, for at most 5 s.
 pub(crate) async fn ended(ends: &Arc<StdMutex<Vec<bool>>>) -> Vec<bool> {

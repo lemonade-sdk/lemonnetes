@@ -21,9 +21,7 @@ TOOL = {
     },
 }
 ASK = {
-    "messages": [
-        {"role": "user", "content": "What is 7 times 6? Use the multiply tool."}
-    ],
+    "messages": [{"role": "user", "content": "What is 7 times 6? Use the multiply tool."}],
     "temperature": 0,
     "max_tokens": 128,
 }
@@ -58,9 +56,7 @@ def events(gateway: Lemonade, body: dict, key: str) -> list[dict]:
 
 
 @pytest.mark.parametrize("tool_choice", ["auto", "required"])
-def test_a_tool_call_names_the_tool_with_arguments_its_schema_takes(
-    gateway, model, keys, tool_choice
-):
+def test_a_tool_call_names_the_tool_with_arguments_its_schema_takes(gateway, model, keys, tool_choice):
     status, chat, _ = gateway.call(
         "/v1/chat/completions",
         {"model": model, **ASK, "tools": [TOOL], "tool_choice": tool_choice},
@@ -76,12 +72,8 @@ def test_a_tool_call_names_the_tool_with_arguments_its_schema_takes(
     assert arguments["a"] * arguments["b"] == 42, arguments
 
 
-def test_a_streamed_tool_calls_arguments_join_into_json_its_schema_takes(
-    gateway, model, keys
-):
-    streamed = events(
-        gateway, {"model": model, **ASK, "tools": [TOOL]}, keys["finance"]
-    )
+def test_a_streamed_tool_calls_arguments_join_into_json_its_schema_takes(gateway, model, keys):
+    streamed = events(gateway, {"model": model, **ASK, "tools": [TOOL]}, keys["finance"])
     name, arguments = "", ""
     for event in streamed:
         for choice in event["choices"]:
@@ -97,9 +89,7 @@ def test_a_streamed_tool_calls_arguments_join_into_json_its_schema_takes(
     assert called["a"] * called["b"] == 42, called
 
 
-def test_a_json_schema_response_format_holds_the_answer_to_the_schema(
-    gateway, model, keys
-):
+def test_a_json_schema_response_format_holds_the_answer_to_the_schema(gateway, model, keys):
     status, chat, _ = gateway.call(
         "/v1/chat/completions",
         {
@@ -114,9 +104,7 @@ def test_a_json_schema_response_format_holds_the_answer_to_the_schema(
     )
     assert status == 200, chat
     assert chat["choices"][0]["finish_reason"] == "stop", chat
-    fastjsonschema.validate(
-        ANSWER, json.loads(chat["choices"][0]["message"]["content"])
-    )
+    fastjsonschema.validate(ANSWER, json.loads(chat["choices"][0]["message"]["content"]))
 
 
 def test_a_json_object_response_format_answers_with_an_object(gateway, model, keys):
@@ -130,9 +118,7 @@ def test_a_json_object_response_format_answers_with_an_object(gateway, model, ke
     assert isinstance(json.loads(chat["choices"][0]["message"]["content"]), dict), chat
 
 
-def test_the_messages_apis_json_schema_output_holds_the_answer_to_the_schema(
-    gateway, model, keys
-):
+def test_the_messages_apis_json_schema_output_holds_the_answer_to_the_schema(gateway, model, keys):
     status, message, _ = gateway.call(
         "/v1/messages",
         {

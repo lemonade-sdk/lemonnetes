@@ -246,13 +246,7 @@ impl Metrics {
 impl Metrics {
     /// An engine's or agentgateway's status passes through, so one no registry lists counts by
     /// its class alone.
-    pub fn request(
-        &self,
-        route: &'static str,
-        tags: &str,
-        outcome: &'static str,
-        sent: StatusCode,
-    ) {
+    pub fn request(&self, route: &'static str, tags: &str, outcome: &'static str, sent: StatusCode) {
         let code = match sent.canonical_reason() {
             Some(_) => sent.as_str().to_owned(),
             None => format!("{}xx", sent.as_u16() / 100),
@@ -290,11 +284,9 @@ impl Metrics {
         let trace = Trace {
             trace_id: trace_id.to_string(),
         };
-        self.duration.get_or_create(&RouteName { route }).observe(
-            took.as_secs_f64(),
-            Some(trace),
-            None,
-        );
+        self.duration
+            .get_or_create(&RouteName { route })
+            .observe(took.as_secs_f64(), Some(trace), None);
     }
 
     pub fn first_token(&self, agent: bool, after: Duration, trace_id: TraceId) {
@@ -302,11 +294,9 @@ impl Metrics {
         let trace = Trace {
             trace_id: trace_id.to_string(),
         };
-        self.first_token.get_or_create(&Client { kind }).observe(
-            after.as_secs_f64(),
-            Some(trace),
-            None,
-        );
+        self.first_token
+            .get_or_create(&Client { kind })
+            .observe(after.as_secs_f64(), Some(trace), None);
     }
 
     /// Sets the slots of each of `engines` that has them, and once `engines_known`, stops reporting
@@ -326,9 +316,7 @@ impl Metrics {
         }
         if engines_known {
             for gone in slotted.difference(&reported) {
-                self.engine_slots.remove(&EngineName {
-                    engine: gone.clone(),
-                });
+                self.engine_slots.remove(&EngineName { engine: gone.clone() });
             }
             *slotted = reported;
         } else {
@@ -349,24 +337,14 @@ impl Metrics {
             body_budget,
         } = *scrape;
         for route in Route::ALL {
-            drop(self.duration.get_or_create(&RouteName {
-                route: route.as_str(),
-            }));
+            drop(self.duration.get_or_create(&RouteName { route: route.as_str() }));
         }
         self.control_current.set(i64::from(control_current));
-        self.bodies_held
-            .set(i64::try_from(bodies_held).unwrap_or(i64::MAX));
-        self.body_budget
-            .set(i64::try_from(body_budget).unwrap_or(i64::MAX));
+        self.bodies_held.set(i64::try_from(bodies_held).unwrap_or(i64::MAX));
+        self.body_budget.set(i64::try_from(body_budget).unwrap_or(i64::MAX));
         for (family, value) in [
-            (
-                &self.users,
-                users.map(|n| i64::try_from(n).unwrap_or(i64::MAX)),
-            ),
-            (
-                &self.sessions,
-                sessions.map(|n| i64::try_from(n).unwrap_or(i64::MAX)),
-            ),
+            (&self.users, users.map(|n| i64::try_from(n).unwrap_or(i64::MAX))),
+            (&self.sessions, sessions.map(|n| i64::try_from(n).unwrap_or(i64::MAX))),
             (
                 &self.certificate_expires,
                 certificate_expires.map(|at| i64::try_from(at).unwrap_or(i64::MAX)),
@@ -399,10 +377,7 @@ impl Metrics {
             let Some(tags) = engine.tags else {
                 continue;
             };
-            let routes = Route::ALL
-                .map(Route::as_str)
-                .into_iter()
-                .chain([MODELS, TOOLS]);
+            let routes = Route::ALL.map(Route::as_str).into_iter().chain([MODELS, TOOLS]);
             for route in routes {
                 drop(self.requests.get_or_create(&Answered {
                     route,
@@ -421,11 +396,7 @@ impl Metrics {
 }
 
 impl Gateway {
-    pub async fn metrics<B>(
-        &self,
-        request: &Request<B>,
-        certificate_expires: Option<u64>,
-    ) -> Response<Body> {
+    pub async fn metrics<B>(&self, request: &Request<B>, certificate_expires: Option<u64>) -> Response<Body> {
         match (request.method(), request.uri().path()) {
             (&Method::GET, "/metrics") => {}
             (&Method::GET, "/metrics/lemonade") => return self.lemonade_metrics().await,
@@ -438,10 +409,8 @@ impl Gateway {
             .iter()
             .map(|(engine, label)| (engine.clone(), label.to_string()))
             .collect();
-        let mut loads: BTreeMap<String, (usize, usize)> = reported
-            .keys()
-            .map(|engine| (engine.clone(), (0, 0)))
-            .collect();
+        let mut loads: BTreeMap<String, (usize, usize)> =
+            reported.keys().map(|engine| (engine.clone(), (0, 0))).collect();
         for (engine, (admitted, running)) in self.engines.lock().iter() {
             let running = self.config.engine_parallel - running.available_permits();
             let held = self.config.engine_parallel + ENGINE_WAITING - admitted.available_permits();
@@ -469,9 +438,8 @@ impl Gateway {
             sessions: self.control.sessions(),
             control_current: self.control.current().is_ok(),
             certificate_expires,
-            bodies_held: u64::from(self.config.body_budget).saturating_sub(
-                u64::try_from(self.body_budget.available_permits()).unwrap_or(u64::MAX),
-            ),
+            bodies_held: u64::from(self.config.body_budget)
+                .saturating_sub(u64::try_from(self.body_budget.available_permits()).unwrap_or(u64::MAX)),
             body_budget: u64::from(self.config.body_budget),
         });
         full(

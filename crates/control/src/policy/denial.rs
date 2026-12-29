@@ -63,9 +63,7 @@ impl Denial {
     pub fn engine_unavailable(&self) -> bool {
         matches!(
             self,
-            Denial::UnknownDeployment
-                | Denial::DeploymentNotReady { .. }
-                | Denial::NodeNotReady { .. }
+            Denial::UnknownDeployment | Denial::DeploymentNotReady { .. } | Denial::NodeNotReady { .. }
         )
     }
 

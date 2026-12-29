@@ -17,9 +17,7 @@ pub(crate) static FORK: Mutex<()> = Mutex::new(());
 /// l8s's pinned Helm, in the user's own l8s cache, fetched there once, for tests that run real Helm.
 pub(crate) fn helm() -> std::path::PathBuf {
     static FETCHED: Mutex<()> = Mutex::new(());
-    let _once = FETCHED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _once = FETCHED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = crate::cluster::helm::helm_path(&crate::config::Dirs::of_user().unwrap().cache);
     crate::cluster::helm::fetch_helm(&path).unwrap();
     path
@@ -27,8 +25,7 @@ pub(crate) fn helm() -> std::path::PathBuf {
 
 /// A client of the test cluster `L8S_KUBECONFIG` names.
 pub(crate) async fn test_cluster() -> kube::Client {
-    let path = std::env::var("L8S_KUBECONFIG")
-        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+    let path = std::env::var("L8S_KUBECONFIG").expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
     let config = kube::Config::from_custom_kubeconfig(
         kube::config::Kubeconfig::read_from(&path).unwrap(),
         &kube::config::KubeConfigOptions::default(),
@@ -94,11 +91,7 @@ pub(crate) fn model(served_as: &str, approved_for: &[&str]) -> control::crd::Mod
 }
 
 /// Node `name`, an amd64 Linux one on `kernel`, allocating `allocatable` of memory.
-pub(crate) fn node(
-    name: &str,
-    kernel: &str,
-    allocatable: &str,
-) -> k8s_openapi::api::core::v1::Node {
+pub(crate) fn node(name: &str, kernel: &str, allocatable: &str) -> k8s_openapi::api::core::v1::Node {
     serde_json::from_value(serde_json::json!({
         "metadata": {"name": name, "labels": {"kubernetes.io/arch": "amd64"}},
         "status": {

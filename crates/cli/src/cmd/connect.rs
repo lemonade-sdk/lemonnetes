@@ -16,9 +16,7 @@ use rustls_pki_types::CertificateDer;
 use rustls_pki_types::pem::PemObject;
 use serde_json::{Value, json};
 
-use crate::cmd::people::{
-    self, Held, ISSUER, Issuer, KeySecret, SECRET_KEY, create_key, holder, tags,
-};
+use crate::cmd::people::{self, Held, ISSUER, Issuer, KeySecret, SECRET_KEY, create_key, holder, tags};
 use crate::cmd::status::{certified_address, gateway_certificates, gateway_url, service_port};
 use crate::config::Settings;
 use crate::plan::FIELD_MANAGER;
@@ -98,10 +96,7 @@ impl Request {
             metadata: ObjectMeta {
                 name: Some(namespace.clone()),
                 labels: Some(BTreeMap::from([
-                    (
-                        "pod-security.kubernetes.io/enforce".to_owned(),
-                        "restricted".to_owned(),
-                    ),
+                    ("pod-security.kubernetes.io/enforce".to_owned(), "restricted".to_owned()),
                     (GATEWAY_CA_LABEL.to_owned(), "true".to_owned()),
                 ])),
                 ..ObjectMeta::default()
@@ -208,8 +203,7 @@ impl Request {
         };
         let policies = Api::<NetworkPolicy>::namespaced(issuer.own.clone(), namespace);
         if !self.internet {
-            self.close(settings, target, &policies, &force, policy)
-                .await?;
+            self.close(settings, target, &policies, &force, policy).await?;
         }
         let key = match held.live {
             Some(session) => {
@@ -221,13 +215,7 @@ impl Request {
             }
             None => String::from(KeyHash::of(
                 &issuer
-                    .write(
-                        target,
-                        held.secret,
-                        &self.user,
-                        self.label.clone(),
-                        self.expires,
-                    )
+                    .write(target, held.secret, &self.user, self.label.clone(), self.expires)
                     .await?
                     .key,
             )),
@@ -250,23 +238,12 @@ impl Request {
             .map_err(|e| format!("applying ConfigMap {namespace}/{BUNDLE}: {e}"))?;
         eprintln!(
             "{} ConfigMap {namespace}/{BUNDLE}: the gateway's CA, and the {} public ones of Mozilla's list this l8s carries.",
-            if issuer.dry_run {
-                "Would apply"
-            } else {
-                "Applied"
-            },
+            if issuer.dry_run { "Would apply" } else { "Applied" },
             webpki_root_certs::TLS_SERVER_ROOT_CERTS.len()
         );
         if self.internet {
-            self.open(
-                issuer,
-                settings,
-                target,
-                &policies,
-                &force,
-                (&key, excluded),
-            )
-            .await?;
+            self.open(issuer, settings, target, &policies, &force, (&key, excluded))
+                .await?;
         }
         Ok(())
     }
@@ -288,9 +265,7 @@ impl Request {
             serde_json::from_value(network_policy(settings, None)).map_err(|e| e.to_string())?;
         let applied = if version.is_some() {
             closed.metadata.resource_version = version;
-            policies
-                .patch(NETWORK_POLICY, force, &Patch::Apply(&closed))
-                .await
+            policies.patch(NETWORK_POLICY, force, &Patch::Apply(&closed)).await
         } else {
             let create = PostParams {
                 dry_run: force.dry_run,
@@ -306,11 +281,7 @@ impl Request {
         })?;
         eprintln!(
             "{} NetworkPolicy {namespace}/{NETWORK_POLICY}: pods there reach only cluster DNS, the gateway, and each other.",
-            if force.dry_run {
-                "Would apply"
-            } else {
-                "Applied"
-            }
+            if force.dry_run { "Would apply" } else { "Applied" }
         );
         Ok(())
     }
@@ -347,11 +318,7 @@ impl Request {
             if let Some(unsure) = unsure {
                 return Err(
                     match policies
-                        .patch(
-                            NETWORK_POLICY,
-                            force,
-                            &Patch::Apply(&network_policy(settings, None)),
-                        )
+                        .patch(NETWORK_POLICY, force, &Patch::Apply(&network_policy(settings, None)))
                         .await
                     {
                         Ok(_) => format!(
@@ -366,11 +333,7 @@ impl Request {
         }
         eprintln!(
             "{} NetworkPolicy {namespace}/{NETWORK_POLICY}: pods there reach only cluster DNS, the gateway, and each other, and HTTPS outside private addresses.",
-            if issuer.dry_run {
-                "Would apply"
-            } else {
-                "Applied"
-            }
+            if issuer.dry_run { "Would apply" } else { "Applied" }
         );
         Ok(())
     }
@@ -403,8 +366,7 @@ fn network_policy(settings: &Settings, internet: Option<(&str, &[String])>) -> V
     ];
     let mut annotations = BTreeMap::new();
     if let Some((key, excluded)) = internet {
-        let (v6, v4): (Vec<&String>, Vec<&String>) =
-            excluded.iter().partition(|cidr| cidr.contains(':'));
+        let (v6, v4): (Vec<&String>, Vec<&String>) = excluded.iter().partition(|cidr| cidr.contains(':'));
         egress.push(json!({
             "to": [
                 {"ipBlock": {"cidr": "0.0.0.0/0", "except": v4}},
@@ -426,11 +388,7 @@ fn network_policy(settings: &Settings, internet: Option<(&str, &[String])>) -> V
 /// for `internet`, the ranges `--internet` leaves out, once the chart's `MutatingAdmissionPolicy`
 /// is there to give pods that CA; the chart writes those ranges on it, as its download's policy
 /// leaves them out.
-async fn gateway(
-    own: Client,
-    settings: &Settings,
-    internet: bool,
-) -> Result<(String, Vec<u8>, Vec<String>), String> {
+async fn gateway(own: Client, settings: &Settings, internet: bool) -> Result<(String, Vec<u8>, Vec<String>), String> {
     let (ca, leaf) = gateway_certificates(own.clone(), settings).await?;
     let host = settings.gateway_host();
     certified_address(&leaf, std::slice::from_ref(&host)).map_err(|_| {
@@ -528,10 +486,7 @@ mod tests {
             .unwrap();
         let first = CertificateDer::pem_slice_iter(ca).next().unwrap().unwrap();
         assert_eq!(parsed.first(), Some(&first));
-        assert_eq!(
-            parsed.len(),
-            1 + webpki_root_certs::TLS_SERVER_ROOT_CERTS.len()
-        );
+        assert_eq!(parsed.len(), 1 + webpki_root_certs::TLS_SERVER_ROOT_CERTS.len());
         assert!(trusted.starts_with(&gateway) && !trusted.contains('\r'));
         assert!(bundle("not a certificate".as_bytes()).is_err());
     }
@@ -548,12 +503,8 @@ mod tests {
             egress[1]["to"][0]["podSelector"]["matchLabels"]["app.kubernetes.io/instance"],
             "lemonade"
         );
-        assert_eq!(
-            egress[1]["ports"],
-            json!([{"port": "https", "protocol": "TCP"}])
-        );
-        let excluded =
-            ["10.0.0.0/8", "fc00::/7", "203.0.113.0/24", "2001:db8::/32"].map(String::from);
+        assert_eq!(egress[1]["ports"], json!([{"port": "https", "protocol": "TCP"}]));
+        let excluded = ["10.0.0.0/8", "fc00::/7", "203.0.113.0/24", "2001:db8::/32"].map(String::from);
         let open = network_policy(&settings, Some(("0123", &excluded)));
         assert_eq!(open["metadata"]["annotations"][INTERNET_FOR], "0123");
         let https = &open["spec"]["egress"][3];
@@ -630,10 +581,7 @@ mod tests {
         let check = |h: &Held| request.check(&settings, &target, h);
         assert_eq!(check(&held(None, None)), Ok(()));
         assert_eq!(check(&held(stored(Some("lemonade")), None)), Ok(()));
-        assert_eq!(
-            check(&held(stored(Some("lemonade")), session("alice", &[]))),
-            Ok(())
-        );
+        assert_eq!(check(&held(stored(Some("lemonade")), session("alice", &[]))), Ok(()));
         let foreign = check(&held(stored(Some("other")), None)).unwrap_err();
         assert!(
             foreign.starts_with("Secret demo-app/l8s-key holds a key from the install in other,"),
@@ -651,11 +599,7 @@ mod tests {
             unknown.starts_with("Secret demo-app/l8s-key holds a key no install is recorded"),
             "{unknown}"
         );
-        let tagged = check(&held(
-            stored(Some("lemonade")),
-            session("alice", &["finance"]),
-        ))
-        .unwrap_err();
+        let tagged = check(&held(stored(Some("lemonade")), session("alice", &["finance"]))).unwrap_err();
         assert!(
             tagged.starts_with("Secret demo-app/l8s-key holds alice's live key at finance:"),
             "{tagged}"
@@ -666,8 +610,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn a_close_from_a_stale_read_leaves_the_policy_an_internet_run_opened_since() {
-        let kubeconfig = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let kubeconfig = std::env::var("L8S_KUBECONFIG").expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
         let settings = crate::test_support::settings(
             Flags {
                 kubeconfig: Some(kubeconfig.into()),
@@ -710,37 +653,20 @@ mod tests {
             .patch(NETWORK_POLICY, &force, &Patch::Apply(&open("first")))
             .await
             .unwrap();
-        let over_made = request
-            .close(&settings, &target, &policies, &force, None)
-            .await;
+        let over_made = request.close(&settings, &target, &policies, &force, None).await;
         // Read open for a key that has since expired, then opened for a new one.
-        let stale = policies
-            .get(NETWORK_POLICY)
-            .await
-            .unwrap()
-            .resource_version();
+        let stale = policies.get(NETWORK_POLICY).await.unwrap().resource_version();
         policies
             .patch(NETWORK_POLICY, &force, &Patch::Apply(&open("second")))
             .await
             .unwrap();
-        let over_opened = request
-            .close(&settings, &target, &policies, &force, stale)
-            .await;
+        let over_opened = request.close(&settings, &target, &policies, &force, stale).await;
         let kept = policies.get(NETWORK_POLICY).await.unwrap();
         let current = request
-            .close(
-                &settings,
-                &target,
-                &policies,
-                &force,
-                kept.resource_version(),
-            )
+            .close(&settings, &target, &policies, &force, kept.resource_version())
             .await;
         let closed = policies.get(NETWORK_POLICY).await.unwrap();
-        namespaces
-            .delete(&namespace, &DeleteParams::default())
-            .await
-            .unwrap();
+        namespaces.delete(&namespace, &DeleteParams::default()).await.unwrap();
 
         let applied = |key| serde_json::from_value::<NetworkPolicy>(network_policy(&settings, key));
         for refused in [&over_made, &over_opened] {
@@ -752,15 +678,10 @@ mod tests {
                 "{refused}"
             );
         }
-        assert_eq!(
-            kept.annotations().get(INTERNET_FOR).map(String::as_str),
-            Some("second")
-        );
+        assert_eq!(kept.annotations().get(INTERNET_FOR).map(String::as_str), Some("second"));
         assert_eq!(
             kept.spec,
-            serde_json::from_value::<NetworkPolicy>(open("second"))
-                .unwrap()
-                .spec
+            serde_json::from_value::<NetworkPolicy>(open("second")).unwrap().spec
         );
         assert_eq!(current, Ok(()));
         assert!(closed.annotations().get(INTERNET_FOR).is_none());

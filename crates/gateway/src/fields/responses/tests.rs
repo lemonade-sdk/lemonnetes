@@ -8,14 +8,8 @@ use crate::fields::{MAX_ENTRIES, check};
 
 #[test]
 fn responses_are_never_stored() {
-    let sent = sent(
-        Responses,
-        &json!({"model": "m", "input": "hi", "store": true}),
-    );
-    assert_eq!(
-        sent,
-        json!({"model": "user.engine", "input": "hi", "store": false})
-    );
+    let sent = sent(Responses, &json!({"model": "m", "input": "hi", "store": true}));
+    assert_eq!(sent, json!({"model": "user.engine", "input": "hi", "store": false}));
 }
 
 #[test]
@@ -42,8 +36,7 @@ fn input_items_with_their_content_are_served_and_other_types_refused() {
 }
 
 #[test]
-fn a_responses_request_llama_server_would_log_whole_as_it_refused_its_chat_request_is_refused_first()
- {
+fn a_responses_request_llama_server_would_log_whole_as_it_refused_its_chat_request_is_refused_first() {
     let field = r#"{"model": "m", "input": "hi", $}"#;
     let refused = [
         r#""tools": ["secret"]"#,
@@ -98,12 +91,7 @@ fn a_responses_request_llama_server_would_log_whole_as_it_refused_its_chat_reque
     });
     assert_eq!(check_refused(Responses, &replaced.to_string()), "");
     let choice = r#"{"model": "m", "input": "hi", "tool_choice": $, "tools": null}"#;
-    checks(
-        Responses,
-        choice,
-        "",
-        &[r#""auto""#, r#""none""#, r#""required""#],
-    );
+    checks(Responses, choice, "", &[r#""auto""#, r#""none""#, r#""required""#]);
 }
 
 /// A namespace of tools, as Codex sends an MCP server's.
@@ -151,9 +139,8 @@ fn a_namespaces_tools_reach_the_engine_as_functions_of_flat_names_and_so_do_thei
 #[test]
 fn a_namespace_is_refused_unless_its_tools_are_named_functions_with_flat_names_of_their_own() {
     let field = r#"{"model": "m", "input": "hi", "tools": [$]}"#;
-    let namespace = |name: &str, tools: &str| {
-        format!(r#"{{"type": "namespace", "name": "{name}", "tools": [{tools}]}}"#)
-    };
+    let namespace =
+        |name: &str, tools: &str| format!(r#"{{"type": "namespace", "name": "{name}", "tools": [{tools}]}}"#);
     let run = r#"{"type": "function", "name": "run"}"#;
     let refused = [
         namespace("mcp__l8s", r#"{"type": "web_search_preview"}"#),
@@ -192,8 +179,5 @@ fn a_namespaces_tools_count_toward_the_most_tools_a_request_holds() {
         )
     };
     assert_eq!(check_refused(Responses, &tools(MAX_ENTRIES)), "");
-    assert_eq!(
-        check_refused(Responses, &tools(MAX_ENTRIES + 1)),
-        "invalid_body"
-    );
+    assert_eq!(check_refused(Responses, &tools(MAX_ENTRIES + 1)), "invalid_body");
 }
