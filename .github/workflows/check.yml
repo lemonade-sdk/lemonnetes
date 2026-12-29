@@ -1129,13 +1129,11 @@ jobs:
           CODEX_MODEL: Qwen3-4B-Instruct-2507-GGUF
         run: |
           source .github/scripts/annotate-failures.sh "Codex and the code runner"
-          sandbox=$RUNNER_TEMP/sandbox
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/shared-tools.md "## Turn tools on" "$sandbox" --language bash --containing 'sandbox-with-extensions.yaml' --count 2
-          (cd "$RUNNER_TEMP" && bash -euo pipefail "$sandbox/1.sh" && bash -euo pipefail "$sandbox/2.sh")
-          kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
           models=$(yq -o json -I0 '.models + [strenv(CODEX_MODEL)]' deploy/coder/demo.yaml)
           engines=$(yq -o json -I0 '.engines + [{"name": "codex", "model": strenv(CODEX_MODEL), "tags": [], "ctxSize": 32768}]' deploy/coder/demo.yaml)
+          # The e2e action installed agent-sandbox and turned tools on for finance keys; alice's has no tags.
           helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --timeout 30m --reset-then-reuse-values --set tools.enabled=true \
+            --set-json 'tools.codeRunner.approvedFor=[]' --set tools.codeRunner.runSeconds=30 \
             --set-json "models=$models" --set-json "engines=$engines"
           for deploy in $(kubectl -n lemonade get deploy -o name); do
             kubectl -n lemonade rollout status "$deploy" --timeout=15m
@@ -2163,9 +2161,12 @@ jobs:
           made='New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\l8s" | Out-Null'
           # shellcheck disable=SC2016 # PowerShell's $env: variables.
           move='Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force'
+          delete='kubectl delete sessions.l8s.lemonade-server.ai,tools.l8s.lemonade-server.ai -A --all'
           upgrade='.\l8s.exe install --values upgrade.yaml --allow-removal'
-          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$made"$'\n'"$move"$'\n'"$upgrade" ] ||
-            { echo "::error::Upgrade in place no longer runs '$download', '$made', '$move', then '$upgrade' in PowerShell; update this job with it"; exit 1; }
+          rekey='.\l8s.exe key create --user alice'
+          unset='Remove-Item Env:L8S_KEY -ErrorAction SilentlyContinue'
+          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$made"$'\n'"$move"$'\n'"$delete"$'\n'"$upgrade"$'\n'"$rekey"$'\n'"$unset" ] ||
+            { echo "::error::Upgrade in place no longer runs '$download', '$made', '$move', '$delete', '$upgrade', '$rekey', then '$unset' in PowerShell; update this job with it"; exit 1; }
           # The base release's CLI, checked against its SHA256SUMS, in the folder the README downloaded it to.
           work=$RUNNER_TEMP/upgrade && mkdir -p "$work"
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
@@ -2200,7 +2201,10 @@ jobs:
               "Copy-Item '$build' l8s.exe" \
               "$made" \
               "$move" \
+              "$delete" \
               "$upgrade" \
+              "$rekey" \
+              "$unset" \
               '.\l8s.exe key list' \
               '.\l8s.exe env | Invoke-Expression' \
               "Set-Content hello.json '{\"model\": \"Qwen3-4B-Instruct-2507-GGUF\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}]}'" \

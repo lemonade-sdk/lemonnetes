@@ -181,3 +181,35 @@ fn a_namespaces_tools_count_toward_the_most_tools_a_request_holds() {
     assert_eq!(check_refused(Responses, &tools(MAX_ENTRIES)), "");
     assert_eq!(check_refused(Responses, &tools(MAX_ENTRIES + 1)), "invalid_body");
 }
+
+#[test]
+fn a_namespaces_calls_in_the_input_reach_the_engine_flat_whatever_tools_the_request_offers() {
+    let call =
+        r#"{"type": "function_call", "call_id": "c1", "name": "run_code", "namespace": "mcp__l8s", "arguments": "{}"}"#;
+    let flat = json!({"type": "function_call", "call_id": "c1", "name": "mcp__l8s__run_code", "arguments": "{}"});
+    for tools in [
+        "",
+        r#""tools": [], "#,
+        r#""tools": [{"type": "function", "name": "shell"}], "#,
+    ] {
+        let body = format!(r#"{{"model": "m", {tools}"input": [{call}]}}"#);
+        let sent = sent(Responses, &serde_json::from_str(&body).unwrap());
+        assert_eq!(sent["input"][0], flat, "{body}");
+    }
+}
+
+#[test]
+fn a_tool_choice_may_name_a_namespaces_function_by_its_flat_name() {
+    let field = format!(r#"{{"model": "m", "input": "hi", "tools": {CODEX_TOOLS}, "tool_choice": $}}"#);
+    let chosen = [
+        r#"{"type": "function", "function": {"name": "mcp__l8s__run_code"}}"#,
+        r#"{"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{"type": "function", "function": {"name": "mcp__l8s__run_code"}}]}}"#,
+    ];
+    checks(Responses, &field, "", &chosen);
+    checks(
+        Responses,
+        &field,
+        "invalid_body",
+        &[r#"{"type": "function", "function": {"name": "run_code"}}"#],
+    );
+}

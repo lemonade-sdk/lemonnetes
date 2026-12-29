@@ -65,18 +65,24 @@ Rename them in each app's settings too. A model you declared with its own pins k
 
 ## Upgrade in place
 
-In the folder with v0.1.0's `l8s`, download the new one over it, and upgrade with `upgrade.yaml`, keeping the install's other settings:
+In the folder with v0.1.0's `l8s`, download the new one over it, delete the Sessions and Tools it can't read, and upgrade with `upgrade.yaml`, keeping the install's other settings. Then issue each person a new key, as for alice here, and drop an `L8S_KEY` that holds the old one, since `l8s env` prefers it to a saved key:
 
 ```bash
 curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-linux-amd64 && chmod +x l8s
+kubectl delete sessions.l8s.lemonade-server.ai,tools.l8s.lemonade-server.ai -A --all
 ./l8s install --values upgrade.yaml --allow-removal
+./l8s key create --user alice
+unset L8S_KEY
 ```
 
 ```powershell
 curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-windows-amd64.exe
 New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\l8s" | Out-Null
 Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force
+kubectl delete sessions.l8s.lemonade-server.ai,tools.l8s.lemonade-server.ai -A --all
 .\l8s.exe install --values upgrade.yaml --allow-removal
+.\l8s.exe key create --user alice
+Remove-Item Env:L8S_KEY -ErrorAction SilentlyContinue
 ```
 
 On Windows, l8s now keeps its settings in `%LOCALAPPDATA%\l8s`, not `%APPDATA%\l8s`, so the `New-Item` and `Move-Item` lines move v0.1.0's there first.

@@ -243,6 +243,40 @@ fn flattened(tools: &str) -> Result<Option<(String, Namespaced)>, Refusal> {
     Ok(Some((format!("[{}]", out.join(",")), Namespaced(namespaced))))
 }
 
+/// Whether an input item is a function call naming a namespace, read without keeping the items.
+struct NamespacedCalls(bool);
+
+impl<'de> Deserialize<'de> for NamespacedCalls {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Call<'a> {
+            #[serde(rename = "type", borrow)]
+            kind: Option<&'a RawValue>,
+            namespace: Option<IgnoredAny>,
+        }
+        struct Items;
+        impl<'de> Visitor<'de> for Items {
+            type Value = NamespacedCalls;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a list of input items")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Self::Value, A::Error> {
+                let mut found = false;
+                while let Some(call) = items.next_element::<Call<'de>>()? {
+                    found |= call.namespace.is_some()
+                        && call.kind.is_some_and(|kind| {
+                            serde_json::from_str::<String>(kind.get()).is_ok_and(|kind| kind == "function_call")
+                        });
+                }
+                Ok(NamespacedCalls(found))
+            }
+        }
+        deserializer.deserialize_seq(Items)
+    }
+}
+
 /// The input items, each function call of a namespace's function named as the engine knows it.
 struct FlatInput(String);
 
@@ -304,7 +338,7 @@ pub(crate) fn within_responses_shapes<'a>(
 ) -> Result<(Replaced, Namespaced), Refusal> {
     let tools_in = |fields: &[(String, &'a RawValue)]| fields.iter().find(|(k, _)| k == "tools").map(|(_, v)| v.get());
     // extra_params' tools replace those converted from the request's own.
-    let supplied = match tools_in(extra) {
+    let mut supplied = match tools_in(extra) {
         Some(tools) => chat_tool_names(Some(tools)),
         None => tools_in(fields)
             .and_then(|tools| serde_json::from_str::<Option<Vec<ResponsesNamed>>>(tools).ok())
@@ -328,26 +362,34 @@ pub(crate) fn within_responses_shapes<'a>(
             "tools is an array of tools, each of type function with a name of text, its description text, and defer_loading true or false, as llama-server reads them, or of type namespace with a name of at most 64 letters, digits, underscores, and hyphens, and tools of type function: it serves no other type",
         ));
     }
-    let (set, namespaced) = match tools.map(flattened).transpose()?.flatten() {
+    let mut set = Vec::new();
+    let namespaced = match tools.map(flattened).transpose()?.flatten() {
         Some((tools, namespaced)) => {
-            let input = fields
-                .iter()
-                .find(|(k, v)| k == "input" && v.get().starts_with('['))
-                .map(|(_, v)| serde_json::from_str::<FlatInput>(v.get()))
-                .transpose()
-                .map_err(|_| {
-                    Refusal::new(
-                        StatusCode::BAD_REQUEST,
-                        "invalid_body",
-                        "each input item is a JSON object",
-                    )
-                })?;
-            let mut set = vec![("tools", Some(tools))];
-            set.extend(input.map(|FlatInput(input)| ("input", Some(input))));
-            (set, namespaced)
+            set.push(("tools", Some(tools)));
+            if tools_in(extra).is_none() {
+                supplied.extend(namespaced.0.keys().cloned());
+            }
+            namespaced
         }
-        None => (Vec::new(), Namespaced::default()),
+        None => Namespaced::default(),
     };
+    // A continuation offers what tools it likes, and its earlier calls of a namespace's functions
+    // reach the engine flat all the same.
+    let input = fields
+        .iter()
+        .find(|(k, v)| k == "input" && v.get().starts_with('['))
+        .map(|(_, v)| v.get());
+    if let Some(input) = input.filter(|input| serde_json::from_str::<NamespacedCalls>(input).is_ok_and(|calls| calls.0))
+    {
+        let FlatInput(input) = serde_json::from_str(input).map_err(|_| {
+            Refusal::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_body",
+                "each input item is a JSON object",
+            )
+        })?;
+        set.push(("input", Some(input)));
+    }
     // The tool choice and response format go on as they came.
     let copied: Vec<(String, &RawValue)> = fields
         .iter()

@@ -443,10 +443,15 @@ logged proxy-unlocked proxy-helper-ran ||
 # Codex, with the image's codex.toml after the template's model lines, and the gateway as its provider: a command it runs
 # gets neither key, which Codex's own commands would otherwise inherit.
 mkdir "$out/codex" "$out/codex-unlocked"
-codex_config=$(printf 'model = "%s"\nmodel_context_window = 32768\n' "$model"; docker run --rm "$image" cat /etc/claude-code/codex.toml)
+# As the Claude Code sessions' short prompt, short instructions and fewer tools keep a runner's prefill to seconds, where
+# Codex's own took minutes: 2,744 prompt tokens against 10,723 over the session.
+codex_config=$(printf '%s\n' "model = \"$model\"" 'model_context_window = 32768' 'model_instructions_file = "/etc/codex/short.md"' \
+  '[features]' 'multi_agent = false' 'goals = false' 'view_image = false' '[tools]' \
+  'experimental_request_user_input = { enabled = false }'; docker run --rm "$image" cat /etc/claude-code/codex.toml)
 printf '%s\n' "$codex_config" > "$out/codex/config.toml"
 printf '%s\n' "$codex_config" | sed '/^\[shell_environment_policy\]/,$d' > "$out/codex-unlocked/config.toml"
 for dir in codex codex-unlocked; do
+  echo 'You are a coding agent. Use the tool you are given to do exactly what the user asks, then reply briefly.' > "$out/$dir/short.md"
   printf '%s\n' 'model_provider = "l8s"' '[model_providers.l8s]' 'name = "Lemonnetes"' "base_url = \"$url/v1\"" \
     'wire_api = "responses"' '[model_providers.l8s.auth]' 'command = "printenv"' 'args = ["ANTHROPIC_AUTH_TOKEN"]' \
     > "$out/$dir/requirements.toml"
