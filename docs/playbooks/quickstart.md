@@ -126,9 +126,11 @@ Add Qwen3-0.6B-GGUF, a small, fast model. Lemonade keeps serving while it downlo
 l8s models add Qwen3-0.6B-GGUF
 ```
 
-`l8s models list` lists the models your install serves, then each one's engines, with their hosts and whether they're ready:
+`l8s models list` names the models your install declares, then lists those it serves, and each one's engines, with their hosts and whether they're ready:
 
 ```text
+Declared: Qwen3-4B-Instruct-2507-GGUF, Qwen3-0.6B-GGUF
+
 NAME                                           SERVED AS                    RECIPE    APPROVED  AVAILABLE  AGE
 lemonade-qwen3-0.6b-gguf-748be709              Qwen3-0.6B-GGUF              llamacpp  []        True       2m
 lemonade-qwen3-4b-instruct-2507-gguf-1f753630  Qwen3-4B-Instruct-2507-GGUF  llamacpp  []        True       14m

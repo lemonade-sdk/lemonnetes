@@ -547,11 +547,14 @@ pub async fn close_key(
         dry_run,
         ..DeleteParams::default()
     };
-    sessions
-        .delete(&name, &params)
-        .await
-        .map_err(|e| refusal(&e, &format!("closing key {name}")))?;
-    eprintln!("Closed key {name}.");
+    // Control deletes an expired key's Session itself, so a saved copy outlives it.
+    match sessions.delete(&name, &params).await {
+        Ok(_) => eprintln!("Closed key {name}."),
+        Err(kube::Error::Api(status)) if status.is_not_found() => {
+            eprintln!("Key {name} was closed already.");
+        }
+        Err(e) => return Err(refusal(&e, &format!("closing key {name}"))),
+    }
     if dry_run {
         return Ok(());
     }
@@ -710,11 +713,16 @@ pub async fn remove_user(
         dry_run,
         ..DeleteParams::default()
     };
-    Api::<User>::namespaced(client, namespace)
+    match Api::<User>::namespaced(client, namespace)
         .delete(name, &params)
         .await
-        .map_err(|e| refusal(&e, &format!("removing User {name}")))?;
-    eprintln!("Removed User {name}, and closed all of {name}'s keys.");
+    {
+        Ok(_) => eprintln!("Removed User {name}, and closed all of {name}'s keys."),
+        Err(kube::Error::Api(status)) if status.is_not_found() => {
+            eprintln!("User {name} was removed already, with all of {name}'s keys.");
+        }
+        Err(e) => return Err(refusal(&e, &format!("removing User {name}"))),
+    }
     if dry_run {
         return Ok(());
     }

@@ -847,7 +847,8 @@ impl ModelsCommand {
             ModelsCommand::List { .. } => {
                 let client = settings.client(false).await?;
                 out!(
-                    "{}",
+                    "{}\n{}",
+                    models::declared_line(&models::release_values(settings)?),
                     people::printed::<Model>(client.clone(), &settings.namespace).await?
                 );
                 out!(

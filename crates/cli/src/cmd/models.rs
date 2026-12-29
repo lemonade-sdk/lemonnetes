@@ -328,6 +328,22 @@ fn name_of(model: &Value) -> Option<&str> {
         .or_else(|| model.get("name").and_then(Value::as_str))
 }
 
+/// The models the release's `values` declare, with an engine or not, since the chart makes a
+/// Model only for one an engine serves.
+pub fn declared_line(values: &Value) -> String {
+    let names: Vec<&str> = values
+        .get("models")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(name_of)
+        .collect();
+    if names.is_empty() {
+        return "Declared: none\n".to_owned();
+    }
+    format!("Declared: {}\n", names.join(", "))
+}
+
 /// `mib` in GiB, to a tenth, rounded up.
 fn gib(mib: u64) -> String {
     let tenths = (mib * 10).div_ceil(1024);
@@ -765,6 +781,19 @@ mod tests {
         let found = chart_dir(&settings);
         fs::remove_dir_all(&dir).unwrap();
         assert!(found.is_err(), "{found:?}");
+    }
+
+    #[test]
+    fn the_declared_line_names_every_model_the_values_declare_engine_or_not() {
+        let values = serde_json::json!({
+            "models": ["Qwen3-0.6B-GGUF", {"name": "nomic-embed-text-v1-GGUF", "recipe": "llamacpp"}],
+            "engines": [{"name": "chat", "model": "Qwen3-0.6B-GGUF", "tags": []}]
+        });
+        assert_eq!(
+            declared_line(&values),
+            "Declared: Qwen3-0.6B-GGUF, nomic-embed-text-v1-GGUF\n"
+        );
+        assert_eq!(declared_line(&serde_json::json!({})), "Declared: none\n");
     }
 
     fn released() -> Settings {
