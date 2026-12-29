@@ -3525,11 +3525,12 @@ jobs:
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
             # That the team ran the calculator, not its product: the calculator takes only + - * /, and in some runs the
-            # model named another operator, which it refuses, and gave up.
+            # model named another operator, which it refuses, and gave up. The status is the result message's, which
+            # AutoGen Studio sends before it records the run as complete.
             check: >-
-              jq -e '.run.status == "complete" and ([.messages[] | select(.data.type == "ToolCallExecutionEvent") | .data.content[]]
+              jq -e '.messages[-1].status == "complete" and ([.messages[] | select(.data.type == "ToolCallExecutionEvent") | .data.content[]]
               | any(.name == "calculator"))' team.json
-            summary: jq -r '"\([.messages[] | select(.type == "message")] | length) messages, status \(.run.status)"' team.json
+            summary: jq -r '"\([.messages[] | select(.type == "message")] | length) messages, status \(.messages[-1].status)"' team.json
           - playbook: chat
             model: Qwen3-0.6B-GGUF
             # alice's key is at finance, so an engine serves that tag.
