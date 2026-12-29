@@ -2131,9 +2131,10 @@ jobs:
           made='New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\l8s" | Out-Null'
           # shellcheck disable=SC2016 # PowerShell's $env: variables.
           move='Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force'
+          delete='kubectl delete sessions.l8s.lemonade-server.ai,tools.l8s.lemonade-server.ai -A --all'
           upgrade='.\l8s.exe install --values upgrade.yaml --allow-removal'
-          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$made"$'\n'"$move"$'\n'"$upgrade" ] ||
-            { echo "::error::Upgrade in place no longer runs '$download', '$made', '$move', then '$upgrade' in PowerShell; update this job with it"; exit 1; }
+          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$made"$'\n'"$move"$'\n'"$delete"$'\n'"$upgrade" ] ||
+            { echo "::error::Upgrade in place no longer runs '$download', '$made', '$move', '$delete', then '$upgrade' in PowerShell; update this job with it"; exit 1; }
           # The base release's CLI, checked against its SHA256SUMS, in the folder the README downloaded it to.
           work=$RUNNER_TEMP/upgrade && mkdir -p "$work"
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
@@ -2168,7 +2169,9 @@ jobs:
               "Copy-Item '$build' l8s.exe" \
               "$made" \
               "$move" \
+              "$delete" \
               "$upgrade" \
+              '$env:L8S_KEY = .\l8s.exe key create --user alice --print' \
               '.\l8s.exe key list' \
               '.\l8s.exe env | Invoke-Expression' \
               "Set-Content hello.json '{\"model\": \"Qwen3-4B-Instruct-2507-GGUF\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}]}'" \
