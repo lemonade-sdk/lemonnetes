@@ -68,18 +68,18 @@ Rename them in each app's settings too. A model you declared with its own pins k
 In the folder with v0.1.0's `l8s`, download the new one over it, and upgrade with `upgrade.yaml`, keeping the install's other settings:
 
 ```bash
-curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64 && chmod +x l8s
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-linux-amd64 && chmod +x l8s
 ./l8s install --values upgrade.yaml --allow-removal
 ```
 
 ```powershell
-curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-windows-amd64.exe
 New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\l8s" | Out-Null
 Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force
 .\l8s.exe install --values upgrade.yaml --allow-removal
 ```
 
-On Windows, l8s now keeps its settings in `%LOCALAPPDATA%\l8s`, not `%APPDATA%\l8s`, so the `New-Item` and `Move-Item` lines move v0.1.0-alpha's there first.
+On Windows, l8s now keeps its settings in `%LOCALAPPDATA%\l8s`, not `%APPDATA%\l8s`, so the `New-Item` and `Move-Item` lines move v0.1.0's there first.
 
 `--allow-removal` lets it remove the old names, and their engines, which its first step lists. It ends with `l8s: upgraded lemonade with the values given.` With a `backend` of `auto`, `rocm`, or `cuda`, Lemonade stops while the download Job installs the new engine builds; with `cpu` or `vulkan`, it serves until it restarts onto them.
 

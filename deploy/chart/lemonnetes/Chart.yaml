@@ -2,7 +2,7 @@ apiVersion: v2
 name: lemonnetes
 description: "Prototype: Lemonade's server on Kubernetes, on one host or several"
 type: application
-version: 0.1.0-alpha
+version: 0.1.0-alpha.1
 kubeVersion: ">=1.36.0-0"
 home: https://github.com/lemonade-sdk/lemonnetes
 icon: https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/main/docs/assets/brand/mascot.svg
@@ -42,3 +42,47 @@ annotations:
       description: "Breaking: l8s install and l8s join have each amdgpu GPU that can run one process at a time and clear its local memory between processes, and Lemonade starts engines of more than one label on a host only where every GPU does"
     - kind: security
       description: Coder workspaces in their own user namespace
+    - kind: added
+      description: AMD's solution blueprints, twelve AI apps that call your models through the gateway, each with a playbook CI runs
+    - kind: added
+      description: l8s watch, which shows each request through the gateway live, with each engine's busy slots and speed
+    - kind: changed
+      description: "Breaking: l8s key create saves the key for l8s env and prints its path; --print prints the key once and saves nothing"
+    - kind: fixed
+      description: "Breaking: a Model's top_k above 4294967295 is refused at apply, where before control stopped reading every Model and the gateway refused everyone"
+    - kind: fixed
+      description: A CPU-only Lemonade pod starts on an amdgpu host with several labels' engines, where it crash-looped
+    - kind: changed
+      description: Every pod carries Kubernetes's recommended part-of and managed-by labels, so this upgrade restarts each pod once
+    - kind: changed
+      description: "Breaking: Helm 3.17.0 or later, which pulls charts by digest"
+    - kind: changed
+      description: "Breaking: l8s install sets up again only a K3s it created, and refuses a registries.yaml it didn't write; --remove-k3s, --restart-k3s, --quiet, --server-kind, --device-group, and --time-server go"
+    - kind: changed
+      description: "Breaking: a plain helm upgrade --reuse-values from an earlier release is refused, naming the missing value; upgrade with --reset-then-reuse-values, as l8s does"
+    - kind: changed
+      description: "Breaking: values the custom resources would refuse are refused at render: negative quantities, integers past their maximums, tags that don't fit a node label, and a hostKinds kind without its backend"
+    - kind: changed
+      description: "Breaking: --cache-idle-slots is refused for every declared model"
+    - kind: changed
+      description: "Breaking: the gateway drops its l8s_gateway_tokens_total metric, for Lemonade's own token counters, and its L8s-Cold-Start header"
+    - kind: changed
+      description: "Breaking: the gateway's errors follow OpenAI's and Anthropic's: a busy engine is 503 (was 429), an engine timeout 504 (was 502), OpenAI's error types, WWW-Authenticate on a 401, and x-request-id on every answer"
+    - kind: changed
+      description: "Breaking: every gateway setting is required, L8S_POD_NAME among them, which the chart sets: run the gateway image with its own release's chart"
+    - kind: added
+      description: A code label on l8s_gateway_requests_total, and the L8sRequestsFailing alert
+    - kind: security
+      description: "Breaking: the gateway's /mcp refuses a request with an Origin header"
+    - kind: changed
+      description: "Breaking: Kubernetes refuses a PerLabel Tool without internet, and a ModelDeployment without engineServiceName, at apply, where control left them unserved; Ready's reason NotAdmitted is now NotAccepted, and a Tool has no Accepted condition"
+    - kind: changed
+      description: "Breaking: the custom resources' fields follow Kubernetes's API conventions: delete every Session and Tool before upgrading, and issue new keys; l8s install refuses until they're gone"
+    - kind: fixed
+      description: With the gateway off, Lemonade's NetworkPolicy admits helm test's pod
+    - kind: changed
+      description: Lemonade's server v2026.52.0
+    - kind: fixed
+      description: A vLLM model downloads and registers where the download Job or the import sees no GPU, where Lemonade refused it and the install crash-looped
+    - kind: changed
+      description: "Known issue: Lemonade's server can't load a vLLM model offline when its config.json names no quant_method (lemonade-sdk/lemonade#4034)"
