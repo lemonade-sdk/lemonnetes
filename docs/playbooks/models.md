@@ -184,12 +184,12 @@ To configure Lemonade, set values: `backend`, the llama.cpp build (`auto`, `vulk
 
 The catalog marks whether each model thinks, and `l8s models show` says which:
 
-- **`thinking: optional`:** the chat template takes `enable_thinking`, as in Qwen3. Its engines start with thinking off ([why](../design.md#thinking-off-and-each-cards-sampling)).
-- **`thinking: always`:** the card says it always thinks, as for gpt-oss, or gives no reliable way off.
+- **`thinking: Optional`:** the chat template takes `enable_thinking`, as in Qwen3. Its engines start with thinking off ([why](../design.md#thinking-off-and-each-cards-sampling)).
+- **`thinking: Always`:** the card says it always thinks, as for gpt-oss, or gives no reliable way off.
 
 A request turns thinking on with `{"chat_template_kwargs": {"enable_thinking": true}}`, or with a reasoning effort: `reasoning_effort` on `/v1/chat/completions`, or `reasoning.effort` on `/v1/responses`, is off for `none`, `off`, or `minimal`, and on for any other. `thinking` on `/v1/messages` leaves it off. The gateway then fills in the card's sampling for that mode, `thinkingSampling` or `sampling`, in each field the request leaves out.
 
-- **On `/v1/messages`,** Lemonade drops the thinking fields, so for clients such as Claude Code, set `thinking: true` on the engine. The chart takes it only on a `thinking: optional` model.
+- **On `/v1/messages`,** Lemonade drops the thinking fields, so for clients such as Claude Code, set `thinking: true` on the engine. The chart takes it only on a `thinking: Optional` model.
 - **Thinking counts in `max_tokens`:** at 1,024 tokens, 16 of 30 Qwen3.6-35B-A3B answers ran out while thinking ([findings](../findings.md#on-an-r9700-qwen36-35b-a3b-answered-as-accurately-with-thinking-off-as-on-in-three-tasks-with-5-to-29-times-fewer-output-tokens)).
 - **A catalog model's sampling** comes from its card, which [catalog-inputs.json](../../.github/scripts/catalog-inputs.json) links.
 

@@ -512,7 +512,7 @@ tests:
         - Qwen3-0.6B-GGUF
         - name: own
           recipe: llamacpp
-          thinking: optional
+          thinking: Optional
           sampling: {temperature: 0.6, top_k: 20}
           recipeOptions: {llamacpp_args: "--reasoning on --temp 0.2"}
           checkpoints:
@@ -522,7 +522,7 @@ tests:
                 own.gguf: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
         - name: fork
           recipe: llamacpp-hrx
-          thinking: optional
+          thinking: Optional
           sampling: {temperature: 0.6}
           checkpoints:
             main:
@@ -562,7 +562,7 @@ tests:
     asserts:
       - equal:
           path: spec.thinking
-          value: optional
+          value: Optional
       - equal:
           path: spec.sampling
           value: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.5}

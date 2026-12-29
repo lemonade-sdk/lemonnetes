@@ -583,10 +583,10 @@
                     "type": "string"
                   },
                   "thinking": {
-                    "description": "How it thinks before it answers: `optional`, by a chat template that takes\n`enable_thinking`, which the gateway sets from a request's reasoning effort; or `always`.",
+                    "description": "How it thinks before it answers: `Optional`, by a chat template that takes\n`enable_thinking`, which the gateway sets from a request's reasoning effort; or `Always`.",
                     "enum": [
-                      "optional",
-                      "always",
+                      "Optional",
+                      "Always",
                       null
                     ],
                     "nullable": true,

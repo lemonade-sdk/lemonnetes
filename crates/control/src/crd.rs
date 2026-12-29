@@ -182,8 +182,8 @@ pub struct ModelSpec {
     /// here and in its own `trustedFor`, and only sessions of exactly that label.
     #[schemars(with = "Tags")]
     pub approved_for: Vec<String>,
-    /// How it thinks before it answers: `optional`, by a chat template that takes
-    /// `enable_thinking`, which the gateway sets from a request's reasoning effort; or `always`.
+    /// How it thinks before it answers: `Optional`, by a chat template that takes
+    /// `enable_thinking`, which the gateway sets from a request's reasoning effort; or `Always`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking: Option<Thinking>,
     /// Its card's sampling for an answer without thinking: a llamacpp engine starts with it, and
@@ -197,7 +197,6 @@ pub struct ModelSpec {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, JsonSchema)]
-#[serde(rename_all = "lowercase")]
 pub enum Thinking {
     Optional,
     Always,

@@ -604,11 +604,11 @@ def entry(
         if "chat" in model["labels"]:
             # A card that says it always thinks, or gives no reliable way off, wins over the template.
             if card.get("always"):
-                written["thinking"] = "always"
+                written["thinking"] = "Always"
             elif inputs.switches_thinking(repo, next(iter(pinned["main"]["files"]))):
-                written["thinking"] = "optional"
+                written["thinking"] = "Optional"
             # Engines start without thinking where they can, so with the card's set for that mode.
-            optional = written.get("thinking") == "optional"
+            optional = written.get("thinking") == "Optional"
             chosen = {
                 "sampling": (card.get("nonThinking") if optional else None)
                 or card.get("all"),
@@ -649,7 +649,7 @@ def render(models: list[tuple[dict, str]], tag: str) -> str:
         "# file, with its files' size, and a GGUF model its f16 KV cache per token in the layers that attend to the whole",
         "# context, or a comment says why not. A model measured on the CPU has its memory there beyond those, from",
         "# catalog-inputs.json's measured map; the chart serves a model on the CPU only if it has them. thinking:",
-        "# optional marks a model whose chat template takes enable_thinking, and always one whose card says it always",
+        "# Optional marks a model whose chat template takes enable_thinking, and Always one whose card says it always",
         "# thinks or gives no reliable way off. sampling is the card's for how its engines start, and thinkingSampling",
         "# its card's for a request that turns thinking on; catalog-inputs.json links each card.",
         "models:",

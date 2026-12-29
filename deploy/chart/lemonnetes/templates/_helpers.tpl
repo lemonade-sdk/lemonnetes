@@ -763,8 +763,8 @@ changed engine is a new one, and Lemonade never reloads a name with other option
 {{- $batch = printf "-b %s -ub %s" $ubatch $ubatch }}
 {{- end }}
 {{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
-{{- if and $engine.thinking (ne ($model.thinking | default "") "optional") }}
-{{- fail (printf "engine %s sets thinking, but its model, %s, isn't marked thinking: optional, as a model whose chat template takes enable_thinking is" $engine.name $model.name) }}
+{{- if and $engine.thinking (ne ($model.thinking | default "") "Optional") }}
+{{- fail (printf "engine %s sets thinking, but its model, %s, isn't marked thinking: Optional, as a model whose chat template takes enable_thinking is" $engine.name $model.name) }}
 {{- end }}
 {{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" (list $model ($engine.thinking | default false))) $args $batch $flashAttention $cache $slots))) }}
 {{- end }}
@@ -1009,7 +1009,7 @@ is llama-server's default, which a request's own fields override. */}}
 {{- $thinks := index . 1 }}
 {{- if eq $model.recipe "llamacpp" }}
 {{- $args := list }}
-{{- if and (eq ($model.thinking | default "") "optional") (not $thinks) }}
+{{- if and (eq ($model.thinking | default "") "Optional") (not $thinks) }}
 {{- $args = append $args "--reasoning off" }}
 {{- end }}
 {{- $flags := dict "temperature" "--temp" "top_p" "--top-p" "top_k" "--top-k" "min_p" "--min-p" "presence_penalty" "--presence-penalty" }}

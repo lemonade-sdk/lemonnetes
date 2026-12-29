@@ -242,7 +242,7 @@
                 "type": "boolean"
               },
               "thinking": {
-                "enum": ["optional", "always"]
+                "enum": ["Optional", "Always"]
               },
               "sampling": {
                 "$ref": "#/definitions/sampling"
