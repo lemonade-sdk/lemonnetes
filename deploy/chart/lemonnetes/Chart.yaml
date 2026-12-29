@@ -49,7 +49,7 @@ annotations:
     - kind: changed
       description: "Breaking: l8s key create saves the key for l8s env and prints its path; --print prints the key once and saves nothing"
     - kind: fixed
-      description: "Breaking: a Model's top_k above 4294967295 is refused at apply, where before control stopped reading every Model and the gateway refused everyone"
+      description: "Breaking: a Model's top_k above 2147483647 is refused at apply, where before control stopped reading every Model and the gateway refused everyone"
     - kind: fixed
       description: A CPU-only Lemonade pod starts on an amdgpu host with several labels' engines, where it crash-looped
     - kind: changed
