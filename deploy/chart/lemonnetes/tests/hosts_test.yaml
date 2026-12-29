@@ -1205,7 +1205,7 @@ tests:
           path: metadata.name
           value: l8s-lemonade-lemonade-no-node-pods
 
-  - it: mounts no build on a host with no engines, as with no models, since no download Job pushes one then
+  - it: mounts no build on a host with no engines, as with no models, since the download Job pushes none then
     set:
       models: []
       engines: []
@@ -1236,9 +1236,19 @@ tests:
           path: kind
           value: Deployment
           matchMany: true
-      - hasDocuments:
-          count: 0
+      - notExists:
+          path: spec.template.spec.initContainers
         template: download.yaml
+        documentSelector:
+          path: kind
+          value: Job
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'oras push'
+        template: download.yaml
+        documentSelector:
+          path: kind
+          value: Job
 
   - it: counts a Kokoro engine, which runs on the CPU, in a GPU host's memory request and not its GPU memory
     template: deployment.yaml

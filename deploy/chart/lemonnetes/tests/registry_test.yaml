@@ -404,7 +404,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'declared=" l8s/builds/llamacpp/cpu l8s/builds/llamacpp/vulkan l8s/models/ggml-org/gemma-3-4b-it-gguf l8s/models/unsloth/qwen3-0.6b-gguf "\nif \[ -f /record/repositories.txt \]; then\n'
+          pattern: 'declared=" l8s/builds/llamacpp/cpu l8s/builds/llamacpp/vulkan l8s/models/ggml-org/gemma-3-4b-it-gguf l8s/models/unsloth/qwen3-0.6b-gguf "\n\[ -w /record \] \|\| \{ echo "l8s: this release hasn''t downloaded yet, so the registry keeps what it holds"; exit 0; \}\nif \[ -f /record/repositories.txt \]; then\n'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'for prefix in l8s/models l8s/builds; do\n'
@@ -423,6 +423,38 @@ tests:
       - matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: 'mkdir -p /var/lib/lemonade/l8s/registry'
+
+  - it: with no models, still runs the push container alone, which deletes from the registry what no revision since the last declares, and pushes nothing
+    template: download.yaml
+    set:
+      models: []
+      engines: []
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers
+      - notExists:
+          path: spec.podFailurePolicy
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '^set -eu\nregistry=l8s-registry.lemonade.svc:5000\ndeclared="  "\n'
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: data
+            mountPath: /pack
+            subPath: l8s/pack
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: data
+            mountPath: /record
+            subPath: l8s/registry
 
   - it: tags a build by the llama.cpp release settings name, as well as by Lemonade's image
     template: download.yaml

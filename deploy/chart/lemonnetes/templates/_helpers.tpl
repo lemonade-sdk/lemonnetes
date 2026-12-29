@@ -1507,8 +1507,9 @@ its release declares, it also deletes the models and builds that neither those n
 {{- define "l8s.pushContainer" -}}
 {{- $user := index . 1 }}
 {{- $expected := index . 2 }}
+{{- $collects := gt (len .) 3 }}
 {{- $declared := list }}
-{{- if gt (len .) 3 }}
+{{- if $collects }}
 {{- $declared = index . 3 }}
 {{- end }}
 {{- with index . 0 }}
@@ -1519,6 +1520,7 @@ its release declares, it also deletes the models and builds that neither those n
     - -c
     - |
       set -eu
+      {{- if $expected }}
       {{- /* The pack's writer ran downloaded code, so only regular files are read, and only an image the chart expects is pushed. */}}
       odd=$(find /pack \( -type l -o ! -type f ! -type d \) | head -n1)
       [ -z "$odd" ] || { echo "l8s: $odd in the pack is a link or a special file, so nothing is pushed"; exit 1; }
@@ -1546,10 +1548,13 @@ its release declares, it also deletes the models and builds that neither those n
         cd /
         rm -rf "$image"
       done
-      {{- if $declared }}
+      {{- end }}
+      {{- if $collects }}
       {{- /* A revision late, as the models' volume, so a rollback still finds the images it pulls. */}}
       registry=l8s-registry.{{ .Release.Namespace }}.svc:5000
       declared=" {{ $declared | sortAlpha | uniq | join " " }} "
+      {{- /* Its Job's download makes the record's folder, so a release that never downloaded has none to write. */}}
+      [ -w /record ] || { echo "l8s: this release hasn't downloaded yet, so the registry keeps what it holds"; exit 0; }
       if [ -f /record/repositories.txt ]; then
         kept="$declared$(tr '\n' ' ' < /record/repositories.txt) "
         for prefix in l8s/models l8s/builds; do
@@ -1584,9 +1589,11 @@ its release declares, it also deletes the models and builds that neither those n
   securityContext:
     {{- include "l8s.containerSecurityContext" . | nindent 12 }}
   volumeMounts:
+    {{- if $expected }}
     - name: data
       mountPath: /pack
       subPath: l8s/pack
+    {{- end }}
     - name: registry-ca
       mountPath: /etc/l8s-registry
       readOnly: true
@@ -1595,7 +1602,7 @@ its release declares, it also deletes the models and builds that neither those n
       readOnly: true
     - name: tmp
       mountPath: /tmp
-    {{- if $declared }}
+    {{- if $collects }}
     - name: data
       mountPath: /record
       subPath: l8s/registry
