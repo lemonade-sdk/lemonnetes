@@ -283,3 +283,13 @@ fn only_a_call_naming_its_namespace_is_renamed_each_time_and_once() {
     let already = json!({"type": "function_call", "call_id": "c2", "name": "mcp__l8s__run_code", "arguments": "{}"});
     assert_eq!(sent["input"][4], already);
 }
+
+#[test]
+fn extra_params_tool_choice_may_name_a_namespaces_function_by_its_flat_name() {
+    let body = format!(
+        r#"{{"model": "m", "input": "hi", "tools": {CODEX_TOOLS}, "extra_params": {{"tool_choice": {{"type": "function", "function": {{"name": "mcp__l8s__run_code"}}}}}}}}"#
+    );
+    assert_eq!(check_refused(Responses, &body), "");
+    let absent = body.replace("mcp__l8s__run_code", "mcp__other__run_code");
+    assert_eq!(check_refused(Responses, &absent), "invalid_body");
+}
