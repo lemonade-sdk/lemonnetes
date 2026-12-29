@@ -13,7 +13,7 @@ spec:
         name: view
         display:
           name: View
-          description: "With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps and tool sandboxes a person called; Agents' work is Coder workspaces, supervised, and tool sandboxes an agent called, supervised or unattended; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is sandboxes whose caller is unknown, in both People's and Agents' work."
+          description: "With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps; Agents' work is Coder workspaces, supervised; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is tool sandboxes, whose caller isn't known, in both People's and Agents' work."
         allowAllValue: false
         allowMultiple: false
         defaultValue: host
@@ -27,7 +27,7 @@ spec:
                 label: "Serving (shared)"
               - value: "people|unattributed"
                 label: "People's work"
-              - value: "agents-supervised|agents-unattended|unattributed"
+              - value: "agents-supervised|unattributed"
                 label: "Agents' work"
               - value: system
                 label: Lemonnetes system
@@ -35,7 +35,7 @@ spec:
   panels:
     cpu:
       name: "CPU"
-      description: "CPU cores in use on each host, by the View's scope. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps and tool sandboxes a person called; Agents' work is Coder workspaces, supervised, and tool sandboxes an agent called, supervised or unattended; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is sandboxes whose caller is unknown, in both People's and Agents' work."
+      description: "CPU cores in use on each host, by the View's scope. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps; Agents' work is Coder workspaces, supervised; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is tool sandboxes, whose caller isn't known, in both People's and Agents' work."
       chart: TimeSeriesChart
       spec:
         legend:
@@ -50,7 +50,7 @@ spec:
           query: "l8s:scope_cpu_cores:rate5m{scope=~\"$view\"}"
     memory:
       name: "Memory"
-      description: "Memory in use on each host, by the View's scope: for pods, their working set. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps and tool sandboxes a person called; Agents' work is Coder workspaces, supervised, and tool sandboxes an agent called, supervised or unattended; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is sandboxes whose caller is unknown, in both People's and Agents' work."
+      description: "Memory in use on each host, by the View's scope: for pods, their working set. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps; Agents' work is Coder workspaces, supervised; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is tool sandboxes, whose caller isn't known, in both People's and Agents' work."
       chart: TimeSeriesChart
       spec:
         legend:
@@ -291,7 +291,7 @@ spec:
         - query: "sum(l8s_gateway_engine_requests{state=\"waiting\"})"
     longest-wait:
       name: "Longest wait"
-      description: "Through the gateway: the longest wait for a slot at any engine in the last 5 minutes, counting requests still waiting. Yellow from 150 s, red from 300 s, the default gateway.slotWaitSeconds, after which a request is refused as engine_busy."
+      description: "Through the gateway: the longest any request had waited for a slot at any engine, as scraped in the last 5 minutes. Yellow from 150 s, red from 300 s, the default gateway.slotWaitSeconds, after which a request is refused as engine_busy."
       chart: StatChart
       spec:
         calculation: last-number
@@ -306,7 +306,7 @@ spec:
           - value: 300
             color: '#C42B2B'
       queries:
-        - query: "max(l8s_gateway_engine_longest_wait_seconds)"
+        - query: "max(max_over_time(l8s_gateway_engine_longest_wait_seconds[5m]))"
     gpu-fit:
       name: "GPU memory"
       description: "Whole host: the fullest AMD GPU's memory in use, of the pool holding most of it: GTT on an APU such as a Strix Halo, VRAM on a discrete GPU or an APU with a large carve-out. Yellow from 85%, red from 95%, where the next model may not fit. Empty on hosts without one."
@@ -643,7 +643,7 @@ spec:
         - query: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m and on (namespace, pod, container) (kube_pod_container_state_started > time() - 900)) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
     engine-wait:
       name: "Wait for an engine"
-      description: "Through the gateway: how long requests admitted to each engine waited for one of its slots, at p50 and p95 over 5 minutes, and the longest wait in the last 5 minutes, counting requests still waiting; a request that waits gateway.slotWaitSeconds, 300 s by default, is refused as engine_busy and counts here too. A quiet stretch leaves a gap in the 5-minute percentiles, while the 24-hour line keeps the day's value; empty only after a day without requests."
+      description: "Through the gateway: how long requests admitted to each engine waited for one of its slots, at p50 and p95 over 5 minutes, and the longest any waiting request had waited, as scraped in the last 5 minutes; a request that waits gateway.slotWaitSeconds, 300 s by default, is refused as engine_busy and counts here too. A quiet stretch leaves a gap in the 5-minute percentiles, while the 24-hour line keeps the day's value; empty only after a day without requests."
       chart: TimeSeriesChart
       spec:
         legend:
@@ -666,7 +666,7 @@ spec:
         - seriesNameFormat: "{{engine}} p95 over 24 h"
           query: "histogram_quantile(0.95, sum by (engine, le) (rate(l8s_gateway_engine_wait_seconds_bucket[24h]))) >= 0"
         - seriesNameFormat: "{{engine}} longest in 5 min"
-          query: "max by (engine) (l8s_gateway_engine_longest_wait_seconds)"
+          query: "max by (engine) (max_over_time(l8s_gateway_engine_longest_wait_seconds[5m]))"
     duration:
       name: "Time to answer"
       description: "Through the gateway: from a request's arrival at the gateway to the end of its engine's answer, by route, at p50 and p95 over 5 minutes. A quiet stretch leaves a gap in the 5-minute lines, while the 24-hour line keeps the day's value; empty only after a day without requests."

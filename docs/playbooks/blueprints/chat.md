@@ -2,14 +2,10 @@
 
 Give people a chat page that calls your models through the gateway. AMD's [llm-chat](https://github.com/amd-enterprise-ai/solution-blueprints/tree/e2126f78c665c4fe9715a153b92ff795023e2c76/solution-blueprints/llm-chat) blueprint is Open WebUI with its own model server. On Lemonnetes, two chat apps call the gateway instead, and differ in whose key a chat runs with:
 
-- **Open WebUI** is for one person, or a group that may share a key and its tags. It has one key for the install, in the namespace's Secret, and everyone signed in acts as its person, at its tags, so the gateway's audit logs every chat under that person. You reach it through a port-forward, or an HTTPS address of your own. It shows images in answers only from Open WebUI, by its own header. Idle after chats on kind, it used 722 MiB.
-- **LibreChat** is for several people, each at their own tags. Each person enters their own key, which LibreChat keeps in MongoDB, encrypted, so the audit logs each chat under the person who sent it. You reach it at an HTTPS address, through an Envoy in its namespace. It shows images in answers only from LibreChat, by Envoy's header, so only through Envoy. Idle after chats on kind, its three pods used 632 MiB.
+- **Open WebUI** is for one person, or a group that may [share a key](../connect-apps.md#open-webui) and its tags. Install it as [Connect apps](../connect-apps.md#open-webui) says; for bob's own tags, install a second one with his key, in its own namespace.
+- **LibreChat** is for several people, each at their own tags. Each person enters their own key, which LibreChat keeps encrypted, so the audit logs each chat under the person who sent it. You reach it at an HTTPS address, through an Envoy in its namespace.
 
 Checked with Open WebUI 0.13.5, from its chart 18.5.0, and LibreChat 0.8.9, from its chart 3.2.4, on kind, on the CPU.
-
-## Open WebUI
-
-Install it as [Connect apps](../connect-apps.md#open-webui) says; it needs nothing more. It sends the namespace's key for everyone signed in: on kind, the audit recorded alice's and bob's chats both under alice, the key's person. For bob's own tags, install a second Open WebUI with his key, in its own namespace.
 
 ## What LibreChat needs
 
@@ -122,21 +118,17 @@ It prints `User created successfully!`.
 
 2. alice signs in, opens the model menu at the top left, points at **Lemonnetes**, and clicks its gear, **Set API Key**. She pastes the key, picks **in 30 days** for its expiration in place of the default 12 hours, and presses **Submit**.
 
-**What you should see:** the model menu lists the models her key reaches, and the gateway's audit records her chats under alice, at `finance`, on that tag's engine.
-
-When a key closes or expires, the next answer is an error ending in `401 send a key that is open and unexpired`. Issue a new key, entered the same way.
+**What you should see:** the model menu lists the models her key reaches, and the gateway's audit records her chats under alice, at `finance`, on that tag's engine. When a key closes or expires, the next answer is an error ending in `401 send a key that is open and unexpired`. Issue a new key, entered the same way.
 
 ## Reach it
 
-People reach LibreChat through Envoy's Service, a LoadBalancer on port 443 with `externalTrafficPolicy: Local`. Only the node running Envoy's pod answers, so point the certificate's name at it (`kubectl -n "$ns" get pod -l app.kubernetes.io/name=envoy -o wide`), and move the name if the pod moves. `Local` keeps each browser's address, which LibreChat's limit of 7 sign-ins in 5 minutes per address needs.
+People reach LibreChat through Envoy's Service, a LoadBalancer on port 443 with `externalTrafficPolicy: Local`, which keeps each browser's address for LibreChat's limit of 7 sign-ins in 5 minutes per address. Only the node running Envoy's pod answers, so point the certificate's name at it (`kubectl -n "$ns" get pod -l app.kubernetes.io/name=envoy -o wide`), and move the name if the pod moves.
 
-Without a LoadBalancer, as on kind, forward Envoy's port and open `https://localhost:8443`. On Windows, run it in a second PowerShell window, without `>/dev/null &`:
+Without a LoadBalancer, as on kind, forward Envoy's port and open `https://localhost:8443`. Everyone then shares one address, and so the 7 sign-ins. Never forward LibreChat's own port, which skips Envoy's policy. On Windows, run it in a second PowerShell window, without `>/dev/null &`:
 
 ```bash
 kubectl -n "$ns" port-forward svc/envoy 8443:443 >/dev/null &
 ```
-
-Through a port-forward, everyone shares one address, and so the 7 sign-ins. Never forward LibreChat's own port, which skips Envoy's policy.
 
 To replace the certificate, replace the `chat-tls` Secret, and restart Envoy, in either shell:
 
@@ -166,39 +158,18 @@ echo "$answer"
 
 ## How LibreChat is wired
 
-[deploy/blueprints/chat](../../../deploy/blueprints/chat) installs three pods, each without root, under restricted Pod Security, with a read-only root file system and no Kubernetes token:
+[deploy/blueprints/chat](../../../deploy/blueprints/chat) installs LibreChat, MongoDB 8.0, and Envoy, each without root, under restricted Pod Security, with a read-only root file system and no Kubernetes token. LibreChat's one endpoint, `Lemonnetes`, is the gateway; its agents, MCP servers, web and file search, marketplace, and shared links are off.
 
-- **LibreChat,** from its chart, with the image pinned by digest. Its one endpoint, `Lemonnetes`, is the gateway. Agents, MCP servers, web and file search, the marketplace, and shared links are off, and its own Content Security Policy is on. Its liveness probe waits 5 minutes to start.
-- **MongoDB 8.0,** in place of the chart's, whose Bitnami images are frozen: for accounts, chats, and keys, with a password, a 2 GiB volume, and a 256 MiB cache, in [mongodb.yaml](../../../deploy/blueprints/chat/mongodb.yaml).
-- **Envoy,** the front door, the same Envoy image as the key sidecar: it serves HTTPS on port 443 with your certificate, and adds a second Content Security Policy to every response: `img-src 'self' data: blob:; media-src 'self' data: blob:`.
-- **NetworkPolicies:** only Envoy takes connections from outside the namespace, on its HTTPS port.
-
-**Why a second policy:** a model steered by a document or web page can write a Markdown image whose URL carries the chat, which the browser, unlimited by NetworkPolicies, fetches. LibreChat's own policy allows images from any HTTPS site, and browsers enforce every policy a page carries, so Envoy's narrows it. On kind, Chromium blocked such an image through Envoy, with reason `csp`, and fetched it through a port-forward to LibreChat.
-
-What stays in the namespace:
-
-- **The chats,** in MongoDB, as plain text, readable by anyone who reads its volume. MongoDB deletes each 720 hours after it starts.
+- **Envoy** is the only pod that takes connections from outside the namespace. It serves HTTPS on port 443 with your certificate, and adds a Content Security Policy that allows images only from `'self'`, `data:`, and `blob:`, so a model steered by a document can't leak a chat through a Markdown image's URL.
+- **The chats,** in MongoDB's 2 GiB volume, as plain text, readable by anyone who reads its volume. MongoDB deletes each 720 hours after it starts.
 - **The keys,** in MongoDB, encrypted with `CREDS_KEY`, from the `librechat-credentials-env` Secret. Anyone who reads both can use every person's key, so keep the namespace's Secrets to the people who run LibreChat.
 - **Files:** pictures go to a 1 GiB volume, and other files to an emptyDir at `/app/uploads`, which a restart empties.
-
-Good to know:
-
 - **No internet, and no stray DNS lookups,** which NetworkPolicies can't stop. `NPM_CONFIG_UPDATE_NOTIFIER` stops LibreChat's npm update check, `/etc/mongosh.conf`, in [mongodb.yaml](../../../deploy/blueprints/chat/mongodb.yaml), stops mongosh's telemetry, update check, and snippet index, and the pods name each Service in full, as `<service>.<namespace>.svc`. On kind, from the install through a chat, no lookup left the cluster.
-- **Memory under load:** on kind, on the CPU, with Qwen3-0.6B-GGUF engines, alice and bob each chatting in 10 tabs at once, sampled for 330 seconds:
-
-  | Pod | Idle after chats, MiB | Most under load, MiB |
-  | --- | --- | --- |
-  | Open WebUI | 722 | 751 |
-  | LibreChat | 403 | 594 |
-  | MongoDB | 205 | 314 |
-  | Envoy | 24 | 35 |
 
 ## Remove it
 
-Delete the namespace, with LibreChat's volumes, accounts, chats, and stored keys:
+Delete the namespace, with LibreChat's volumes, accounts, chats, and stored keys. People's own keys stay open until they expire; close each with `l8s key close`, by its ID from `l8s key list`.
 
 ```bash
 kubectl delete namespace "$ns"
 ```
-
-People's own keys stay open until they expire. Close each with `l8s key close`, by its ID from `l8s key list`.

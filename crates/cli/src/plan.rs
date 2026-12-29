@@ -2184,7 +2184,7 @@ mod tests {
             "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
             "kind": "ModelDeployment",
             "metadata": {"name": "waits", "labels": {"l8s-test": "engines"}},
-            "spec": {"node": "node-a", "model": "m", "trustedFor": []}
+            "spec": {"node": "node-a", "model": "m", "trustedFor": [], "engineService": {"name": "lemonade"}}
         }))
         .unwrap();
         let api: Api<ModelDeployment> = Api::namespaced(client.clone(), namespace);
@@ -2665,7 +2665,7 @@ mod tests {
                 "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
                 "kind": "ModelDeployment",
                 "metadata": {"name": name},
-                "spec": {"node": "node-a", "model": "m", "trustedFor": []},
+                "spec": {"node": "node-a", "model": "m", "trustedFor": [], "engineService": {"name": "lemonade"}},
                 "status": {"conditions": ready.map_or_else(Vec::new, |(status, reason)| vec![serde_json::json!({
                     "type": "Ready", "status": status, "reason": reason, "message": "why",
                     "lastTransitionTime": "2026-12-16T00:00:00Z"

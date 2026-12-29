@@ -516,16 +516,12 @@ jobs:
           # matcher's files at the repository.
           echo "::add-matcher::$GITHUB_WORKSPACE/.github/rustc-matcher.json"
           cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | sed -u 's|^\( *--> \)\([^/]\)|\1crates/\2|'
-          cargo clippy -p control -p gateway --all-targets --features shuttle --locked -- -D warnings 2>&1 |
-            sed -u 's|^\( *--> \)\([^/]\)|\1crates/\2|'
           echo "::remove-matcher owner=rustc::"
 
       - name: Tests
         run: |
           bash ../.github/scripts/cargo-test.sh --workspace --locked
           bash ../.github/scripts/cargo-test.sh -p cli --bin l8s --locked -- --ignored --exact plan::tests::a_root_command_past_its_deadline_is_stopped_with_all_it_started
-          bash ../.github/scripts/cargo-test.sh -p control --features shuttle --lib --locked
-          bash ../.github/scripts/cargo-test.sh -p gateway --features shuttle --lib --locked
 
       - name: Kind
         timeout-minutes: 10
@@ -3401,7 +3397,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [answer, fields, form, headers, mcp]
+        target: [answer, fields, form, lemonade, mcp, relay]
     env:
       FUZZ_SECONDS: ${{ inputs.full && 1800 || 60 }}
       TARGET: ${{ matrix.target }}

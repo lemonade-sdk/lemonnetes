@@ -38,7 +38,7 @@ def test_a_failure_of_its_engine_doesnt_pass_as_the_removal():
         answer(REMOVING + 1, 502, "engine_unreachable"), REMOVING
     )
     assert not ended_as_a_removal_allows(
-        answer(REMOVING + 1, 502, "engine_timeout"), REMOVING
+        answer(REMOVING + 1, 504, "engine_timeout"), REMOVING
     )
 
 

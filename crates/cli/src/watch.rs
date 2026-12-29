@@ -547,7 +547,7 @@ impl Engine {
             model: model.map_or_else(|| engine.spec.model.clone(), |m| m.spec.name.clone()),
             tags: status::engine_tags(&engine, model),
             speed: speeds.get(&name).copied(),
-            service: engine.spec.engine_service.map(|s| s.name),
+            service: Some(engine.spec.engine_service.name),
             host: engine.spec.node,
         }
     }
@@ -950,7 +950,7 @@ mod tests {
             "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
             "kind": "ModelDeployment",
             "metadata": {"name": "lemonade-finance-1"},
-            "spec": {"node": "host-1", "model": "qwen-model", "trustedFor": trusted_for}
+            "spec": {"node": "host-1", "model": "qwen-model", "trustedFor": trusted_for, "engineService": {"name": "lemonade"}}
         }))
         .unwrap()
     }

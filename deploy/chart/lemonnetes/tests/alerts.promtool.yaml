@@ -231,3 +231,50 @@ tests:
               summary: "The gateway lemonade/lemonade-gateway hasn't answered Prometheus for 5 minutes, so no request reaches an engine."
               description: "l8s status shows the gateway's pod: crash-looping, unscheduled, or its image not pulled."
               runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/dashboards.md#what-each-graph-shows
+  - name: more than 5% of requests answered with a 5xx for 10 minutes
+    interval: 1m
+    input_series:
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", route="chat_completions", tags="finance", outcome="ok", code="200"}
+        values: 0+60x30
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", route="chat_completions", tags="finance", outcome="engine_unreachable", code="502"}
+        values: 0+3x30
+      # A status no registry lists counts by its class.
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", route="chat_completions", tags="finance", outcome="engine_error", code="5xx"}
+        values: 0+3x30
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: L8sRequestsFailing
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: L8sRequestsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              namespace: lemonade
+            exp_annotations:
+              summary: "9.091% of the requests in lemonade have been answered with a 5xx for 10 minutes; Troubleshooting's table names each code's cause."
+              description: "Troubleshooting's table of the gateway's errors gives each code's cause and fix, such as engine_error for an error Lemonade answered."
+              runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/troubleshooting.md#errors-from-the-gateway
+  - name: 5xx under 5%, and 4xx at any share, stay quiet
+    interval: 1m
+    input_series:
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", route="chat_completions", tags="finance", outcome="ok", code="200"}
+        values: 0+60x30
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", route="chat_completions", tags="finance", outcome="engine_error", code="500"}
+        values: 0+2x30
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", route="chat_completions", tags="finance", outcome="invalid_json", code="400"}
+        values: 0+60x30
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: L8sRequestsFailing
+        exp_alerts: []
+  - name: every request failing, under the floor of one every 20 seconds, stays quiet
+    interval: 1m
+    input_series:
+      # One request every 30 seconds, each a 503.
+      - series: l8s_gateway_requests_total{namespace="lemonade", pod="lemonade-gateway-a", route="messages", tags="", outcome="not_ready", code="503"}
+        values: 0+2x30
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: L8sRequestsFailing
+        exp_alerts: []

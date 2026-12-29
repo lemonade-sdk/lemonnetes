@@ -7,6 +7,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 
 use control::crd::{Model, ModelDeployment, ResourceStatus};
+use control::policy::Label;
 use futures::{AsyncBufReadExt, TryStreamExt};
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::batch::v1::Job;
@@ -14,7 +15,6 @@ use k8s_openapi::api::core::v1::{ConfigMap, Node, Pod, Secret, Service};
 use k8s_openapi::jiff::Timestamp;
 use kube::api::{ListParams, LogParams};
 use kube::{Api, Client, ResourceExt};
-use policy::Label;
 use tokio::net::TcpListener;
 use x509_cert::der::Decode;
 
@@ -1473,7 +1473,7 @@ mod tests {
                 "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
                 "kind": "ModelDeployment",
                 "metadata": {"name": "lemonade-qwen-1"},
-                "spec": {"node": "host-1", "model": "qwen-model", "trustedFor": trusted_for}
+                "spec": {"node": "host-1", "model": "qwen-model", "trustedFor": trusted_for, "engineService": {"name": "lemonade"}}
             }))
             .unwrap();
             let models = BTreeMap::from([("qwen-model".to_owned(), model(approved_for))]);
@@ -1506,7 +1506,7 @@ mod tests {
                 "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
                 "kind": "ModelDeployment",
                 "metadata": {"name": name},
-                "spec": {"node": node, "model": "qwen-model", "trustedFor": []},
+                "spec": {"node": node, "model": "qwen-model", "trustedFor": [], "engineService": {"name": "lemonade"}},
                 "status": {"conditions": [{
                     "type": "Ready", "status": ready, "reason": "r", "message": "loading",
                     "lastTransitionTime": "2026-12-07T00:00:00Z"
@@ -1580,7 +1580,7 @@ mod tests {
             "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
             "kind": "ModelDeployment",
             "metadata": {"name": "lemonade-qwen"},
-            "spec": {"node": "host-1", "model": "qwen-model", "trustedFor": []},
+            "spec": {"node": "host-1", "model": "qwen-model", "trustedFor": [], "engineService": {"name": "lemonade"}},
             "status": {"conditions": [{
                 "type": "Ready", "status": "False", "reason": "NotRegistered",
                 "message": "the Lemonade at 10.0.0.9:13305 hasn't registered it: its pod's register container logs say why, such as its model's files not matching their pins",

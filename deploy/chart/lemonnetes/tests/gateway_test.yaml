@@ -166,6 +166,9 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: L8S_DRAIN_SECONDS, value: "600"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
 
   - it: rolls the gateway out new pod first, and lets the old one leave its Services, then drain its answers
     template: gateway.yaml

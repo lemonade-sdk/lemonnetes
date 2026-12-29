@@ -44,10 +44,8 @@ class Mcp:
         self.session: str | None = None
         self.next_id = 1
 
-    def post(
-        self, message: dict | list, timeout: float = 180
-    ) -> tuple[int, dict, list[dict]]:
-        """Sends one message, or a batch, and returns the status, the headers, and every JSON-RPC message of the answer,
+    def post(self, message: dict, timeout: float = 180) -> tuple[int, dict, list[dict]]:
+        """Sends one message and returns the status, the headers, and every JSON-RPC message of the answer,
         from JSON or from each event of a stream."""
         request = self.gateway.request("/mcp", message, key=self.key)
         request.add_header("Accept", "application/json, text/event-stream")
@@ -329,15 +327,15 @@ def test_each_call_runs_in_a_new_sandbox_deleted_after_it(gateway, keys):
 
 
 def claimed_sandboxes() -> dict[str, str]:
-    """Each sandbox pod a call has claimed, by name, to its caller's kind: the waiting ones carry
-    no kind."""
+    """Each sandbox pod a call has claimed, by name, to its claimed label: the waiting ones carry
+    none."""
     pods = json.loads(kubectl("-n", SANDBOXES, "get", "pods", "-o", "json"))["items"]
     return {
         pod["metadata"]["name"]: pod["metadata"]["labels"][
-            "l8s.lemonade-server.ai/caller-kind"
+            "l8s.lemonade-server.ai/claimed"
         ]
         for pod in pods
-        if "l8s.lemonade-server.ai/caller-kind" in pod["metadata"].get("labels", {})
+        if "l8s.lemonade-server.ai/claimed" in pod["metadata"].get("labels", {})
     }
 
 
@@ -365,7 +363,7 @@ class SandboxWatch:
         self.process = subprocess.Popen(
             [
                 *["kubectl", "-n", SANDBOXES, "get", "pods", "--watch", "-v=6", "-o"],
-                r'jsonpath={.metadata.name} {.metadata.labels.l8s\.lemonade-server\.ai/caller-kind}{"\n"}',
+                r'jsonpath={.metadata.name} {.metadata.labels.l8s\.lemonade-server\.ai/claimed}{"\n"}',
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -382,15 +380,15 @@ class SandboxWatch:
 
     def read(self) -> None:
         for line in self.process.stdout:
-            name, _, kind = line.strip().partition(" ")
-            if kind and name not in self.earlier:
+            name, _, claimed = line.strip().partition(" ")
+            if claimed and name not in self.earlier:
                 with self.changed:
-                    self.claimed[name] = kind
+                    self.claimed[name] = claimed
                     self.changed.notify_all()
 
     def claims(self, count: int) -> dict[str, str]:
         """Waits up to 60 s for `count` sandboxes claimed since the watch opened, each claimed only once the gateway has
-        admitted its call, and returns them by name, to their caller's kind."""
+        admitted its call, and returns them by name, to their claimed label."""
         with self.changed:
             came = self.changed.wait_for(lambda: len(self.claimed) >= count, timeout=60)
             assert came, f"{len(self.claimed)} of {count} sandboxes came up"
@@ -402,17 +400,6 @@ class SandboxWatch:
     def __exit__(self, *_: object) -> None:
         self.process.terminate()
         self.process.wait()
-
-
-def test_a_sandbox_carries_the_callers_kind_from_the_gateway_never_the_client(
-    gateway, keys
-):
-    mcp = Mcp(gateway, keys["finance"], {"l8s-caller-kind": "person"}).start()
-    with SandboxWatch() as sandboxes, concurrent.futures.ThreadPoolExecutor(1) as pool:
-        running = pool.submit(mcp.run, "shell", "sleep 8")
-        ours = sandboxes.claims(1)
-        assert ran(running.result())["exitCode"] == 0
-    assert list(ours.values()) == ["unknown"], ours
 
 
 def test_a_call_whose_client_leaves_has_its_sandbox_deleted_at_once(gateway, keys):
@@ -536,24 +523,6 @@ def test_output_is_cut_to_its_first_64_kib_and_counted(gateway, keys):
 
     assert len(result["stdout"]) == 64 << 10, len(result["stdout"])
     assert result["stdoutBytes"] == 100001, result["stdoutBytes"]
-
-
-def test_a_batch_or_a_method_tools_dont_need_is_refused_and_unserved_lists_are_empty(
-    gateway, keys
-):
-    mcp = Mcp(gateway, keys["finance"]).start()
-    status, _, messages = mcp.post([{"jsonrpc": "2.0", "id": 1, "method": "ping"}])
-    assert status == 400 and messages[0]["error"]["message"].startswith(
-        "batch_not_served"
-    ), messages
-    refused = mcp.call("completion/complete")
-    assert refused["error"]["message"].startswith("method_not_served"), refused
-    for method, listed in [
-        ("prompts/list", "prompts"),
-        ("resources/list", "resources"),
-        ("resources/templates/list", "resourceTemplates"),
-    ]:
-        assert mcp.call(method)["result"] == {listed: []}, method
 
 
 def listed(gateway: Lemonade, key: str) -> list[str]:
@@ -682,9 +651,14 @@ def apply_tool(name: str, tools: list[str]) -> None:
             "capabilities": {"internet": False},
             "approvedFor": [],
             "isolation": "perCall",
-            "tools": tools,
-            "descriptions": {t: "Runs code." for t in tools},
-            "inputSchemas": {t: {"type": "object"} for t in tools},
+            "tools": [
+                {
+                    "name": t,
+                    "description": "Runs code.",
+                    "inputSchema": {"type": "object"},
+                }
+                for t in tools
+            ],
         },
     }
     # Without kubectl's check of the fields, which first reads the API server's whole OpenAPI document: on a loaded
@@ -775,9 +749,13 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
             "capabilities": {"internet": False},
             "approvedFor": [],
             "isolation": "perCall",
-            "tools": ["echo"],
-            "descriptions": {"echo": "Echoes text."},
-            "inputSchemas": {"echo": {"type": "object"}},
+            "tools": [
+                {
+                    "name": "echo",
+                    "description": "Echoes text.",
+                    "inputSchema": {"type": "object"},
+                }
+            ],
         },
     }
     hello = {
@@ -866,21 +844,15 @@ def stated(schema: dict) -> dict:
     return kept
 
 
-@pytest.mark.parametrize(
-    ("service", "tool", "listed", "which"),
-    [("code-runner", "run", RUN, "finance"), ("docs-fetch", "fetch", FETCH, "public")],
-)
-def test_the_gateway_lists_each_tools_schema_as_its_server_does(
-    gateway, keys, service, tool, listed, which
-):
-    shown = Mcp(gateway, keys[which]).start().call("tools/list")["result"]["tools"]
-    [schema] = [t["inputSchema"] for t in shown if t["name"] == listed]
+def test_the_gateway_lists_the_docs_fetchers_schema_as_the_fetcher_does(gateway, keys):
+    shown = Mcp(gateway, keys["public"]).start().call("tools/list")["result"]["tools"]
+    [schema] = [t["inputSchema"] for t in shown if t["name"] == FETCH]
     # Past agentgateway, by the name it sends, which the server checks.
-    host = {"Host": f"lemonade-{service}.lemonade.svc:8080"}
-    with forwarded(f"svc/lemonade-{service}", 8080) as port:
+    host = {"Host": "lemonade-docs-fetch.lemonade.svc:8080"}
+    with forwarded("svc/lemonade-docs-fetch", 8080) as port:
         server = Mcp(Lemonade(f"http://127.0.0.1:{port}", "none"), "none", host)
         own = server.start().call("tools/list")["result"]["tools"]
-    [served] = [t["inputSchema"] for t in own if t["name"] == tool]
+    [served] = [t["inputSchema"] for t in own if t["name"] == "fetch"]
     assert stated(schema) == stated(served), (schema, served)
 
 

@@ -1,0 +1,186 @@
+use serde_json::{Value, json};
+
+use super::*;
+use crate::fields::tests::*;
+
+#[test]
+fn an_answer_gives_back_the_model_as_the_client_named_it() {
+    let answer = br#"{"model": "user.engine", "choices": [{"message": {"content": "42"}}]}"#;
+    let given: Value =
+        serde_json::from_str(&for_client(answer, "Qwen3-0.6B").unwrap().unwrap()).unwrap();
+    let want = json!({"model": "Qwen3-0.6B", "choices": [{"message": {"content": "42"}}]});
+    assert_eq!(given, want);
+    assert_eq!(for_client(b"data: not json", "m"), Err(Unreadable));
+}
+
+#[test]
+fn each_streamed_event_names_only_the_model_the_client_asked_for_and_is_otherwise_as_it_came() {
+    for (event, given) in [
+        (
+            r#"{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"/var/lib/lemonade/.cache/huggingface/hub/models--unsloth--Qwen3-0.6B-GGUF/snapshots/1/Qwen3-0.6B-Q4_0.gguf","system_fingerprint":"b1-abc","choices":[{"index":0,"delta":{"content":"4"}}]}"#,
+            r#"{"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"Qwen3-0.6B","system_fingerprint":"b1-abc","choices":[{"index":0,"delta":{"content":"4"}}]}"#,
+        ),
+        (
+            r#"{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"user.engine-finance","content":[],"usage":{"input_tokens":0}}}"#,
+            r#"{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","model":"Qwen3-0.6B","content":[],"usage":{"input_tokens":0}}}"#,
+        ),
+        (
+            r#"{"type":"response.completed","sequence_number":9,"response":{"id":"resp_1","object":"response","model":"user.engine-finance","output":[{"type":"message","content":[{"type":"output_text","text":"\"model\": 42"}]}]}}"#,
+            r#"{"type":"response.completed","sequence_number":9,"response":{"id":"resp_1","object":"response","model":"Qwen3-0.6B","output":[{"type":"message","content":[{"type":"output_text","text":"\"model\": 42"}]}]}}"#,
+        ),
+        // Only the carried object is the answer's: what it carries in turn goes on as it came.
+        (
+            r#"{"type":"message_start","message":{"model":"user.engine-finance","message":{"model":"user.engine-finance"}}}"#,
+            r#"{"type":"message_start","message":{"model":"Qwen3-0.6B","message":{"model":"user.engine-finance"}}}"#,
+        ),
+    ] {
+        let sent = for_client(event.as_bytes(), "Qwen3-0.6B");
+        assert_eq!(sent, Ok(Some(given.to_owned())), "{event}");
+    }
+    for event in [
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"model"}}"#,
+        r#"{"type":"message_delta","message":"user.engine"}"#,
+    ] {
+        assert_eq!(
+            for_client(event.as_bytes(), "Qwen3-0.6B"),
+            Ok(None),
+            "{event}"
+        );
+    }
+}
+
+#[test]
+fn no_answer_says_how_much_of_its_prompt_was_cached_or_how_long_it_took() {
+    let progress = r#"{"total":2093,"cache":2092,"processed":2093,"time_ms":17}"#;
+    let context = r#"{"last_prompt_tokens":2093,"evaluated_prompt_tokens":1,"cached_prompt_tokens":2092,"uncached_prompt_tokens":1,"slot_id":0,"retained_context_tokens":2096,"capacity_tokens":8192}"#;
+    // Each answer's `$t` stands for llama-server's timings, `$p` for its prompt progress, and `$c`
+    // for Lemonade's context counts, as it adds them to a chat completion's last chunk.
+    for (answer, given) in [
+        (
+            r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"}}],"model":"user.engine","object":"chat.completion","usage":{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096,"prompt_tokens_details":{"cached_tokens":2092}},"timings":$t}"#,
+            r#"{"choices":[{"index":0,"message":{"role":"assistant","content":"hi"}}],"model":"Qwen3-0.6B","object":"chat.completion","usage":{"completion_tokens":3,"prompt_tokens":2093,"total_tokens":2096}}"#,
+        ),
+        (
+            r#"{"choices":[{"index":0,"delta":{"content":"h"}}],"model":"user.engine","object":"chat.completion.chunk","timings":$t,"prompt_progress":$p}"#,
+            r#"{"choices":[{"index":0,"delta":{"content":"h"}}],"model":"Qwen3-0.6B","object":"chat.completion.chunk"}"#,
+        ),
+        (
+            r#"{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"model":"user.engine","object":"chat.completion.chunk","timings":$t,"x_lemonade_context":$c}"#,
+            r#"{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"model":"Qwen3-0.6B","object":"chat.completion.chunk"}"#,
+        ),
+        (
+            r#"{"id":"resp_1","model":"user.engine","object":"response","output":[],"status":"completed","usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096,"input_tokens_details":{"cached_tokens":2092}}}"#,
+            r#"{"id":"resp_1","model":"Qwen3-0.6B","object":"response","output":[],"status":"completed","usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096}}"#,
+        ),
+        (
+            r#"{"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","model":"user.engine","output":[],"usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096,"input_tokens_details":{"cached_tokens":2092}}},"timings":$t}"#,
+            r#"{"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","model":"Qwen3-0.6B","output":[],"usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096}}}"#,
+        ),
+        (
+            r#"{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"user.engine","stop_reason":"end_turn","usage":{"cache_read_input_tokens":2092,"input_tokens":1,"output_tokens":3},"timings":$t}"#,
+            r#"{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"Qwen3-0.6B","stop_reason":"end_turn","usage":{"input_tokens":2093,"output_tokens":3}}"#,
+        ),
+        (
+            r#"{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"user.engine","usage":{"cache_read_input_tokens":2092,"input_tokens":1,"output_tokens":0}}}"#,
+            r#"{"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"Qwen3-0.6B","usage":{"input_tokens":2093,"output_tokens":0}}}"#,
+        ),
+        (
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3},"timings":$t}"#,
+            r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}"#,
+        ),
+    ] {
+        let answer = answer
+            .replace("$t", TIMINGS)
+            .replace("$p", progress)
+            .replace("$c", context);
+        let sent = for_client(answer.as_bytes(), "Qwen3-0.6B").unwrap();
+        assert_eq!(sent.as_deref(), Some(given), "{answer}");
+    }
+    let text = r#"{"choices":[{"delta":{"content":"\"timings\": {\"cache_n\": 1}"}}]}"#;
+    assert_eq!(
+        for_client(text.as_bytes(), "m"),
+        Ok(None),
+        "content stays as it came"
+    );
+    for unread in [
+        r#"{"model":"user.engine","choices":[],"timings":$t,"timings":{}}"#,
+        r#"{"model":"user.engine","usage":{"prompt_tokens":3,"prompt_tokens_details":{"cached_tokens":2},"prompt_tokens":3}}"#,
+        r#"{"type":"message_start","message":{"model":"x","model":"y","usage":{"cache_read_input_tokens":2}}}"#,
+        r#"[{"timings":$t}]"#,
+    ] {
+        let unread = unread.replace("$t", TIMINGS);
+        assert_eq!(
+            for_client(unread.as_bytes(), "m"),
+            Err(Unreadable),
+            "{unread}"
+        );
+    }
+}
+
+#[test]
+fn an_engine_error_is_read_by_its_kind_in_each_apis_shape_and_nothing_else_is_one() {
+    for (kind, event) in [
+        (
+            "unavailable_error",
+            r#"{"error":{"code":503,"message":"server is shutting down","type":"unavailable_error"}}"#,
+        ),
+        (
+            "api_error",
+            r#"{"error":{"message":"llama-server was unresponsive","type":"api_error"},"type":"error"}"#,
+        ),
+        (
+            "server_error",
+            r#"{"type":"error","code":"server_error","message":"failed"}"#,
+        ),
+        (
+            "server_error",
+            r#"{"type":"response.failed","response":{"error":{"code":"server_error"}}}"#,
+        ),
+        ("unknown", r#"{"error":{"message":"no kind"}}"#),
+    ] {
+        assert_eq!(
+            engine_error(event.as_bytes()).as_deref(),
+            Some(kind),
+            "{event}"
+        );
+    }
+    for event in [
+        r#"{"type":"response.completed","response":{"error":null}}"#,
+        r#"{"error":null}"#,
+        r#"{"choices":[{"delta":{"content":"\"error\""}}]}"#,
+        "[DONE]",
+    ] {
+        assert_eq!(engine_error(event.as_bytes()), None, "{event}");
+    }
+}
+
+#[test]
+fn only_an_event_with_generated_output_carries_it() {
+    for event in [
+        r#"{"choices":[{"index":0,"delta":{"content":"The"}}]}"#,
+        r#"{"choices":[{"index":0,"delta":{"reasoning_content":"Hm"}}]}"#,
+        r#"{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"ls"}}]}}]}"#,
+        r#"{"type":"response.output_text.delta","delta":"The"}"#,
+        r#"{"type":"response.function_call_arguments.delta","delta":"{"}"#,
+        r#"{"type":"response.output_item.added","item":{"type":"function_call","name":"ls"}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{"}}"#,
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_1","name":"ls","input":{}}}"#,
+    ] {
+        assert!(carries_output(event.as_bytes()), "{event}");
+    }
+    for event in [
+        r#"{"choices":[{"index":0,"delta":{"role":"assistant","content":null}}]}"#,
+        r#"{"choices":[{"index":0,"delta":{"content":""}}]}"#,
+        r#"{"type":"response.output_text.delta","delta":""}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":""}}"#,
+        r#"{"choices":[],"usage":{"prompt_tokens":5}}"#,
+        r#"{"type":"response.created","response":{"output":[]}}"#,
+        r#"{"type":"response.output_item.added","item":{"type":"message","content":[]}}"#,
+        r#"{"type":"message_start","message":{"content":[]}}"#,
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}"#,
+        r#"{"type":"ping"}"#,
+        "[DONE]",
+    ] {
+        assert!(!carries_output(event.as_bytes()), "{event}");
+    }
+}
