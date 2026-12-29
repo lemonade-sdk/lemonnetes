@@ -10,30 +10,20 @@ Bring a v0.1.0 install up to this release. Here's what changed, and what to do:
 - **Slim image:** Lemonade's pods run Lemonnetes's slim image, except with a vLLM engine ([why](../design.md#lemonades-image)). To keep Lemonade's own, add `slim: false` to your upgrade's values.
 - **`top_k`:** the chart and Kubernetes refuse a `top_k` above 4294967295 in a model's `sampling` or `thinkingSampling`, so lower it in `upgrade.yaml`.
 - **Restarts:** the upgrade restarts every pod once, Lemonade's included, for the `app.kubernetes.io/part-of` and `managed-by` labels Kubernetes recommends on every object.
-- **Helm:** 3.17.0 or later, which `l8s install` checks.
-<!-- TODO(key-env): keep once merged.
-- **Keys:** `l8s key create` saves the key for `l8s env` and prints its path. A script that reads the key from its output adds `--print`.
--->
-<!-- TODO(simplify-cli): keep once merged; check each line against the merged commits, and drop registries.yaml unless X8 lands.
+- **Helm:** running Helm yourself takes 3.17.0 or later; `l8s` fetches its own.
+- **Saved keys:** `l8s key create` saves the key for `l8s env` and prints its path. A script that reads the key from its output adds `--print`.
 - **K3s:** `l8s install` sets up again only a K3s it installed. Over another, install with `--no-k3s`, and remove `"k3s": "adopted"` from l8s's `config.json`, which l8s no longer reads.
-- **registries.yaml:** `l8s install` refuses a host whose `/etc/rancher/k3s/registries.yaml` it didn't write. Merge its mirror by hand, as the refusal says.
+- **registries.yaml:** `l8s install` refuses a host whose `/etc/rancher/k3s/registries.yaml` it didn't write. Add l8s's entries to it by hand, as the refusal says.
 - **CLI flags:** `l8s uninstall --remove-k3s` and `--restart-k3s`, `l8s join --time-server`, `l8s install --server-kind`, `--device-group` (put `deviceGroups` in `upgrade.yaml`), `l8s models catalog --recipe`, and `--quiet` go. `l8s uninstall --yes` takes `--remove-keys` too.
--->
-<!-- TODO(simplify-chart, simplify-gateway): keep once merged.
 - **Helm upgrades:** a plain `helm upgrade --reuse-values` from v0.1.0 is refused, naming a missing value. Upgrade with `--reset-then-reuse-values`, as `l8s install` does.
--->
-<!-- TODO(simplify-gateway, simplify-control): keep once merged; if control's S3 drops a Tool's Accepted condition, say "A ModelDeployment that isn't accepted".
-- **Dashboards and alerts:** the gateway's `l8s_gateway_tokens_total` goes, for Lemonade's own token counters, which the gateway relays. A ModelDeployment or Tool that isn't accepted reads `Ready=False` with reason `NotAccepted`, not `NotAdmitted`.
--->
-<!-- TODO(crd-rename, L1): keep once merged, and make the sentence below start: "Everything stays but keys: Users, the certificate apps trust, Open WebUI, Coder, and the models, and the cluster keeps its old networks. Issue each person a new key with `l8s key create --user <name>`."
+- **Dashboards and alerts:** the gateway's `l8s_gateway_tokens_total` goes, for Lemonade's own token counters, which the gateway relays. A ModelDeployment that isn't accepted reads `Ready=False` with reason `NotAccepted`, not `NotAdmitted`.
 - **Keys:** a Session's `spec.expiresAt` is `spec.expirationTime`, so keys issued before this release stop working. Before upgrading, delete the Sessions with `kubectl delete sessions.l8s.lemonade-server.ai -A --all`, and afterwards issue new keys with `l8s key create --user <name>`. `l8s install` refuses while old Sessions exist. A namespace admin's install skips that check, so the cluster admin deletes the Sessions before applying the new definitions.
 - **Tools:** `spec.isolation` is `PerCall` or `PerLabel`, and `spec.server.service.name` is `spec.server.serviceName`. Before upgrading, delete every Tool with `kubectl delete tools.l8s.lemonade-server.ai -A --all`; the chart creates its own again, and you apply yours in the new shape. `l8s install` refuses until they're gone.
 - **Models:** `thinking` is `Optional` or `Always`, in your `models` values too, where the schema refuses `optional`. A Model's `spec.checkpoints` is a list, each entry with its `role`; values keep their map. A ModelDeployment's `spec.node`, `spec.model`, and `spec.engineService.name` are `spec.nodeName`, `spec.modelName`, and `spec.engineServiceName`. The chart creates every Model and ModelDeployment again.
 - **Monitoring:** apply deploy/monitoring again, whose kube-state-metrics reads `spec.nodeName`.
 - **With Helm alone or GitOps,** run the two deletes above before upgrading the CRD chart.
--->
 
-Then [upgrade in place](#upgrade-in-place), on Linux or Windows. Everything stays: Users, keys, the certificate apps trust, Open WebUI, Coder, and the models, and the cluster keeps its old networks.
+Then [upgrade in place](#upgrade-in-place), on Linux or Windows. Everything stays but keys: Users, the certificate apps trust, Open WebUI, Coder, and the models, and the cluster keeps its old networks. Issue each person a new key with `l8s key create --user <name>`.
 
 To move to the new networks instead, as when a computer on a VPN or Wi-Fi gets an address in 10.42.0.0/16 or 10.43.0.0/16 and loses its replies from the host, reinstall: `l8s uninstall` removes K3s with everything it stored, keys, models, and Open WebUI's chats included, then install as the [Quickstart](quickstart.md) does. People need new keys, and their apps the new certificate.
 
@@ -78,7 +68,7 @@ Rename them in each app's settings too. A model you declared with its own pins k
 In the folder with v0.1.0's `l8s`, download the new one over it, and upgrade with `upgrade.yaml`, keeping the install's other settings:
 
 ```bash
-curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-linux-amd64 && chmod +x l8s
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64 && chmod +x l8s
 ./l8s install --values upgrade.yaml --allow-removal
 ```
 
