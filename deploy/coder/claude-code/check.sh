@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
-# Codex with the template's config and its own prompt and tools, all of which the gateway must take.
+# Codex with the template's config and its own prompt and tools, namespaces of them included, all of which the gateway
+# must take.
 status=0
 events=$(codex exec --json --skip-git-repo-check "Reply with exactly one word: pong" < /dev/null) || status=$?
 printf '%s\n' "$events" | python3 -c '

@@ -1,10 +1,6 @@
 [analytics]
 enabled = false
 
-# The gateway serves only function tools, and Codex sends this one in a namespace.
-[tools]
-experimental_request_user_input = { enabled = false }
-
 [projects."/home/coder"]
 trust_level = "trusted"
 

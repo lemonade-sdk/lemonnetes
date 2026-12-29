@@ -430,6 +430,7 @@ grep -qF "\"$1\"" "$settings/gateway.json" || { echo "demo: gateway.json doesn't
 grep -qF "\"$1/mcp\"" /etc/claude-code/managed-mcp.json || { echo "demo: managed-mcp.json lacks $1/mcp" >&2; exit 1; }
 [ -f "$settings/ask.json" ] || [ -f "$settings/agentic.json" ] || { echo "demo: no mode's rules in $settings" >&2; exit 1; }
 grep -qF "base_url = \"$1/v1\"" /etc/codex/requirements.toml || { echo "demo: Codex's requirements.toml doesn't pin $1/v1" >&2; exit 1; }
+grep -qF "url = \"$1/mcp\"" /etc/codex/requirements.toml || { echo "demo: Codex's requirements.toml doesn't allow $1/mcp" >&2; exit 1; }
 refused touch "$settings/added.json"
 refused touch /etc/claude-code/managed-mcp.json
 refused touch /etc/codex/requirements.toml

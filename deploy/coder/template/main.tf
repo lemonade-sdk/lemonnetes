@@ -107,9 +107,12 @@ locals {
   codex_config = <<-EOT
     model = ${jsonencode(var.model)}
     model_context_window = ${var.context_tokens}
+
+    [mcp_servers.l8s]
+    url = ${jsonencode("${var.gateway}/mcp")}
+    bearer_token_env_var = "L8S_KEY"
   EOT
-  # /etc/codex/requirements.toml, which no config.toml overrides. An empty mcp_servers allows none, since Codex sends
-  # an MCP server's tools in a namespace too.
+  # /etc/codex/requirements.toml, which no config.toml overrides, with the gateway's tools as the one MCP server.
   codex_requirements = <<-EOT
     model_provider = "l8s"
     allowed_model_providers = ["l8s"]
@@ -117,12 +120,7 @@ locals {
     allowed_web_search_modes = ["disabled"]
     allow_login_shell = false
     allow_managed_hooks_only = true
-    mcp_servers = {}
     ${data.coder_parameter.permissions.value == "ask" ? "allowed_approval_policies = [\"untrusted\", \"on-request\"]" : ""}
-
-    [features]
-    multi_agent = false
-    goals = false
 
     [feedback]
     enabled = false
@@ -140,6 +138,9 @@ locals {
     [model_providers.l8s.auth]
     command = "printenv"
     args = ["ANTHROPIC_AUTH_TOKEN"]
+
+    [mcp_servers.l8s.identity]
+    url = ${jsonencode("${var.gateway}/mcp")}
   EOT
 }
 
@@ -294,7 +295,8 @@ resource "kubernetes_deployment_v1" "main" {
               }
             }
           }
-          # Claude Code leaves ANTHROPIC_AUTH_TOKEN empty in an MCP server's headers, so /mcp takes the key by this name.
+          # Claude Code leaves ANTHROPIC_AUTH_TOKEN empty in an MCP server's headers, so /mcp takes the key by this name, as
+          # Codex's bearer_token_env_var does.
           env {
             name = "L8S_KEY"
             value_from {
