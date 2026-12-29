@@ -45,4 +45,3 @@ def test_an_unreachable_cluster_stops_the_demo_before_it_changes_anything(
     ), ran.stderr
     assert "127.0.0.1:1" in ran.stderr, ran.stderr
     assert not (tmp_path / ".demo").exists()
-
