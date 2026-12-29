@@ -1318,14 +1318,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn config_json_records_the_k3s_l8s_creates_before_its_installer_starts_it() {
-        let (planned, installed) =
-            plan(&linux(), &Options::default(), &alice(local_chart()), None).unwrap();
+        let (planned, installed) = plan(&linux(), &Options::default(), &alice(local_chart()), None).unwrap();
         let at = |found: &dyn Fn(&Step) -> bool| planned.0.iter().position(found);
         let recorded = at(
             &|s| matches!(s, Step::Write { path, file } if *path == installed.dirs.file() && file.k3s == Some(K3sOrigin::Created)),
         );
-        let started =
-            at(&|s| matches!(s, Step::Run(run) if run.root && run.stdin_sha256.is_some()));
+        let started = at(&|s| matches!(s, Step::Run(run) if run.root && run.stdin_sha256.is_some()));
         assert!(
             recorded.is_some() && started.is_some() && recorded < started,
             "{planned}"

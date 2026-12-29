@@ -80,10 +80,15 @@ impl Gateway {
         ))
     }
 
-    /// The models the key reaches, as the gateway lists them.
+    /// The models the key reaches, as the gateway lists them, within 10 s.
     async fn models(&self) -> Result<Vec<String>, String> {
-        let answer = self.send("/models", None).await?;
-        let listed = answer.into_body().collect().await.map_err(|e| e.to_string())?;
+        let listing = async {
+            let answer = self.send("/models", None).await?;
+            answer.into_body().collect().await.map_err(|e| e.to_string())
+        };
+        let listed = tokio::time::timeout(std::time::Duration::from_secs(10), listing)
+            .await
+            .map_err(|_| "listing the models the key reaches: no answer in 10 s".to_owned())??;
         let listed: Value = serde_json::from_slice(&listed.to_bytes()).map_err(|e| e.to_string())?;
         Ok(listed
             .get("data")
@@ -202,6 +207,48 @@ mod tests {
             panic!("reached it, or still waiting after 30 s");
         };
         assert!(refused.contains("no answer in 10 s"), "{refused}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_gateway_that_finishes_tls_but_never_lists_the_models_is_named_within_seconds() {
+        let made = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+        let tls = rustls::ServerConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![made.cert.der().clone()],
+                rustls_pki_types::PrivateKeyDer::Pkcs8(made.signing_key.serialize_der().into()),
+            )
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Finishes each TLS handshake, then holds the connection, sending no headers.
+        let silent = tokio::spawn(async move {
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
+            let mut held = Vec::new();
+            while let Ok((tcp, _)) = listener.accept().await {
+                if let Ok(stream) = acceptor.accept(tcp).await {
+                    held.push(stream);
+                }
+            }
+        });
+        let gateway = Gateway {
+            url: format!("https://127.0.0.1:{port}/v1").parse().unwrap(),
+            ca: made.cert.pem().into_bytes(),
+            key: "l8s-example".to_owned(),
+        };
+        let listed = tokio::time::timeout(std::time::Duration::from_secs(60), gateway.models()).await;
+        silent.abort();
+        let Ok(Err(refused)) = listed else {
+            panic!("listed them, or still waiting after 60 s");
+        };
+        assert!(
+            refused.starts_with("listing the models the key reaches: no answer in 10 s"),
+            "{refused}"
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]
