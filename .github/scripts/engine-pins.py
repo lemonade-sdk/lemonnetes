@@ -22,6 +22,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PINS = ROOT / "deploy" / "lemonade" / "engine-pins.json"
@@ -178,7 +179,13 @@ def write(tag: str, versions: dict) -> dict:
     return pins
 
 
-def check(tag: str, versions: dict, pins: dict) -> list[str]:
+def check(
+    tag: str,
+    versions: dict,
+    pins: dict,
+    listed: Callable[[str, str], dict[str, str]],
+    served: Callable[[str], dict | None],
+) -> list[str]:
     problems = []
     if pins["lemonade"] != tag:
         problems.append(
@@ -190,14 +197,20 @@ def check(tag: str, versions: dict, pins: dict) -> list[str]:
     for repo, tags in sorted(selected(versions).items()):
         for release in sorted(tags):
             ours = pinned.get(repo, {}).get(release)
-            if ours is None:
+            if not ours:
                 problems.append(
                     f"{repo}@{release}, which Lemonade {tag} installs, has no pins"
                 )
                 continue
-            for name, published in github(repo, release).items():
+            listing = listed(repo, release)
+            for name in sorted(set(listing) | set(ours)):
+                published = listing.get(name)
                 if name not in ours:
                     problems.append(f"{repo}@{release}/{name} is unpinned")
+                elif published is None:
+                    problems.append(
+                        f"{repo}@{release}/{name} is pinned, but GitHub no longer lists it"
+                    )
                 elif published != ours[name]:
                     problems.append(
                         f"{repo}@{release}/{name}: GitHub now lists {published or 'no digest'}, pinned {ours[name]}"
@@ -208,10 +221,12 @@ def check(tag: str, versions: dict, pins: dict) -> list[str]:
             f"the ROCm runtime {versions['therock']['version']}, which Lemonade {tag} installs, has no pins"
         )
     for name in sorted(set(therock_names(versions)) | set(rock)):
-        published = head(name)
+        published = served(name)
         if name not in rock:
             if published is not None:
                 problems.append(f"{name}, which AMD publishes, is unpinned")
+        elif published is None:
+            problems.append(f"{name} is pinned, but AMD no longer serves it")
         elif published != pins["heads"].get(name):
             problems.append(
                 f"{name}: AMD now serves {published}, pinned {pins['heads'].get(name)}"
@@ -235,7 +250,7 @@ def main() -> None:
     ).group(1)
     versions = json.loads(get(VERSIONS.format(tag=tag)))
     if args.check:
-        problems = check(tag, versions, json.loads(PINS.read_text()))
+        problems = check(tag, versions, json.loads(PINS.read_text()), github, head)
         for problem in problems:
             print(f"::error::{problem}")
         if problems:

@@ -1,6 +1,6 @@
-"""The slim Lemonade image refuses an engine build whose bytes differ from engine-pins.json's pin.
+"""engine-pins.py --check's comparison, and the slim Lemonade image's refusal of a build that differs from its pin.
 
-Lemonade, in the image L8S_LEMONADE_IMAGE names, installs llama.cpp's CPU build through an HTTPS proxy this test runs,
+The image tests run when L8S_LEMONADE_IMAGE names a slim Lemonade image. Lemonade, in the image L8S_LEMONADE_IMAGE names, installs llama.cpp's CPU build through an HTTPS proxy this test runs,
 which answers for github.com and api.github.com with a certificate of the test's own authority, as a replaced
 release would: the build's bytes and GitHub's digest change together. The real build, fetched from GitHub first,
 installs through the same proxy, so the refusal is the pin's.
@@ -8,6 +8,7 @@ installs through the same proxy, so the refusal is the pin's.
 
 import hashlib
 import http.server
+import importlib.util
 import json
 import os
 import pathlib
@@ -19,12 +20,91 @@ import time
 import urllib.request
 
 import pytest
+from conftest import ROOT
 
 IMAGE = os.environ.get("L8S_LEMONADE_IMAGE", "")
 REPO = "ggml-org/llama.cpp"
-pytestmark = pytest.mark.skipif(
+image = pytest.mark.skipif(
     not IMAGE, reason="set L8S_LEMONADE_IMAGE to a slim Lemonade image"
 )
+# engine-pins.py is a script, by its hyphenated name, so it loads from its path.
+SPEC = importlib.util.spec_from_file_location(
+    "engine_pins", ROOT / ".github" / "scripts" / "engine-pins.py"
+)
+engine_pins = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(engine_pins)
+
+ROCM = "10.2.0"
+TARBALL = f"therock-dist-linux-gfx1151-{ROCM}.tar.gz"
+VERSIONS = {
+    "therock": {"version": ROCM, "architectures": ["gfx1151"], "url_mapping": {}}
+}
+for build in engine_pins.BUILDS:
+    recipe, backend = build.split(".")
+    VERSIONS.setdefault(recipe, {})[backend] = "b1"
+LISTINGS = {
+    (repo, "b1"): {
+        "llama-b1-bin-ubuntu-x64.tar.gz": "sha256:" + "a" * 64,
+        "llama-b1-bin-ubuntu-vulkan-x64.tar.gz": "sha256:" + "b" * 64,
+    }
+    for repo in engine_pins.BUILDS.values()
+}
+HEADS = {TARBALL: {"etag": '"d9101b270ccd4a38ab5cb120526cc970-17"', "size": 2165178320}}
+PINS = {
+    "lemonade": "v1",
+    "builds": engine_pins.BUILDS,
+    "checksums": {
+        "github": {
+            repo: {release: dict(assets)}
+            for (repo, release), assets in LISTINGS.items()
+        },
+        "therock": {ROCM: {TARBALL: "sha256:" + "c" * 64}},
+    },
+    "heads": HEADS,
+}
+
+
+def check(listings: dict, heads: dict, pins: dict = PINS) -> list[str]:
+    return engine_pins.check(
+        "v1",
+        VERSIONS,
+        pins,
+        lambda repo, release: listings[(repo, release)],
+        heads.get,
+    )
+
+
+def test_pins_that_match_github_and_amd_pass():
+    assert check(LISTINGS, HEADS) == []
+
+
+def test_a_pinned_asset_github_no_longer_lists_fails():
+    gone = LISTINGS | {
+        (REPO, "b1"): {"llama-b1-bin-ubuntu-x64.tar.gz": "sha256:" + "a" * 64}
+    }
+    assert check(gone, HEADS) == [
+        f"{REPO}@b1/llama-b1-bin-ubuntu-vulkan-x64.tar.gz is pinned, but GitHub no longer lists it"
+    ]
+
+
+def test_an_empty_listing_fails_for_every_pinned_asset():
+    assert len(check(LISTINGS | {(REPO, "b1"): {}}, HEADS)) == 2
+
+
+def test_a_release_with_an_empty_set_of_pins_fails():
+    pins = PINS | {
+        "checksums": PINS["checksums"]
+        | {"github": PINS["checksums"]["github"] | {REPO: {"b1": {}}}}
+    }
+    assert check(LISTINGS | {(REPO, "b1"): {}}, HEADS, pins) == [
+        f"{REPO}@b1, which Lemonade v1 installs, has no pins"
+    ]
+
+
+def test_a_pinned_tarball_amd_no_longer_serves_fails_even_without_its_headers():
+    expected = [f"{TARBALL} is pinned, but AMD no longer serves it"]
+    assert check(LISTINGS, {}, PINS | {"heads": {}}) == expected
+    assert check(LISTINGS, {}) == expected
 
 
 def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -255,6 +335,7 @@ def install(
         docker("rm", "-f", container, check=False)
 
 
+@image
 def test_a_build_whose_bytes_and_published_digest_both_changed_is_refused(
     proxy, authority, build
 ):
@@ -269,6 +350,7 @@ def test_a_build_whose_bytes_and_published_digest_both_changed_is_refused(
     )
 
 
+@image
 def test_the_pinned_build_installs_through_the_same_proxy(proxy, authority, build):
     name, body, pin = build
     assert pin == "sha256:" + hashlib.sha256(body).hexdigest()

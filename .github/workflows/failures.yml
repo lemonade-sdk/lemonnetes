@@ -1,0 +1,171 @@
+name: Failures on main, and flaky jobs
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] it reads main's runs' jobs and annotations by id, and never checks out or runs their code
+    workflows: [Nightly, Image scan, OpenSSF Scorecard, Check]
+    types: [completed]
+
+permissions: {}
+
+# One run at a time reads and writes a workflow's issue, so two can't open two or undo each other. Each waits its
+# turn, so no Check run's flaky jobs go uncounted.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.workflow_id }}
+  queue: max
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  report:
+    name: An issue for each of these workflows while it fails on main
+    if: >-
+      github.event.workflow_run.name != 'Check' &&
+      github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # to check out the scripts
+      actions: read # to list the run's failed jobs
+      checks: read # to read their annotations
+      issues: write # to open, edit, comment on, and close the workflow's issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/
+          sparse-checkout-cone-mode: false
+
+      - name: Open, edit, or close the workflow's issue, with each failed job, the day it started failing, and its causes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+          CREATED: ${{ github.event.workflow_run.created_at }}
+          TITLE: The ${{ github.event.workflow_run.name }} workflow fails on main
+        run: |
+          source .github/scripts/annotate-failures.sh "The workflow's issue"
+          # Runs finish out of order, as a scheduled one and one started by hand can: a newer run that finished
+          # reports instead.
+          newer=$(bash .github/scripts/retry.sh gh api -X GET "repos/$GH_REPO/actions/workflows/$WORKFLOW/runs" -f branch=main \
+            -f status=completed -f created=">$CREATED" -F per_page=100 --jq '[.workflow_runs[] | select(.event != "pull_request"
+              and .head_repository.full_name == env.GH_REPO and (.conclusion == "success" or .conclusion == "failure"))] | length')
+          if [ "$newer" != 0 ]; then
+            echo "A newer run of this workflow on main has finished, and its report stands."
+            exit 0
+          fi
+          issue=$(bash .github/scripts/retry.sh gh issue list --label failing-on-main --state open --json number,title,body \
+            --jq '[.[] | select(.title == env.TITLE)][0] // {}')
+          number=$(jq -r '.number // empty' <<< "$issue")
+          if [ "$CONCLUSION" = success ]; then
+            [ -z "$number" ] || gh issue close "$number" --comment "It passes again: $RUN_URL"
+            exit 0
+          fi
+          today=$(date -u +%F)
+          bash .github/scripts/failed-jobs.sh "$RUN" "$ATTEMPT" > "$RUNNER_TEMP/failed.json"
+          jq -r '.body // ""' <<< "$issue" | tr -d '\r' | sed -n 's/^<!-- failing: \(.*\) -->$/\1/p' > "$RUNNER_TEMP/failing.json"
+          jq --slurpfile failing "$RUNNER_TEMP/failing.json" --arg today "$today" '($failing[0] // {}) as $failing
+            | map(. + {since: ($failing[.name] // $today)})' "$RUNNER_TEMP/failed.json" > "$RUNNER_TEMP/now.json"
+          body=$RUNNER_TEMP/issue.md
+          {
+            echo "$RUN_URL failed on $today. This issue lists what fails now, and the workflow's next run on main that" \
+              "passes closes it."
+            echo
+            echo "| Job | Failing since | Causes |"
+            echo "| --- | --- | --- |"
+            # Without the name of the workflow that a reusable one's jobs all share.
+            jq -r '(map(.name | split(" / ")[0]) | unique) as $callers
+              | (if ($callers | length) == 1 and all(.[]; .name | contains(" / ")) then $callers[0] + " / " else "" end) as $caller
+              | .[] | "| [\(.name | ltrimstr($caller) | gsub("[\\[\\]|]"; ""))](\(.url)) | \(.since) | \(.causes
+              | map("`\(gsub("`"; "\u0027") | gsub("\\|"; "\\|"))`") | join("<br>")) |"' "$RUNNER_TEMP/now.json"
+            echo
+            jq -r '"<!-- failing: \(map({(.name): .since}) | add // {} | tojson) -->"' "$RUNNER_TEMP/now.json"
+          } > "$body"
+          cat "$body"
+          gh label create failing-on-main --color B60205 --description "A scheduled workflow fails on main" 2>/dev/null || true
+          if [ -z "$number" ]; then
+            gh issue create --title "$TITLE" --label failing-on-main --body-file "$body"
+            exit 0
+          fi
+          gh issue edit "$number" --body-file "$body"
+          # A comment only when the set of failing jobs changes, so the same failure doesn't notify every night.
+          jq -r --slurpfile failing "$RUNNER_TEMP/failing.json" '($failing[0] // {} | keys) as $before | map(.name) as $now
+            | ($now - $before) as $new | ($before - $now) as $passing | if $new == [] and $passing == [] then empty else
+              (if $new != [] then "Now failing:\n\($new | map("- \(.)") | join("\n"))" else empty end),
+              (if $passing != [] then "Passing again:\n\($passing | map("- \(.)") | join("\n"))" else empty end) end' \
+            "$RUNNER_TEMP/now.json" > "$RUNNER_TEMP/changed.md"
+          [ ! -s "$RUNNER_TEMP/changed.md" ] || gh issue comment "$number" --body-file "$RUNNER_TEMP/changed.md"
+
+  # Kubernetes forbids retrying a failed test (its contributors' flaky-tests.md). Retry's one rerun is kept honest by
+  # recording each job it turned green, so it can be narrowed to what flakes.
+  flaky:
+    name: An issue listing each job that passed only on a Check run's rerun
+    # Not a fork's runs: their job names and annotations come from the pull request's code, which the issue would quote.
+    if: >-
+      github.event.workflow_run.name == 'Check' && github.event.workflow_run.run_attempt > 1 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read # to check out the scripts
+      actions: read # to list the attempts' jobs
+      checks: read # to read their annotations
+      issues: write # to open and edit the flaky issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/
+          sparse-checkout-cone-mode: false
+
+      - name: Open or edit the flaky issue, with each job's count, the days it flaked first and last, and its cause
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          source .github/scripts/annotate-failures.sh "The flaky issue"
+          bash .github/scripts/failed-jobs.sh "$RUN" "$((ATTEMPT - 1))" > "$RUNNER_TEMP/before.json"
+          bash .github/scripts/retry.sh gh api "repos/$GH_REPO/actions/runs/$RUN/attempts/$ATTEMPT/jobs?per_page=100" --paginate \
+            --jq '.jobs[] | select(.conclusion == "success") | .name' > "$RUNNER_TEMP/passed.txt"
+          # Checks fails on its own only when it's the only job that failed.
+          jq --rawfile passed "$RUNNER_TEMP/passed.txt" '($passed | split("\n")) as $passed | length as $failed
+            | map(select((.name != "Checks" or $failed == 1) and (.name as $name | $passed | index([$name]))))' \
+            "$RUNNER_TEMP/before.json" > "$RUNNER_TEMP/flaky.json"
+          [ "$(jq length "$RUNNER_TEMP/flaky.json")" != 0 ] || exit 0
+          today=$(date -u +%F)
+          issue=$(bash .github/scripts/retry.sh gh issue list --label flaky --state open --json number,body --jq '.[0] // {}')
+          jq -r '.body // ""' <<< "$issue" | tr -d '\r' | sed -n 's/^<!-- flaky: \(.*\) -->$/\1/p' > "$RUNNER_TEMP/known.json"
+          jq --slurpfile known "$RUNNER_TEMP/known.json" --arg today "$today" --arg run "$RUN_URL" 'reduce .[] as $job
+            ($known[0] // {}; .[$job.name] = {count: ((.[$job.name].count // 0) + 1), first: (.[$job.name].first // $today),
+              last: $today, run: $run, cause: ($job.causes[0] // "")})' "$RUNNER_TEMP/flaky.json" > "$RUNNER_TEMP/state.json"
+          body=$RUNNER_TEMP/flaky.md
+          {
+            echo "Each Check job that failed, then passed when [Retry]($GITHUB_SERVER_URL/$GH_REPO/blob/main/.github/workflows/retry.yml)" \
+              "ran it again on the same commit, most often first. Fix the cause, or keep the job out of Retry's rerun."
+            echo
+            echo "| Job | Times | First | Last | The last time's cause |"
+            echo "| --- | --- | --- | --- | --- |"
+            jq -r 'to_entries | sort_by(-.value.count, .key)[] | "| [\(.key | gsub("[\\[\\]|]"; ""))](\(.value.run)) | "
+              + "\(.value.count) | \(.value.first) | \(.value.last) | `\(.value.cause | gsub("`"; "\u0027") | gsub("\\|"; "\\|"))` |"' \
+              "$RUNNER_TEMP/state.json"
+            echo
+            jq -r '"<!-- flaky: \(tojson) -->"' "$RUNNER_TEMP/state.json"
+          } > "$body"
+          cat "$body"
+          gh label create flaky --color FBCA04 --description "A Check job that passed only on a rerun" 2>/dev/null || true
+          number=$(jq -r '.number // empty' <<< "$issue")
+          if [ -z "$number" ]; then
+            gh issue create --title "Check jobs that passed only on a rerun" --label flaky --body-file "$body"
+          else
+            gh issue edit "$number" --body-file "$body"
+          fi
