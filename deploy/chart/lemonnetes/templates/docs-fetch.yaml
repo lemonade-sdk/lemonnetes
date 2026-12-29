@@ -254,7 +254,7 @@ spec:
   capabilities:
     internet: true
   approvedFor: []
-  isolation: perLabel
+  isolation: PerLabel
   tools:
     - name: fetch
       description: {{ $description | quote }}

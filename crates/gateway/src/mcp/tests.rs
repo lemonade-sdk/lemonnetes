@@ -55,7 +55,7 @@ fn control() -> Control {
                 "server": {"service": {"name": name}, "port": 8080},
                 "capabilities": {"internet": internet},
                 "approvedFor": ["finance"],
-                "isolation": "perCall",
+                "isolation": "PerCall",
                 "tools": [{"name": "run", "description": "Runs code.", "inputSchema": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}}],
             },
         }))

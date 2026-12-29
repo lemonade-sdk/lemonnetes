@@ -2119,7 +2119,7 @@ mod tests {
             }))
             .unwrap()
         };
-        let tools = [tool("perCall"), tool("Teleport")];
+        let tools = [tool("PerCall"), tool("perCall")];
         assert_eq!(failing::<Tool>(&tools), 1);
         assert_eq!(
             refusals(0, failing::<Tool>(&tools)),
@@ -2377,7 +2377,7 @@ mod tests {
             json!({"apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": "Tool",
                 "metadata": {"name": "runner", "namespace": namespace},
                 "spec": {"server": {"service": {"name": "lemonade-code-runner"}, "port": 8080},
-                    "capabilities": {"internet": false}, "approvedFor": [], "isolation": "perCall",
+                    "capabilities": {"internet": false}, "approvedFor": [], "isolation": "PerCall",
                     "tools": [{"name": "run", "description": "Runs a program.", "inputSchema": {"type": "object"}}]}}),
         ];
         for object in objects {

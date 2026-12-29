@@ -339,7 +339,7 @@ mod tests {
                 "server": {"service": {"name": name}, "port": 8080},
                 "capabilities": {"internet": internet},
                 "approvedFor": approved_for,
-                "isolation": "perCall",
+                "isolation": "PerCall",
                 "tools": [{"name": "run", "description": "Runs code.", "inputSchema": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}}],
             },
         }))

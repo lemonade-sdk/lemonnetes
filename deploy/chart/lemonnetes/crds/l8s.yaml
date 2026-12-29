@@ -818,10 +818,10 @@
                     "type": "object"
                   },
                   "isolation": {
-                    "description": "`perCall`: each call runs somewhere new, deleted after it. `perLabel`: one server instance\nper label in use, built only for a Tool that reaches the internet, whose one label is public.",
+                    "description": "`PerCall`: each call runs somewhere new, deleted after it. `PerLabel`: one server instance\nper label in use, built only for a Tool that reaches the internet, whose one label is public.",
                     "enum": [
-                      "perCall",
-                      "perLabel"
+                      "PerCall",
+                      "PerLabel"
                     ],
                     "type": "string"
                   },
@@ -921,8 +921,8 @@
                   },
                   {
                     "fieldPath": ".isolation",
-                    "message": "isolation perLabel is built only for a Tool that reaches the internet: use perCall",
-                    "rule": "self.isolation == 'perCall' || self.capabilities.internet"
+                    "message": "isolation PerLabel is built only for a Tool that reaches the internet: use PerCall",
+                    "rule": "self.isolation == 'PerCall' || self.capabilities.internet"
                   }
                 ]
               },

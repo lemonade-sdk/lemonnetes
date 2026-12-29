@@ -813,7 +813,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn a_tool_of_an_older_shape_is_logged_by_uid_with_the_fix() {
-        let list = r#"{"apiVersion":"l8s.lemonade-server.ai/v1alpha1","kind":"ToolList","metadata":{},"items":[{"metadata":{"name":"docs","namespace":"lemonade","uid":"uid-docs"},"spec":{"server":{"service":{"name":"docs"},"port":8080},"capabilities":{"internet":true},"approvedFor":[],"isolation":"perCall","tools":["fetch"]}}]}"#;
+        let list = r#"{"apiVersion":"l8s.lemonade-server.ai/v1alpha1","kind":"ToolList","metadata":{},"items":[{"metadata":{"name":"docs","namespace":"lemonade","uid":"uid-docs"},"spec":{"server":{"service":{"name":"docs"},"port":8080},"capabilities":{"internet":true},"approvedFor":[],"isolation":"PerCall","tools":["fetch"]}}]}"#;
         let (control, _, client, _) = stopping_api_server("200 OK", list).await;
         let written = Written::default();
         let writer = written.clone();

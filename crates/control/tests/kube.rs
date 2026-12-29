@@ -631,7 +631,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         "server": {"service": {"name": "runner"}, "port": 8080},
         "capabilities": {"internet": false},
         "approvedFor": ["finance"],
-        "isolation": "perCall",
+        "isolation": "PerCall",
         "tools": [{"name": "run", "description": "Runs code.", "inputSchema": {"type": "object"}}],
     });
     let a_tool = |field: &str, value: Value| {
@@ -991,8 +991,8 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         ),
         (
             &tool_kind,
-            a_tool("isolation", json!("perLabel")),
-            "spec.isolation: Invalid value: isolation perLabel is built only for a Tool",
+            a_tool("isolation", json!("PerLabel")),
+            "spec.isolation: Invalid value: isolation PerLabel is built only for a Tool",
             None,
         ),
         (
@@ -1027,7 +1027,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         ),
         (
             &tool_kind,
-            Merge("runner", json!({"spec": {"isolation": "perLabel"}})),
+            Merge("runner", json!({"spec": {"isolation": "PerLabel"}})),
             "only each tool's description and inputSchema change",
             None,
         ),
@@ -1178,7 +1178,7 @@ async fn a_tool_from_before_its_tools_field_takes_them_at_its_next_upgrade() {
                     "server": {"service": {"name": "docs"}, "port": 8080},
                     "capabilities": {"internet": true},
                     "approvedFor": [],
-                    "isolation": "perCall",
+                    "isolation": "PerCall",
                 },
             });
             let created = tools
@@ -1724,7 +1724,7 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
                 "server": {"service": {"name": "runner"}, "port": 8080},
                 "capabilities": {"internet": false},
                 "approvedFor": ["finance"],
-                "isolation": "perCall",
+                "isolation": "PerCall",
                 "tools": [{"name": "run", "description": "Runs code.", "inputSchema": {"type": "object"}}],
             },
         }))

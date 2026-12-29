@@ -349,8 +349,8 @@ impl JsonSchema for Files {
 #[x_kube(validation = Rule::new("self.tools.map(t, t.description.size()).sum() <= 8192")
     .message("a Tool's descriptions hold at most 8,192 characters together")
     .field_path(".tools"))]
-#[x_kube(validation = Rule::new("self.isolation == 'perCall' || self.capabilities.internet")
-    .message("isolation perLabel is built only for a Tool that reaches the internet: use perCall")
+#[x_kube(validation = Rule::new("self.isolation == 'PerCall' || self.capabilities.internet")
+    .message("isolation PerLabel is built only for a Tool that reaches the internet: use PerCall")
     .field_path(".isolation"))]
 #[serde(rename_all = "camelCase")]
 #[schemars(transform = required_of_new_tools)]
@@ -363,7 +363,7 @@ pub struct ToolSpec {
     /// public sessions if it reaches the internet.
     #[schemars(with = "Tags")]
     pub approved_for: Vec<String>,
-    /// `perCall`: each call runs somewhere new, deleted after it. `perLabel`: one server instance
+    /// `PerCall`: each call runs somewhere new, deleted after it. `PerLabel`: one server instance
     /// per label in use, built only for a Tool that reaches the internet, whose one label is public.
     pub isolation: Isolation,
     /// The server's tools this Tool approves, which agentgateway alone lists and calls, so a tool
@@ -433,7 +433,6 @@ pub struct Capabilities {
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, JsonSchema)]
-#[serde(rename_all = "camelCase")]
 pub enum Isolation {
     PerCall,
     PerLabel,

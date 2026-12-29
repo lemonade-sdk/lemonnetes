@@ -650,7 +650,7 @@ def apply_tool(name: str, tools: list[str]) -> None:
             "server": server,
             "capabilities": {"internet": False},
             "approvedFor": [],
-            "isolation": "perCall",
+            "isolation": "PerCall",
             "tools": [
                 {
                     "name": t,
@@ -748,7 +748,7 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
             "server": {"service": {"name": "lemonade-canary"}, "port": 8080},
             "capabilities": {"internet": False},
             "approvedFor": [],
-            "isolation": "perCall",
+            "isolation": "PerCall",
             "tools": [
                 {
                     "name": "echo",
