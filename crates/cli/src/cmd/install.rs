@@ -1101,7 +1101,10 @@ pub fn upgrade_with(
         local_disk(settings),
     ))));
     steps.push(Step::HelmUpgrade(upgrade));
-    steps.extend(rollout_steps(settings));
+    // --rollback-on-failure has Helm wait for the release's Deployments; the engines' Ready, which
+    // the gateway sets later, it can't wait for.
+    let [_, _, engines] = rollout_steps(settings);
+    steps.push(engines);
     Ok(Plan(steps))
 }
 
