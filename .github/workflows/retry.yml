@@ -16,6 +16,7 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: write # to rerun the run's jobs
+      checks: read # to read the failed jobs' annotations
     steps:
       - name: List the failed jobs, then rerun them
         env:
@@ -37,8 +38,37 @@ jobs:
             echo "Run $RUN isn't its branch's newest Check run, $newest, so it isn't rerun." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          failed=$(gh api --paginate "repos/$REPO/actions/runs/$RUN/jobs?filter=latest&per_page=100" \
-            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out") | "\(.conclusion)\t\(.name)"')
+          jobs=$(gh api --paginate "repos/$REPO/actions/runs/$RUN/jobs?filter=latest&per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled" or .conclusion == "timed_out")')
+          failed=$(jq -r '"\(.conclusion)\t\(.name)"' <<< "$jobs")
+          # A job that fails again the same way: an offline check's step, a Trivy finding, or a missing command or file,
+          # unless docker couldn't run (exit 125, a pull that failed). Checks fails because another job did, unless it's
+          # the only one. Anything else, such as a cluster or an end-to-end job, may flake.
+          offline="^(Markdown|Python format|Format|The targets' format|Workflows and scripts)$"
+          may_flake=
+          while read -r job; do
+            name=$(jq -r '.name' <<< "$job")
+            [ "$name" != Checks ] || [ "$(jq -s length <<< "$jobs")" = 1 ] || continue
+            step=$(jq -r '[.steps[]? | select(.conclusion == "failure") | .name][0] // ""' <<< "$job")
+            annotations=$(gh api "$(jq -r '.check_run_url | sub("^https://[^/]+/"; "")' <<< "$job")/annotations?per_page=100" \
+              --jq '[.[] | select(.annotation_level == "failure") | {title, line: (.message | split("\n") | map(select(test("\\S"))) | last // "")}]') ||
+              annotations=null
+            if jq -e --arg step "$step" --arg offline "$offline" --argjson job "$job" '. != null and $job.conclusion == "failure"
+              and all(.[]; .line != "Process completed with exit code 125.") and (($step | test($offline)) or any(.[];
+                (.title // "" | test("^(CVE|GHSA)-")) or .line == "Process completed with exit code 127." or (.line | test("no such file or directory"; "i"))))' \
+              <<< "$annotations" > /dev/null; then
+              echo "$name: fails again the same way, at $step"
+            else
+              may_flake+="$name"$'\n'
+            fi
+          done < <(jq -c '.' <<< "$jobs")
+          if [ -z "$may_flake" ]; then
+            {
+              echo "Run $RUN isn't rerun: each job failed in an offline check, on a Trivy finding, or on a missing command or file."
+              awk -F '\t' '{ print "- " $2 ": " $1 }' <<< "$failed"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # GitHub doesn't document whether rerun-failed-jobs covers a cancelled or timed-out job, so those rerun the whole run.
           if grep -qP '^(cancelled|timed_out)\t' <<< "$failed"; then what=rerun; else what=rerun-failed-jobs; fi
           {

@@ -1,0 +1,5 @@
+paths:
+  .github/workflows/failures.yml:
+    ignore:
+      # GitHub's concurrency queue (2026-05), which actionlint 1.7.12 doesn't know yet.
+      - 'unexpected key "queue" for "concurrency" section'

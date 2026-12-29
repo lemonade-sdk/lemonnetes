@@ -377,24 +377,35 @@ jobs:
         runner: [windows-2025, windows-11-arm]
     env:
       CARGO_INCREMENTAL: 0
+      SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
     defaults:
       run:
         working-directory: crates
     steps:
       - *checkout
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Only main saves, so a pull request's copy can't push main's caches out. A pull request that changes the lock
+      # starts from main's last one; main starts clean, so the caches it saves don't grow.
+      - id: cli-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
+          path: &cargo-paths |
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             crates/target/
           key: cli-${{ matrix.runner }}-${{ hashFiles('crates/rust-toolchain.toml', 'crates/Cargo.lock') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('cli-{0}-', matrix.runner) || '' }}
 
       - name: Test the CLI natively, its paths, shells, and install plans included
         run: |
           rustup toolchain install
           cargo test -p cli --locked --no-fail-fast
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.SAVE_CACHE == 'true' && steps.cli-cache.outputs.cache-hit != 'true'
+        with:
+          path: *cargo-paths
+          key: ${{ steps.cli-cache.outputs.cache-primary-key }}
 
   cli-macos:
     name: CLI tests on macOS
@@ -479,6 +490,7 @@ jobs:
     timeout-minutes: 15
     env:
       CARGO_INCREMENTAL: 0
+      SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
     defaults:
       run:
         working-directory: crates
@@ -487,14 +499,13 @@ jobs:
 
       - *helm
 
-      - &cargo-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index/
-            ~/.cargo/registry/cache/
-            crates/target/
+      # As the CLI tests' cache, main's alone; the mutants job reads it too.
+      - id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: &cargo-cache
+          path: *cargo-paths
           key: rust-${{ hashFiles('crates/rust-toolchain.toml', 'crates/Cargo.lock') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && 'rust-' || '' }}
 
       - name: Toolchain, cargo-deny, and cargo-about
         timeout-minutes: 5
@@ -516,8 +527,13 @@ jobs:
 
       - name: Lints
         run: |
-          cargo clippy --workspace --all-targets --locked -- -D warnings
-          cargo clippy -p control -p gateway --all-targets --features shuttle --locked -- -D warnings
+          # Each error, on its line of the pull request's diff. rustc names files from crates/, and GitHub roots a
+          # matcher's files at the repository.
+          echo "::add-matcher::$GITHUB_WORKSPACE/.github/rustc-matcher.json"
+          cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | sed -u 's|^\( *--> \)\([^/]\)|\1crates/\2|'
+          cargo clippy -p control -p gateway --all-targets --features shuttle --locked -- -D warnings 2>&1 |
+            sed -u 's|^\( *--> \)\([^/]\)|\1crates/\2|'
+          echo "::remove-matcher owner=rustc::"
 
       - name: Tests
         run: |
@@ -551,30 +567,33 @@ jobs:
       - name: Notices
         run: cargo about generate --fail --locked -o "$RUNNER_TEMP/NOTICES.html" about.hbs
 
-  mutants:
-    name: Mutants (${{ matrix.shard }}/8)
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.SAVE_CACHE == 'true' && steps.cargo-cache.outputs.cache-hit != 'true'
+        with:
+          path: *cargo-paths
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+  mutants-plan:
+    name: Mutants' shards, one for each 20 mutants in the diff
     # Report only, while some mutants are reachable only from a cluster: a missed mutant or a timeout passes, listed in the
-    # summary. A pull request's own Rust, in 8 shards; nightly, 8 of the whole tree's 48, by the run's number, as its 4,017
-    # mutants take about 48 h of one runner, at 43.5 s each. Main's pushes skip it.
+    # summary. A pull request's own Rust; nightly, 8 of the whole tree's 48 shards, by the run's number, as its 4,017
+    # mutants take hours of one runner. Main's pushes skip it.
     if: github.event_name == 'pull_request' || inputs.full
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ inputs.full && 120 || 45 }}
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    timeout-minutes: 15
     env:
-      CARGO_INCREMENTAL: 0
-      SHARDS: ${{ inputs.full && 48 || 8 }}
       BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
-      SHARD: ${{ matrix.shard }}
-      RUN_NUMBER: ${{ github.run_number }}
+      PER_SHARD: 20
+      MAX_SHARDS: 24
+    outputs:
+      count: ${{ steps.plan.outputs.count }}
+      shards: ${{ steps.plan.outputs.shards }}
+      total: ${{ steps.plan.outputs.total }}
     steps:
       - *checkout-history
 
-      - *cargo-cache
-
-      - name: Toolchain and cargo-mutants
+      - &mutants-tools
+        name: Toolchain, cargo-mutants, and cargo-nextest
         timeout-minutes: 5
         working-directory: crates
         run: |
@@ -583,7 +602,47 @@ jobs:
           bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz \
             dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e "$RUNNER_TEMP/cargo-mutants.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-mutants.tar.gz" -C "$RUNNER_TEMP/bin" cargo-mutants
+          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-musl.tar.gz \
+            20e8811cceb5e48aadaec635b5f8429933d358ab701891f2eebb31a8e1c080a1 "$RUNNER_TEMP/cargo-nextest.tar.gz"
+          tar -xzf "$RUNNER_TEMP/cargo-nextest.tar.gz" -C "$RUNNER_TEMP/bin" cargo-nextest
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: The diff's mutants, for a shard each 20
+        id: plan
+        run: |
+          if [ -z "$BASE" ]; then
+            echo "count=all shards=[0,1,2,3,4,5,6,7] total=48" | tr ' ' '\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          count=$(bash .github/scripts/mutants.sh count "$BASE")
+          total=$(((count + PER_SHARD - 1) / PER_SHARD))
+          [ "$total" -le "$MAX_SHARDS" ] || total=$MAX_SHARDS
+          echo "### Mutants: $count in the diff, in $total shards" >> "$GITHUB_STEP_SUMMARY"
+          printf 'count=%s\nshards=%s\ntotal=%s\n' "$count" "$(jq -cn --argjson total "$total" '[range($total)]')" "$total" >> "$GITHUB_OUTPUT"
+
+  mutants:
+    name: Mutants (${{ matrix.shard }}/${{ needs.mutants-plan.outputs.total }})
+    needs: mutants-plan
+    if: needs.mutants-plan.outputs.count != '0'
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.full && 120 || 45 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.mutants-plan.outputs.shards) }}
+    env:
+      CARGO_INCREMENTAL: 0
+      SHARDS: ${{ needs.mutants-plan.outputs.total }}
+      BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || '' }}
+      SHARD: ${{ matrix.shard }}
+      RUN_NUMBER: ${{ github.run_number }}
+    steps:
+      - *checkout-history
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *cargo-cache
+
+      - *mutants-tools
 
       - name: Mutants
         run: |
@@ -1091,6 +1150,7 @@ jobs:
 
   readme:
     name: The Quickstart's install and hello, on K3s on the CPU
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -1098,23 +1158,7 @@ jobs:
 
       - *helm
 
-      - &buildkit
-        name: BuildKit, as the Release workflow runs it
-        timeout-minutes: 5
-        run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
-
-      - &buildx-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/buildx-cache
-          key: buildx-${{ github.sha }}
-          restore-keys: buildx-
-
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/buildx-cache
-          key: cli-buildx-${{ github.sha }}
-          restore-keys: cli-buildx-
+      - *download-build
 
       - name: The host before the install, which l8s uninstall leaves it as again
         run: bash .github/scripts/host-state.sh > "$RUNNER_TEMP/host-before.txt"
@@ -1135,12 +1179,12 @@ jobs:
             { echo "::error::The Quickstart no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
           grep -qxF "$install" "$script" ||
             { echo "::error::The Quickstart no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
-          # The release's files, built as the Release workflow builds them, from the build job's cache: the CLI where the download leaves it, and the chart with
-          # the gateway's and the slim Lemonade images pinned.
-          docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/cli" --target cli --build-arg "L8S_VERSION=$version" --output . crates
+          # The release's files, as the build job built them: a release's CLI where the download leaves it, and the chart
+          # with the gateway's and the slim Lemonade images pinned.
+          install -m 755 "$RUNNER_TEMP/build/release/l8s" ./l8s
           [ "$(./l8s --version)" = "l8s $version" ]
-          docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/gateway" -t l8s-gateway:ci --load crates
-          docker buildx build --cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/lemonade" -t l8s-lemonade:ci --platform linux/amd64 --load deploy/lemonade
+          docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
           docker save l8s-gateway:ci l8s-lemonade:ci -o images.tar
           bash .github/scripts/package-ci-chart.sh -d "$RUNNER_TEMP"
           {
@@ -1329,7 +1373,10 @@ jobs:
     steps:
       - *checkout
 
-      - *buildkit
+      - &buildkit
+        name: BuildKit, as the Release workflow runs it
+        timeout-minutes: 5
+        run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
 
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -1344,12 +1391,19 @@ jobs:
         run: |
           out=$RUNNER_TEMP/build
           mkdir -p "$out"
+          # TAG names a second build's entry in a cache, which also reads latest's, so the two share their layers.
           build() {
-            local name=$1
+            local name=$1 tag=${TAG:-latest} cache=() from
             shift
-            local cache=(--cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/$name")
+            for from in $(printf '%s\n' latest "$tag" | sort -u); do
+              # BuildKit refuses a tag the cache lacks, as one saved before that build's has.
+              if jq -e --arg tag "$from" 'any(.manifests[]; .annotations["org.opencontainers.image.ref.name"] == $tag)' \
+                "$RUNNER_TEMP/buildx-cache/$name/index.json" > /dev/null 2>&1; then
+                cache+=(--cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/$name,tag=$from")
+              fi
+            done
             if [ "$SAVE_CACHE" = true ]; then
-              cache+=(--cache-to "type=local,dest=$RUNNER_TEMP/buildx-cache-new/$name,mode=max")
+              cache+=(--cache-to "type=local,dest=$RUNNER_TEMP/buildx-cache-new/$name,mode=max,tag=$tag")
             fi
             docker buildx build "${cache[@]}" "$@"
           }
@@ -1361,7 +1415,12 @@ jobs:
               # For demo.sh on Windows, where nothing builds Linux images.
               build workspace -t l8s-workspace:ci --output "type=docker,dest=$out/workspace.tar" tests/e2e/workspace
               ;;
-            cli) build cli --target cli --output "type=local,dest=$out" crates ;;
+            cli)
+              build cli --target cli --output "type=local,dest=$out" crates
+              # A release's CLI too, for the Quickstart's job; it differs from the one above in its last layer only.
+              TAG=release build cli --target cli --build-arg "L8S_VERSION=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)" \
+                --output "type=local,dest=$out/release" crates
+              ;;
             cli-windows)
               build cli-windows --target cli --build-arg "L8S_VERSION=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)" \
                 --platform windows/amd64 --output "type=local,dest=$out" crates
@@ -1402,7 +1461,11 @@ jobs:
 
       - *buildkit
 
-      - *buildx-cache
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: buildx-${{ github.sha }}
+          restore-keys: buildx-
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -3152,7 +3215,7 @@ jobs:
       - name: Cluster state
         if: ${{ !success() }}
         run: |
-          kubectl -n argocd get application lemonade -o jsonpath='{.status.operationState}'
+          kubectl -n argocd get application lemonade -o jsonpath='{.status.operationState}' || true
           echo
           bash .github/scripts/cluster-state.sh kind
 
@@ -3284,15 +3347,29 @@ jobs:
     env:
       # cargo-fuzz needs a nightly Rust for its sanitizers.
       FUZZ_TOOLCHAIN: nightly-2026-12-01
+      SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
     defaults:
       run:
         working-directory: crates/gateway
     steps:
       - *checkout
 
-      - name: The pinned nightly Rust and cargo-fuzz
+      # The targets' dependencies as main's last build compiled them; only main saves, as with the Rust job's cache.
+      - id: fuzz-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &fuzz-paths |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            crates/gateway/fuzz/target/
+          key: fuzz-build-${{ env.FUZZ_TOOLCHAIN }}-${{ hashFiles('crates/gateway/fuzz/Cargo.lock') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('fuzz-build-{0}-', env.FUZZ_TOOLCHAIN) || '' }}
+
+      - name: The pinned Rust, the pinned nightly, and cargo-fuzz
         timeout-minutes: 5
         run: |
+          # The targets' format check runs the pinned Rust's cargo fmt.
+          rustup toolchain install
           rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
           mkdir -p "$RUNNER_TEMP/bin"
           bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/rust-fuzz/cargo-fuzz/releases/download/0.13.2/cargo-fuzz-0.13.2-x86_64-unknown-linux-musl.tar.gz \
@@ -3309,8 +3386,17 @@ jobs:
           # cargo-fuzz's own build targets musl, which its sanitizers don't take.
           cargo "+$FUZZ_TOOLCHAIN" fuzz build --target x86_64-unknown-linux-gnu
           mkdir "$RUNNER_TEMP/fuzz-targets"
-          find fuzz/target/x86_64-unknown-linux-gnu/release -maxdepth 1 -type f -executable -exec cp -t "$RUNNER_TEMP/fuzz-targets" {} +
+          # The targets by name, so one the cache holds from an older build doesn't come along.
+          for target in $(cargo "+$FUZZ_TOOLCHAIN" fuzz list); do
+            cp "fuzz/target/x86_64-unknown-linux-gnu/release/$target" "$RUNNER_TEMP/fuzz-targets/"
+          done
           ls -l "$RUNNER_TEMP/fuzz-targets"
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.SAVE_CACHE == 'true' && steps.fuzz-cache.outputs.cache-hit != 'true'
+        with:
+          path: *fuzz-paths
+          key: ${{ steps.fuzz-cache.outputs.cache-primary-key }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -3408,11 +3494,11 @@ jobs:
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $team > team.json'
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
-            # The calculator takes only + - * /, and in 1 of 5 runs on CI the model named another operator and gave up.
-            retries: 1
+            # That the team ran the calculator, not its product: the calculator takes only + - * /, and in some runs the
+            # model named another operator, which it refuses, and gave up.
             check: >-
-              jq -e '.run.status == "complete" and ([.messages[] | select(.data.type == "ToolCallExecutionEvent") | .data.content[].content]
-              | any(. == "7006652.0"))' team.json
+              jq -e '.run.status == "complete" and ([.messages[] | select(.data.type == "ToolCallExecutionEvent") | .data.content[]]
+              | any(.name == "calculator"))' team.json
             summary: jq -r '"\([.messages[] | select(.type == "message")] | length) messages, status \(.run.status)"' team.json
           - playbook: chat
             model: Qwen3-0.6B-GGUF
@@ -3448,7 +3534,6 @@ jobs:
       PS_CHECK: ${{ matrix.ps-check || matrix.check }}
       SUMMARY: ${{ matrix.summary }}
       DIAGNOSE: ${{ matrix.diagnose }}
-      RETRIES: ${{ matrix.retries }}
     steps: &blueprint-steps
       - *checkout
 
@@ -3502,11 +3587,6 @@ jobs:
           fi
           git ls-files --others --exclude-standard > "$RUNNER_TEMP/untracked"
           bash .github/scripts/blueprint-leg.sh "$name" bash 2>&1 | tee leg.log
-          # A leg whose check reads what the model did runs its run sections once more when the check fails.
-          if [ "$RETRIES" = 1 ] && ! bash -euo pipefail -xc "$CHECK"; then
-            echo "::notice title=${PLAYBOOK##*/}::model-output check failed; retrying once"
-            bash .github/scripts/blueprint-leg.sh "$name" bash run 2>&1 | tee leg.log
-          fi
           # Each command as it runs, so a failure's annotation shows which check failed.
           bash -euo pipefail -xc "$CHECK"
           echo "::notice title=${PLAYBOOK##*/}::$(bash -euo pipefail -c "$SUMMARY") in $SECONDS s"
@@ -3535,10 +3615,6 @@ jobs:
           pwsh -NoProfile -Command '"PowerShell $($PSVersionTable.PSVersion) on $($PSVersionTable.OS)"'
           ln -sf "$(command -v curl)" "$RUNNER_TEMP/bin/curl.exe"
           bash .github/scripts/blueprint-leg.sh "$name" powershell 2>&1 | tee leg.log
-          if [ "$RETRIES" = 1 ] && ! bash -euo pipefail -xc "$PS_CHECK"; then
-            echo "::notice title=${PLAYBOOK##*/} in PowerShell::model-output check failed; retrying once"
-            bash .github/scripts/blueprint-leg.sh "$name" powershell run 2>&1 | tee leg.log
-          fi
           bash -euo pipefail -xc "$PS_CHECK"
           bash .github/scripts/blueprint-leg.sh "$name" powershell remove
 
@@ -3567,7 +3643,6 @@ jobs:
             before: ""
             ps-check: ""
             diagnose: ""
-            retries: ""
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
             # Its speech model needs an engine of its own, and its longest request was 5,727 tokens. At engineParallel 4,
@@ -3832,7 +3907,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, engine-pins, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, engine-pins, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants-plan, mutants]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -3841,7 +3916,9 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$RESULTS"
-          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<< "$RESULTS" >/dev/null
+          failed=$(jq -r '[to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "\(.key) (\(.value.result))"]
+            | join(", ")' <<< "$RESULTS")
+          [ -z "$failed" ] || { echo "::error title=Failed jobs::$failed"; exit 1; }
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -3856,7 +3933,16 @@ jobs:
       - name: Each update test ran in exactly one shard of each job that runs them in shards
         env:
           CPU: ${{ needs.e2e-cpu.result }}
+          WINDOWS: ${{ needs.e2e-windows.result }}
+          FLAVORS: ${{ needs.e2e-flavors.result }}
+          FULL: ${{ inputs.full }}
         run: |
           required=()
-          [ "$CPU" != success ] || required=(e2e-cpu-k3s)
+          [ "$CPU" != success ] || required+=(e2e-cpu-k3s)
+          [ "$WINDOWS" != success ] || required+=(e2e-windows)
+          if [ "$FLAVORS" = success ] && [ "$FULL" = true ]; then
+            for flavor in $(yq '.jobs.e2e-flavors.strategy.matrix.flavor[]' .github/workflows/check.yml); do
+              required+=("e2e-flavors-$flavor")
+            done
+          fi
           bash .github/scripts/shards-ran.sh "$RUNNER_TEMP/update-ids" "${required[@]}"
