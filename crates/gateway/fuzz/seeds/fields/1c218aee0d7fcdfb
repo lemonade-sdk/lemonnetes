@@ -1,0 +1,1 @@
+{"model":"m","input":"hi","tools":[{"type":"namespace","name":"mcp__l8s","tools":[{"type":"function","name":"run_code"}]}],"tool_choice":{"type":"allowed_tools","allowed_tools":{"mode":"auto","tools":[{"type":"function","name":"run_code","namespace":"mcp__l8s"}]}}}

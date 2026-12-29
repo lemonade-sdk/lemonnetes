@@ -213,3 +213,30 @@ fn a_tool_choice_may_name_a_namespaces_function_by_its_flat_name() {
         &[r#"{"type": "function", "function": {"name": "run_code"}}"#],
     );
 }
+
+#[test]
+fn a_tool_choice_naming_a_namespaces_function_by_its_namespace_reaches_the_engine_by_its_flat_name() {
+    let tools = format!(r#""tools": {CODEX_TOOLS}"#);
+    let flat = json!({"type": "function", "function": {"name": "mcp__l8s__run_code"}});
+    for (choice, sent_as) in [
+        (
+            r#"{"type": "function", "name": "run_code", "namespace": "mcp__l8s"}"#,
+            flat.clone(),
+        ),
+        (
+            r#"{"type": "function", "function": {"name": "run_code", "namespace": "mcp__l8s"}}"#,
+            flat.clone(),
+        ),
+        (
+            r#"{"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{"type": "function", "name": "run_code", "namespace": "mcp__l8s"}, {"type": "function", "function": {"name": "shell"}}]}}"#,
+            json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [flat, {"type": "function", "function": {"name": "shell"}}]}}),
+        ),
+    ] {
+        let body = format!(r#"{{"model": "m", "input": "hi", {tools}, "tool_choice": {choice}}}"#);
+        let sent = sent(Responses, &serde_json::from_str(&body).unwrap());
+        assert_eq!(sent["tool_choice"], sent_as, "{choice}");
+    }
+    let absent = r#"{"type": "function", "name": "run_code", "namespace": "mcp__other"}"#;
+    let body = format!(r#"{{"model": "m", "input": "hi", {tools}, "tool_choice": {absent}}}"#);
+    assert_eq!(check_refused(Responses, &body), "invalid_body");
+}
