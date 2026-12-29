@@ -6,13 +6,13 @@ l8s user add bob --clearance legal
 # Four people at one label, who share its engine's slots. On a runner's CPU, eight can wait past the gateway's 30 s for a slot.
 for n in $(seq 4); do l8s user add "person-$n" --clearance finance; done
 export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
-KEY_PUBLIC=$(l8s key create --user alice --expires 1h)
-KEY_FINANCE=$(l8s key create --user alice --label finance --expires 1h)
-KEY_FINANCE_LEGAL=$(l8s key create --user alice --label finance,legal --expires 1h)
-KEY_LEGAL=$(l8s key create --user bob --label legal --expires 1h)
-KEY_CLOSED=$(l8s key create --user bob --label legal --expires 1h)
+KEY_PUBLIC=$(l8s key create --user alice --expires 1h --print)
+KEY_FINANCE=$(l8s key create --user alice --label finance --expires 1h --print)
+KEY_FINANCE_LEGAL=$(l8s key create --user alice --label finance,legal --expires 1h --print)
+KEY_LEGAL=$(l8s key create --user bob --label legal --expires 1h --print)
+KEY_CLOSED=$(l8s key create --user bob --label legal --expires 1h --print)
 printf '%s' "$KEY_CLOSED" | l8s key close
-KEYS_PEOPLE=$(for n in $(seq 4); do l8s key create --user "person-$n" --label finance --expires 1h; done)
+KEYS_PEOPLE=$(for n in $(seq 4); do l8s key create --user "person-$n" --label finance --expires 1h --print; done)
 # A key past its expiry, made as an operator could, without the CLI's margin.
 KEY_EXPIRED=l8s-$(openssl rand -hex 32)
 expired=$(printf '%s' "$KEY_EXPIRED" | sha256sum | cut -d' ' -f1)

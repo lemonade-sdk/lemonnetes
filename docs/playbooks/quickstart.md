@@ -10,16 +10,7 @@ Pick the computer that becomes the host, which runs Lemonade. `l8s`, the Lemonne
 
 ### On Linux
 
-You need Linux on x86-64, or on Arm with `--cpu`, with `sudo`, `curl`, Helm 3.17.0 or later, and WireGuard in the kernel, as in Linux 5.6 and later ([requirements](lemonade-on-kubernetes.md#requirements)). Without Helm, download its release for your computer's architecture, check its SHA-256, and install it:
-
-```bash
-arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o helm.tar.gz https://get.helm.sh/helm-v4.3.3-linux-$arch.tar.gz
-case $arch in amd64) sum=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656 ;; arm64) sum=4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637 ;; esac
-echo "$sum  helm.tar.gz" | sha256sum -c
-tar -xzf helm.tar.gz --strip-components=1 linux-$arch/helm
-sudo install helm /usr/local/bin/
-```
+You need Linux on x86-64, or on Arm with `--cpu`, with `sudo`, `curl`, and WireGuard in the kernel, as in Linux 5.6 and later ([requirements](lemonade-on-kubernetes.md#requirements)).
 
 Put the CLI on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
 
@@ -27,21 +18,21 @@ Put the CLI on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnet
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-$arch
 sudo install l8s /usr/local/bin/
-l8s install --model Qwen3-4B-Instruct-2507-GGUF
+l8s install
 ```
 
 Like any Kubernetes node, the computer then reboots about 10 s after a kernel panic or oops. On one that others share, add `--no-panic-reboot`, so it hangs instead ([why](../security.md#the-clusters-own-hardening)).
 
 ### On Windows
 
-You need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), which brings Helm. Engines run on the CPU. Rancher Desktop's Kubernetes runs in WSL, which gets half the computer's memory, and the install asks it for 6,704 MiB. So with 16 GB, first give WSL 10 GB: put `memory=10GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, and run `wsl --shutdown`. With too little, `l8s install` says so while it waits. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
+You need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/). Engines run on the CPU. Rancher Desktop's Kubernetes runs in WSL, which gets half the computer's memory, and the install asks it for 6,704 MiB. So with 16 GB, first give WSL 10 GB: put `memory=10GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, and run `wsl --shutdown`. With too little, `l8s install` says so while it waits. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
 
 ```powershell
 $bin = "$env:LOCALAPPDATA\Programs\l8s"
 curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o "$bin\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
 [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$bin", "User")
 $env:Path += ";$bin"
-l8s install --model Qwen3-4B-Instruct-2507-GGUF
+l8s install
 ```
 
 For Tab completion, add `l8s completions powershell | Out-String | Invoke-Expression` to your [PowerShell profile](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_profiles).
@@ -58,10 +49,10 @@ Homebrew and Scoop update it with each release.
 
 ### Check every part
 
-Along the way, `l8s install` prints Helm's notes, a summary for administrators whose commands this walk-through covers, so skip them. While the model downloads, the terminal may sit quiet for several minutes. It's done when the install prints its last line:
+While the model downloads, the terminal may sit quiet for several minutes. It's done when the install prints its next steps:
 
 ```text
-l8s: installed. Add a person with l8s user add <name>, give that person a key with l8s key create --user <name>, and connect apps with l8s env.
+l8s: installed. Give alice a key, and say hello:
 ```
 
 Check every part:
@@ -87,66 +78,31 @@ lemonade-qwen3-4b-instruct-2507-gguf-ccfe24-c3c39a68  l8s-gs-control-plane  Qwen
 Gateway certificate: expires 2029-03-14; renew from 2029-02-12
 ```
 
-Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. The last table lists each **engine**, a model ready to answer: here Qwen3-4B-Instruct-2507-GGUF, for the `public` tags. LOADED turns `yes` shortly after READY, once the model is in memory. `l8s status` exits 1 until everything is ready, and says why not.
+Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. The last table lists each **engine**, a model ready to answer: here Qwen3-4B-Instruct-2507-GGUF, for the `public` tags. LOADED turns `yes` shortly after READY, once the model is in memory. `l8s status` exits 1 until everything is ready, and says why not, or 2 if it can't reach the cluster. A script can wait on every engine with `kubectl -n lemonade wait --for=condition=Ready modeldeployments --all`, which fails at once until the install has made one.
 
 ## 2. Say hello
 
-Give alice a key, load the gateway's URL and certificate, and say hello:
+Give alice a key, and say hello through the gateway with it, in either shell:
 
 ```bash
 l8s user add alice
-export L8S_KEY=$(l8s key create --user alice)
-eval "$(l8s env)"
-echo '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "content": "Hello"}]}' > hello.json
-printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H @- -H "Content-Type: application/json" -d @hello.json
-```
-
-In PowerShell:
-
-```powershell
-l8s user add alice
-$env:L8S_KEY = l8s key create --user alice
-l8s env | Invoke-Expression
-Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "content": "Hello"}]}'
-curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/chat/completions" -H "Content-Type: application/json" --data-binary "@hello.json"
+l8s key create --user alice
+l8s chat "Hello"
 ```
 
 Line by line:
 
 - `l8s user add alice` adds a person: `User alice is cleared for public.`
-- `l8s key create` gives alice a **key**, a secret that proves a request is alice's: `Issued a key to alice, expiring at <date>. It's shown only once:`. The terminal keeps the key in `L8S_KEY`.
-- `l8s env` sets the URL of the **gateway**, the front door that checks each key before a model sees the request, and the certificate that proves it's your gateway.
-- `curl` sends alice's "Hello" to the model.
-
-The answer is JSON, a text format for data, with the model's reply in `content`:
+- `l8s key create` gives alice a **key**, a secret that proves a request is alice's, and saves it in a file only you can read: `Issued a key to alice, expiring at <date>, saved for l8s env in <path>, readable only by you.`
+- `l8s chat` sends alice's "Hello", with her saved key, to the **gateway**, the front door that checks each key before a model sees the request, and prints the model's answer as it comes:
 
 ```text
-{"choices":[{"finish_reason":"stop","index":0,"message":{"content":"Hello! How can I assist you today? 😊","role":"assistant"}}], ...
+Hello! How can I assist you today? 😊
 ```
 
 A model picks its own words, so yours may differ. A request sent before the model finishes loading waits for it.
 
-The key is gone when you close the terminal, so save it in a file:
-
-```bash
-(umask 077; printf '%s\n' "$L8S_KEY" > ~/alice.key)
-```
-
-```powershell
-Set-Content $HOME\alice.key $env:L8S_KEY
-```
-
-The file holds alice's key in plain text in your home folder: anyone who can read it, such as the computer's administrators, can act as alice. Delete it when you're done. In a new terminal, load it again:
-
-```bash
-export L8S_KEY=$(cat ~/alice.key)
-eval "$(l8s env)"
-```
-
-```powershell
-$env:L8S_KEY = Get-Content $HOME\alice.key
-l8s env | Invoke-Expression
-```
+Apps on your computer take the gateway's URL, alice's key, and the certificate that proves it's your gateway from `l8s env`: run `eval "$(l8s env)"`, or `l8s env | Invoke-Expression` in PowerShell, in their terminal ([Connect apps](connect-apps.md)). The saved file holds alice's key in plain text: anyone who can read it, such as the computer's administrators, can act as alice. `l8s key close` deletes it with the key.
 
 ## 3. Add a model
 
@@ -170,41 +126,31 @@ Add Qwen3-0.6B-GGUF, a small, fast model. Lemonade keeps serving while it downlo
 l8s models add Qwen3-0.6B-GGUF
 ```
 
-`l8s models list` lists the models your install serves:
+`l8s models list` names the models your install declares, then lists those it serves, and each one's engines, with their hosts and whether they're ready:
 
 ```text
-NAME                         DECLARED  ENGINES
-Qwen3-4B-Instruct-2507-GGUF  yes       1 of 1 ready
-Qwen3-0.6B-GGUF              yes       1 of 1 ready
+Declared: Qwen3-4B-Instruct-2507-GGUF, Qwen3-0.6B-GGUF
+
+NAME                                           SERVED AS                    RECIPE    APPROVED  AVAILABLE  AGE
+lemonade-qwen3-0.6b-gguf-748be709              Qwen3-0.6B-GGUF              llamacpp  []        True       2m
+lemonade-qwen3-4b-instruct-2507-gguf-1f753630  Qwen3-4B-Instruct-2507-GGUF  llamacpp  []        True       14m
 ```
 
-Ask the new one, with alice's key loaded:
+Ask the new one:
 
 ```bash
-echo '{"model": "Qwen3-0.6B-GGUF", "reasoning_effort": "high", "messages": [{"role": "user", "content": "Hello"}]}' > hello-small.json
-printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" "$OPENAI_BASE_URL/chat/completions" -H @- -H "Content-Type: application/json" -d @hello-small.json
+l8s chat --model Qwen3-0.6B-GGUF "Hello"
 ```
-
-```powershell
-Set-Content hello-small.json '{"model": "Qwen3-0.6B-GGUF", "reasoning_effort": "high", "messages": [{"role": "user", "content": "Hello"}]}'
-curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/chat/completions" -H "Content-Type: application/json" --data-binary "@hello-small.json"
-```
-
-Its answer also has `reasoning_content`: asked with a `reasoning_effort`, Qwen3-0.6B-GGUF thinks aloud before it replies. Without one, it answers at once ([why](models.md#thinking-and-sampling)).
 
 ## 4. Chat in your browser
 
 Open WebUI is a chat app for the browser. It runs in the **cluster**, the computers Kubernetes manages, here just this one, in its own **namespace**, a named part of the cluster with its own rules: Open WebUI reaches the gateway, and nothing outside the cluster.
 
-Its steps use `kubectl` and Helm, and a settings file from Lemonnetes. On Linux, point `kubectl` and Helm at your cluster, then download the file where the steps look for it:
+Its steps use `kubectl` and Helm. On Linux, point them at your cluster, and put the Helm `l8s` fetched on your `PATH`:
 
 ```bash
 export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
-curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o deploy/open-webui/values.yaml https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha/deploy/open-webui/values.yaml
-```
-
-```powershell
-curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o deploy/open-webui/values.yaml https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha/deploy/open-webui/values.yaml
+export PATH=${XDG_CACHE_HOME:-$HOME/.cache}/l8s/helm-v4.3.3:$PATH
 ```
 
 Then, in the same terminal, run steps 1 and 2 of [Open WebUI](connect-apps.md#open-webui). `l8s connect` gives Open WebUI a key of alice's, and prints an `env:` block for people building apps; Open WebUI's settings file already has it, so skip it.
@@ -224,27 +170,15 @@ It prints `Forwarding from 127.0.0.1:8080 -> 8080`; if not, see [The port-forwar
 
 ## 5. Give bob a key with a label
 
-A **tag** names a kind of data, such as `legal`, and a key's **label** is its set of tags. A key reaches only engines with exactly its label, so legal conversations never share an engine with public ones. Clear bob for `legal`, give bob a key at that label, and list the models it reaches:
+A **tag** names a kind of data, such as `legal`, and a key's **label** is its set of tags. A key reaches only engines with exactly its label, so legal conversations never share an engine with public ones. Clear bob for `legal`, give bob a key at that label, and list the models it reaches, in either shell:
 
 ```bash
 l8s user add bob --clearance legal
-export L8S_KEY=$(l8s key create --user bob --label legal)
-eval "$(l8s env)"
-printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" -H @- "$OPENAI_BASE_URL/models"
+l8s key create --user bob --label legal
+l8s chat --user bob --list
 ```
 
-```powershell
-l8s user add bob --clearance legal
-$env:L8S_KEY = l8s key create --user bob --label legal
-l8s env | Invoke-Expression
-curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
-```
-
-The list is empty, since no engine serves `legal` yet:
-
-```text
-{"data":[],"object":"list"}
-```
+The list is empty, since no engine serves `legal` yet.
 
 Give `legal` an engine. In a text editor, save this as `engines.yaml`, in the folder your terminal is in. Its two engines replace the default ones: Qwen3-4B-Instruct-2507-GGUF for `public`, and Qwen3-0.6B-GGUF for `legal`. `ctxSize` is how many tokens, pieces of words, one request may hold:
 
@@ -267,13 +201,7 @@ l8s install --values engines.yaml --allow-removal
 l8s status
 ```
 
-`l8s status` lists two engines, `lemonade-chat-…` with the tags `public`, and `lemonade-legal-…` with `legal`. Run the `curl` line again, and bob's key reaches Qwen3-0.6B-GGUF:
-
-```text
-{"data":[{"created":…,"id":"Qwen3-0.6B-GGUF","object":"model","owned_by":"l8s"}],"object":"list"}
-```
-
-alice's key now reaches only Qwen3-4B-Instruct-2507-GGUF.
+`l8s status` lists two engines, `lemonade-chat-…` with the tags `public`, and `lemonade-legal-…` with `legal`. Run `l8s chat --user bob --list` again, and bob's key reaches `Qwen3-0.6B-GGUF`. alice's key now reaches only Qwen3-4B-Instruct-2507-GGUF.
 
 ## 6. Take a key back
 
@@ -286,19 +214,19 @@ l8s key list
 It lists alice's two, the terminal's and Open WebUI's, and bob's:
 
 ```text
-ID                                                                USER   LABEL   EXPIRES
-ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f  bob    legal   2027-01-09T21:27:29Z
-bb0c372d38917db2a981bc5d3a15d31e1cbf82f18a5909bf94b9a5ae56756ffd  alice  public  2027-01-09T21:19:42Z
-edc77a4daa78f9b1b96f69864778d09cf66612bb8cd625d2b445f0f2c46e7f73  alice  public  2027-01-09T21:17:26Z
+NAME                                                              USER   LABEL       EXPIRES                AGE
+ab9199f586f0386cc741c75953f1c31f03d3d32e756693b3011f97566e6bda9f  bob    ["legal"]   2027-01-09T21:27:29Z   3m
+bb0c372d38917db2a981bc5d3a15d31e1cbf82f18a5909bf94b9a5ae56756ffd  alice  []          2027-01-09T21:19:42Z   11m
+edc77a4daa78f9b1b96f69864778d09cf66612bb8cd625d2b445f0f2c46e7f73  alice  []          2027-01-09T21:17:26Z   13m
 ```
 
-Remove bob, which closes every key bob holds. To close one key, `l8s key close <ID>` takes its ID from the list:
+Remove bob, which closes every key bob holds. To close one key, `l8s key close` takes its ID, the NAME in the list, or its first 8 characters or more:
 
 ```bash
 l8s user remove bob
 ```
 
-It prints `Removed User bob, and closed all of bob's keys.` Run the `curl` line again, and the gateway refuses bob's key:
+It prints `Removed User bob, and closed all of bob's keys.`, and deletes bob's saved key. An app still holding one of bob's keys gets the gateway's refusal:
 
 ```text
 {"error":{"code":"invalid_api_key","message":"send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key>","param":null,"type":"invalid_request_error"}}

@@ -66,10 +66,8 @@ tests:
 
   - it: leaves agentgateway's configuration to control, so an upgrade keeps it
     template: tools.yaml
-    documentIndex: 0
+    documentSelector: {path: kind, value: ConfigMap}
     asserts:
-      - isKind:
-          of: ConfigMap
       - notExists:
           path: data
 
@@ -197,10 +195,8 @@ tests:
 
   - it: declares the code runner as a Tool for its tags, once each and in order, that runs each call apart
     template: tools.yaml
-    documentIndex: 9
+    documentSelector: {path: kind, value: Tool}
     asserts:
-      - isKind:
-          of: Tool
       - equal:
           path: spec
           value:

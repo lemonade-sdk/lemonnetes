@@ -87,28 +87,25 @@ tests:
       metrics.podMonitor.labels:
         release: kube-prometheus-stack
     asserts:
-      - documentIndex: 0
+      - documentSelector: {path: kind, value: PodMonitor}
         hasDocuments:
           count: 2
-      - documentIndex: 0
-        isKind:
-          of: PodMonitor
-      - documentIndex: 0
+      - documentSelector: {path: kind, value: PodMonitor}
         equal:
           path: metadata.name
           value: lemonade-gateway
-      - documentIndex: 0
+      - documentSelector: {path: kind, value: PodMonitor}
         equal:
           path: metadata.labels.release
           value: kube-prometheus-stack
-      - documentIndex: 0
+      - documentSelector: {path: kind, value: PodMonitor}
         equal:
           path: spec.selector.matchLabels
           value:
             app.kubernetes.io/name: l8s
             app.kubernetes.io/instance: lemonade
             app.kubernetes.io/component: gateway
-      - documentIndex: 0
+      - documentSelector: {path: kind, value: PodMonitor}
         equal:
           path: spec.podMetricsEndpoints
           value:
@@ -119,41 +116,38 @@ tests:
                 - targetLabel: job
                   replacement: lemonade/lemonade-lemonade
       # alerts, with the monitor, when more than half of the Users go within an hour, the certificate nears its end, control goes stale, or unknown keys keep coming
-      - documentIndex: 1
-        isKind:
-          of: PrometheusRule
-      - documentIndex: 1
+      - documentSelector: {path: kind, value: PrometheusRule}
         isAPIVersion:
           of: monitoring.coreos.com/v1
-      - documentIndex: 1
+      - documentSelector: {path: kind, value: PrometheusRule}
         equal:
           path: metadata.labels.release
           value: kube-prometheus-stack
-      - documentIndex: 1
+      - documentSelector: {path: kind, value: PrometheusRule}
         equal:
           path: spec.groups[0].rules[0].alert
           value: L8sUsersDropped
-      - documentIndex: 1
+      - documentSelector: {path: kind, value: PrometheusRule}
         equal:
           path: spec.groups[0].rules[0].expr
           value: max by (namespace) (max_over_time(l8s_users[1h])) - max by (namespace) (l8s_users) > max by (namespace) (l8s_users)
-      - documentIndex: 1
+      - documentSelector: {path: kind, value: PrometheusRule}
         equal:
           path: spec.groups[0].rules[1].alert
           value: L8sCertificateExpiring
-      - documentIndex: 1
+      - documentSelector: {path: kind, value: PrometheusRule}
         equal:
           path: spec.groups[0].rules[2].alert
           value: L8sControlStale
-      - documentIndex: 1
+      - documentSelector: {path: kind, value: PrometheusRule}
         equal:
           path: spec.groups[0].rules[3].alert
           value: L8sInvalidKeys
-      - documentIndex: 1
+      - documentSelector: {path: kind, value: PrometheusRule}
         equal:
           path: spec.groups[0].rules[4].alert
           value: L8sLemonadeUnreachable
-      - documentIndex: 1
+      - documentSelector: {path: kind, value: PrometheusRule}
         equal:
           path: spec.groups[0].rules[5].alert
           value: L8sGatewayBusy

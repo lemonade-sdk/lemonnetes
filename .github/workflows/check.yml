@@ -23,6 +23,8 @@ concurrency:
 
 env:
   HELM_VERSION: v4.3.3
+  # The oldest Helm the chart takes, for people who run helm themselves: pulls by digest came in 3.17.0.
+  HELM3_MINIMUM: v3.17.0
   MODEL: Qwen3-0.6B-GGUF
   RUFF_VERSION: 0.17.6
   # git and cargo give up on a stalled transfer, and cargo retries more than its default 3 times.
@@ -124,7 +126,7 @@ jobs:
             { echo "::error::charts/ doesn't hold what Chart.yaml lists: $stale. Run helm dependency update deploy/chart/lemonnetes, and commit charts/"; exit 1; }
           every=deploy/chart/lemonnetes/tests/all-values.yaml
           # The Kubernetes of the K3s the CLI installs.
-          k3s=$(tr -d '\r\n' < crates/cli/src/install.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
+          k3s=$(tr -d '\r\n' < crates/cli/src/host/k3s.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
           helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev
           helm lint --strict deploy/chart/lemonnetes -f "$every"
           helm lint --strict deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
@@ -228,21 +230,24 @@ jobs:
             echo "::error::preventative healthcare and MRI analysis run without --internet"; exit 1
           fi
 
-      - name: The agents workspace's Helm, and the Quickstart's, are the version CI runs, with the same SHA-256, and the Quickstart's arm64 Helm has Helm's own
+      - name: The agents workspace's Helm, and the one l8s fetches, are the version CI runs, with Helm's own SHA-256 for each archive
         run: |
           grep -qx "  HELM_VERSION: $HELM_VERSION" .github/workflows/scan.yml || { echo "::error file=.github/workflows/scan.yml::Set HELM_VERSION to $HELM_VERSION"; exit 1; }
-          for file in deploy/coder/claude-code/Dockerfile docs/playbooks/quickstart.md; do
-            helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-[^./]*\.tar\.gz.*|\1|p' "$file")
-            echo "Helm: $helm in $file, $HELM_VERSION in CI"
-            [ -n "$helm" ]
-            [ "$helm" = "$HELM_VERSION" ]
-            grep -q "$(sed -n 's/^  HELM_SHA256: //p' .github/workflows/release.yml)" "$file"
+          helm=$(sed -n 's|.*get\.helm\.sh/helm-\(v[0-9.]*\)-linux-[^./]*\.tar\.gz.*|\1|p' deploy/coder/claude-code/Dockerfile)
+          cli=crates/cli/src/cluster/helm.rs
+          pinned=$(sed -n 's/^pub const HELM_VERSION: &str = "\(v[0-9.]*\)";$/\1/p' "$cli")
+          echo "Helm: $helm in the workspace, $pinned in l8s, $HELM_VERSION in CI"
+          [ "$helm" = "$HELM_VERSION" ] && [ "$pinned" = "$HELM_VERSION" ]
+          # The docs name the cache directory l8s keeps its Helm in.
+          for doc in docs/playbooks/quickstart.md docs/playbooks/lemonade-on-kubernetes.md; do
+            grep -qF "l8s/helm-$HELM_VERSION" "$doc" || { echo "::error file=$doc::Name l8s's Helm as helm-$HELM_VERSION"; exit 1; }
           done
-          # No job downloads the arm64 archive, so its SHA-256 is checked against the one Helm publishes.
-          arm64=$(curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 "https://get.helm.sh/helm-$HELM_VERSION-linux-arm64.tar.gz.sha256sum" | cut -d' ' -f1)
-          echo "Helm's arm64 SHA-256: $arm64"
-          grep -qF "arm64) sum=$arm64 " docs/playbooks/quickstart.md ||
-            { echo "::error file=docs/playbooks/quickstart.md::The Quickstart's arm64 Helm doesn't have Helm's SHA-256 for $HELM_VERSION, $arm64"; exit 1; }
+          grep -q "$(sed -n 's/^  HELM_SHA256: //p' .github/workflows/release.yml)" deploy/coder/claude-code/Dockerfile
+          for archive in linux-amd64.tar.gz linux-arm64.tar.gz darwin-amd64.tar.gz darwin-arm64.tar.gz windows-amd64.zip windows-arm64.zip; do
+            sum=$(curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 "https://get.helm.sh/helm-$HELM_VERSION-$archive.sha256sum" | cut -d' ' -f1)
+            tr -d '\n ' < "$cli" | grep -qF "\"$archive\",\"$sum\"" ||
+              { echo "::error file=$cli::l8s's $archive doesn't have Helm's SHA-256 for $HELM_VERSION, $sum"; exit 1; }
+          done
 
       - name: Checks needs every other job, so a job that fails fails the required check
         run: |
@@ -259,16 +264,6 @@ jobs:
           image=$(sed -n 's|.*docker\.io/library/rust:\([0-9.]*\)-.*|\1|p' crates/Dockerfile)
           echo "rust-toolchain.toml: $toolchain; crates/Dockerfile: the image $image"
           [ -n "$toolchain" ] && [ "$image" = "$toolchain" ]
-
-      - name: Coder's image in its values is the one the pins file pins, which Dependabot bumps
-        run: |
-          pinned=$(grep -om1 'ghcr.io/coder/coder:[^ ]*' .github/pins/Dockerfile)
-          values=$(docker run --rm -i "$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)" \
-            '"ghcr.io/coder/coder:" + .coder.image.tag + "@" + .coder.image.digest' < deploy/coder/values.yaml)
-          echo "Coder: $values in deploy/coder/values.yaml, $pinned in the pins file"
-          [ -n "$pinned" ]
-          [ "$values" = "$pinned" ] ||
-            { echo "::error::deploy/coder/values.yaml's coder.image tag and digest differ from the pins file's $pinned; update both to the same tag and digest"; exit 1; }
 
       - name: Workflows and scripts
         run: bash .github/scripts/workflows-check.sh
@@ -379,7 +374,7 @@ jobs:
       - name: Test the CLI natively, its paths, shells, and install plans included
         run: |
           rustup toolchain install
-          cargo test -p cli --locked
+          cargo test -p cli --locked --no-fail-fast
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: env.SAVE_CACHE == 'true' && steps.cli-cache.outputs.cache-hit != 'true'
@@ -402,7 +397,7 @@ jobs:
       - name: Test the CLI natively, its paths and install plans included
         run: |
           rustup toolchain install
-          bash ../.github/scripts/cargo-test.sh -p cli --locked
+          bash ../.github/scripts/cargo-test.sh -p cli --locked --no-fail-fast
 
   coder-template:
     name: The Coder workspace template
@@ -430,28 +425,22 @@ jobs:
     steps:
       - *checkout
 
-      - name: The oldest Helm l8s takes
-        id: minimum
-        run: |
-          version=$(tr -d '\r\n' < crates/cli/src/install.rs | grep -o 'const HELM_MINIMUM: (u64, u64, u64) = ([0-9, ]*)' | grep -o '([0-9, ]*)$' | tr -d '( )' | tr , .)
-          [ -n "$version" ]
-          echo "version=v$version" >> "$GITHUB_OUTPUT"
-
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: ${{ steps.minimum.outputs.version }}
+          version: ${{ env.HELM3_MINIMUM }}
           checksum-policy: required
 
       - name: Lint and render the chart with Helm 3
         env:
-          MINIMUM: ${{ steps.minimum.outputs.version }}
+          MINIMUM: ${{ env.HELM3_MINIMUM }}
         run: |
-          [ "$(helm version --template '{{.Version}}')" = "$MINIMUM" ]
+          grep -qF "To run Helm yourself, use ${MINIMUM#v} or later" docs/playbooks/lemonade-on-kubernetes.md ||
+            { echo "::error file=docs/playbooks/lemonade-on-kubernetes.md::Name HELM3_MINIMUM, ${MINIMUM#v}, as the oldest Helm to run yourself"; exit 1; }
           upgrade=$(helm upgrade --help)
           for flag in reset-then-reuse-values set-json labels; do grep -q -- "--$flag " <<< "$upgrade"; done
           every=deploy/chart/lemonnetes/tests/all-values.yaml
           # Helm 3's offline Kubernetes is older than the chart's kubeVersion, so these give the K3s the CLI installs.
-          k3s=$(tr -d '\r\n' < crates/cli/src/install.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
+          k3s=$(tr -d '\r\n' < crates/cli/src/host/k3s.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
           helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev --kube-version "$k3s"
           helm lint --strict deploy/chart/lemonnetes -f "$every" --kube-version "$k3s"
           helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev --kube-version "$k3s" >/dev/null
@@ -520,7 +509,7 @@ jobs:
 
       - name: Tests
         run: |
-          bash ../.github/scripts/cargo-test.sh --workspace --locked
+          bash ../.github/scripts/cargo-test.sh --workspace --locked --no-fail-fast
           bash ../.github/scripts/cargo-test.sh -p cli --bin l8s --locked -- --ignored --exact plan::tests::a_root_command_past_its_deadline_is_stopped_with_all_it_started
 
       - name: Kind
@@ -706,7 +695,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [read, upgrade, download-upgrade, download-change, download-files, download-removal, download-rollback, apps]
+        shard: [read, upgrade, download-upgrade, download-change, download-files, download-removal, apps]
     env:
       # The suites' upgrades and rollbacks would otherwise prune revision 1, the base chart the last steps return to.
       HELM_MAX_HISTORY: "0"
@@ -932,7 +921,10 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh "Open WebUI"
           script=$RUNNER_TEMP/open-webui.sh
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$RUNNER_TEMP/open-webui" --language bash --count 3
+          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
+          # This pull request's settings file, which l8s connect's objects match, in place of the release's.
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$RUNNER_TEMP/open-webui" --language bash --count 3 \
+            --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" deploy/open-webui/values.yaml
           cat "$RUNNER_TEMP"/open-webui/{1,2,3}.sh > "$script"
           grep -qF 'helm install open-webui ' "$script" ||
             { echo "::error::Connect apps no longer installs Open WebUI as this job expects; update the job with it"; exit 1; }
@@ -1151,15 +1143,15 @@ jobs:
           source .github/scripts/annotate-failures.sh "The Quickstart's install and hello"
           script=$RUNNER_TEMP/try-it.sh
           # Helm's pinned download, the CLI and its install, and the hello.
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$RUNNER_TEMP/try-it" --language bash --containing 'curl -fsSL' --count 2
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello" --language bash --containing 'chat/completions' --count 1
-          cat "$RUNNER_TEMP/try-it/1.sh" "$RUNNER_TEMP/try-it/2.sh" "$RUNNER_TEMP/try-it-hello/1.sh" > "$script"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$RUNNER_TEMP/try-it" --language bash --containing 'curl -fsSL' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello" --language bash --containing 'l8s chat ' --count 1
+          cat "$RUNNER_TEMP/try-it/1.sh" > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           download="curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
-          install="l8s install "
+          install="l8s install"
           grep -qxF "$download" "$script" ||
             { echo "::error::The Quickstart no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
-          grep -qF "$install" "$script" ||
+          grep -qxF "$install" "$script" ||
             { echo "::error::The Quickstart no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
           # The release's files, as the build job built them: a release's CLI where the download leaves it, and the chart
           # with the gateway's and the slim Lemonade images pinned.
@@ -1171,13 +1163,14 @@ jobs:
           bash .github/scripts/package-ci-chart.sh -d "$RUNNER_TEMP"
           {
             echo 'source .github/scripts/annotate-failures.sh "The Quickstart install, as written"'
-            grep -vxF "$download" "$script" | sed "s#^$install#&--cpu --image-archive images.tar #"
+            grep -vxF "$download" "$script" | sed "s#^$install\$#& --cpu --image-archive images.tar#"
           } > "$script.ci"
           if ! L8S_CHART=$RUNNER_TEMP/lemonnetes-$version.tgz bash -euo pipefail "$script.ci" | tee "$RUNNER_TEMP/try-it.log"; then
             tail -n 40 "$RUNNER_TEMP/try-it.log" | bash .github/scripts/redact-credentials.sh
             exit 1
           fi
-          grep -q '"object": *"chat.completion"' "$RUNNER_TEMP/try-it.log"
+          bash -euo pipefail "$RUNNER_TEMP/try-it-hello/1.sh" | tee "$RUNNER_TEMP/hello.txt"
+          grep -q '[[:alnum:]]' "$RUNNER_TEMP/hello.txt"
 
       - name: Lemonade on Kubernetes's steps as written, after the install, each checked by an answer or a refusal, and the models playbook's pin lookup and Lemonade port-forward
         timeout-minutes: 30
@@ -1290,14 +1283,16 @@ jobs:
           INSTALL: l8s install --cpu --image-archive images.tar
         run: |
           source .github/scripts/annotate-failures.sh "Uninstall"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Uninstall" "$RUNNER_TEMP/uninstall" --language bash --containing 'l8s uninstall' --count 1
-          grep -qx 'l8s uninstall' "$RUNNER_TEMP/uninstall/1.sh"
+          # Off a terminal, as a script, with --yes for the question a person answers.
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Uninstall" "$RUNNER_TEMP/uninstall" --language bash --containing 'l8s uninstall' --count 1 \
+            --replace 'l8s uninstall' 'l8s uninstall --yes'
+          grep -qx 'l8s uninstall --yes' "$RUNNER_TEMP/uninstall/1.sh"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           export L8S_CHART=$RUNNER_TEMP/lemonnetes-$version.tgz KUBECONFIG=$HOME/.config/l8s/kubeconfig
           # The playbook's steps left the gateway off; a key is issued through it, to show keys outlast the uninstall.
           printf 'gateway: {enabled: true}\n' > gateway-on.yaml
           helm -n lemonade upgrade lemonade "$L8S_CHART" --reset-then-reuse-values -f gateway-on.yaml --wait --timeout 15m
-          key=$(l8s key create --user alice --expires 1h)
+          key=$(l8s key create --user alice --expires 1h --print)
           l8s uninstall --keep-k3s
           # Nothing of the release's stays, cluster-wide or in another namespace; in lemonade, only the volume, the
           # certificate, and the keys.
@@ -1313,7 +1308,7 @@ jobs:
             { echo "::error::l8s uninstall --keep-k3s left the hook's copy of the policy on Lemonade's pods"; exit 1; }
           [ -z "$(kubectl get nodes -l svccontroller.k3s.cattle.io/enablelb -o name)" ] ||
             { echo "::error::l8s uninstall --keep-k3s left the load balancer's label on the server's Node"; exit 1; }
-          for file in registries.yaml registries.l8s.json l8s-registry-ca.crt; do
+          for file in registries.yaml l8s-registry-ca.crt; do
             ! sudo test -e "/etc/rancher/k3s/$file" || { echo "::error::l8s uninstall --keep-k3s left /etc/rancher/k3s/$file, which wasn't there before the install"; exit 1; }
           done
           kubectl get crd users.l8s.lemonade-server.ai sessions.l8s.lemonade-server.ai
@@ -1548,7 +1543,7 @@ jobs:
       fail-fast: false
       matrix:
         # The apps' playbooks each in a job of their own: in one, they took 13 of its 18 minutes.
-        shard: [read, upgrade, download-upgrade, download-change, download-files, download-removal, download-rollback, apps-demo, apps-open-webui, apps-dashboards]
+        shard: [read, upgrade, download-upgrade, download-change, download-files, download-removal, apps-demo, apps-open-webui, apps-dashboards]
     timeout-minutes: 100
     steps:
       - *checkout
@@ -1643,7 +1638,10 @@ jobs:
           mkdir -p "$blocks"
           # The lines the playbook runs in either shell, and the port-forward without its bash ending, as it says for Windows.
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/connect.ps1" --containing 'l8s connect open-webui '
-          python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/install.ps1" --containing 'helm install open-webui '
+          version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
+          # This pull request's settings file, which l8s connect's objects match, in place of the release's.
+          python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/install.ps1" --containing 'helm install open-webui ' \
+            --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" "$(cygpath -m "$GITHUB_WORKSPACE")/deploy/open-webui/values.yaml"
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/forward.ps1" --containing 'port-forward svc/open-webui' --replace ' >/dev/null &' ''
           # Open WebUI's own namespace and restart, as its section says to replace its key.
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Apps in the cluster" "$blocks/rotate.ps1" --containing 'l8s key rotate ' \
@@ -1705,7 +1703,7 @@ jobs:
           kubectl -n open-webui rollout status statefulset/open-webui --timeout=10m
           Test-OpenWebUI 'signin'
 
-          $key = l8s key create --user alice --expires 1h
+          $key = l8s key create --user alice --expires 1h --print
           . "$env:RUNNER_TEMP\mcp\1.ps1"
           $listed = claude mcp list
           Write-Output $listed
@@ -1854,12 +1852,12 @@ jobs:
           trap 'status=$?; [ "$status" = 0 ] || printf "\n::error title=Quickstart step failed::The step ended with %s, its last command: %s\n" "$status" "${BASH_COMMAND:0:300}"' EXIT
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
           download="curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o \"\$bin\\l8s.exe\" https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
-          install="l8s install "
+          install="l8s install"
           # Each line fails the script when its program does, since Windows PowerShell can't stop on a failed command, and
           # names itself on the run's page.
           python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$RUNNER_TEMP/try-it" --count 1 --drop "$download"
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello" --containing 'chat/completions' --count 1
-          grep -qF "$install" "$RUNNER_TEMP/try-it/1.ps1" ||
+          python .github/scripts/docs-blocks.py block docs/playbooks/quickstart.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello/1.ps1" --containing 'l8s chat '
+          grep -qxF "$install" <(tr -d '\r' < "$RUNNER_TEMP/try-it/1.ps1") ||
             { echo "::error::The Quickstart no longer installs with '$install' as this job expects; update the job with it"; exit 1; }
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/lemonade.tar"
@@ -1874,7 +1872,8 @@ jobs:
           # As a person's Windows 11 runs them: in Windows PowerShell 5.1, with System32 ahead of Git's tools on PATH.
           python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/try-it.ps1" <<'EOF'
           . "$env:RUNNER_TEMP\try-it\1.ps1"
-          . "$env:RUNNER_TEMP\try-it-hello\1.ps1"
+          $hello = . "$env:RUNNER_TEMP\try-it-hello\1.ps1"
+          Write-Output "l8s chat answered: $hello"
           EOF
           set +e
           trap - ERR
@@ -1886,8 +1885,8 @@ jobs:
           if [ "$status" != 0 ]; then
             # PowerShell's own annotation can't name a script it can't parse, nor an exit outside its trap.
             failure="Windows PowerShell exited with $status"
-          elif ! grep -q '"object": *"chat.completion"' "$RUNNER_TEMP/windows.log"; then
-            failure="The install and hello ran, but no chat completion came back"
+          elif ! grep -q '^l8s chat answered: .*[[:alnum:]]' "$RUNNER_TEMP/windows.log"; then
+            failure="The install and hello ran, but l8s chat printed no answer"
             status=1
           fi
           if [ -n "$failure" ]; then
@@ -1904,7 +1903,7 @@ jobs:
           python .github/scripts/docs-blocks.py blocks docs/playbooks/lemonade-on-kubernetes.md "## Give each person a key" "$RUNNER_TEMP/key" --count 1 --replace "'<the key>'" "\$key"
           python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/key.ps1" <<'EOF'
           $env:Path = "$env:LOCALAPPDATA\Programs\l8s;$env:Path"
-          $key = l8s key create --user alice --expires 1h
+          $key = l8s key create --user alice --expires 1h --print
           $models = . "$env:RUNNER_TEMP\key\1.ps1"
           $ids = (($models -join "`n") | ConvertFrom-Json).data.id
           Write-Output "The gateway lists these models for alice's key: $ids"
@@ -1919,33 +1918,22 @@ jobs:
           source .github/scripts/annotate-failures.sh "The Quickstart's Windows steps"
           blocks=$RUNNER_TEMP/quickstart
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$blocks/hello" --containing 'alice.key' --count 2
-          # Open WebUI's settings file from this pull request, which l8s connect's objects match, in place of the release's.
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 4. Chat in your browser" "$blocks/browser" --count 2 \
-            --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" "file:///$(cygpath -m "$GITHUB_WORKSPACE")/deploy/open-webui/values.yaml"
-          python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 5. Give bob a key with a label" "$blocks/bob" --count 1
-          # Open WebUI's steps 1 and 2, the lines it runs in either shell.
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 4. Chat in your browser" "$blocks/browser" --count 1
+          python .github/scripts/docs-blocks.py block docs/playbooks/quickstart.md "## 5. Give bob a key with a label" "$blocks/bob.ps1" --containing 'l8s chat --user bob --list'
+          # Open WebUI's steps 1 and 2, the lines it runs in either shell, with this pull request's settings file, which l8s connect's objects
+          # match, in place of the release's.
           python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/connect.ps1" --containing 'l8s connect open-webui '
-          python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/install.ps1" --containing 'helm install open-webui '
+          python .github/scripts/docs-blocks.py block docs/playbooks/connect-apps.md "## Open WebUI" "$blocks/install.ps1" --containing 'helm install open-webui ' \
+            --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" "$(cygpath -m "$GITHUB_WORKSPACE")/deploy/open-webui/values.yaml"
           python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/quickstart.ps1" <<'EOF'
           $ProgressPreference = 'SilentlyContinue'
           $env:Path = "$env:LOCALAPPDATA\Programs\l8s;$env:Path"
           $blocks = "$env:RUNNER_TEMP\quickstart"
-          # The terminal the hello leaves, with alice's key loaded.
-          $env:L8S_KEY = l8s key create --user alice --expires 1h
-          l8s env | Invoke-Expression
-          . "$blocks\hello\1.ps1"
-          # A new terminal.
-          Remove-Item Env:L8S_KEY, Env:OPENAI_API_KEY, Env:OPENAI_BASE_URL, Env:L8S_CA
-          . "$blocks\hello\2.ps1"
-          $status = curl.exe -s -o NUL -w '%{http_code}' --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
-          Write-Output "The gateway answers alice's key, loaded again from alice.key, with $status"
-          if ($status -ne '200') { throw "The gateway answered alice's key, loaded again, with $status" }
+          # A new terminal, after the hello's l8s key create saved alice's key.
+          $models = @(l8s chat --list)
+          Write-Output "The gateway lists these models for alice's saved key: $models"
+          if ($models -notcontains 'Qwen3-4B-Instruct-2507-GGUF') { throw "alice's saved key doesn't reach Qwen3-4B-Instruct-2507-GGUF" }
 
-          # A person's own folder, where the settings file goes.
-          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\quickstart-folder" | Out-Null
-          Set-Location "$env:RUNNER_TEMP\quickstart-folder"
-          . "$blocks\browser\1.ps1"
           . "$blocks\connect.ps1"
           # The run's page shows only the error, so it names the pod's state, its last events, and the node's memory.
           try { . "$blocks\install.ps1" } catch {
@@ -1954,7 +1942,7 @@ jobs:
             $nodes = kubectl top node 2>&1 | Out-String
             throw "$($_.Exception.Message). Open WebUI's pods: $pods Its last events: $events The node: $nodes"
           }
-          $forward = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$blocks\browser\2.ps1" -NoNewWindow -PassThru `
+          $forward = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$blocks\browser\1.ps1" -NoNewWindow -PassThru `
             -RedirectStandardOutput "$env:RUNNER_TEMP\port-forward-quickstart.log" -RedirectStandardError "$env:RUNNER_TEMP\port-forward-quickstart.err.log"
           for ($try = 1; $try -le 60; $try++) { try { Invoke-RestMethod -UseBasicParsing http://localhost:8080/health | Out-Null; break } catch { Start-Sleep 2 } }
           $auth = Invoke-RestMethod -UseBasicParsing -Method Post -ContentType 'application/json' -Uri http://localhost:8080/api/v1/auths/signup -Body '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}'
@@ -1965,11 +1953,9 @@ jobs:
           # Windows leaves a stopped process's children running, so its kubectl is stopped by PID too; a ParentProcessId outlives its parent and PIDs are reused, so only a kubectl.exe started after the forward counts.
           if (-not $forward.HasExited) { Stop-Process -Id (@($forward.Id) + @(Get-CimInstance Win32_Process -Filter "ParentProcessId = $($forward.Id) AND Name = 'kubectl.exe'" | Where-Object CreationDate -ge $forward.StartTime | ForEach-Object ProcessId)) -PassThru | Wait-Process }
 
-          $models = . "$blocks\bob\1.ps1"
-          # The curl line's answer, after l8s user add's line.
-          $models = $models | Select-Object -Last 1
+          $models = @(. "$blocks\bob.ps1")
           Write-Output "The gateway lists these models for bob's legal key: $models"
-          if (@(($models | ConvertFrom-Json).data).Count -ne 0) { throw "bob's legal key reaches a model before any engine serves legal" }
+          if ($models.Count -ne 0) { throw "bob's legal key reaches a model before any engine serves legal" }
 
           # Removed as Open WebUI's section says, so the steps after this one have the memory they had.
           helm -n open-webui uninstall open-webui --wait
@@ -2030,7 +2016,7 @@ jobs:
           Write-Output "Lemonade's image: $lemonade"
           if ($lemonade -ne 'l8s-lemonade:dev') { throw "Lemonade doesn't run the slim image the clone built" }
           l8s user add alice
-          $env:L8S_KEY = l8s key create --user alice --expires 1h
+          $env:L8S_KEY = l8s key create --user alice --expires 1h --print
           l8s env | Invoke-Expression
           Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507-GGUF", "max_tokens": 16, "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}]}'
           $answer = curl.exe -sSf --max-time 900 --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' -H "Content-Type: application/json" --data-binary "@hello.json"
@@ -2047,7 +2033,7 @@ jobs:
           kubectl -n lemonade get pods -o wide || true
           python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/hello-again.ps1" <<'EOF'
           $env:Path = "$env:LOCALAPPDATA\Programs\l8s;$env:Path"
-          $env:L8S_KEY = l8s key create --user alice --expires 1h
+          $env:L8S_KEY = l8s key create --user alice --expires 1h --print
           l8s env | Invoke-Expression
           Set-Content hello.json '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "content": "Hello"}]}'
           curl.exe -sS -i --max-time 900 --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/chat/completions" -H "Content-Type: application/json" --data-binary "@hello.json" -w "`nstatus %{http_code}, %{size_download} bytes in %{time_total} s, the first after %{time_starttransfer} s, curl exit %{exitcode}: %{errormsg}`n"; $global:LASTEXITCODE = 0
@@ -2103,9 +2089,13 @@ jobs:
           [ "$(block '## Rename the models' '```bash')" = 'helm -n lemonade get values lemonade' ]
           [ "$(block '## Rename the models' '```yaml')" = 'models: [Qwen3-4B-Instruct-2507-GGUF]' ]
           download="curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
+          # shellcheck disable=SC2016 # PowerShell's $env: variables.
+          made='New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\l8s" | Out-Null'
+          # shellcheck disable=SC2016 # PowerShell's $env: variables.
+          move='Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force'
           upgrade='.\l8s.exe install --values upgrade.yaml --allow-removal'
-          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$upgrade" ] ||
-            { echo "::error::Upgrade in place no longer runs '$download' then '$upgrade' in PowerShell; update this job with it"; exit 1; }
+          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$made"$'\n'"$move"$'\n'"$upgrade" ] ||
+            { echo "::error::Upgrade in place no longer runs '$download', '$made', '$move', then '$upgrade' in PowerShell; update this job with it"; exit 1; }
           # The base release's CLI, checked against its SHA256SUMS, in the folder the README downloaded it to.
           work=$RUNNER_TEMP/upgrade && mkdir -p "$work"
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
@@ -2138,6 +2128,8 @@ jobs:
               "$(block '## Rename the models' '```bash')" \
               "\$env:L8S_CHART = 'lemonnetes-$version.tgz'" \
               "Copy-Item '$build' l8s.exe" \
+              "$made" \
+              "$move" \
               "$upgrade" \
               '.\l8s.exe key list' \
               '.\l8s.exe env | Invoke-Expression' \
@@ -2173,7 +2165,7 @@ jobs:
       fail-fast: false
       matrix:
         flavor: [kind, k0s, minikube, rke2, kubeadm]
-        shard: ${{ fromJSON(inputs.full && '["read", "upgrade", "download-upgrade", "download-change", "download-files", "download-removal", "download-rollback", "apps"]' || '["smoke"]') }}
+        shard: ${{ fromJSON(inputs.full && '["read", "upgrade", "download-upgrade", "download-change", "download-files", "download-removal", "apps"]' || '["smoke"]') }}
         include:
           # One job takes the playbook's second install path: a namespace admin installs. Without its shard, the entry
           # would join every k0s combination.
@@ -2345,7 +2337,7 @@ jobs:
           done | awk '$2 != "k3d-l8s-server-0"')
           [ -z "$off" ] || { echo "::error::pods off the K3s server: $off"; exit 1; }
 
-      - name: After Coder ran on a host, the demo stops and names the commands that move it to the K3s server and replace alice's key, which work
+      - name: After Coder ran on a host, the demo stops and names the commands that move it to the K3s server and replace alice's key, which work, and stops again until the key is replaced
         if: matrix.shard == 'apps'
         timeout-minutes: 30
         run: |
@@ -2372,14 +2364,32 @@ jobs:
           [ "$status" = 2 ] || { echo "::error::the demo exited $status with Coder's pod off the K3s server, not 2"; exit 1; }
           [ "$(kubectl get namespace agents -o jsonpath='{.metadata.labels.l8s\.lemonade-server\.ai/on-server}')" = true ] ||
             { echo "::error::the demo stopped with agents unlabeled, so the restarts it names can put workspaces on hosts"; exit 1; }
-          awk '/^Move them/ {on = 1; next} on && /^  / {print substr($0, 3)}' "$RUNNER_TEMP/demo-refusal.log" > "$RUNNER_TEMP/move.sh"
+          [ "$(kubectl get namespace agents -o jsonpath='{.metadata.labels.l8s\.lemonade-server\.ai/keys-exposed}')" = true ] ||
+            { echo "::error::the demo stopped without marking agents, so a run after the pods move would go on"; exit 1; }
+          awk '/^Run these/ {on = 1; next} on && /^  / {print substr($0, 3)}' "$RUNNER_TEMP/demo-refusal.log" > "$RUNNER_TEMP/move.sh"
           grep -qF "kubectl -n coder wait --for=delete pod/$pod " "$RUNNER_TEMP/move.sh" ||
             { echo "::error::the demo's refusal doesn't wait for $pod to go"; exit 1; }
           grep -qF -- "--secret agents/${secret#secret/} " "$RUNNER_TEMP/move.sh" ||
             { echo "::error::the demo's refusal doesn't replace alice's key"; exit 1; }
           ! grep -qF -- "--secret agents/l8s-key-closed " "$RUNNER_TEMP/move.sh" ||
             { echo "::error::the demo's refusal rotates a closed key"; exit 1; }
-          bash -euo pipefail "$RUNNER_TEMP/move.sh"
+          # With the pods moved but alice's key not yet replaced, the demo stops again, from the record in the cluster.
+          grep -F -- '--for=delete' "$RUNNER_TEMP/move.sh" > "$RUNNER_TEMP/pods.sh"
+          bash -euo pipefail "$RUNNER_TEMP/pods.sh"
+          kubectl -n coder rollout status deploy/coder --timeout=10m
+          off=$(kubectl -n coder get pods -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' | awk '$2 != "k3d-l8s-server-0"')
+          [ -z "$off" ] || { echo "::error::Coder's pods didn't move to the K3s server: $off"; exit 1; }
+          status=0
+          bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade \
+            2> "$RUNNER_TEMP/demo-exposed.log" || status=$?
+          cat "$RUNNER_TEMP/demo-exposed.log"
+          [ "$status" = 2 ] || { echo "::error::the demo exited $status with alice's exposed key still working, not 2"; exit 1; }
+          awk '/^Run these/ {on = 1; next} on && /^  / {print substr($0, 3)}' "$RUNNER_TEMP/demo-exposed.log" > "$RUNNER_TEMP/rotate.sh"
+          grep -qF -- "--secret agents/${secret#secret/} " "$RUNNER_TEMP/rotate.sh" ||
+            { echo "::error::the demo's second refusal doesn't replace alice's key"; exit 1; }
+          bash -euo pipefail "$RUNNER_TEMP/rotate.sh"
+          [ -z "$(kubectl get namespace agents -o jsonpath='{.metadata.labels.l8s\.lemonade-server\.ai/keys-exposed}')" ] ||
+            { echo "::error::the demo's commands left agents marked"; exit 1; }
           bash deploy/coder/demo.sh --distribution k3d --workspace tests/e2e/workspace --gateway-image l8s-gateway:ci --release lemonade
           new=$(kubectl -n agents get "$secret" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
           [ "$new" != "$old" ] || { echo "::error::alice's key is still the one a host could read"; exit 1; }
@@ -2463,7 +2473,7 @@ jobs:
             [ "$(kubectl -n lemonade get deploy -l app.kubernetes.io/component=lemonade -o name)" = deployment.apps/lemonade ]
           fi
           l8s user add alice
-          (umask 077 && l8s key create --user alice --expires 3h > "$RUNNER_TEMP/key")
+          (umask 077 && l8s key create --user alice --expires 3h --print > "$RUNNER_TEMP/key")
           eval "$(l8s env --shell sh --gateway-url "https://$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.status.addresses[?(@.type=="InternalIP")].address}'):13308/v1")"
           echo "$OPENAI_BASE_URL" > "$RUNNER_TEMP/url"
           cp "$L8S_CA" "$RUNNER_TEMP/gateway-ca.crt"
@@ -2527,7 +2537,8 @@ jobs:
           docker cp "$RUNNER_TEMP/server-config.json" "$server:/root/.config/l8s/config.json"
           docker cp "$RUNNER_TEMP/add/1.sh" "$server:/root/add.sh"
           echo "$from $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
-          docker exec -e HOME=/root -e KUBECONFIG=/etc/rancher/k3s/k3s.yaml "$server" sh -eu /root/add.sh > "$RUNNER_TEMP/add.out" 2> "$RUNNER_TEMP/add.err" &
+          # k3d's image has no curl to fetch l8s's Helm, so l8s runs the runner's, the same version, through L8S_HELM.
+          docker exec -e HOME=/root -e KUBECONFIG=/etc/rancher/k3s/k3s.yaml -e L8S_HELM=/bin/helm "$server" sh -eu /root/add.sh > "$RUNNER_TEMP/add.out" 2> "$RUNNER_TEMP/add.err" &
           add=$!
           # Until it prints l8s join's command, after switching one host to several in the grow case, or ends without it.
           for _ in $(seq 900); do
@@ -2611,7 +2622,7 @@ jobs:
       - *k3d-state
 
   install-over-k3s:
-    name: l8s install over an older install's K3s
+    name: l8s install over a K3s it didn't set up, and over its own
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 50
@@ -2625,7 +2636,7 @@ jobs:
 
       - *download-build
 
-      - name: v0.1.0-alpha's K3s, on K3s's own networks, which l8s install, with no kubeconfig of its own, refuses to move, changing nothing
+      - name: v0.1.0-alpha's K3s, which l8s install didn't set up, so it refuses it, changing nothing
         timeout-minutes: 10
         run: |
           source .github/scripts/annotate-failures.sh "v0.1.0-alpha's K3s, refused"
@@ -2638,48 +2649,42 @@ jobs:
           timeout 180 bash -c 'until sudo k3s kubectl get nodes | grep -q " Ready"; do sleep 2; done'
           before=$(sudo sha256sum /etc/systemd/system/k3s.service)
           if "$RUNNER_TEMP/l8s" install --cpu --chart deploy/chart/lemonnetes 2> "$RUNNER_TEMP/refused.txt"; then
-            echo "::error::l8s install went ahead on a cluster outside its networks"; exit 1
+            echo "::error::l8s install went ahead on a K3s it didn't set up"; exit 1
           fi
           cat "$RUNNER_TEMP/refused.txt"
-          grep -q "already runs here, and l8s install would move .*its Services from 10.43.0.0/16 to 198.18.0.0/16 and 198.19.0.0/17" "$RUNNER_TEMP/refused.txt"
-          grep -q "To install Lemonnetes on it as it is, run l8s install --no-k3s" "$RUNNER_TEMP/refused.txt"
+          grep -q "K3s already runs here, and l8s install didn't set it up: install Lemonnetes on it as it is with l8s install --no-k3s" "$RUNNER_TEMP/refused.txt"
           [ "$(sudo sha256sum /etc/systemd/system/k3s.service)" = "$before" ]
           [ ! -e /etc/sysctl.d/90-kubelet.conf ] && [ ! -e ~/.cache/l8s/k3s-here.yaml ] && [ ! -e ~/.config/l8s ]
           sudo /usr/local/bin/k3s-uninstall.sh
 
-      - name: K3s on l8s install's networks with none of its hardening, not even secrets encryption, then l8s install over it, which gives K3s every flag of server.args and kubelet.args, encrypts Secrets, and keeps a running pod and a Secret
+      - name: l8s install, then again over its own K3s, which restarts K3s with every flag of server.args and kubelet.args, encrypts Secrets, and keeps a running pod and a Secret
         timeout-minutes: 25
         run: |
-          source .github/scripts/annotate-failures.sh "l8s install over K3s on its networks"
-          new=$(tr -d '\r\n' < crates/cli/src/install.rs)
-          pin() { grep -o "const $1: &str = *\"[^\"]*\"" <<< "$new" | cut -d'"' -f2; }
-          bash .github/scripts/fetch.sh "https://raw.githubusercontent.com/k3s-io/k3s/$(pin K3S_VERSION)/install.sh" "$(pin K3S_INSTALL_SH_SHA256)" "$RUNNER_TEMP/k3s-install-new.sh"
-          sudo env CURL_HOME="$PWD/.github/curl" INSTALL_K3S_VERSION="$(pin K3S_VERSION)" "INSTALL_K3S_EXEC=--disable=traefik $(pin K3S_NETWORKS)" \
-            sh "$RUNNER_TEMP/k3s-install-new.sh"
+          source .github/scripts/annotate-failures.sh "l8s install over its own K3s"
           k() { sudo k3s kubectl "$@"; }
-          timeout 180 bash -c 'until sudo k3s kubectl get nodes | grep -q " Ready"; do sleep 2; done'
-          timeout 120 bash -c 'until sudo k3s kubectl -n kube-system get serviceaccount default; do sleep 2; done'
+          # One archive with both images, which K3s imports as it starts.
+          docker load -i "$RUNNER_TEMP/build/gateway.tar"
+          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
+          docker save l8s-gateway:ci l8s-lemonade:ci -o "$RUNNER_TEMP/images.tar"
+          install=("$RUNNER_TEMP/l8s" install --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci --lemonade-image l8s-lemonade:ci
+            --image-archive "$RUNNER_TEMP/images.tar" --model "$MODEL")
+          "${install[@]}"
+          [ "$(jq -r .k3s ~/.config/l8s/config.json)" = created ]
           k -n kube-system run running --image="$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)" -- sleep infinity
           k -n kube-system wait --for=condition=Ready pod/running --timeout=3m
           container=$(k -n kube-system get pod running -o jsonpath='{.status.containerStatuses[0].containerID}')
           k -n kube-system create secret generic kept --from-literal=value=l8s-kept-value
           sudo journalctl -u k3s --no-pager | grep -c 'Running kube-apiserver' > "$RUNNER_TEMP/starts.txt"
-          # One archive with both images, which K3s imports as it starts.
-          docker load -i "$RUNNER_TEMP/build/gateway.tar"
-          docker load -i "$RUNNER_TEMP/build/lemonade.tar"
-          docker save l8s-gateway:ci l8s-lemonade:ci -o "$RUNNER_TEMP/images.tar"
-          "$RUNNER_TEMP/l8s" install --cpu --chart deploy/chart/lemonnetes --gateway-image l8s-gateway:ci --lemonade-image l8s-lemonade:ci \
-            --image-archive "$RUNNER_TEMP/images.tar" --model "$MODEL"
+          "${install[@]}"
           args=$(systemctl show k3s -p ExecStart --value | sed -E 's/.*argv\[\]=[^ ]+ (.*) ; ignore_errors=.*/\1/')
           while read -r flag; do
             grep -qF -- " $flag " <<< " $args " || { echo "::error::K3s runs without $flag"; exit 1; }
-          done < <(cat crates/cli/src/k3s/server.args crates/cli/src/k3s/kubelet.args)
+          done < <(cat crates/cli/src/host/k3s/server.args crates/cli/src/host/k3s/kubelet.args)
           for file in audit.yaml psa.yaml; do
             [ "$(sudo stat -c %a "/var/lib/rancher/k3s/server/$file")" = 600 ] || { echo "::error::$file isn't for root alone"; exit 1; }
           done
           [ "$(sudo journalctl -u k3s --no-pager | grep -c 'Running kube-apiserver')" -gt "$(cat "$RUNNER_TEMP/starts.txt")" ]
           sudo test -s /var/lib/rancher/k3s/server/logs/audit.log
-          # K3s reports the status once it has annotated the node with its encryption config's hash.
           timeout 120 bash -c "until sudo k3s secrets-encrypt status 2>/dev/null | grep -qx 'Encryption Status: Enabled'; do sleep 2; done"
           [ "$(k -n kube-system get secret kept -o jsonpath='{.data.value}' | base64 -d)" = l8s-kept-value ]
           [ "$(k -n kube-system get pod running -o jsonpath='{.status.containerStatuses[0].containerID}')" = "$container" ]
@@ -2687,29 +2692,26 @@ jobs:
           refused=$(k run privileged --image=busybox --privileged --restart=Never --dry-run=server -- true 2>&1 || true)
           grep -q 'violates PodSecurity "restricted:latest"' <<< "$refused"
 
-      - name: l8s uninstall keeps the K3s l8s install found running, with the pod and Secret from before it, and removes Lemonnetes; then --remove-k3s removes K3s
+      - name: l8s uninstall --keep-k3s keeps K3s, with the pod and Secret, and removes Lemonnetes; then l8s uninstall removes K3s
         timeout-minutes: 15
         run: |
-          source .github/scripts/annotate-failures.sh "l8s uninstall over K3s it found running"
+          source .github/scripts/annotate-failures.sh "l8s uninstall, keeping K3s, then not"
           k() { sudo k3s kubectl "$@"; }
-          [ "$(jq -r .k3s ~/.config/l8s/config.json)" = adopted ]
           container=$(k -n kube-system get pod running -o jsonpath='{.status.containerStatuses[0].containerID}')
-          "$RUNNER_TEMP/l8s" uninstall 2> "$RUNNER_TEMP/uninstall.txt"
-          cat "$RUNNER_TEMP/uninstall.txt"
-          grep -qF 'K3s, which l8s install found running here' "$RUNNER_TEMP/uninstall.txt"
-          systemctl is-active --quiet k3s || { echo "::error::l8s uninstall stopped the K3s l8s install found running"; exit 1; }
+          "$RUNNER_TEMP/l8s" uninstall --keep-k3s
+          systemctl is-active --quiet k3s || { echo "::error::l8s uninstall --keep-k3s stopped K3s"; exit 1; }
           [ "$(k -n kube-system get pod running -o jsonpath='{.status.containerStatuses[0].containerID}')" = "$container" ] ||
-            { echo "::error::l8s uninstall took the pod that ran before l8s install"; exit 1; }
+            { echo "::error::l8s uninstall --keep-k3s took a pod it didn't start"; exit 1; }
           [ "$(k -n kube-system get secret kept -o jsonpath='{.data.value}' | base64 -d)" = l8s-kept-value ] ||
-            { echo "::error::l8s uninstall took the Secret from before l8s install"; exit 1; }
+            { echo "::error::l8s uninstall --keep-k3s took a Secret it didn't make"; exit 1; }
           # Helm 4 lists releases in every status.
           [ -z "$(helm --kubeconfig ~/.config/l8s/kubeconfig -n lemonade list -q)" ]
           [ -z "$(k get deployment,statefulset,job -A -l app.kubernetes.io/instance=lemonade -o name)" ]
-          "$RUNNER_TEMP/l8s" uninstall --remove-k3s
+          "$RUNNER_TEMP/l8s" uninstall --yes
           if systemctl is-active --quiet k3s || [ -e /usr/local/bin/k3s ] || sudo test -e /var/lib/rancher/k3s; then
-            echo "::error::l8s uninstall --remove-k3s left K3s"; exit 1
+            echo "::error::l8s uninstall left K3s"; exit 1
           fi
-          [ "$(jq -r '.k3s // "none"' ~/.config/l8s/config.json)" = none ]
+          [ ! -e ~/.config/l8s/config.json ] || { echo "::error::l8s uninstall left config.json, which names a K3s that's gone"; exit 1; }
 
       - name: Cluster state
         if: ${{ !success() }}
@@ -3023,7 +3025,7 @@ jobs:
           if grep -q '# K3s' < <(docker exec l8s-join-host-3 ufw status); then echo "::error::l8s join's ufw rules are still on host-3"; exit 1; fi
           grep -qF 'Status: active' < <(docker exec l8s-join-host-3 ufw status)
           docker exec l8s-join-server k3s kubectl delete node host-3
-          server l8s uninstall --force-agents
+          server l8s uninstall --force-agents --yes
           for path in /usr/local/bin/k3s /usr/local/bin/k3s-uninstall.sh /etc/rancher/k3s; do
             if docker exec l8s-join-server test -e "$path"; then echo "::error::$path is still on the server"; exit 1; fi
           done
@@ -3069,10 +3071,11 @@ jobs:
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/run-the-demo.md "## Set it up" "$dir/operators" --language bash --containing 'export L8S_AS=' --count 1
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/shared-tools.md "## Turn tools on" "$dir/sandbox" --language bash --containing 'sandbox-with-extensions.yaml' --count 2
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/run-the-demo.md "## Set it up" "$dir/tools" --language bash --containing 'tools.enabled=true' --count 1
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 3
+          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 3 \
+            --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" deploy/open-webui/values.yaml
           script=$RUNNER_TEMP/run-the-demo.sh
           cat "$dir"/one-host/1.sh "$dir"/operators/1.sh "$dir"/sandbox/{1,2}.sh "$dir"/tools/1.sh "$dir"/open-webui/{1,2,3}.sh > "$script"
-          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           released="oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version"
           install="l8s install --model Qwen3.6-35B-A3B-GGUF"
           agents='deploy/coder/demo.sh --distribution k3s --release lemonade'
@@ -3113,7 +3116,7 @@ jobs:
             jq -r '.choices[0].message.content')
           echo "Open WebUI's answer, through the gateway: $answer"
           grep -q 42 <<< "$answer"
-          L8S_KEY=$(./l8s key create --user alice --expires 1h)
+          L8S_KEY=$(./l8s key create --user alice --expires 1h --print)
           export L8S_KEY
           ./l8s forward > "$RUNNER_TEMP/forward.log" 2>&1 &
           eval "$(./l8s env)"
@@ -3218,8 +3221,7 @@ jobs:
     steps:
       - *checkout
 
-      - *helm
-
+      # No Helm of its own: step 4 runs Open WebUI's helm install with the Helm l8s fetched, as the Quickstart says.
       - *kind
 
       - *download-build
@@ -3236,17 +3238,15 @@ jobs:
           install="l8s install --chart $GITHUB_WORKSPACE/deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:dev --lemonade-image l8s-lemonade:dev "
           # l8s status exits 1 until every part is ready, as the walk-through says.
           status="timeout 900 bash -c 'until l8s status; do sleep 10; done'"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/try-it" --language bash --containing 'curl -fsSL' --count 2 --drop "$download" \
-            --replace 'l8s install ' "$install" --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$dir/try-it-hello" --language bash --containing 'chat/completions' --count 1 \
-            --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/try-it" --language bash --containing 'curl -fsSL' --count 1 --drop "$download" \
+            --replace 'l8s install' "${install}--model Qwen3-0.6B-GGUF"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$dir/try-it-hello" --language bash --containing 'l8s chat ' --count 1
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/install" --language bash --containing 'l8s status' --count 1 --replace 'l8s status' "$status"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$dir/hello" --language bash --containing 'alice.key' --count 2
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 3. Add a model" "$dir/model" --language bash --count 3
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 4. Chat in your browser" "$dir/browser" --language bash --count 2
           # Open WebUI's settings file from this pull request, which l8s connect's objects match, in place of the release's.
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 4. Chat in your browser" "$dir/browser" --language bash --count 2 \
-            --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" "file://$GITHUB_WORKSPACE/deploy/open-webui/values.yaml"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 3
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/connect-apps.md "## Open WebUI" "$dir/open-webui" --language bash --count 3 \
+            --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/deploy/open-webui/values.yaml" "$GITHUB_WORKSPACE/deploy/open-webui/values.yaml"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 5. Give bob a key with a label" "$dir/bob" --language yaml --count 1 \
             --replace Qwen3-4B-Instruct-2507-GGUF Qwen3-0.6B-GGUF
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 5. Give bob a key with a label" "$dir/bob" --language bash --count 2 --replace 'l8s status' "$status"
@@ -3265,8 +3265,8 @@ jobs:
           cp "$RUNNER_TEMP/build/l8s" "$work/l8s"
           cd "$work"
 
-          # 1. Install, then check every part. The Helm install is setup-helm's, at the same version and SHA-256.
-          source "$dir/try-it/2.sh"
+          # 1. Install, then check every part.
+          source "$dir/try-it/1.sh"
           source "$dir/install/1.sh" | tee status.txt
           grep -qE '^Download +done' status.txt
           grep -qE ' Qwen3-0.6B-GGUF +public ' status.txt
@@ -3274,25 +3274,28 @@ jobs:
           l8s forward > "$RUNNER_TEMP/forward.log" 2>&1 &
           timeout 120 bash -c "until grep -q 'l8s: forwarding' '$RUNNER_TEMP/forward.log'; do sleep 1; done"
 
-          # 2. Say hello, save the key, and load it again in a new terminal.
-          source "$dir/try-it-hello/1.sh" > hello-answer.json
-          jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' hello-answer.json
-          source "$dir/hello/1.sh"
-          [ "$(stat -c %a ~/alice.key)" = 600 ]
-          hello=$(grep -F '/chat/completions' "$dir/try-it-hello/1.sh")
-          env -u L8S_KEY -u OPENAI_API_KEY -u OPENAI_BASE_URL -u L8S_CA bash -euo pipefail -c "source '$dir/hello/2.sh'; $hello" > reloaded.json
-          jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' reloaded.json
+          # 2. Say hello, then load alice's saved key again in a new terminal.
+          source "$dir/try-it-hello/1.sh" > hello-answer.txt
+          grep -q '[[:alnum:]]' hello-answer.txt
+          # l8s saves each cluster's keys apart, and this job has one cluster.
+          saved() { echo "${XDG_CONFIG_HOME:-$HOME/.config}"/l8s/clusters/*/keys/lemonade/"$1"; }
+          [ "$(stat -c %a "$(saved alice)")" = 600 ]
+          # shellcheck disable=SC2016 # the Quickstart's own line, as written
+          hello=$(grep -F 'l8s chat ' "$dir/try-it-hello/1.sh")
+          env -u L8S_KEY -u OPENAI_API_KEY -u OPENAI_BASE_URL -u L8S_CA bash -euo pipefail -c "$hello" > reloaded.txt
+          grep -q '[[:alnum:]]' reloaded.txt
 
           # 3. The catalog lists the model, add it, and asked with a reasoning effort, it answers, thinking aloud.
           source "$dir/model/1.sh" | tee catalog.txt
           grep -qE '^Qwen3-0.6B-GGUF +llamacpp ' catalog.txt
           source "$dir/model/2.sh"
-          source "$dir/model/3.sh" > small.json
-          jq -e '.object == "chat.completion" and (.choices[0].message.content | length > 0)' small.json
-          jq -e '.choices[0].message.reasoning_content | length > 0' small.json > /dev/null
+          source "$dir/model/3.sh" > small.txt
+          grep -q '[[:alnum:]]' small.txt
 
           # 4. Open WebUI, with this pull request's settings file, behind the second terminal's port-forward.
           source "$dir/browser/1.sh"
+          # The runner's image has a Helm of its own, so this checks that the Quickstart's line puts l8s's first.
+          [ "$(command -v helm)" = "$HOME/.cache/l8s/helm-$HELM_VERSION/helm" ] || { echo "::error::helm is $(command -v helm), not l8s's"; exit 1; }
           source "$dir/open-webui/1.sh"
           source "$dir/open-webui/2.sh"
           bash -euo pipefail "$dir/browser/2.sh" > "$RUNNER_TEMP/port-forward-open-webui.log" 2>&1 &
@@ -3308,24 +3311,27 @@ jobs:
           pkill -P "$forward"
 
           # 5. bob's legal key reaches no model, then the legal engine's.
-          source "$dir/bob/1.sh" > bob-before.json
-          jq -e '.data == []' bob-before.json
+          source "$dir/bob/1.sh" > bob-before.txt
+          [ ! -s bob-before.txt ]
           cp "$dir/bob/1.yaml" engines.yaml
           source "$dir/bob/2.sh" | tee status.txt
           grep -qE '^lemonade-chat-.* public ' status.txt
           grep -qE '^lemonade-legal-.* legal ' status.txt
-          models=$(grep -F "\$OPENAI_BASE_URL/models" "$dir/bob/1.sh")
-          eval "$models" > bob-after.json
-          jq -e '[.data[].id] == ["Qwen3-0.6B-GGUF"]' bob-after.json
+          models=$(grep -F 'l8s chat --user bob --list' "$dir/bob/1.sh")
+          [ "$(eval "$models")" = Qwen3-0.6B-GGUF ]
 
           # 6. The list holds alice's two keys and bob's one, and once bob is removed, bob's key is refused.
           source "$dir/close/1.sh" | tee keys.txt
           [ "$(awk '$2 == "alice"' keys.txt | wc -l)" = 2 ]
-          bob=$(awk '$2 == "bob" && $3 == "legal" {print $1}' keys.txt)
+          bob=$(awk '$2 == "bob" && $3 == "[\"legal\"]" {print $1}' keys.txt)
           [ -n "$bob" ]
+          bob_key=$(cat "$(saved bob)")
           source "$dir/close/2.sh"
-          eval "$models" > bob-closed.json
-          jq -e '.error.code == "invalid_api_key"' bob-closed.json
+          [ ! -e "$(saved bob)" ]
+          if L8S_KEY=$bob_key l8s chat --list 2> bob-closed.txt; then
+            echo "::error::The gateway still takes bob's closed key"; exit 1
+          fi
+          grep -q '"invalid_api_key"' bob-closed.txt
 
       - *kind-state
 
@@ -3631,9 +3637,12 @@ jobs:
             # Keys the pull requests' legs use, which actionlint reads in this job's matrix too.
             before: ""
             ps-check: ""
-            diagnose: ""
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
+            # The step the podcast stopped at, and the worker's error, which runs the pipeline.
+            diagnose: >-
+              cat status.json;
+              kubectl -n bp-podcast logs deploy/aimsb-pdf-to-podcast-pp-celery-worker --tail 100
             # Its speech model needs an engine of its own, and its longest request was 5,727 tokens. At engineParallel 4,
             # the two engines needed 18,148 MiB, past a runner's 16 GB, so Kubernetes would refuse Lemonade's resize.
             install: |

@@ -119,7 +119,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
      ```bash
      eval "$(l8s env)"
      l8s user add bob --clearance legal
-     BOB_KEY=$(l8s key create --user bob --label legal --expires 1h)
+     BOB_KEY=$(l8s key create --user bob --label legal --expires 1h --print)
      printf 'Authorization: Bearer %s\n' "$BOB_KEY" | curl -s --cacert "$L8S_CA" "$L8S_MCP_URL" -d @fetch.json -H @- -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream'
      ```
 
@@ -187,7 +187,7 @@ Follow [On the CPU](#on-the-cpu) in Rancher Desktop, installed as in the [Quicks
 
 - **Docs fetcher:** `kubernetes.io`, `helm.sh`, and `docs.github.com`.
 
-**If `l8s forward` says another service answers on its port,** K3s's load balancer for a gateway on port 13308 also answers `localhost:13308`. Pass another port to `l8s forward --port`, and the same to `l8s env --gateway-url https://localhost:<port>/v1`.
+**If `l8s forward` can't listen on its port,** K3s's load balancer for a gateway on port 13308 also answers `localhost:13308`. Pass another port to `l8s forward --port`, and the same to `l8s env --gateway-url https://localhost:<port>/v1`.
 
 ## Remove it
 

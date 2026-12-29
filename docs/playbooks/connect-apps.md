@@ -36,7 +36,7 @@ kubectl -n demo-app rollout restart deployment
 > [!WARNING]
 > One install shares one key: everyone signed in acts as the key's person, at its label, and the gateway's audit records every chat under that person. Install one Open WebUI per person, or per group that may share a key, each in its own namespace.
 
-You need `l8s`, `kubectl`, and Helm, in a clone of the repository at the release's tag, for its `deploy/open-webui/values.yaml`. [Run the demo](agents-with-coder.md#run-the-demo) makes one.
+You need `l8s`, `kubectl`, and Helm.
 
 1. Connect a namespace for alice's Open WebUI, as [Apps in the cluster](#apps-in-the-cluster) says, in either shell:
 
@@ -44,11 +44,10 @@ You need `l8s`, `kubectl`, and Helm, in a clone of the repository at the release
    l8s connect open-webui --user alice
    ```
 
-2. Install Open WebUI's chart, 19.0.0, from its registry by digest, so Helm takes no other bytes, in either shell. The first install downloads a 1.5 GB image:
+2. Install Open WebUI's chart, 19.0.0, from its registry by digest, so Helm takes no other bytes, with the release's settings file, in either shell. Helm waits until it runs; the first install downloads a 1.5 GB image:
 
    ```bash
-   helm install open-webui oci://ghcr.io/open-webui/helm-charts/open-webui@sha256:1254d8f79b804c84a2c5bee68a7503e85394f6453ec52cdb81e3b422b0635cf5 --namespace open-webui -f deploy/open-webui/values.yaml
-   kubectl -n open-webui rollout status statefulset/open-webui --timeout=15m
+   helm install open-webui oci://ghcr.io/open-webui/helm-charts/open-webui@sha256:1254d8f79b804c84a2c5bee68a7503e85394f6453ec52cdb81e3b422b0635cf5 --namespace open-webui -f https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha/deploy/open-webui/values.yaml --wait --timeout 15m
    ```
 
 3. Forward its port, open `http://localhost:8080`, and create the first account, which administers Open WebUI and its key. On Windows, run the port-forward in a second PowerShell window, without `>/dev/null &`:
@@ -91,7 +90,7 @@ models:
     apiKey: <the key>
     roles: [chat, edit, apply]
     requestOptions:
-      caBundlePath: /home/alice/.config/l8s/ca-lemonade-lemonade.pem
+      caBundlePath: <the path in L8S_CA>
 ```
 
 The file holds the key, so keep it private. `caBundlePath` trusts the certificate for this model's requests only; without it, the chat fails with "Connection error.". Chat, edit, and apply work, through `/v1/chat/completions`. Autocomplete needs `/v1/completions`, which the gateway doesn't serve ([More routes](../../ROADMAP.md#the-gateway)). Codebase indexing, through the gateway's embeddings, is untested.

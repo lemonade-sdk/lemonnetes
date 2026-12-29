@@ -75,7 +75,7 @@ kubectl get node -o jsonpath='{.items[0].status.allocatable}'
 
 `l8s logs download` says why, and [Declare models](models.md#declare-models) covers each failure. Lemonade keeps serving the previous models, unless the upgrade stopped it to install engine builds that need its devices.
 
-`l8s install --values` and `l8s models add` print the download Job's failing lines, then roll back to the last revision that deployed. If that rollback fails too, l8s prints the one to run.
+`l8s install --values` and `l8s models add` run Helm with `--rollback-on-failure`, so Helm rolls back to the last revision that deployed, and l8s prints the download Job's failing lines.
 
 **Fix:** fix the values and upgrade again. Or roll back to the revision before the failed one, which downloads the previous models and starts Lemonade. With `3` before a failed `4`:
 
@@ -87,7 +87,6 @@ helm -n lemonade rollback lemonade 3
 Good to know:
 
 - **Name the revision:** `helm rollback` without one fails after a failed upgrade on Helm 3, and on Helm 4 before 4.2.0.
-- **l8s rolls nothing back** with `HELM_DRIVER` set to `configmap` or `sql`, or once another operation has made a newer revision.
 - **The Job retries** failures twice, within Helm's `--timeout`, except a pin's.
 - **A recipe that needs a device the Job lacks,** such as `flm` without an NPU, fails to import.
 - **A failed `lemonade-stop` Job's** log says why.
@@ -110,7 +109,7 @@ Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`).
 
 **Fix:** upgrade K3s one minor version at a time, the server first, then each other host to the server's version. Give K3s's install script each host's settings, or it drops them, the [hardening](../security.md#the-clusters-own-hardening) among them:
 
-- **Where `l8s install` installed K3s,** run a newer release's `l8s install` with the options you installed with. On a server with [several hosts](several-hosts.md), give it at least one install option, such as `--cpu` or `--device-groups`: with none, it leaves K3s as it is.
+- **Where `l8s install` installed K3s,** run a newer release's `l8s install` with the options you installed with. On a server with [several hosts](several-hosts.md), give it at least one install option, such as `--cpu` or `--audit-days`: with none, it leaves K3s as it is.
 - **Where the several-hosts playbook installed it,** rerun K3s's install script with a newer `INSTALL_K3S_VERSION` ([Set up the hosts](several-hosts.md#set-up-the-hosts) step 3).
 - **On a host `l8s join` added,** rerun the script with the agent's command line and environment file:
 
@@ -168,13 +167,7 @@ For Open WebUI's `kubectl port-forward`, a lone `[::1]` line, or an error, means
 
 Lemonade sizes the context itself: on a Strix Halo, Qwen3-4B-Instruct-2507 took about 39 GiB, against under 4 GiB at 8,192 tokens.
 
-**Fix:** try a size first:
-
-```bash
-l8s models load Qwen3-4B-Instruct-2507-GGUF --ctx-size 8192
-```
-
-To keep it, set an engine's `ctxSize`, or every model's size in a values file, such as `ctx.yaml`:
+**Fix:** set an engine's `ctxSize`, or every model's size in a values file, such as `ctx.yaml`:
 
 ```yaml
 settings:
@@ -187,7 +180,7 @@ l8s install --values ctx.yaml
 
 ### The pod restarts when it loads a model
 
-If `l8s status` shows `last ended OOMKilled`, Lemonade sized the context past the pod's memory limit, or a containerized node's.
+If `l8s status` shows `last ended OOMKilled`, Lemonade sized the context past the pod's memory limit, or a containerized node's. `l8s logs --previous` shows the log up to the kill.
 
 **Fix:** set a smaller one, as `ctx.yaml` above does.
 

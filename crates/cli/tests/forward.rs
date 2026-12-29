@@ -20,7 +20,7 @@ fn a_dry_run_forwards_nothing_and_takes_no_port() {
         .args(["forward", "--dry-run", "--port", &port])
         .env("L8S_KUBECONFIG", &kubeconfig)
         .env("XDG_CONFIG_HOME", dir.join("config"))
-        .env("APPDATA", dir.join("config"))
+        .env("LOCALAPPDATA", dir.join("config"))
         .output()
         .unwrap();
     assert!(

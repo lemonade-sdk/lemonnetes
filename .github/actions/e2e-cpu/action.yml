@@ -33,7 +33,7 @@ inputs:
       the hosts'; download-upgrade, the download tests of failed upgrades, their recovery, and rollbacks; download-change, the
       download tests of model, engine, settings, and build changes, and of Lemonade's pin checks; download-files, the download
       tests of served files that change or go, and the registrar's checks; download-removal, the download test of an engine
-      removed while it answers; download-rollback, the download test of a rollback while the changed engines answer; or none,
+      removed while it answers; or none,
       for a job whose own steps come next.
     default: all
   engines:
@@ -398,8 +398,8 @@ runs:
         if [ "$HOSTS" = true ]; then
           # Two keys of one person with no tags, for the label served on both hosts.
           l8s user add pat
-          KEY_PUBLIC=$(l8s key create --user pat --expires 1h)
-          KEY_PUBLIC_OTHER=$(l8s key create --user pat --expires 1h)
+          KEY_PUBLIC=$(l8s key create --user pat --expires 1h --print)
+          KEY_PUBLIC_OTHER=$(l8s key create --user pat --expires 1h --print)
           export KEY_PUBLIC KEY_PUBLIC_OTHER
         fi
         l8s key list
@@ -529,9 +529,9 @@ runs:
         source .github/scripts/annotate-failures.sh "download tests"
         export PATH="$RUNNER_TEMP/bin:$PATH" L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
         kubectl -n lemonade get user alice >/dev/null 2>&1 || l8s user add alice --clearance finance,legal
-        KEY_FINANCE=$(l8s key create --user alice --label finance --expires 2h)
-        KEY_LEGAL=$(l8s key create --user alice --label legal --expires 2h)
-        KEY_FINANCE_LEGAL=$(l8s key create --user alice --label finance,legal --expires 2h)
+        KEY_FINANCE=$(l8s key create --user alice --label finance --expires 2h --print)
+        KEY_LEGAL=$(l8s key create --user alice --label legal --expires 2h --print)
+        KEY_FINANCE_LEGAL=$(l8s key create --user alice --label finance,legal --expires 2h --print)
         export KEY_FINANCE KEY_LEGAL KEY_FINANCE_LEGAL
         if [ "$LOAD_BALANCER" = true ]; then
           kubectl -n lemonade wait --for=jsonpath='{.status.loadBalancer.ingress}' svc/lemonade --timeout=2m

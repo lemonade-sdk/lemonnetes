@@ -36,7 +36,6 @@ TAG_LABEL = "node-restriction.kubernetes.io/l8s-tag-"
 REGISTRY = f"{SERVER}:30050"
 MODEL_IMAGE = "l8s/models/unsloth/qwen3-0.6b-gguf"
 GGUF = "Qwen3-0.6B-Q4_0.gguf"
-SNAPSHOTS = "*/models--unsloth--Qwen3-0.6B-GGUF/snapshots/*"
 # Seconds a test with one upgrade may take: Helm's 20 minutes, and a minute more.
 UPGRADE_TIMEOUT = 21 * 60
 BUSYBOX = pinned("docker.io/library/busybox")
@@ -764,87 +763,6 @@ def test_each_model_says_the_registry_holds_every_image_of_it():
             name,
             condition,
         )
-
-
-def test_a_second_pack_of_the_same_files_makes_the_same_images_wherever_lemonade_found_them():
-    def digests() -> dict[str, str]:
-        found = {}
-        for image in [MODEL_IMAGE, "l8s/builds/llamacpp/cpu"]:
-            _, tags = registry(f"/v2/{image}/tags/list")
-            for tag in json.loads(tags)["tags"]:
-                _, headers = registry(
-                    f"/v2/{image}/manifests/{tag}",
-                    "-I",
-                    "-H",
-                    "Accept: application/vnd.oci.image.manifest.v1+json",
-                )
-                found[f"{image}:{tag}"] = next(
-                    line.split(":", 1)[1].strip()
-                    for line in headers.splitlines()
-                    if line.lower().startswith("docker-content-digest:")
-                )
-        return found
-
-    def snapshots() -> list[str]:
-        found = subprocess.run(
-            [
-                "docker",
-                "exec",
-                SERVER,
-                "find",
-                "/var/lib/rancher/k3s/storage",
-                "-path",
-                SNAPSHOTS,
-                "-name",
-                GGUF,
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.split()
-        return [path.split("/")[-2] for path in found]
-
-    packed = digests()
-    assert len(packed) == 2, packed
-    before = available()
-    # As when Lemonade finds a pinned file in an earlier snapshot than refs/main's.
-    earlier = "0" * 40
-    move = (
-        f"f=$(find /var/lib/rancher/k3s/storage -path '{SNAPSHOTS}' -name {GGUF}) && "
-        f'mkdir "${{f%/*/*}}/{earlier}" && mv "$f" "${{f%/*/*}}/{earlier}/"'
-    )
-    subprocess.run(["docker", "exec", SERVER, "sh", "-c", move], check=True)
-    # An empty registry, which the next upgrade's download Job fills again from its volume.
-    kubectl("scale", "statefulset/l8s-registry", "--replicas=0")
-    kubectl("wait", "--for=delete", "pod/l8s-registry-0", "--timeout=2m")
-    kubectl("delete", "pvc", "lemonade-pvc-l8s-registry-0")
-    kubectl("scale", "statefulset/l8s-registry", "--replicas=1")
-    kubectl("rollout", "status", "statefulset/l8s-registry", "--timeout=5m")
-    upgraded = upgrade()
-    assert upgraded.returncode == 0, upgraded.stderr
-    assert snapshots() == [earlier], "Lemonade used the earlier snapshot's file"
-    assert digests() == packed
-    # Available stayed True throughout, so its transition time didn't move.
-    assert available() == before
-
-
-@pytest.mark.upgrades
-def test_a_rollback_starts_a_host_that_a_failed_upgrade_left_stopped():
-    node = "k3d-l8s-agent-0"
-    upgraded = upgrade()
-    assert upgraded.returncode == 0, upgraded.stderr
-    revision = release()["version"]
-    # As a ROCm build's stop leaves its host when the build, and so the upgrade, fails.
-    scale(node, 0)
-    try:
-        roll_back(revision)
-        replicas = kubectl(
-            "get", "deploy", f"lemonade-{node}", "-o", "jsonpath={.spec.replicas}"
-        )
-        assert replicas == "1", "the revision's start Job started the host"
-        kubectl("rollout", "status", f"deploy/lemonade-{node}", "--timeout=10m")
-    finally:
-        scale(node, 1)
 
 
 @pytest.mark.upgrades

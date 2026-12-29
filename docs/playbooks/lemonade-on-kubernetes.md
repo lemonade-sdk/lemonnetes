@@ -4,9 +4,9 @@ This playbook runs Lemonnetes day to day: its settings, people's keys, backups, 
 
 ## Requirements
 
-- **Linux on x86-64, or on Arm with `--cpu`,** with `curl`, Helm, WireGuard in the kernel (Linux 5.6 and later), and an AMD GPU with the kernel's amdgpu driver, or `--cpu`. Lemonade's GPU builds are x86-64 only, so the chart runs Lemonade on x86-64 nodes for models that need one, as every recipe but `llamacpp` does.
+- **Linux on x86-64, or on Arm with `--cpu`,** with `curl`, WireGuard in the kernel (Linux 5.6 and later), and an AMD GPU with the kernel's amdgpu driver, or `--cpu`. Lemonade's GPU builds are x86-64 only, so the chart runs Lemonade on x86-64 nodes for models that need one, as every recipe but `llamacpp` does.
 - **`kernel.yama.ptrace_scope` of 1 or more,** Ubuntu's default, so an engine can't read another engine's memory through ptrace. `l8s install` stops at 0.
-- **Helm 3.17.0 or later, or Helm 4.** `l8s` stops at an older one.
+- **Helm:** `l8s` runs its own Helm v4.3.3, which it fetches into its cache, checked by SHA-256. With no internet, put that release's `helm` at `~/.cache/l8s/helm-v4.3.3/helm` (`%LOCALAPPDATA%\l8s\helm-v4.3.3\helm.exe` on Windows) first. Set `L8S_HELM` to use your own Helm 4, for example an approved or offline one. To run Helm yourself, use 3.17.0 or later.
 - **Port 13308,** so a Lemonade already on the host keeps its 13305. The two then share the GPU's memory with nothing dividing it.
 - **Windows:** Windows 11 or Windows Server 2025 on x64, with WSL (`wsl --install`) and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), set up as the [Quickstart](quickstart.md#on-windows) says. Engines run on the CPU: pods can't use WSL2's `/dev/dxg`.
 - **Disk for the audit log:** `l8s install --audit-days` sets how long K3s keeps its audit log, 14 days by default ([disk use](troubleshooting.md#the-hosts-disk-fills-up)).
@@ -158,10 +158,10 @@ A key carries the tags of the data in its conversations, and reaches only engine
 
    Run it again to change alice's clearance. `l8s user list` lists Users, and `l8s user remove alice` removes alice and closes every key alice holds.
 
-4. Issue a key. `l8s key create` prints it once, or writes it into a Secret with `--secret <namespace>/<name>`. Lemonnetes keeps only its SHA-256:
+4. Issue a key. `l8s key create` saves it for your own `l8s env`, `--print` prints it once to hand on, and `--secret <namespace>/<name>` writes it into a Secret. Lemonnetes keeps only its SHA-256:
 
    ```bash
-   l8s key create --user alice --label finance --expires 30d
+   l8s key create --user alice --label finance --expires 30d --print
    ```
 
    `--label` sets the key's tags, within alice's clearance. A key without one reaches only engines with no tags, such as the default ones. A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. `l8s key list` lists keys by ID, and `l8s key close <ID>` closes one; or pipe the key in, `l8s key close < key.txt`, to keep it out of your shell history.
@@ -182,7 +182,7 @@ A key carries the tags of the data in its conversations, and reaches only engine
 
    The answer lists the models alice's key reaches, here `Qwen3-4B-Instruct-2507-GGUF`.
 
-   `l8s env` sets `OPENAI_BASE_URL`; `L8S_MCP_URL`, the gateway's `/mcp`; `OPENAI_API_KEY`, from `L8S_KEY`; and `L8S_CA`, the certificate's path: the CA with cert-manager, or else the gateway's own. On Windows it prints PowerShell, and sets nothing without a key. Apps trust the certificate for this URL only, never system-wide:
+   `l8s env` sets `OPENAI_BASE_URL`; `L8S_MCP_URL`, the gateway's `/mcp`; `OPENAI_API_KEY`, from `L8S_KEY`, else the key `l8s key create` saved; and `L8S_CA`, the certificate's path: the CA with cert-manager, or else the gateway's own. On Windows it prints PowerShell, and sets nothing without a key. Apps trust the certificate for this URL only, never system-wide:
 
    - **Python's OpenAI SDK** reads the URL and key from the same variables. Outside a namespace `l8s connect` set up, give it a client that trusts only `L8S_CA`, and leave Python's certificate bundle and `SSL_CERT_FILE` alone:
 
@@ -355,14 +355,14 @@ Uninstall host by host, ending with the server.
 l8s uninstall
 ```
 
-`l8s uninstall --dry-run` prints each step first. A run that stops partway finishes when you run it again.
+Before it removes K3s, or with `--remove-keys` every User and key, it asks you to type yes; `--yes` skips the question, as in a script. `l8s uninstall --dry-run` prints each step first. A run that stops partway finishes when you run it again.
 
 ### What it removes
 
-- **K3s, where `l8s install` installed it,** with everything K3s stored: the release, models, and keys included. Where l8s found K3s running, it keeps K3s and says so; `--remove-k3s` removes it anyway.
+- **K3s, where `l8s install` installed it,** with everything K3s stored: the release, models, and keys included. With it go the keys `l8s key create` saved, l8s's copy of K3s's kubeconfig, the gateway's CA, config.json, and l8s's cache. `--remove-keys` removes the saved keys on any cluster.
 - **On the server,** it refuses to remove K3s while hosts are joined, or while K3s doesn't answer, so it can't tell, and names the hosts. `--force-agents` removes it anyway.
 - **On a joined host:** K3s's agent, and the files and ufw rules `l8s join` added. Its Node stays on the server, NotReady, until `kubectl delete node <name>` there. Until then, the host keeps its node password, so it can join again under that name.
-- **On a cluster l8s didn't install, or with `--keep-k3s`:** the release, and what Helm leaves, such as the download Jobs, zot's volume, the `lemonade-metrics` policy if you made it, and, once no other Helm release is in the namespace, your `l8s-registry-tls` Secret and the proxy's Secret. With `--keep-k3s`, also l8s's entries in K3s's `registries.yaml`, the load balancer's label on the server's Node, and the gateway's image from `--image-archive`. `--restart-k3s` restarts K3s, so it rereads `registries.yaml` now.
+- **On a cluster l8s didn't install, or with `--keep-k3s`:** the release, and what Helm leaves, such as the download Jobs, zot's volume, the `lemonade-metrics` policy if you made it, and, once no other Helm release is in the namespace, your `l8s-registry-tls` Secret and the proxy's Secret. With `--keep-k3s`, also the `registries.yaml` l8s wrote for K3s, the load balancer's label on the server's Node, and the gateway's image from `--image-archive`. `sudo systemctl restart k3s` has K3s reread `registries.yaml` now.
 - **The host's own settings:** the `--no-panic-reboot` unit; the GPU isolation rule l8s wrote, with each GPU back at 0; and the kernel settings the kubelet changed, back to their values before l8s. It keeps the kernel settings, and says so, while a kubelet, K3s, or RKE2 runs, or where `/etc/sysctl.d/90-kubelet.conf` was there before l8s. With `--keep-k3s` on the server, it removes the GPU rule only once no Lemonade pod, of any release, runs on its Node.
 
 ### What it keeps

@@ -35,7 +35,7 @@ impl MakeWriter<'_> for Captured {
 async fn a_list_control_cant_read_reaches_the_log_by_uid_alone() {
     let canary = format!("canary-{}", std::process::id());
     let list = format!(
-        r#"{{"apiVersion":"v1","kind":"List","metadata":{{}},"items":[{{"metadata":{{"name":"{canary}","namespace":"lemonade","uid":"uid-unread"}},"spec":7}}]}}"#
+        r#"{{"apiVersion":"v1","kind":"List","metadata":{{}},"items":[{{"metadata":{{"name":"{canary}","namespace":"lemonade","uid":"uid-unread"}},"spec":"{canary}"}}]}}"#
     );
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());

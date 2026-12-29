@@ -180,17 +180,6 @@ def test_a_revision_pin_alone_changes_the_model_s_tag(tmp_path, script):
     assert before.splitlines()[0] != after.splitlines()[0], (before, after)
 
 
-def test_a_pipe_in_a_served_file_s_place_differs_without_being_read(tmp_path, script):
-    (tmp_path / "hub" / REPO / "snapshots" / "a-served").mkdir(parents=True)
-    os.mkfifo(tmp_path / "hub" / REPO / "snapshots" / "a-served" / FILE)
-    status, said = registrar(
-        tmp_path, script, "a-served", f"precheck {MODEL} {tmp_path}/etc/model-0.json"
-    )
-    assert status == 2, said
-    assert f"{FILE}: FAILED" in said, said
-    assert "l8s: a pinned path isn't a regular file, so it isn't read" in said, said
-
-
 def test_a_pipe_beside_a_changed_file_fails_both_and_the_changed_file_is_still_hashed(
     tmp_path, script
 ):

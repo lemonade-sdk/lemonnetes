@@ -99,7 +99,7 @@ Lint, with every catalog model checked against the schema, two renders that must
 ```bash
 out=$(mktemp -d)
 every=deploy/chart/lemonnetes/tests/all-values.yaml
-k3s=$(tr -d '\r\n' < crates/cli/src/install.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
+k3s=$(tr -d '\r\n' < crates/cli/src/host/k3s.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
 helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev
 helm lint --strict deploy/chart/lemonnetes -f "$every"
 helm lint --strict deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
@@ -266,7 +266,7 @@ Lemonnetes follows [Lemonade's philosophy](https://github.com/lemonade-sdk/lemon
 - **Holds up on a shared cluster:** upgrades, restarts, eviction, a full disk.
 - **Clear to the person using it:** someone installing for the first time, or connecting an app.
 
-Every error says what happened and what to do next, as the CLI's do in [install.rs](../crates/cli/src/install.rs):
+Every error says what happened and what to do next, as the CLI's do in [install.rs](../crates/cli/src/cmd/install.rs):
 
 ```text
 l8s: l8s installs K3s on Linux and Rancher Desktop on Windows; here, pass --no-k3s to install on the cluster your kubeconfig reaches
@@ -364,17 +364,17 @@ Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) 
 ## Pinned versions
 
 - **Dependabot:** the actions; the test requirements and the docs fetcher's; the Rust crates and toolchain; the base images in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; [Open WebUI's](../deploy/open-webui/values.yaml) image; Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), with [the catalog](#the-catalogs-push); [the pins file](pins/Dockerfile), with kind, K3s, and k0s held to patch releases; and the agents template's Terraform providers.
-- **Dependabot, then by hand:** zot's chart, in [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml): run `helm dependency update deploy/chart/lemonnetes`, and update [about.hbs](../crates/about.hbs). Coder's image, in the pins file: copy its tag and digest to [deploy/coder/values.yaml](../deploy/coder/values.yaml), and its chart's version to [demo.sh](../deploy/coder/demo.sh). The blueprints' base images: a bump changes the blueprint's image digest, so Blueprint images fails, with an annotation naming the new digest; set it in both of the playbook's build steps, bash and PowerShell, and push to Dependabot's branch. Lemonade's image: name its release's embeddable archives, with their SHA-256, in the slim image's [Dockerfile](../deploy/lemonade/Dockerfile), and run `python3 .github/scripts/engine-pins.py`, which downloads and pins the release's engine builds in [engine-pins.json](../deploy/lemonade/engine-pins.json). Checks fails until the archives are that release's, and the slim image doesn't build until the pins are.
+- **Dependabot, then by hand:** zot's chart, in [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml): run `helm dependency update deploy/chart/lemonnetes`, and update [about.hbs](../crates/about.hbs). Coder's image, in [deploy/coder/values.yaml](../deploy/coder/values.yaml): pin the chart of the same version, by its digest, in [demo.sh](../deploy/coder/demo.sh)'s `coder_chart`, with the version in its comment. The blueprints' base images: a bump changes the blueprint's image digest, so Blueprint images fails, with an annotation naming the new digest; set it in both of the playbook's build steps, bash and PowerShell, and push to Dependabot's branch. Lemonade's image: name its release's embeddable archives, with their SHA-256, in the slim image's [Dockerfile](../deploy/lemonade/Dockerfile), and run `python3 .github/scripts/engine-pins.py`, which downloads and pins the release's engine builds in [engine-pins.json](../deploy/lemonade/engine-pins.json). Checks fails until the archives are that release's, and the slim image doesn't build until the pins are.
 - **By hand:**
   - **In [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml):** every version and commit but the actions', such as Helm, ruff, cargo-deny, and the schema catalog's.
   - **In [release.yml](workflows/release.yml):** Helm, Xcode, cargo-deny, and Scoop's installer.
-  - **In [install.rs](../crates/cli/src/install.rs):** `HELM_MINIMUM`, the oldest Helm `l8s` takes, with the requirements in the [Quickstart](../docs/playbooks/quickstart.md) and [the playbook](../docs/playbooks/lemonade-on-kubernetes.md#requirements).
+  - **In [check.yml](workflows/check.yml):** `HELM3_MINIMUM`, the oldest Helm the chart takes, with [the playbook's requirements](../docs/playbooks/lemonade-on-kubernetes.md#requirements); and `HELM_VERSION` with [helm.rs](../crates/cli/src/cluster/helm.rs)'s pinned archives, which l8s fetches.
   - **In the gateway's [Dockerfile](../crates/Dockerfile):** Rust's version, with each bump of rust-toolchain.toml; zig, cargo-zigbuild, cargo-auditable, cargo-chef, and cargo-about.
   - **In the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile):** Helm, typos, Claude Code, and the Debian snapshot, which the [test workspace's](../tests/e2e/workspace/Dockerfile) matches.
   - **In the slim Lemonade image's [Dockerfile](../deploy/lemonade/Dockerfile):** `SNAPSHOT`, Debian's archive date, once Debian fixes a HIGH or CRITICAL vulnerability; the Mesa source RADV is built from; and [its sources.txt](../deploy/lemonade/sources.txt). Dependabot moves its `FROM` images.
   - **In each blueprint's image folder, under [deploy/blueprints](../deploy/blueprints):** the base images' tags; the Debian snapshot, once Debian fixes a HIGH or CRITICAL vulnerability; and the Python requirements and npm lockfiles, made as each Dockerfile's comment says. Dependabot moves the base images' digests.
   - **In [sources.txt](../deploy/docs-fetch/sources.txt):** the sources of the docs fetcher's copyleft code, with each change of its lxml or base image.
-  - **Elsewhere:** the versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), [install.rs](../crates/cli/src/install.rs), the README, and the playbooks; the images in [deploy/monitoring](../deploy/monitoring) and the blueprints' manifests and chart values; and the schemas' commits in [kubeconform.sh](scripts/kubeconform.sh), which must hold each Kubernetes the schema check runs.
+  - **Elsewhere:** the versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), [install.rs](../crates/cli/src/cmd/install.rs) and [k3s.rs](../crates/cli/src/host/k3s.rs), the README, and the playbooks; the images in [deploy/monitoring](../deploy/monitoring) and the blueprints' manifests and chart values; and the schemas' commits in [kubeconform.sh](scripts/kubeconform.sh), which must hold each Kubernetes the schema check runs.
 
 A pin by hand changes with its checksum or digest. A new Rust or zig also updates [about.hbs](../crates/about.hbs). Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
 

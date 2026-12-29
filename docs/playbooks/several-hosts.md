@@ -15,7 +15,7 @@ Add more computers to one Lemonnetes, behind the same gateway and URL. You need 
 - **Hosts:** Linux with IPv4, on the server's architecture, each with `curl`, the CLI, as in the [Quickstart](quickstart.md#on-linux), and WireGuard in its kernel (Linux 5.6 and later). The K3s server also needs Helm. CI runs x86-64 hosts on K3s v1.37.2; Arm hosts are untested.
 - **Ports:** open TCP 6443 (the API server, and the embedded registry on every host), 5001 (the embedded registry), 10250 (the kubelet), and 30050 (zot), and UDP 51820 (WireGuard, which encrypts what crosses the LAN, prompts included). With ufw on, also let in the pods' and Services' networks, 198.18.0.0/16 and 198.19.0.0/17 ([K3s's requirements](https://docs.k3s.io/installation/requirements)). `l8s join` lets in those networks, and every port but 30050, from the LAN it shares with the server.
 
-- **Clocks that agree,** through NTP or a time server on one host, such as chrony with `local stratum 10`; `l8s join --time-server` points the others' timesyncd at it. The join token lasts 30 minutes, and logs compare times across hosts.
+- **Clocks that agree,** through NTP or a time server on one host, such as chrony with `local stratum 10`. Point the others' timesyncd at it with `printf '[Time]\nNTP=server\n' | sudo install -D -m 0644 /dev/stdin /etc/systemd/timesyncd.conf.d/ntp.conf` and `sudo systemctl restart systemd-timesyncd`. The join token lasts 30 minutes, and logs compare times across hosts.
 - **GPU isolation:** `l8s install` and `l8s join` set it on each host ([why](lemonade-on-kubernetes.md#requirements)). On a host set up otherwise, write `ACTION=="add|bind", SUBSYSTEM=="pci", DRIVER=="amdgpu", TEST=="enforce_isolation", TEST=="run_cleaner_shader", PROGRAM=="/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation", ATTR{enforce_isolation}="%c"` to `/etc/udev/rules.d/90-gpu-isolation.rules`, and run `for d in /sys/class/drm/card*/device; do [ -e "$d/run_cleaner_shader" ] && [ -e "$d/enforce_isolation" ] || continue; v=$(sed s/[0-3]/1/g "$d/enforce_isolation"); echo "$v" | sudo tee "$d/enforce_isolation"; done`. Until then, its Lemonade, if given a GPU, serves only one label, and its log names these commands. A GPU without the cleaner shader, `run_cleaner_shader` beside `enforce_isolation`, needs a newer kernel or GPU firmware, or engines of one label on its host.
 - **Windows:** `l8s join` joins only Linux hosts. Windows nodes are [issue 82](https://github.com/lemonade-sdk/lemonnetes/issues/82).
 
@@ -39,9 +39,9 @@ A pod whose volume local-path bound to another host stays `Pending` until its da
 
 Install on the K3s server, then add each host from there.
 
-1. **Install on the K3s server** with `l8s install`, as in the [Quickstart](quickstart.md#on-linux). It serves there alone, ready for more: it makes the registry's CA, keeping its key in `~/.config/l8s`, off the cluster, and adds the registry to K3s's `registries.yaml`, at the host's address on its default route, or `--registry-host`, a name or address every host reaches.
+1. **Install on the K3s server** with `l8s install`, as in the [Quickstart](quickstart.md#on-linux). It serves there alone, ready for more: it makes the registry's CA, keeping its key in `~/.config/l8s`, off the cluster, and writes K3s's `registries.yaml` naming the registry, at the host's address on its default route, or `--registry-host`, a name or address every host reaches.
 
-   l8s keeps others' entries in `registries.yaml`, which may hold passwords, so a file with them, and its copy, `registries.yaml.before-l8s`, stay readable by root only.
+   Where `registries.yaml` is already there, as for a mirror of your own, `l8s install` and `l8s join` stop and print l8s's entries for you to add to it; with them added, they leave it as it is.
 
 2. **Add each host** on the K3s server, naming it, and each tag whose data its owner may see:
 
@@ -58,7 +58,7 @@ Install on the K3s server, then add each host from there.
      <img alt="1: on the K3s server, l8s node add host-2 --trust finance prints an l8s join for host-2, with a token that works for 30 minutes and for that name alone. 2: on host-2, l8s join installs K3s's agent at the server's version, writes the registry's files, lets K3s's networks and ports through ufw if it's on, and reports the host's hardware on its own Node. 3: once host-2 registers, the server labels its Node under node-restriction.kubernetes.io/, with l8s-tag-finance and l8s-host-kind, and for a GPU host installs AMD's device plugin if the cluster runs none. 4: an upgrade places host-2's Lemonade, which pulls its models and serves." src="../assets/host-join.light.svg" width="720">
    </picture>
 
-   **What a host can't claim:** only `l8s node add` and `l8s node trust` trust a host for a tag, with labels K3s keeps a host from setting on itself. Its own hardware report decides only its kind. A host that joins any other way serves nothing, and `l8s status` names it. Keep tokens as secret as passwords: a holder can claim the name first.
+   **What a host can't claim:** only `l8s node add` and `kubectl label` on the server trust a host for a tag, with labels K3s keeps a host from setting on itself. Its own hardware report decides only its kind. A host that joins any other way serves nothing, and `l8s status` names it. Keep tokens as secret as passwords: a holder can claim the name first.
 
    **The first host you add pauses requests twice.** On a server that serves alone, `l8s node add` first switches it to several hosts, in two upgrades: one runs zot on the server, the next makes the server a host too, serving from zot. Models, keys, Users, and trust stay. Requests pause while Lemonade restarts, and on ROCm through its build: in [one test](../findings.md#on-the-strix-halos-cpu-switching-a-host-that-served-alone-to-several-took-124-s-requests-failed-for-21-s-and-one-got-no-answer-for-120-s) on a CPU, they failed for 21 s, then one got no answer for 120 s. Later hosts pause nothing.
 
@@ -85,10 +85,10 @@ Install on the K3s server, then add each host from there.
 Run these on the K3s server:
 
 - **Add a host:** `l8s node add`, as step 2 says.
-- **Trust a host for another tag:** `l8s node trust host-2 legal`. It upgrades to place that tag's engines there.
-- **Stop trusting a host for a tag:** `l8s node untrust host-2 finance`. The gateway stops sending it that tag's requests at once, and the upgrade removes those engines.
+- **Trust a host for another tag:** `kubectl label node host-2 node-restriction.kubernetes.io/l8s-tag-legal=true`, then `l8s install`, which places that tag's engines there.
+- **Stop trusting a host for a tag:** `kubectl label node host-2 node-restriction.kubernetes.io/l8s-tag-finance-`, then `l8s install`. The gateway stops sending it that tag's requests at once, and the upgrade removes those engines.
 - **Remove a host:** `l8s node remove host-2` stops its requests at once, and removes its Lemonade. Then run `sudo /usr/local/bin/k3s-agent-uninstall.sh` on the host, and `kubectl delete node host-2` on the server.
-- **Admit a host that joined with `l8s node token`:** `l8s node admit host-2` gives it a kind and serves untagged engines on it; trust it with `l8s node trust`.
+- **Admit a host that joined with `l8s node token`:** `l8s node admit host-2` gives it a kind and serves untagged engines on it; trust it for a tag as above.
 
 ## Override with values
 

@@ -113,7 +113,7 @@ It prints `User created successfully!`.
 1. An operator issues alice a key at her tags, as [Give each person a key](../lemonade-on-kubernetes.md#give-each-person-a-key) says, and gives it to her privately:
 
    ```bash
-   l8s key create --user alice --label finance --expires 30d
+   l8s key create --user alice --label finance --expires 30d --print
    ```
 
 2. alice signs in, opens the model menu at the top left, points at **Lemonnetes**, and clicks its gear, **Set API Key**. She pastes the key, picks **in 30 days** for its expiration in place of the default 12 hours, and presses **Submit**.

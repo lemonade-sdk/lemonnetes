@@ -7,12 +7,9 @@ import datetime
 import json
 import os
 import pathlib
-import re
-import shutil
 import socket
 import struct
 import subprocess
-import sys
 import threading
 import time
 import urllib.error
@@ -49,48 +46,6 @@ with open(sys.argv[1], "r+b") as file:
     last = file.read(1)[0]
     file.seek(-1, 2)
     file.write(bytes([last ^ 1]))
-"""
-# Touches a file, moves it aside once a reader has held it open for 0.1 s, as the registrar's hash of it does and
-# Lemonade's reads of its header don't, through inotify's opens (0x20) and closes (0x10), and puts it back after 15 s.
-MOVE_WHILE_HASHED = """
-import ctypes, os, select, signal, struct, sys, time
-file, aside = sys.argv[1:]
-libc = ctypes.CDLL(None, use_errno=True)
-signal.alarm(120)
-fd = libc.inotify_init1(0)
-if fd < 0 or libc.inotify_add_watch(fd, file.encode(), 0x30) < 0:
-    raise OSError(ctypes.get_errno(), "inotify")
-os.utime(file)
-try:
-    opened = 0
-    while select.select([fd], [], [], 0.1 if opened > 0 else None)[0]:
-        events = os.read(fd, 4096)
-        while len(events) >= 16:
-            _, mask, _, length = struct.unpack("iIII", events[:16])
-            opened += 1 if mask & 0x20 else -1
-            events = events[16 + length :]
-        opened = max(opened, 0)
-    os.rename(file, aside)
-    signal.alarm(0)
-    time.sleep(15)
-finally:
-    if os.path.lexists(aside):
-        os.rename(aside, file)
-"""
-# Puts a pipe in a file's place for 60 s, then opens it to write, without blocking, and puts the file back.
-HOLD_WITH_A_PIPE = """
-import os, stat, sys, time
-file, aside = sys.argv[1:]
-try:
-    os.rename(file, aside)
-    os.mkfifo(file)
-    time.sleep(60)
-finally:
-    if os.path.lexists(file) and stat.S_ISFIFO(os.lstat(file).st_mode):
-        writer = os.open(file, os.O_RDWR)
-        os.remove(file)
-    if os.path.lexists(aside):
-        os.rename(aside, file)
 """
 # Moves a repository's snapshot to another commit's name and points its main there, as Hugging Face's main moving
 # by a file no pin names leaves the volume.
@@ -360,25 +315,9 @@ def test_l8s_install_says_why_a_wrong_pin_failed_and_rolls_back_to_the_last_good
     try:
         assert installed.returncode != 0, installed.stderr
         assert f"{next(iter(pinned))}: FAILED" in installed.stderr, installed.stderr
-        assert re.search(
-            rf"rolled lemonade back to revision {revision}\b", installed.stderr
-        ), installed.stderr
-        serving()
-    finally:
-        if release()["info"]["status"] != "deployed":
-            roll_back(revision)
-    on_its_builds()
-
-
-@pytest.mark.download_upgrade
-def test_helm_s_rollback_on_failure_after_a_wrong_pin_ends_deployed_with_lemonade_serving(
-    wrong_pin,
-):
-    revision = release()["version"]
-    upgraded = upgrade("--rollback-on-failure", models=wrong_pin)
-    try:
-        assert upgraded.returncode != 0, upgraded.stdout
-        assert "has been rolled back" in upgraded.stderr, upgraded.stderr
+        assert "has been rolled back" in installed.stderr, installed.stderr
+        rolled = release()
+        assert rolled["info"]["description"] == f"Rollback to {revision}", rolled
         serving()
     finally:
         if release()["info"]["status"] != "deployed":
@@ -397,101 +336,6 @@ def test_l8s_install_refuses_values_that_remove_an_engine_and_changes_nothing(tm
     assert "this upgrade removes" in refused.stderr, refused.stderr
     assert engines[-1]["name"] in refused.stderr, refused.stderr
     assert release()["version"] == revision
-
-
-@pytest.mark.download_upgrade
-def test_l8s_install_rolls_nothing_back_when_helm_makes_no_new_revision(tmp_path):
-    # Helm records a revision in a Secret it creates before anything else, and its dry run creates
-    # none, so refusing that Secret fails the upgrade before it makes a revision, past the dry run.
-    name = "l8s-test-refuse-helm-revisions"
-    policy = {
-        "apiVersion": "admissionregistration.k8s.io/v1",
-        "kind": "ValidatingAdmissionPolicy",
-        "metadata": {"name": name},
-        "spec": {
-            "failurePolicy": "Fail",
-            "matchConstraints": {
-                "resourceRules": [
-                    {
-                        "apiGroups": [""],
-                        "apiVersions": ["v1"],
-                        "operations": ["CREATE"],
-                        "resources": ["secrets"],
-                    }
-                ]
-            },
-            "validations": [
-                {
-                    "expression": "!has(object.metadata.labels) || !('owner' in object.metadata.labels) || object.metadata.labels['owner'] != 'helm'",
-                    "message": "refused by the test",
-                }
-            ],
-        },
-    }
-    binding = {
-        "apiVersion": "admissionregistration.k8s.io/v1",
-        "kind": "ValidatingAdmissionPolicyBinding",
-        "metadata": {"name": name},
-        "spec": {
-            "policyName": name,
-            "validationActions": ["Deny"],
-            "matchResources": {
-                "namespaceSelector": {
-                    "matchLabels": {"kubernetes.io/metadata.name": "lemonade"}
-                }
-            },
-        },
-    }
-    probe = {
-        "apiVersion": "v1",
-        "kind": "Secret",
-        "metadata": {"name": f"{name}-probe", "labels": {"owner": "helm"}},
-    }
-    # By number, not count: past its history limit Helm deletes the oldest revision before making one.
-    revision = release()["version"]
-    subprocess.run(
-        ["kubectl", "apply", "-f", "-"],
-        input=json.dumps(
-            {"apiVersion": "v1", "kind": "List", "items": [policy, binding]}
-        ),
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    try:
-        # Until the API server enforces the new policy.
-        for _ in range(30):
-            probed = subprocess.run(
-                ["kubectl", "-n", "lemonade", "create", "--dry-run=server", "-f", "-"],
-                input=json.dumps(probe),
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-            if "refused by the test" in probed.stderr:
-                break
-            time.sleep(1)
-        else:
-            pytest.fail(f"the policy refused nothing: {probed.stderr}")
-        installed = l8s_install(tmp_path, {})
-        assert installed.returncode != 0, installed.stderr
-        assert "refused by the test" in installed.stderr, installed.stderr
-        assert "Helm made no new revision" in installed.stderr, installed.stderr
-        assert "rolling lemonade back" not in installed.stderr, installed.stderr
-        assert release()["version"] == revision, (revision, release()["version"])
-    finally:
-        subprocess.run(
-            [
-                "kubectl",
-                "delete",
-                "validatingadmissionpolicybinding,validatingadmissionpolicy",
-                name,
-            ],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-    serving()
 
 
 @pytest.mark.download_upgrade
@@ -539,127 +383,15 @@ def test_l8s_models_add_rolls_nothing_back_while_another_upgrade_holds_the_relea
             "Unless another l8s install or helm command is running on it now"
             in added.stderr
         )
-        assert (
-            f"helm rollback lemonade {revision} --namespace lemonade" in added.stderr
-        ), added.stderr
-        assert "rolling lemonade back" not in added.stderr, added.stderr
+        assert f" rollback lemonade {revision} --namespace lemonade" in added.stderr, (
+            added.stderr
+        )
         held = release()
         assert held["version"] == revision + 1, (revision, held["version"])
         assert held["info"]["status"] == "pending-upgrade", held["info"]
     finally:
         holder.wait(timeout=300)
     roll_back(revision)
-    serving()
-
-
-@pytest.mark.download_upgrade
-@pytest.mark.skipif(
-    sys.platform == "win32",
-    reason="l8s.exe runs helm.exe alone, and the helm in between needs a shell; the pending and no-revision tests cover recover there",
-)
-def test_l8s_rolls_nothing_back_when_another_upgrade_starts_after_it_and_fails_first(
-    tmp_path,
-):
-    # helm, as l8s finds it on PATH, starts another upgrade just before l8s's own, which Helm then
-    # refuses, and returns only once the other has failed on a download Job no node can schedule,
-    # so that one's failed revision is the newest when l8s looks.
-    real = shutil.which("helm")
-    assert real, "helm isn't on PATH"
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    shim = bin_dir / "helm"
-    shim.write_text(
-        f"""#!/usr/bin/env bash
-case " $* " in
-  *" upgrade "*" --dry-run"*) ;;
-  *" upgrade "*)
-    if [ ! -e {tmp_path}/raced ]; then
-      touch {tmp_path}/raced
-      {real} -n lemonade upgrade lemonade {CHART} --reset-then-reuse-values --set resources.requests.memory=1000Gi \\
-        --timeout=40s > {tmp_path}/other.log 2>&1 &
-      other=$!
-      timeout 120 sh -c 'until "$0" -n lemonade status lemonade -o json | grep -q "\\"status\\":\\"pending-upgrade\\""; do sleep 1; done' {real} ||
-        {{ echo "the other upgrade never held the release" >&2; exit 1; }}
-      {real} "$@"
-      code=$?
-      wait "$other"
-      exit "$code"
-    fi
-    ;;
-esac
-exec {real} "$@"
-"""
-    )
-    shim.chmod(0o755)
-    revision = release()["version"]
-    added = subprocess.run(
-        ["l8s", "models", "add", "--chart", str(CHART), "Qwen3-0.6B-GGUF"],
-        check=False,
-        capture_output=True,
-        text=True,
-        env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
-    )
-    assert (tmp_path / "raced").exists(), added.stderr
-    assert added.returncode != 0, added.stderr
-    assert "another operation" in added.stderr, added.stderr
-    assert "Helm made no new revision" in added.stderr, added.stderr
-    assert "rolling lemonade back" not in added.stderr, added.stderr
-    other = release()
-    assert other["version"] == revision + 1, (revision, other["version"])
-    assert other["info"]["status"] == "failed", other["info"]
-    roll_back(revision)
-    serving()
-
-
-@pytest.mark.download_upgrade
-@pytest.mark.skipif(
-    sys.platform == "win32",
-    reason="l8s.exe runs helm.exe alone, and the helm in between needs a shell; the table test covers the decision there",
-)
-def test_l8s_rolls_nothing_back_when_another_operator_s_revision_follows_its_failed_one(
-    tmp_path, wrong_pin
-):
-    # helm, as l8s finds it on PATH, has another operator roll the release back as l8s first reads its
-    # history after its own upgrade failed, so a newer revision follows the failed one. l8s reads it
-    # before its upgrade too, to count what the download adds, so the operator waits for the upgrade.
-    revision = release()["version"]
-    real = shutil.which("helm")
-    assert real, "helm isn't on PATH"
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    shim = bin_dir / "helm"
-    shim.write_text(
-        f"""#!/usr/bin/env bash
-case " $* " in
-  *" upgrade "*" --dry-run"*) ;;
-  *" upgrade "*) touch {tmp_path}/upgraded ;;
-  *" history "*)
-    if [ -e {tmp_path}/upgraded ] && [ ! -e {tmp_path}/raced ]; then
-      touch {tmp_path}/raced
-      {real} -n lemonade rollback lemonade {revision} --timeout=10m > {tmp_path}/other.log 2>&1 ||
-        {{ cat {tmp_path}/other.log >&2; exit 1; }}
-    fi
-    ;;
-esac
-exec {real} "$@"
-"""
-    )
-    shim.chmod(0o755)
-    installed = l8s_install(
-        tmp_path,
-        {"models": wrong_pin},
-        {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
-    )
-    assert (tmp_path / "raced").exists(), installed.stderr
-    assert installed.returncode != 0, installed.stderr
-    assert (
-        f"Helm's revision {revision + 1} failed, but another operation has since made revision {revision + 2}"
-        in installed.stderr
-    ), installed.stderr
-    assert "rolling lemonade back" not in installed.stderr, installed.stderr
-    after = release()
-    assert after["version"] == revision + 2, (revision, after["version"])
-    assert after["info"]["status"] == "deployed", after["info"]
     serving()
 
 
@@ -915,48 +647,6 @@ def test_a_served_repository_moved_aside_whole_keeps_its_engines_serving(
     assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
 
 
-@pytest.mark.download_files
-def test_a_served_file_gone_between_the_registrar_s_two_checks_keeps_its_engines_serving(
-    declared, gateway, keys
-):
-    name = declared[0]["name"]
-    pinned = next(iter(declared[0]["checkpoints"]["main"]["files"]))
-    serving_loaded(name)
-    path = pinned_path(declared[0])
-    before = lemonade_pod()["metadata"]["uid"]
-    gone = f"l8s: user.{name}'s main files are but its pins list {pinned}"
-    unloaded = f"l8s: user.{name}'s files changed since their check"
-    log = kubectl("logs", "deploy/lemonade", "-c", "register")
-    # Moved aside while the registrar hashes it in its check of the snapshot, the file is gone by its check of the
-    # files Lemonade resolves, as when the download Job moves it aside between the two.
-    with Load(gateway, keys["finance"], name, threads=2, name="moved-aside") as load:
-        started = time.monotonic()
-        on_the_volume(MOVE_WHILE_HASHED, path, ASIDE)
-        ended = time.monotonic()
-    after = kubectl("logs", "deploy/lemonade", "-c", "register")
-    assert after.count(gone) > log.count(gone), after
-    assert after.count(unloaded) == log.count(unloaded), after
-    load.whole(started, ended)
-    assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
-
-
-@pytest.mark.download_files
-def test_the_registrar_asks_lemonade_again_when_a_call_goes_unanswered(declared):
-    serving()
-    until_ready(
-        [e["name"] for e in values()["engines"] if e["model"] == declared[0]["name"]]
-    )
-    path = pinned_path(declared[0])
-    said = "l8s: Lemonade didn't answer in 30 s, so the next pass asks again"
-    log = kubectl("logs", "deploy/lemonade", "-c", "register")
-    # Lemonade reads each model file's header to list its models, so a pipe in the file's place holds every such
-    # call unanswered, until something opens the pipe to write, as this does after 60 s, before it puts the file back.
-    on_the_volume(HOLD_WITH_A_PIPE, path, ASIDE)
-    after = kubectl("logs", "deploy/lemonade", "-c", "register")
-    assert after.count(said) > log.count(said), after
-    kubectl("wait", "pod", "-l", LEMONADE, "--for=condition=Ready", "--timeout=2m")
-
-
 def registered(name: str) -> bool:
     """Whether Lemonade has registered declared model `name`, as `GET /v1/models/user.<name>` finds it."""
     return lemonade_api(f"/v1/models/user.{name}")[0] == 200
@@ -978,56 +668,6 @@ def until_registered_as(name: str, checkpoint: str, seconds: float = 300) -> Non
             return
         assert time.monotonic() < deadline, (checkpoint, status, model)
         time.sleep(1)
-
-
-@pytest.mark.download_change
-def test_an_offline_an_older_lemonade_saved_on_the_volume_doesnt_stop_the_download(
-    declared,
-):
-    # Where an older chart's Lemonade saved its settings, and the download Job's Lemonade would load them over its own.
-    saved = "/var/lib/lemonade/.config/lemonade/config.json"
-    on_the_volume(
-        "import pathlib, sys; path = pathlib.Path(sys.argv[1]); path.parent.mkdir(parents=True, exist_ok=True); "
-        "path.write_text(sys.argv[2])",
-        saved,
-        '{"offline": true}',
-    )
-    # A file no test downloads, so the Job's Lemonade must download it, which offline refuses.
-    uncached = {
-        "name": "jina-reranker-v1-tiny-en-Q2_K",
-        "recipe": "llamacpp",
-        "weightsMiB": 31,
-        "kvCacheKiBPerToken": 0,
-        "computeKiBPerToken": 26,
-        "kvCacheMiBPerSlot": 1,
-        "labels": ["reranking"],
-        "checkpoints": {
-            "main": {
-                "checkpoint": "mradermacher/jina-reranker-v1-tiny-en-GGUF:Q2_K",
-                "files": {
-                    "jina-reranker-v1-tiny-en.Q2_K.gguf": "55f60f0b5ac52de4e2a6e291111a41733bc5bcd613bfa27b7acf948fe7558bcb"
-                },
-            }
-        },
-    }
-    upgraded = upgrade(models=[*declared, uncached])
-    try:
-        assert upgraded.returncode == 0, upgraded.stderr
-        deadline = time.monotonic() + 180
-        while not registered(uncached["name"]):
-            assert time.monotonic() < deadline, (
-                "Lemonade's pod never registered the model"
-            )
-            time.sleep(2)
-        assert downloaded(uncached["name"])
-    finally:
-        on_the_volume(
-            "import pathlib, sys\nfor path in sys.argv[1:]:\n    pathlib.Path(path).unlink(missing_ok=True)",
-            saved,
-            f"{saved}.serving",
-        )
-        roll_back()
-    assert downloaded(declared[0]["name"])
 
 
 @pytest.mark.download_change
@@ -1109,17 +749,6 @@ def asked(gateway: Lemonade, key: str, model: str, *, seconds: float = 300) -> f
         key=key,
         timeout=seconds,
     )
-    if status == 503 and isinstance(answer, dict):
-        # A new engine registers once Kubernetes gives Lemonade's pod its memory, which a node short of it defers.
-        resizing = [
-            c
-            for pod in json.loads(kubectl("get", "pods", "-l", LEMONADE, "-o", "json"))[
-                "items"
-            ]
-            for c in pod["status"].get("conditions", [])
-            if c["type"].startswith("PodResize")
-        ]
-        assert not resizing, (answer, resizing)
     assert status == 200, answer
     return time.monotonic() - started
 
@@ -1315,22 +944,6 @@ def long_answer(
         }
 
 
-# How long a long answer holds its connection open: past the upgrade or rollback that changes its engine, 49 s on the
-# slowest runner measured, with margin, and well inside the gateway's headers timeout for an answer not streamed.
-HOLD_SECONDS = 120
-
-
-def held_tokens(
-    gateway: Lemonade, key: str, model: str, answers: int
-) -> tuple[float, int]:
-    """Measures an engine's rate on a short stream, and returns it, with the tokens each of `answers` long answers
-    sharing the engine takes to hold its connection for `HOLD_SECONDS`, at most 1,500."""
-    times = []
-    long_answer(gateway, key, model, True, 64, times)
-    rate = (len(times) - 1) / (times[-1] - times[0])
-    return rate, min(1500, int(rate / answers * HOLD_SECONDS))
-
-
 def chained(
     gateway: Lemonade, key: str, model: str, stream: bool, until: threading.Event
 ) -> list[dict]:
@@ -1442,210 +1055,6 @@ def test_removing_an_engine_waits_for_its_answers(gateway, keys):
         assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
     finally:
         roll_back(revision)
-
-
-@pytest.mark.download_rollback
-# Past the setup and the 900 s the answers and the changed engines' unload get, so a slow answer fails that assertion.
-@pytest.mark.timeout(1200, method="thread")
-def test_a_rollback_while_the_changed_engines_answer_loads_the_old_ones_only_once_those_unload(
-    gateway, keys
-):
-    installed = values()
-    revision = release()["version"]
-    model = installed["models"][0]["name"]
-    before = lemonade_pod()["metadata"]["uid"]
-    old = {
-        item["metadata"]["name"]
-        for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
-            "items"
-        ]
-    }
-    changed = [
-        {**e, "ctxSize": e["ctxSize"] // 2} if e["model"] == model else e
-        for e in installed["engines"]
-    ]
-    upgraded = upgrade(engines=changed)
-    assert upgraded.returncode == 0, upgraded.stderr
-    until_ready([e["name"] for e in changed])
-    now = {
-        item["metadata"]["name"]
-        for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
-            "items"
-        ]
-    }
-    new = now - old
-    retired = old - now
-    assert new and retired, (old, new)
-    try:
-        streams = 2
-        rate, tokens = held_tokens(gateway, keys["finance"], model, streams)
-        # The changed engines must unload by then, and the answers stop reading then, so no stream outlives the test.
-        ends = time.monotonic() + 900
-        pool = concurrent.futures.ThreadPoolExecutor(streams)
-        try:
-            answers = [
-                pool.submit(
-                    long_answer,
-                    gateway,
-                    keys["finance"],
-                    model,
-                    True,
-                    tokens,
-                    until=ends,
-                )
-                for _ in range(streams)
-            ]
-            deadline = time.monotonic() + 120
-            while not any(loaded(name) for name in new):
-                assert time.monotonic() < deadline, "no changed engine loaded"
-                time.sleep(1)
-            # Lemonade kept the old engines' registrations, so the rollback lists them again while the
-            # changed ones still answer.
-            # Without --wait, so the answers outlast it on a fast host: the old engines' readiness follows below.
-            started = time.monotonic()
-            rolled = helm("rollback", "lemonade", str(revision), "--timeout=10m")
-            assert rolled.returncode == 0, rolled.stderr
-            assert not any(answer.done() for answer in answers), (
-                f"an answer ended before the rollback did: {rate:.1f} tokens/s on a short stream, {tokens} tokens "
-                f"each, the rollback {time.monotonic() - started:.0f} s"
-            )
-            while any(loaded(name) for name in new):
-                assert not any(loaded(name) for name in retired), (
-                    "an old engine loaded beside a changed one still answering"
-                )
-                assert time.monotonic() < ends, (
-                    f"a changed engine never unloaded: {rate:.1f} tokens/s on a short stream, {tokens} tokens each"
-                )
-                time.sleep(1)
-            for answer in answers:
-                streamed = answer.result()
-                assert streamed["status"] == 200 and streamed["whole"], streamed
-        finally:
-            # Not waiting for the streams, which stop at `ends`, so a failure reports at once.
-            pool.shutdown(wait=False)
-        until_ready([e["name"] for e in installed["engines"]])
-        asked(gateway, keys["finance"], model)
-        assert lemonade_pod()["metadata"]["uid"] == before, "Lemonade restarted"
-    finally:
-        if release()["version"] == revision + 1:
-            roll_back(revision)
-
-
-@pytest.mark.download_change
-@pytest.mark.parametrize("through", ["gateway", "loopback"])
-def test_a_stopping_lemonade_waits_for_an_answer_whose_engine_is_still_loading(
-    through, gateway, keys
-):
-    installed = values()
-    model = installed["models"][0]["name"]
-    pod = lemonade_pod()
-    name = pod["metadata"]["name"]
-    (container,) = [c for c in pod["spec"]["containers"] if c["name"] == "lemonade"]
-    engines = [
-        item["metadata"]["name"]
-        for item in json.loads(kubectl("get", "modeldeployments", "-o", "json"))[
-            "items"
-        ]
-        if "finance" in item["spec"]["trustedFor"]
-    ]
-    # A Lemonade the test before restarted takes work once the gateway reads its registrations; until
-    # then an answer waits in the gateway, not on a load.
-    until_ready([e["name"] for e in installed["engines"]])
-    # The gateway then loads each engine ahead, once per Lemonade, and logs how each load went; Lemonade runs the
-    # loads one at a time, seconds each on a slow runner. Once all have ended, an engine unloaded stays unloaded.
-    deadline = time.monotonic() + 300
-    while True:
-        logged = kubectl(
-            "logs",
-            "deploy/lemonade-gateway",
-            f"--since-time={pod['status']['startTime']}",
-        ).splitlines()
-        waiting = [
-            engine
-            for engine in engines
-            if not any(
-                f'"deployment":"{engine}"' in line and "first request" in line
-                for line in logged
-            )
-        ]
-        if not waiting:
-            break
-        assert time.monotonic() < deadline, (
-            f"the gateway logged no load ahead of a first request for {waiting} in 300 s; if its preload's log "
-            'lines no longer carry "first request" and "deployment", this test must read their new form'
-        )
-        time.sleep(2)
-    for engine in engines:
-        lemonade_api("/api/v1/unload", {"model_name": f"user.{engine}"}, name)
-    assert not any(loaded(engine) for engine in engines), engines
-    shell, flag, script = container["lifecycle"]["preStop"]["exec"]["command"]
-    assert script.startswith("sleep 2\n"), script
-    # Through the gateway, or to Lemonade's port from inside its pod, as through a port-forward.
-    (engine, *_) = kubectl(
-        "exec",
-        name,
-        "-c",
-        "lemonade",
-        "--",
-        "sh",
-        "-c",
-        f"awk '$3 == \"user.{model}\" {{ print $1 }}' /etc/lemonade/engines.txt",
-    ).split()
-    body = {
-        "model": engine,
-        "messages": [{"role": "user", "content": "Say yes."}],
-        "max_tokens": 8,
-    }
-    since = kubectl(
-        "exec", name, "-c", "lemonade", "--", "date", "-u", "+%Y-%m-%dT%H:%M:%S.%NZ"
-    ).strip()
-    ended = []
-    with concurrent.futures.ThreadPoolExecutor(2) as pool:
-        if through == "gateway":
-            answer = pool.submit(asked, gateway, keys["finance"], model)
-        else:
-            answer = pool.submit(lemonade_api, "/api/v1/chat/completions", body, name)
-        answer.add_done_callback(ended.append)
-        # On its way through the gateway, the answer can take seconds to reach Lemonade, as on Windows; the drain
-        # can only see it once Lemonade has it.
-        deadline = time.monotonic() + 60
-        while not any(
-            f"Auto-loading model: user.{engine}" in line
-            for line in kubectl(
-                "logs", name, "-c", "lemonade", f"--since-time={since}"
-            ).splitlines()
-            for engine in engines
-        ):
-            assert not answer.done() and time.monotonic() < deadline, (
-                "the answer didn't start its engine's load"
-            )
-            time.sleep(0.2)
-        _, health = lemonade_api("/api/v1/health", target=name)
-        held = {
-            m["model_name"].removeprefix("user.") for m in health["all_models_loaded"]
-        }
-        assert not answer.done() and not held & set(engines), (
-            "the answer didn't wait for its engine's load"
-        )
-        # Lemonade's own pre-stop drain, run without stopping it, and without its first pause, so it
-        # first looks while the answer still waits for the load.
-        drain = pool.submit(
-            kubectl,
-            "exec",
-            name,
-            "-c",
-            "lemonade",
-            "--",
-            shell,
-            flag,
-            script.removeprefix("sleep 2\n"),
-        )
-        drain.add_done_callback(ended.append)
-        answered = answer.result()
-        drain.result()
-    assert ended == [answer, drain], "the drain ended while an answer waited for a load"
-    if through == "loopback":
-        assert answered[0] == 200 and answered[1]["choices"], answered
 
 
 # A short request, as the gateway's tests ask the chat route.

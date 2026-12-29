@@ -100,7 +100,7 @@ tests:
               app.kubernetes.io/instance: lemonade
               app.kubernetes.io/component: lemonade
             annotations:
-              checksum/defaults: 9526eb2fa95ed280957c6048512da9ad8a980616daf37d1299a1985f3566bf9c
+              checksum/defaults: 6fc61f3f9237c17f0e84ac92774411d20f3d9d2ef562638e299d014f3d8266e6
               checksum/builds: 4d100892110c5f66
 
   - it: without the gateway, at chart version 9.9.9, has the same pod template labels and checksums, so a chart release alone restarts no Lemonade
@@ -123,7 +123,7 @@ tests:
               app.kubernetes.io/instance: lemonade
               app.kubernetes.io/component: lemonade
             annotations:
-              checksum/defaults: 9526eb2fa95ed280957c6048512da9ad8a980616daf37d1299a1985f3566bf9c
+              checksum/defaults: 6fc61f3f9237c17f0e84ac92774411d20f3d9d2ef562638e299d014f3d8266e6
               checksum/builds: 4d100892110c5f66
 
   - it: requests every device it is given, such as a GPU and an NPU

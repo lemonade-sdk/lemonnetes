@@ -470,10 +470,15 @@ affinity:
       protocol: TCP
 {{- end }}
 
-{{- /* An egress rule to port 443 anywhere outside the private, shared, loopback, link-local, IETF
-protocol, benchmarking, reserved, and NAT64 ranges and egress.extraExcludedCIDRs, each family's own. */}}
+{{- /* The private, shared, loopback, link-local, IETF protocol, benchmarking, reserved, and NAT64 ranges,
+and egress.extraExcludedCIDRs, as a JSON array. No value removes the first. */}}
+{{- define "l8s.excludedCIDRs" -}}
+{{- concat (list "0.0.0.0/8" "10.0.0.0/8" "100.64.0.0/10" "127.0.0.0/8" "169.254.0.0/16" "172.16.0.0/12" "192.0.0.0/24" "192.168.0.0/16" "198.18.0.0/15" "240.0.0.0/4" "::1/128" "64:ff9b::/96" "64:ff9b:1::/48" "fc00::/7" "fe80::/10") (.Values.egress.extraExcludedCIDRs | default list) | uniq | toJson }}
+{{- end }}
+
+{{- /* An egress rule to port 443 anywhere outside l8s.excludedCIDRs, each family's own. */}}
 {{- define "l8s.httpsOutsideExcluded" -}}
-{{- $excluded := concat (list "0.0.0.0/8" "10.0.0.0/8" "100.64.0.0/10" "127.0.0.0/8" "169.254.0.0/16" "172.16.0.0/12" "192.0.0.0/24" "192.168.0.0/16" "198.18.0.0/15" "240.0.0.0/4" "::1/128" "64:ff9b::/96" "64:ff9b:1::/48" "fc00::/7" "fe80::/10") (.Values.egress.extraExcludedCIDRs | default list) }}
+{{- $excluded := include "l8s.excludedCIDRs" . | fromJsonArray }}
 - to:
     {{- range $all := list "0.0.0.0/0" "::/0" }}
     - ipBlock:
@@ -872,7 +877,11 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- $only := .only }}
 {{- $files := dict "defaults.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" true) | toPrettyJson)) }}
 {{- if $root.Values.models }}
-{{- $_ := set $files "download.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" false) | toPrettyJson)) }}
+{{- /* Lemonade imports a vllm model only where it sees a GPU it supports, which the download Job and the import needn't hold; serving keeps the check. */}}
+{{- $_ := set $files "download.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" false "disable_model_filtering" true) | toPrettyJson)) }}
+{{- if not $root.Values.gateway.enabled }}
+{{- $_ := set $files "import.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" true "disable_model_filtering" true) | toPrettyJson)) }}
+{{- end }}
 {{- end }}
 {{- $pinned := list }}
 {{- $indexes := dict }}

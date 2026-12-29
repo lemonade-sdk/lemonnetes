@@ -8,37 +8,41 @@ use std::io::Write as _;
 use std::io::{BufRead as _, BufReader, ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
-use aws_lc_rs::rand::{SecureRandom, SystemRandom};
-use control::crd::ModelDeployment;
+use control::crd::{ModelDeployment, Session, Tool};
 use k8s_openapi::ByteString;
 use k8s_openapi::api::apps::v1::{DaemonSet, Deployment, StatefulSet};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
-use kube::api::{ListParams, ObjectMeta, Patch, PatchParams};
+use kube::api::{ApiResource, DynamicObject, ListParams, ObjectMeta, Patch, PatchParams};
 use kube::runtime::wait::await_condition;
 use kube::{Api, Client};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::config::{File, Settings};
-use crate::fits::{Fits, may_run_on};
-use crate::install::{
-    self, CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, GPU_ISOLATION_RULE, HELM_MINIMUM,
-    KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, KUBERNETES_MINIMUM, RANCHER_DESKTOP_ENGINE,
-    RANCHER_DESKTOP_KUBERNETES, Removals, check_helm, check_k3s_here, check_kubernetes_version,
-    check_rancher_desktop, check_release, device_plugin_runs, helm_output, k3s_network,
-    rancher_desktop_settings,
+use crate::cluster::fits::{Fits, may_run_on};
+use crate::cluster::helm::{HELM_VERSION, check_release, fetch_helm, helm_output, pinned};
+use crate::cmd::install::{
+    CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, Removals, device_plugin_runs,
 };
-use crate::node::Admission;
-use crate::progress::{self, Waiting};
-use crate::status::condition;
-use crate::uninstall::{
+use crate::cmd::node::Admission;
+use crate::cmd::status::{self, condition};
+use crate::cmd::uninstall::{
     delete_join_firewall_rules, delete_keys, delete_leftovers, delete_service_lb_label, pods_first,
     restore_kernel,
 };
+use crate::config::{File, Settings};
+use crate::host::gpu::GPU_ISOLATION_RULE;
+use crate::host::k3s::{KERNEL_BEFORE, KUBELET_SYSCTLS_FILE};
+use crate::host::rancher_desktop::{
+    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, check_rancher_desktop,
+    rancher_desktop_settings,
+};
+use crate::progress::{self, Waiting};
 
 pub const FIELD_MANAGER: &str = "l8s";
 const PSA_ENFORCE: &str = "pod-security.kubernetes.io/enforce";
@@ -281,7 +285,24 @@ fn pass_on(from: impl Read + Send + 'static, waiting: &Waiting, stdout: bool) ->
 }
 
 /// The bytes of `path`, if their SHA-256 is `sha256`.
-fn checked_read(path: &Path, sha256: &str) -> Result<Vec<u8>, String> {
+/// Removes each of `paths`, a file or a directory, unless it's gone already.
+fn remove(paths: &[PathBuf]) -> Result<(), String> {
+    for path in paths {
+        let removed = if path.is_dir() {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_file(path)
+        };
+        if let Err(e) = removed
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(format!("removing {}: {e}", path.display()));
+        }
+    }
+    Ok(())
+}
+
+pub fn checked_read(path: &Path, sha256: &str) -> Result<Vec<u8>, String> {
     let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let got = hex::encode(digest(&SHA256, &bytes));
     if got != sha256 {
@@ -310,7 +331,12 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// A new file beside `path`, only you may read, to take its place once it's whole.
 fn partial(path: &Path) -> Result<(fs::File, PathBuf), String> {
     let dir = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut made = fs::DirBuilder::new();
+    made.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut made, 0o700);
+    made.create(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
     let name = path
         .file_name()
         .ok_or_else(|| format!("{} names no file", path.display()))?
@@ -374,9 +400,6 @@ pub fn quote(text: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kube {
     WaitNode,
-    /// Stops unless the API server runs Kubernetes `KUBERNETES_MINIMUM` or later, before any step
-    /// changes the cluster.
-    KubernetesVersion,
     /// Fetches and checks AMD's GPU device plugin's chart, then installs it, unless the cluster
     /// already runs that plugin.
     DevicePlugin(Box<DevicePlugin>),
@@ -390,11 +413,15 @@ pub enum Kube {
     },
     /// The custom resource definitions in the file, applied server-side as Helm's, since Helm
     /// applies a chart's only on its first install; `chart` is their chart's metadata, as helm
-    /// show chart prints it.
+    /// show chart prints it, and `namespace` the release's.
     Crds {
         path: PathBuf,
         chart: PathBuf,
+        namespace: String,
     },
+    /// Stops unless the cluster runs a Kubernetes that `kubeVersion` in the chart's metadata,
+    /// as helm show chart prints it, takes.
+    ChartKubernetes(PathBuf),
     /// Every Deployment of Lemonade the release has: one, or with several hosts, one per host.
     Lemonades {
         namespace: String,
@@ -496,13 +523,6 @@ impl fmt::Display for Kube {
                 "wait for a Node to be Ready, for at most {}",
                 spoken(NODE_TIMEOUT)
             ),
-            Kube::KubernetesVersion => {
-                let (major, minor) = KUBERNETES_MINIMUM;
-                write!(
-                    f,
-                    "stop unless the cluster runs Kubernetes {major}.{minor} or later, which the chart needs"
-                )
-            }
             Kube::DevicePlugin(plugin) => write!(
                 f,
                 "unless a DaemonSet already runs ROCm's device plugin or a Node offers amd.com/gpu: {}, then sha256 {} == {}, then {}",
@@ -536,7 +556,7 @@ impl fmt::Display for Kube {
             } => write!(
                 f,
                 "create Secret {namespace}/{}: zot's certificate for {host} and its Service, signed by the CA in {}, and that CA, unless it's there",
-                crate::grow::REGISTRY_TLS,
+                crate::cluster::grow::REGISTRY_TLS,
                 config.display()
             ),
             Kube::LabelNode { .. }
@@ -565,6 +585,11 @@ impl fmt::Display for Kube {
                 f,
                 "wait for each host's Lemonade Deployment in {namespace} to roll out, for at most {}, unless a pod requests more memory than any Node it may run on has",
                 spoken(ROLLOUT_TIMEOUT)
+            ),
+            Kube::ChartKubernetes(chart) => write!(
+                f,
+                "stop unless the cluster runs a Kubernetes that the kubeVersion in {} takes",
+                chart.display()
             ),
             Kube::Crds { path, .. } => write!(
                 f,
@@ -654,8 +679,7 @@ pub enum Step {
     Run(Run),
     Helm(Run),
     /// The `helm upgrade` of an existing release with values files, which the removal check reruns
-    /// as a dry run. If it fails, l8s says why the download Job failed, then rolls back to the last
-    /// revision Helm deployed, so Lemonade serves that revision's models again.
+    /// as a dry run.
     HelmUpgrade(Run),
     /// Stops unless the file at `path`, which the next step reads, has SHA-256 `sha256`.
     Check {
@@ -678,12 +702,6 @@ pub enum Step {
     Kube(Kube),
     /// Stops unless Rancher Desktop already runs, or will start, at the settings l8s starts it with.
     RancherDesktop,
-    /// Stops if the K3s server already here, read at `kubeconfig`, a copy of its own, would change
-    /// past what it can take under K3s's installer with `flags`.
-    K3sHere {
-        kubeconfig: PathBuf,
-        flags: Vec<String>,
-    },
     /// Makes the registry's CA in the directory, unless it's there; its key stays there, off the
     /// cluster.
     RegistryCa(PathBuf),
@@ -701,17 +719,23 @@ pub enum Step {
     /// stopped partway, which Helm then refuses to change; through the kubeconfig given, as the
     /// K3s already here's copy before K3s's installer restarts it, else the install's.
     Release(Option<PathBuf>),
+    /// Stops unless the K3s here, as its kubeconfig's copy reaches it, runs its pods and Services
+    /// on `K3S_NETWORKS`'s, since its installer would move them, which K3s can't do to a running
+    /// cluster.
+    K3sNetworks(PathBuf),
     /// Root sets the kernel's settings back to what they were before l8s install or join changed
     /// them, unless a kubelet still runs.
     Kernel,
     /// Root deletes the ufw rules l8s join added.
     JoinFirewall,
+    /// Removes files and directories of l8s's own, each if it's there.
+    Remove(Vec<PathBuf>),
     /// Stops `--no-gpu-isolation` while a Lemonade pod, of any release, runs on this host's Node, as
     /// `install::no_lemonade_here` says, through a copy of K3s's kubeconfig at the path, which it
     /// deletes.
     NoLemonadeHere(PathBuf),
     /// Once the release is gone and K3s stays, root turns this host's GPU isolation off, as
-    /// `install::isolation_left` does.
+    /// `gpu::isolation_left` does.
     GpuIsolationLeft,
 }
 
@@ -719,9 +743,14 @@ impl Step {
     /// Whether this is Helm's install or upgrade of `release`, which waits on the chart's hooks,
     /// such as the model download, so l8s narrates its pods meanwhile.
     pub fn upgrades(&self, release: &str) -> bool {
-        matches!(self, Step::Helm(run)
-            if run.argv.get(1).is_some_and(|a| a == "upgrade")
-                && run.argv.iter().any(|a| a == release))
+        match self {
+            Step::HelmUpgrade(_) => true,
+            Step::Helm(run) => {
+                run.argv.get(1).is_some_and(|a| a == "upgrade")
+                    && run.argv.iter().any(|a| a == release)
+            }
+            _ => false,
+        }
     }
 
     fn tag(&self) -> &'static str {
@@ -732,12 +761,13 @@ impl Step {
             Step::Helm(_) | Step::HelmUpgrade(_) | Step::Kube(Kube::DevicePlugin(_)) => "helm",
             Step::Check { .. }
             | Step::RancherDesktop
-            | Step::K3sHere { .. }
             | Step::Removes(_)
             | Step::NoLemonadeHere(_)
             | Step::Fits(_)
-            | Step::Release(_) => "check",
+            | Step::Release(_)
+            | Step::K3sNetworks(_) => "check",
             Step::Write { .. }
+            | Step::Remove(_)
             | Step::RegistryCa(_)
             | Step::Save { .. }
             | Step::Private { .. }
@@ -750,15 +780,10 @@ impl Step {
 impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Step::Run(run) | Step::Helm(run) => match run.deadline {
+            Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) => match run.deadline {
                 Some((limit, _)) => write!(f, "{run}, stopped after {}", spoken(limit)),
                 None => write!(f, "{run}"),
             },
-            Step::HelmUpgrade(run) => write!(
-                f,
-                "{run} --labels {}=<random>, and if it fails, the download Job's reasons, then, if it made a revision, helm rollback to the last revision deployed",
-                install::ATTEMPT
-            ),
             Step::Check { path, sha256 } => write!(f, "sha256 {} == {sha256}", path.display()),
             Step::Save { path, input } => match input {
                 Input::Bytes { shown, .. } => write!(f, "{}: {shown}", path.display()),
@@ -788,24 +813,33 @@ impl fmt::Display for Step {
             ),
             Step::Release(Some(kubeconfig)) => write!(
                 f,
-                "stop if Helm, through {}, holds the release pending, from an install, upgrade, or rollback that stopped partway",
+                "stop if Helm, through {}, which this step then deletes, holds the release pending, from an install, upgrade, or rollback that stopped partway",
                 kubeconfig.display()
             ),
-            Step::K3sHere { kubeconfig, .. } => write!(
+            Step::K3sNetworks(kubeconfig) => write!(
                 f,
-                "stop if the K3s here, read through {}, which this step then deletes, has pods outside {} or Services outside {}, or would go back a version or on more than one minor",
+                "stop unless the K3s here, as K3s says through {}, runs its pods and Services on {} and {}",
                 kubeconfig.display(),
-                k3s_network("--cluster-cidr"),
-                k3s_network("--service-cidr")
+                crate::host::k3s::k3s_network("--cluster-cidr"),
+                crate::host::k3s::k3s_network("--service-cidr")
             ),
             Step::RegistryCa(dir) => write!(
                 f,
                 "{}: the registry's CA, unless it's there, with its key readable by you alone and never on the cluster",
-                dir.join(crate::registry::CA_CERT).display()
+                dir.join(crate::host::registry::CA_CERT).display()
             ),
             Step::Removes(removals) => write!(
                 f,
                 "the upgrade removes {removals}, as --allow-removal allows"
+            ),
+            Step::Remove(paths) => write!(
+                f,
+                "remove {}",
+                paths
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
             Step::Kernel => write!(
                 f,
@@ -852,11 +886,10 @@ impl fmt::Display for Plan {
             writeln!(f, "  {step}")?;
         }
         writeln!(f, "\nPlan:")?;
-        if let Some(helm) = self.helm() {
-            let (major, minor, patch) = HELM_MINIMUM;
+        if let Some(helm) = self.helm().filter(|helm| pinned(helm)) {
             writeln!(
                 f,
-                "  [check] {} version --short is v{major}.{minor}.{patch} or later",
+                "  [you]   Helm {HELM_VERSION} at {}, unless it's there: from get.helm.sh, checked by SHA-256",
                 helm.display()
             )?;
         }
@@ -898,28 +931,13 @@ impl Plan {
     /// Runs each step in turn, saying which on standard error, and stops at the first that fails.
     pub async fn run(&self, settings: &Settings) -> Result<(), String> {
         if let Some(helm) = self.helm() {
-            check_helm(helm)?;
+            fetch_helm(helm)?;
         }
         let mut client: Option<Client> = None;
         for step in &self.0 {
             eprintln!("l8s: [{}] {step}", step.tag());
             match step {
-                Step::HelmUpgrade(run) => {
-                    let mut bytes = [0u8; 8];
-                    SystemRandom::new()
-                        .fill(&mut bytes)
-                        .map_err(|_| "the system's random source failed".to_owned())?;
-                    let attempt = hex::encode(bytes);
-                    let mut labeled = run.clone();
-                    labeled.argv.extend([
-                        "--labels".to_owned(),
-                        format!("{}={attempt}", install::ATTEMPT),
-                    ]);
-                    if let Err(failed) = helm_upgrade(&labeled, settings, client.clone()).await {
-                        return Err(install::recover(settings, failed, &attempt).await);
-                    }
-                }
-                Step::Helm(run) if step.upgrades(&settings.release) => {
+                Step::Helm(run) | Step::HelmUpgrade(run) if step.upgrades(&settings.release) => {
                     helm_upgrade(run, settings, client.clone()).await?;
                 }
                 // K3s's install script, which root reads checked, and which can run for minutes.
@@ -934,11 +952,11 @@ impl Plan {
                     run.run(Some(&waiting))?;
                     waiting.done(&format!("{} returned", command.join(" ")));
                 }
-                Step::Run(run) | Step::Helm(run) => run.run(None)?,
+                Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) => run.run(None)?,
                 Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),
                 Step::Write { path, file } => file.write(path)?,
                 Step::Save { path, input } => save(path, input)?,
-                Step::RegistryCa(dir) => crate::registry::make_ca(dir)?,
+                Step::RegistryCa(dir) => crate::host::registry::make_ca(dir)?,
                 Step::Private { path, text, .. } => write_private(path, text.as_bytes())?,
                 Step::CpuSlots(path) => {
                     let release = &settings.release;
@@ -961,9 +979,6 @@ impl Plan {
                 Step::RancherDesktop => {
                     check_rancher_desktop(rancher_desktop_settings()?.as_ref())?;
                 }
-                Step::K3sHere { kubeconfig, flags } => {
-                    check_k3s_here(settings, kubeconfig, flags).await?;
-                }
                 Step::Removes(_) => {}
                 Step::Fits(fits) => {
                     if client.is_none() {
@@ -973,8 +988,12 @@ impl Plan {
                         .await?;
                 }
                 Step::Release(here) => check_release(settings, here.as_deref())?,
+                Step::K3sNetworks(kubeconfig) => {
+                    crate::host::k3s::check_networks(settings, kubeconfig).await?;
+                }
                 Step::Kernel => restore_kernel()?,
                 Step::JoinFirewall => delete_join_firewall_rules()?,
+                Step::Remove(paths) => remove(paths)?,
                 Step::Kube(kube) => {
                     if client.is_none() {
                         client = Some(settings.client(false).await?);
@@ -982,13 +1001,13 @@ impl Plan {
                     kube.run(client.clone().ok_or("no client")?).await?;
                 }
                 Step::NoLemonadeHere(kubeconfig) => {
-                    install::no_lemonade_in_k3s_here(settings, kubeconfig).await?;
+                    crate::host::gpu::no_lemonade_in_k3s_here(settings, kubeconfig).await?;
                 }
                 Step::GpuIsolationLeft => {
                     if client.is_none() {
                         client = Some(settings.client(false).await?);
                     }
-                    install::isolation_left(client.as_ref().ok_or("no client")?).await?;
+                    crate::host::gpu::isolation_left(client.as_ref().ok_or("no client")?).await?;
                 }
             }
         }
@@ -1063,9 +1082,16 @@ async fn helm_upgrade(
         Some(client) => progress::ended_pods(client, &settings.namespace, &settings.release).await,
         None => BTreeSet::new(),
     };
+    let failure = Arc::new(Mutex::new(None));
     let narrating = client.map(|client| {
         let (namespace, release) = (settings.namespace.clone(), settings.release.clone());
         let (waiting, narrator, ended) = (waiting.clone(), client.clone(), ended.clone());
+        let failures = tokio::spawn(status::download_failures(
+            client.clone(),
+            settings.clone(),
+            ended.clone(),
+            failure.clone(),
+        ));
         let task = tokio::spawn(async move {
             loop {
                 if let Some(state) =
@@ -1076,15 +1102,16 @@ async fn helm_upgrade(
                 tokio::time::sleep(progress::POLL).await;
             }
         });
-        (task, client)
+        (task, failures, client)
     });
     let helm = {
         let (run, waiting) = (run.clone(), waiting.clone());
         tokio::task::spawn_blocking(move || run.run(Some(&waiting)))
     };
     let ran = helm.await.map_err(|e| e.to_string()).and_then(|ran| ran);
-    if let Some((narrating, client)) = narrating {
+    if let Some((narrating, failures, client)) = narrating {
         narrating.abort();
+        failures.abort();
         // A hook that failed as Helm returned says why in its log's last lines.
         if ran.is_err()
             && let Some(state) =
@@ -1095,7 +1122,13 @@ async fn helm_upgrade(
         }
     }
     ran.map(|()| waiting.done(&format!("Helm upgraded release {}", settings.release)))
-        .map_err(|e| format!("{e}{}", last_seen(&waiting)))
+        .map_err(|e| {
+            let failure = progress::lock(&failure).take();
+            let failure = failure.map_or_else(String::new, |lines| {
+                format!("\nThe download Job failed:\n{lines}")
+            });
+            format!("{e}{}{failure}", last_seen(&waiting))
+        })
 }
 
 /// Where a wait that failed stood, as the cluster last said.
@@ -1227,13 +1260,6 @@ impl Kube {
     async fn run(&self, client: Client) -> Result<(), String> {
         match self {
             Kube::WaitNode => wait_node(client).await,
-            Kube::KubernetesVersion => {
-                let version = client
-                    .apiserver_version()
-                    .await
-                    .map_err(|e| format!("reading the cluster's Kubernetes version: {e}"))?;
-                check_kubernetes_version(&version.major, &version.minor, &version.git_version)
-            }
             Kube::Namespace(name) => apply_namespace(client, name).await,
             Kube::ProxySecret {
                 namespace,
@@ -1265,7 +1291,17 @@ impl Kube {
                 }
             }
             Kube::DevicePlugin(plugin) => device_plugin(client, plugin).await,
-            Kube::Crds { path, chart } => apply_definitions(client, path, chart).await,
+            Kube::ChartKubernetes(chart) => ChartVersion::read(chart)?.takes(
+                &client
+                    .apiserver_version()
+                    .await
+                    .map_err(|e| format!("reading the cluster's version: {e}"))?,
+            ),
+            Kube::Crds {
+                path,
+                chart,
+                namespace,
+            } => apply_definitions(client, path, chart, namespace).await,
             Kube::Leftovers {
                 namespace,
                 release,
@@ -1282,7 +1318,13 @@ impl Kube {
                 config,
                 host,
                 namespace,
-            } => create(client, &crate::grow::tls_secret(config, host, namespace)?).await,
+            } => {
+                create(
+                    client,
+                    &crate::cluster::grow::tls_secret(config, host, namespace)?,
+                )
+                .await
+            }
             Kube::LabelNode { .. } | Kube::UnlabelNode { .. } => self.label(client).await,
             Kube::Admit {
                 namespace,
@@ -1827,15 +1869,20 @@ pub fn is_ready(node: &Node) -> bool {
 
 /// Applies the custom resource definitions in `path` server-side as helm, taking their fields, except
 /// those the CRD chart's release owns, which must be at the version of the chart in `chart`'s metadata.
-async fn apply_definitions(client: Client, path: &Path, chart: &Path) -> Result<(), String> {
+async fn apply_definitions(
+    client: Client,
+    path: &Path,
+    chart: &Path,
+    namespace: &str,
+) -> Result<(), String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let definitions: Vec<CustomResourceDefinition> =
         serde_saphyr::from_multiple(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    let version = serde_saphyr::from_str::<ChartVersion>(
-        &fs::read_to_string(chart).map_err(|e| format!("{}: {e}", chart.display()))?,
-    )
-    .map_err(|e| format!("{}: {e}", chart.display()))?
-    .version;
+    let version = ChartVersion::read(chart)?.version;
+    let refused = unreadable(&client, namespace).await?;
+    if !refused.is_empty() {
+        return Err(refused.join("\n"));
+    }
     let api: Api<CustomResourceDefinition> = Api::all(client);
     let apply = PatchParams::apply("helm").force();
     for definition in definitions {
@@ -1900,10 +1947,110 @@ async fn apply_definitions(client: Client, path: &Path, chart: &Path) -> Result<
     Ok(())
 }
 
-/// A chart's version, from the metadata helm show chart prints.
+/// Why the upgrade stops, for Sessions and Tools this version can't read, which would make the
+/// gateway refuse every request.
+async fn unreadable(client: &Client, namespace: &str) -> Result<Vec<String>, String> {
+    let sessions = listed(client, ApiResource::erase::<Session>(&()), namespace).await?;
+    let tools = listed(client, ApiResource::erase::<Tool>(&()), namespace).await?;
+    Ok(refusals(
+        failing::<Session>(&sessions),
+        failing::<Tool>(&tools),
+    ))
+}
+
+/// Every object of `resource` on the cluster, or, for someone who may list them only in
+/// `namespace`, the release's, those there.
+async fn listed(
+    client: &Client,
+    resource: ApiResource,
+    namespace: &str,
+) -> Result<Vec<DynamicObject>, String> {
+    let params = ListParams::default();
+    let listed = match Api::<DynamicObject>::all_with(client.clone(), &resource)
+        .list(&params)
+        .await
+    {
+        Err(kube::Error::Api(status)) if status.is_forbidden() => {
+            Api::<DynamicObject>::namespaced_with(client.clone(), namespace, &resource)
+                .list(&params)
+                .await
+        }
+        listed => listed,
+    };
+    match listed {
+        Ok(list) => Ok(list.items),
+        // No such kind yet, as before a first install.
+        Err(kube::Error::Api(status)) if status.is_not_found() => Ok(Vec::new()),
+        Err(e) => Err(format!("reading {}s: {e}", resource.kind)),
+    }
+}
+
+/// How many of `objects` don't read as a `K`.
+fn failing<K: DeserializeOwned>(objects: &[DynamicObject]) -> usize {
+    objects
+        .iter()
+        .filter(|object| {
+            serde_json::to_value(object)
+                .and_then(serde_json::from_value::<K>)
+                .is_err()
+        })
+        .count()
+}
+
+/// The lines that stop an upgrade over `sessions` Sessions and `tools` Tools it can't read.
+fn refusals(sessions: usize, tools: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    if sessions > 0 {
+        lines.push(format!("{sessions} Sessions were issued by an earlier version, and this one can't read them, so the gateway would refuse every request: delete them with kubectl delete sessions.l8s.lemonade-server.ai -A --all, then issue new keys after the upgrade with l8s key create"));
+    }
+    if tools > 0 {
+        lines.push(format!("{tools} Tools are in a shape this version can't read, and their fields can't change in place, so the gateway would refuse every request: delete them with kubectl delete tools.l8s.lemonade-server.ai -A --all; the upgrade re-creates the chart's, and re-apply any you made in the new shape"));
+    }
+    lines
+}
+
+/// A chart's version, and the Kubernetes versions it takes, from the metadata helm show chart
+/// prints.
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ChartVersion {
     version: String,
+    #[serde(default)]
+    kube_version: Option<String>,
+}
+
+impl ChartVersion {
+    /// The metadata at `path`, as helm show chart printed it.
+    fn read(path: &Path) -> Result<Self, String> {
+        serde_saphyr::from_str(
+            &fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?,
+        )
+        .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Refuses a cluster at `info` older than a `>=` `kubeVersion` allows, before l8s changes it;
+    /// Helm's dry run checks any other constraint.
+    fn takes(&self, info: &k8s_openapi::apimachinery::pkg::version::Info) -> Result<(), String> {
+        let Some(constraint) = &self.kube_version else {
+            return Ok(());
+        };
+        let Some(least) = constraint.strip_prefix(">=") else {
+            return Ok(());
+        };
+        let numbers = |text: &str| -> Option<(u64, u64)> {
+            let mut parts = text.trim_start_matches('v').split(['.', '-', '+']);
+            Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+        };
+        let given = format!("{}.{}", info.major, info.minor.trim_end_matches('+'));
+        let running = numbers(&given).or_else(|| numbers(&info.git_version));
+        match (running, numbers(least)) {
+            (Some(running), Some(least)) if running < least => Err(format!(
+                "the cluster runs Kubernetes {}.{}, and the chart takes {constraint}, so l8s changed nothing there: upgrade the cluster one minor version at a time, as troubleshooting.md says, or install on another",
+                running.0, running.1
+            )),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// Compares `output` with `tests/golden/<name>.txt`, with `/` as the separator on every OS; with
@@ -1924,6 +2071,63 @@ pub fn golden(name: &str, output: &impl fmt::Display) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::test_cluster;
+
+    #[test]
+    fn a_cluster_older_than_the_chart_s_kube_version_is_refused() {
+        let version =
+            |major: &str, minor: &str, git: &str| k8s_openapi::apimachinery::pkg::version::Info {
+                major: major.to_owned(),
+                minor: minor.to_owned(),
+                git_version: git.to_owned(),
+                ..Default::default()
+            };
+        let chart: ChartVersion = serde_saphyr::from_str(
+            &fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../deploy/chart/lemonnetes/Chart.yaml"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let takes = |info| chart.takes(&info);
+        assert_eq!(takes(version("1", "36", "v1.36.4")), Ok(()));
+        assert_eq!(takes(version("1", "37+", "v1.37.2-gke.1")), Ok(()));
+        assert_eq!(takes(version("", "", "v1.37.2+k3s1")), Ok(()));
+        let refused = takes(version("1", "35", "v1.35.1")).unwrap_err();
+        assert!(
+            refused.starts_with("the cluster runs Kubernetes 1.35, and the chart takes >=1.36.0-0, so l8s changed nothing there"),
+            "{refused}"
+        );
+        assert!(takes(version("", "", "v1.35.2+k3s1")).is_err());
+    }
+
+    #[test]
+    fn a_tool_in_a_shape_this_version_can_t_read_stops_the_upgrade() {
+        let tool = |isolation: &str| -> DynamicObject {
+            serde_json::from_value(json!({
+                "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+                "kind": "Tool",
+                "metadata": {"name": isolation, "namespace": "lemonade"},
+                "spec": {
+                    "server": {"service": {"name": "lemonade-code-runner"}, "port": 8080},
+                    "capabilities": {"internet": false},
+                    "approvedFor": [],
+                    "isolation": isolation,
+                    "tools": [{"name": "run", "description": "Runs a program.", "inputSchema": {"type": "object"}}]
+                }
+            }))
+            .unwrap()
+        };
+        let tools = [tool("perCall"), tool("Teleport")];
+        assert_eq!(failing::<Tool>(&tools), 1);
+        assert_eq!(
+            refusals(0, failing::<Tool>(&tools)),
+            [
+                "1 Tools are in a shape this version can't read, and their fields can't change in place, so the gateway would refuse every request: delete them with kubectl delete tools.l8s.lemonade-server.ai -A --all; the upgrade re-creates the chart's, and re-apply any you made in the new shape"
+            ]
+        );
+    }
 
     #[cfg(unix)]
     #[test]
@@ -1959,15 +2163,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn a_node_made_again_under_its_name_takes_no_label_meant_for_the_one_before() {
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        let client = Client::try_from(config).unwrap();
+        let client = test_cluster().await;
         let nodes: Api<Node> = Api::all(client.clone());
         let name = format!("l8s-plan-test-uid-{}", std::process::id());
         // Tainted, so no other test's pod is scheduled to it.
@@ -2022,15 +2218,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn a_rollout_past_every_node_s_memory_stops_within_a_minute_on_a_real_cluster() {
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        let client = Client::try_from(config).unwrap();
+        let client = test_cluster().await;
         let namespace = "l8s-plan-test-memory";
         Kube::Namespace(namespace.to_owned())
             .run(client.clone())
@@ -2093,15 +2281,7 @@ mod tests {
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn a_namespace_another_tool_set_to_another_pod_security_level_is_named_and_left_as_it_is()
     {
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        let client = Client::try_from(config).unwrap();
+        let client = test_cluster().await;
         let name = "l8s-plan-test-privileged";
         let namespaces = Api::<Namespace>::all(client.clone());
         let labeled = serde_json::json!({"metadata": {"labels": {PSA_ENFORCE: "privileged"}}});
@@ -2155,22 +2335,108 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
-    async fn an_engine_wait_off_a_terminal_says_again_once_a_minute_while_nothing_changes() {
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
+    async fn a_k3s_off_l8s_s_networks_is_refused_before_its_installer_runs() {
+        // kind's pods and Services are on 10.244.0.0/16 and 10.96.0.0/16, as an older K3s's were on 10.42 and 10.43.
+        let kubeconfig = PathBuf::from(std::env::var("L8S_KUBECONFIG").unwrap());
+        let settings = crate::test_support::alice(crate::config::Flags::default());
+        let refused = Plan(vec![Step::K3sNetworks(kubeconfig)])
+            .run(&settings)
+            .await
+            .unwrap_err();
+        assert!(
+            refused.starts_with("the K3s on this host runs its pods and Services outside 198.18.0.0/16 and 198.19.0.0/17"),
+            "{refused}"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_namespace_admin_s_upgrade_reads_the_tools_of_its_own_namespace() {
+        let client = test_cluster().await;
+        let crds = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
+        let chart = crds.parent().unwrap().parent().unwrap().join("Chart.yaml");
+        apply_definitions(client.clone(), &crds, &chart, "default")
+            .await
+            .unwrap();
+        let namespace = "l8s-plan-test-listed";
+        Kube::Namespace(namespace.to_owned())
+            .run(client.clone())
+            .await
+            .unwrap();
+        let user = "l8s-plan-test-namespace-admin";
+        let apply = PatchParams::apply("l8s-plan-test").force();
+        let objects = [
+            json!({"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
+                "metadata": {"name": user, "namespace": namespace},
+                "rules": [{"apiGroups": ["l8s.lemonade-server.ai"], "resources": ["sessions", "tools"], "verbs": ["list"]}]}),
+            json!({"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
+                "metadata": {"name": user, "namespace": namespace},
+                "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": user},
+                "subjects": [{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": user}]}),
+            json!({"apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": "Tool",
+                "metadata": {"name": "runner", "namespace": namespace},
+                "spec": {"server": {"service": {"name": "lemonade-code-runner"}, "port": 8080},
+                    "capabilities": {"internet": false}, "approvedFor": [], "isolation": "perCall",
+                    "tools": [{"name": "run", "description": "Runs a program.", "inputSchema": {"type": "object"}}]}}),
+        ];
+        for object in objects {
+            let object: DynamicObject = serde_json::from_value(object).unwrap();
+            let kind = object.types.clone().unwrap();
+            let (group, version) = kind.api_version.split_once('/').unwrap();
+            let resource = ApiResource::from_gvk(&kube::api::GroupVersionKind::gvk(
+                group, version, &kind.kind,
+            ));
+            // The definitions may take a moment to serve.
+            for tried in 0..30 {
+                let applied =
+                    Api::<DynamicObject>::namespaced_with(client.clone(), namespace, &resource)
+                        .patch(
+                            object.metadata.name.as_deref().unwrap(),
+                            &apply,
+                            &Patch::Apply(&object),
+                        )
+                        .await;
+                match applied {
+                    Ok(_) => break,
+                    Err(e) if tried == 29 => panic!("{e}"),
+                    Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
+                }
+            }
+        }
+        let path = std::env::var("L8S_KUBECONFIG").unwrap();
+        let mut config = kube::Config::from_custom_kubeconfig(
             kube::config::Kubeconfig::read_from(&path).unwrap(),
             &kube::config::KubeConfigOptions::default(),
         )
         .await
         .unwrap();
-        let client = Client::try_from(config).unwrap();
+        config.auth_info.impersonate = Some(user.to_owned());
+        let admin = Client::try_from(config).unwrap();
+        let tools = listed(&admin, ApiResource::erase::<Tool>(&()), namespace).await;
+        Api::<Namespace>::all(client)
+            .delete(namespace, &kube::api::DeleteParams::default())
+            .await
+            .unwrap();
+        let names: Vec<String> = tools
+            .unwrap()
+            .into_iter()
+            .filter_map(|t| t.metadata.name)
+            .collect();
+        assert_eq!(names, ["runner"]);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn an_engine_wait_off_a_terminal_says_again_once_a_minute_while_nothing_changes() {
+        let client = test_cluster().await;
         let crds = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
         apply_definitions(
             client.clone(),
             &crds,
             &crds.parent().unwrap().parent().unwrap().join("Chart.yaml"),
+            "default",
         )
         .await
         .unwrap();
@@ -2229,15 +2495,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn a_rollout_off_a_terminal_says_why_its_pod_waits_then_that_it_rolled_out() {
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        let client = Client::try_from(config).unwrap();
+        let client = test_cluster().await;
         let namespace = "l8s-plan-test-narrate";
         Kube::Namespace(namespace.to_owned())
             .run(client.clone())
@@ -2323,20 +2581,7 @@ mod tests {
             "type": "PodScheduled", "status": "False", "reason": "Unschedulable",
             "message": "0/1 nodes are available: 1 Insufficient memory. preemption: 0/1 nodes are available: 1 No preemption victims found for incoming pod."
         });
-        let node = |kernel: &str, allocatable: &str| -> Node {
-            serde_json::from_value(serde_json::json!({
-                "metadata": {"name": "host-a"},
-                "status": {
-                    "allocatable": {"cpu": "16", "memory": allocatable},
-                    "nodeInfo": {
-                        "kernelVersion": kernel, "architecture": "amd64", "bootID": "", "containerRuntimeVersion": "",
-                        "kubeProxyVersion": "", "kubeletVersion": "", "machineID": "", "operatingSystem": "linux",
-                        "osImage": "", "systemUUID": ""
-                    }
-                }
-            }))
-            .unwrap()
-        };
+        let node = |kernel, allocatable| crate::test_support::node("host-a", kernel, allocatable);
         let lemonade = pod("lemonade-5db48fcd7d-pkhhl", "7698Mi", short.clone());
         // Rancher Desktop's WSL at half of 16 GB: the request fits the Node, so other pods hold the rest.
         let Some(ShortOfMemory::ForNow(waits)) = short_of_memory(
@@ -2508,14 +2753,7 @@ mod tests {
         let chart = dir.join("amd-gpu.tgz");
         fs::write(&chart, "echo k3s\n").unwrap();
         let read = dir.join("read");
-        let settings = Settings::resolve(
-            crate::config::Flags::default(),
-            File::default(),
-            crate::config::Dirs {
-                config: dir.clone(),
-                cache: dir.clone(),
-            },
-        );
+        let settings = crate::test_support::settings(crate::config::Flags::default(), &dir, &dir);
         let plan = |sha256| {
             Plan(vec![
                 Step::Check {
@@ -2660,18 +2898,14 @@ mod tests {
 
     #[test]
     fn an_install_waits_for_each_engine_not_yet_ready_and_says_its_reason() {
-        let engine = |name: &str, ready: Option<(&str, &str)>| -> ModelDeployment {
-            serde_json::from_value(serde_json::json!({
-                "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
-                "kind": "ModelDeployment",
-                "metadata": {"name": name},
-                "spec": {"node": "node-a", "model": "m", "trustedFor": [], "engineService": {"name": "lemonade"}},
-                "status": {"conditions": ready.map_or_else(Vec::new, |(status, reason)| vec![serde_json::json!({
+        let engine = |name: &str, ready: Option<(&str, &str)>| {
+            let conditions = ready.map_or_else(Vec::new, |(status, reason)| {
+                vec![serde_json::json!({
                     "type": "Ready", "status": status, "reason": reason, "message": "why",
                     "lastTransitionTime": "2026-12-16T00:00:00Z"
-                })])}
-            }))
-            .unwrap()
+                })]
+            });
+            crate::test_support::engine(name, "node-a", "m", &[], &conditions)
         };
         let engines = [
             engine("ready", Some(("True", "EngineReady"))),
@@ -2718,24 +2952,102 @@ mod tests {
         assert!(!is_rolled_out(&old));
     }
 
-    /// A client of the test cluster in `L8S_KUBECONFIG`.
-    async fn test_cluster() -> Client {
+    #[tokio::test]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG, Helm, and the internet"]
+    async fn a_failed_upgrade_says_why_its_download_failed_though_helm_s_rollback_deleted_it() {
         let kubeconfig = std::env::var("L8S_KUBECONFIG")
             .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        Settings::resolve(
-            crate::config::Flags {
-                kubeconfig: Some(PathBuf::from(kubeconfig)),
-                ..crate::config::Flags::default()
-            },
-            File::default(),
-            crate::config::Dirs {
-                config: PathBuf::new(),
-                cache: PathBuf::new(),
-            },
+        let dir = std::env::temp_dir().join(format!("l8s-rollback-{}", std::process::id()));
+        let settings = Settings {
+            helm: crate::test_support::helm(),
+            ..crate::test_support::settings(
+                crate::config::Flags {
+                    kubeconfig: Some(PathBuf::from(kubeconfig)),
+                    namespace: Some("l8s-plan-test-rollback".to_owned()),
+                    release: Some(format!("l8s-rollback-{}", std::process::id())),
+                    ..crate::config::Flags::default()
+                },
+                dir.join("config"),
+                dir.join("cache"),
+            )
+        };
+        let chart = dir.join("chart");
+        fs::create_dir_all(chart.join("templates")).unwrap();
+        fs::write(
+            chart.join("Chart.yaml"),
+            "apiVersion: v2\nname: rollback\nversion: 0.1.0\n",
         )
-        .client(false)
-        .await
-        .unwrap()
+        .unwrap();
+        // As the chart's download: a hook at each upgrade and rollback, under one name, so the
+        // rollback's deletes the upgrade's.
+        fs::write(
+            chart.join("templates/download.yaml"),
+            r#"apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-download
+  annotations:
+    helm.sh/hook: pre-upgrade,pre-rollback
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: download
+          image: docker.io/library/busybox:1.37
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          command: [sh, -c, '{{ if .Values.fail }}echo "model.gguf: FAILED"; exit 2{{ end }}']
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}
+"#,
+        )
+        .unwrap();
+        let (release, chart) = (settings.release.clone(), chart.display().to_string());
+        let namespace = Step::Kube(Kube::Namespace(settings.namespace.clone()));
+        Plan(vec![namespace.clone()]).run(&settings).await.unwrap();
+        helm_output(&settings, &["install", &release, &chart]).unwrap();
+        let upgrade = Plan(vec![
+            namespace,
+            Step::HelmUpgrade(crate::cluster::helm::helm(
+                &settings,
+                [
+                    "upgrade",
+                    &release,
+                    &chart,
+                    "--rollback-on-failure",
+                    "--timeout",
+                    "5m",
+                    "--set",
+                    "fail=true",
+                ],
+                &settings.namespace,
+            )),
+        ]);
+        let failed = upgrade.run(&settings).await;
+        let history = helm_output(&settings, &["history", &release, "-o", "json"]);
+        helm_output(&settings, &["uninstall", &release]).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        let failed = failed.unwrap_err();
+        assert!(
+            failed.contains("The download Job failed:\n  model.gguf: FAILED\n"),
+            "{failed}"
+        );
+        let history: Vec<Value> = serde_json::from_str(&history.unwrap()).unwrap();
+        let rolled_back = &history.last().unwrap()["description"];
+        assert_eq!(rolled_back, "Rollback to 1", "{history:?}");
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -2798,6 +3110,7 @@ mod tests {
             Kube::Crds {
                 path: path.clone(),
                 chart: chart.clone(),
+                namespace: "default".to_owned(),
             }
         };
         let same = apply("0.1.0-alpha").run(client.clone()).await;
@@ -2863,6 +3176,7 @@ mod tests {
             Kube::Crds {
                 path: crds.clone(),
                 chart: crds.parent().unwrap().parent().unwrap().join("Chart.yaml"),
+                namespace: "default".to_owned(),
             }
             .run(client.clone())
             .await
