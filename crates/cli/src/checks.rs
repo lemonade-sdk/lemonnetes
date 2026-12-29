@@ -392,7 +392,7 @@ async fn pod_problems(client: Client, settings: &Settings) -> Result<Vec<Problem
 }
 
 /// Why `deployment`, which asks for a pod, has none: its `ReplicaSets`' newest warning, such as
-/// a pod Pod Security or a quota refused; none while it has a pod, or no warning.
+/// a pod Pod Security or a quota refused; none while it has a pod that hasn't ended, or no warning.
 pub fn podless(
     deployment: &Deployment,
     pods: &[Pod],
@@ -412,9 +412,11 @@ pub fn podless(
                 .is_some_and(|hash| !hash.contains('-'))
     };
     let has_pod = pods.iter().any(|p| {
-        p.owner_references()
-            .iter()
-            .any(|o| of_its_sets(&o.kind, &o.name))
+        let phase = p.status.as_ref().and_then(|s| s.phase.as_deref());
+        !matches!(phase, Some("Failed" | "Succeeded"))
+            && p.owner_references()
+                .iter()
+                .any(|o| of_its_sets(&o.kind, &o.name))
     });
     if has_pod {
         return None;
@@ -1024,6 +1026,18 @@ mod tests {
             }]}
         }));
         assert_eq!(podless(&gateway, &[running], &warnings, "lemonade"), None);
+        let evicted = pod(serde_json::json!({
+            "metadata": {"name": "lemonade-gateway-6d4cf56db6-z", "ownerReferences": [{
+                "apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "lemonade-gateway-6d4cf56db6", "uid": "u"
+            }]},
+            "status": {"phase": "Failed", "reason": "Evicted"}
+        }));
+        assert!(
+            podless(&gateway, &[evicted], &warnings, "lemonade")
+                .unwrap()
+                .text
+                .starts_with("Deployment lemonade-gateway has no pod: FailedCreate: ")
+        );
         assert_eq!(podless(&gateway, &[], &BTreeMap::new(), "lemonade"), None);
         let lemonade: Deployment = serde_json::from_value(serde_json::json!({
             "metadata": {"name": "lemonade"},
