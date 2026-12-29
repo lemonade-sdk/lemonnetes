@@ -137,7 +137,7 @@ impl Dirs {
     pub fn moved(appdata: Option<&OsStr>) -> Result<(), String> {
         match appdata.map(|dir| Path::new(dir).join("l8s").join("config.json")) {
             Some(old) if old.exists() => Err(format!(
-                r#"{} is v0.1.0-alpha's, and l8s keeps its settings in %LOCALAPPDATA%\l8s now: Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force moves them, then run l8s again"#,
+                r#"{} is v0.1.0-alpha's, and l8s keeps its settings in %LOCALAPPDATA%\l8s now: New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\l8s" | Out-Null, then Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force, moves them; then run l8s again"#,
                 old.display()
             )),
             _ => Ok(()),
@@ -345,14 +345,45 @@ impl Settings {
     }
 
     /// The kubeconfig's context l8s uses: `context`, else the kubeconfig's current one.
-    /// l8s's directory for the cluster these settings reach, named by their kubeconfig and
-    /// context, which holds its saved keys and gateways' certificates.
+    /// l8s's directory for the cluster these settings reach, named by the kubeconfig, else
+    /// `KUBECONFIG`'s files, and the context and its server, which holds the cluster's saved keys
+    /// and gateways' certificates.
     pub fn cluster_dir(&self) -> PathBuf {
-        let kubeconfig = self
-            .kubeconfig
+        let kubeconfig = self.kubeconfig.as_ref().map_or_else(
+            || std::env::var("KUBECONFIG").unwrap_or_default(),
+            |path| path.display().to_string(),
+        );
+        let read = match &self.kubeconfig {
+            Some(path) => Kubeconfig::read_from(path),
+            None => Kubeconfig::read(),
+        }
+        .ok();
+        let context = self
+            .context
+            .clone()
+            .or_else(|| read.as_ref()?.current_context.clone())
+            .unwrap_or_default();
+        let server = read
             .as_ref()
-            .map_or_else(String::new, |path| path.display().to_string());
-        let named = format!("{kubeconfig}\n{}", self.context_name().unwrap_or_default());
+            .and_then(|read| {
+                let cluster = read
+                    .contexts
+                    .iter()
+                    .find(|c| c.name == context)?
+                    .context
+                    .as_ref()?
+                    .cluster
+                    .clone();
+                read.clusters
+                    .iter()
+                    .find(|c| c.name == cluster)?
+                    .cluster
+                    .as_ref()?
+                    .server
+                    .clone()
+            })
+            .unwrap_or_default();
+        let named = format!("{kubeconfig}\n{context}\n{server}");
         let id = hex::encode(digest(&SHA256, named.as_bytes()));
         self.dirs.config.join("clusters").join(&id[..16])
     }
@@ -454,6 +485,37 @@ mod tests {
         assert_eq!(dirs.config, local.join("l8s"));
         let settings = Settings::resolve(Flags::default(), File::default(), dirs);
         assert!(settings.keys().starts_with(local.join("l8s")));
+    }
+
+    #[test]
+    fn a_kubeconfig_that_names_another_server_under_its_context_keeps_its_keys_apart() {
+        let dir = std::env::temp_dir().join(format!("l8s-keys-server-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let kubeconfig = dir.join("kubeconfig");
+        let keys = |server: &str| {
+            fs::write(
+                &kubeconfig,
+                format!(
+                    "apiVersion: v1\nkind: Config\nclusters: [{{name: c, cluster: {{server: \"{server}\"}}}}]\nusers: [{{name: u, user: {{token: t}}}}]\ncontexts: [{{name: default, context: {{cluster: c, user: u}}}}]\ncurrent-context: default\n"
+                ),
+            )
+            .unwrap();
+            Settings::resolve(
+                Flags {
+                    kubeconfig: Some(kubeconfig.clone()),
+                    ..Flags::default()
+                },
+                File::default(),
+                dirs(),
+            )
+            .keys()
+        };
+        let (a, b) = (
+            keys("https://192.0.2.1:6443"),
+            keys("https://192.0.2.2:6443"),
+        );
+        fs::remove_dir_all(&dir).unwrap();
+        assert_ne!(a, b);
     }
 
     #[test]
@@ -578,7 +640,7 @@ mod tests {
         let refused = Dirs::moved(Some(appdata.as_os_str())).unwrap_err();
         fs::remove_dir_all(&appdata).unwrap();
         assert!(
-            refused.contains(r#"Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force"#),
+            refused.contains(r#"New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\l8s" | Out-Null, then Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force"#),
             "{refused}"
         );
         assert_eq!(Dirs::moved(None), Ok(()));

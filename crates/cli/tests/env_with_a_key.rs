@@ -65,8 +65,8 @@ fn env_sets_the_models_and_the_tools_urls_in_both_shells() {
 fn env_takes_the_named_person_s_saved_key_else_l8s_key_else_the_only_one_saved() {
     let dir = std::env::temp_dir().join(format!("l8s-test-env-saved-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
-    // l8s's directory for the cluster it reaches, by its kubeconfig, whose context it can't read.
-    let named = format!("{}\n", dir.join("kubeconfig").display());
+    // l8s's directory for the cluster it reaches, by its kubeconfig, whose context and server it can't read.
+    let named = format!("{}\n\n", dir.join("kubeconfig").display());
     let cluster = hex::encode(digest(&SHA256, named.as_bytes()));
     let saved = dir
         .join("l8s/clusters")

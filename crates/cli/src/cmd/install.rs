@@ -817,19 +817,19 @@ fn chart_steps(
     device_groups: Option<Vec<u32>>,
     gpu_memory_mib: Option<u64>,
 ) -> Vec<Step> {
-    // A release Helm holds pending, and the namespace's Pod Security first, so a cluster l8s
-    // refuses gets nothing; then the namespace and definitions the upgrade's dry run
-    // needs, and only once it fits, the device plugin and the proxy's Secret.
-    let mut steps = vec![
-        Step::Kube(Kube::WaitNode),
-        Step::Release(None),
+    // A release Helm holds pending, the chart's Kubernetes versions, and the namespace's Pod
+    // Security first, so a cluster l8s refuses gets nothing; then the definitions the upgrade's
+    // dry run needs, and only once it fits, the device plugin and the proxy's Secret.
+    let mut steps = vec![Step::Kube(Kube::WaitNode), Step::Release(None)];
+    let [show_crds, show_chart, version, apply] =
+        crd_steps(installed, &chart, installed.chart_version.as_ref());
+    steps.extend([
+        show_crds,
+        show_chart,
+        version,
         Step::Kube(Kube::Namespace(installed.namespace.clone())),
-    ];
-    steps.extend(crd_steps(
-        installed,
-        &chart,
-        installed.chart_version.as_ref(),
-    ));
+        apply,
+    ]);
     let mut fitted = if device_groups.is_some() {
         device_plugin_steps(installed, options.no_k3s)
     } else {
@@ -937,7 +937,7 @@ fn rollout_steps(installed: &Settings) -> [Step; 3] {
 
 /// The chart's custom resource definitions, applied before an install or upgrade, since Helm
 /// installs them only on a first install.
-fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [Step; 3] {
+fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [Step; 4] {
     let crds = installed.dirs.cache.join("crds.yaml");
     let metadata = installed.dirs.cache.join("chart.yaml");
     let show = |what: &str, to: &Path| {
@@ -953,6 +953,7 @@ fn crd_steps(installed: &Settings, chart: &str, version: Option<&String>) -> [St
         show("crds", &crds),
         // The chart's own version, which --version leaves out for a chart named by its path.
         show("chart", &metadata),
+        Step::Kube(Kube::ChartKubernetes(metadata.clone())),
         Step::Kube(Kube::Crds {
             path: crds,
             chart: metadata,
@@ -1383,6 +1384,22 @@ mod tests {
             ..Options::default()
         };
         assert!(!days.serves_hosts_alone());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_chart_s_kubernetes_versions_are_checked_before_the_namespace_changes() {
+        for no_k3s in [false, true] {
+            let options = Options {
+                no_k3s,
+                ..Options::default()
+            };
+            let (planned, _) = plan(&linux(), &options, &alice(local_chart()), None).unwrap();
+            let at = |found: &dyn Fn(&Step) -> bool| planned.0.iter().position(found);
+            let checked = at(&|s| matches!(s, Step::Kube(Kube::ChartKubernetes(_))));
+            let namespace = at(&|s| matches!(s, Step::Kube(Kube::Namespace(_))));
+            assert!(checked.is_some() && checked < namespace, "{planned}");
+        }
     }
 
     #[cfg(unix)]
@@ -3057,7 +3074,14 @@ mod tests {
         let here = PathBuf::from("/home/alice/.cache/l8s/k3s-here.yaml");
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
         copy.stdout = Some(here.clone());
-        assert_eq!(steps[..2], [Step::Run(copy), Step::Release(Some(here))]);
+        assert_eq!(
+            steps[..3],
+            [
+                Step::Run(copy),
+                Step::K3sNetworks(here.clone()),
+                Step::Release(Some(here))
+            ]
+        );
         let fresh = plan_on(K3sHere::None, &alice(local_chart())).unwrap().0.0;
         assert!(
             !fresh

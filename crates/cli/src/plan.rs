@@ -419,6 +419,9 @@ pub enum Kube {
         chart: PathBuf,
         namespace: String,
     },
+    /// Stops unless the cluster runs a Kubernetes that `kubeVersion` in the chart's metadata,
+    /// as helm show chart prints it, takes.
+    ChartKubernetes(PathBuf),
     /// Every Deployment of Lemonade the release has: one, or with several hosts, one per host.
     Lemonades {
         namespace: String,
@@ -583,6 +586,11 @@ impl fmt::Display for Kube {
                 "wait for each host's Lemonade Deployment in {namespace} to roll out, for at most {}, unless a pod requests more memory than any Node it may run on has",
                 spoken(ROLLOUT_TIMEOUT)
             ),
+            Kube::ChartKubernetes(chart) => write!(
+                f,
+                "stop unless the cluster runs a Kubernetes that the kubeVersion in {} takes",
+                chart.display()
+            ),
             Kube::Crds { path, .. } => write!(
                 f,
                 "apply the custom resource definitions in {} server-side, as field manager helm, taking their fields, except those a Helm release owns",
@@ -711,6 +719,10 @@ pub enum Step {
     /// stopped partway, which Helm then refuses to change; through the kubeconfig given, as the
     /// K3s already here's copy before K3s's installer restarts it, else the install's.
     Release(Option<PathBuf>),
+    /// Stops unless the K3s here, as its kubeconfig's copy reaches it, runs its pods and Services
+    /// on `K3S_NETWORKS`'s, since its installer would move them, which K3s can't do to a running
+    /// cluster.
+    K3sNetworks(PathBuf),
     /// Root sets the kernel's settings back to what they were before l8s install or join changed
     /// them, unless a kubelet still runs.
     Kernel,
@@ -752,7 +764,8 @@ impl Step {
             | Step::Removes(_)
             | Step::NoLemonadeHere(_)
             | Step::Fits(_)
-            | Step::Release(_) => "check",
+            | Step::Release(_)
+            | Step::K3sNetworks(_) => "check",
             Step::Write { .. }
             | Step::Remove(_)
             | Step::RegistryCa(_)
@@ -802,6 +815,13 @@ impl fmt::Display for Step {
                 f,
                 "stop if Helm, through {}, which this step then deletes, holds the release pending, from an install, upgrade, or rollback that stopped partway",
                 kubeconfig.display()
+            ),
+            Step::K3sNetworks(kubeconfig) => write!(
+                f,
+                "stop unless the K3s here, as K3s says through {}, runs its pods and Services on {} and {}",
+                kubeconfig.display(),
+                crate::host::k3s::k3s_network("--cluster-cidr"),
+                crate::host::k3s::k3s_network("--service-cidr")
             ),
             Step::RegistryCa(dir) => write!(
                 f,
@@ -968,6 +988,9 @@ impl Plan {
                         .await?;
                 }
                 Step::Release(here) => check_release(settings, here.as_deref())?,
+                Step::K3sNetworks(kubeconfig) => {
+                    crate::host::k3s::check_networks(settings, kubeconfig).await?;
+                }
                 Step::Kernel => restore_kernel()?,
                 Step::JoinFirewall => delete_join_firewall_rules()?,
                 Step::Remove(paths) => remove(paths)?,
@@ -1268,6 +1291,12 @@ impl Kube {
                 }
             }
             Kube::DevicePlugin(plugin) => device_plugin(client, plugin).await,
+            Kube::ChartKubernetes(chart) => ChartVersion::read(chart)?.takes(
+                &client
+                    .apiserver_version()
+                    .await
+                    .map_err(|e| format!("reading the cluster's version: {e}"))?,
+            ),
             Kube::Crds {
                 path,
                 chart,
@@ -1849,11 +1878,7 @@ async fn apply_definitions(
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let definitions: Vec<CustomResourceDefinition> =
         serde_saphyr::from_multiple(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    let version = serde_saphyr::from_str::<ChartVersion>(
-        &fs::read_to_string(chart).map_err(|e| format!("{}: {e}", chart.display()))?,
-    )
-    .map_err(|e| format!("{}: {e}", chart.display()))?
-    .version;
+    let version = ChartVersion::read(chart)?.version;
     let refused = unreadable(&client, namespace).await?;
     if !refused.is_empty() {
         return Err(refused.join("\n"));
@@ -1984,10 +2009,48 @@ fn refusals(sessions: usize, tools: usize) -> Vec<String> {
     lines
 }
 
-/// A chart's version, from the metadata helm show chart prints.
+/// A chart's version, and the Kubernetes versions it takes, from the metadata helm show chart
+/// prints.
 #[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ChartVersion {
     version: String,
+    #[serde(default)]
+    kube_version: Option<String>,
+}
+
+impl ChartVersion {
+    /// The metadata at `path`, as helm show chart printed it.
+    fn read(path: &Path) -> Result<Self, String> {
+        serde_saphyr::from_str(
+            &fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?,
+        )
+        .map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// Refuses a cluster at `info` older than a `>=` `kubeVersion` allows, before l8s changes it;
+    /// Helm's dry run checks any other constraint.
+    fn takes(&self, info: &k8s_openapi::apimachinery::pkg::version::Info) -> Result<(), String> {
+        let Some(constraint) = &self.kube_version else {
+            return Ok(());
+        };
+        let Some(least) = constraint.strip_prefix(">=") else {
+            return Ok(());
+        };
+        let numbers = |text: &str| -> Option<(u64, u64)> {
+            let mut parts = text.trim_start_matches('v').split(['.', '-', '+']);
+            Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+        };
+        let given = format!("{}.{}", info.major, info.minor.trim_end_matches('+'));
+        let running = numbers(&given).or_else(|| numbers(&info.git_version));
+        match (running, numbers(least)) {
+            (Some(running), Some(least)) if running < least => Err(format!(
+                "the cluster runs Kubernetes {}.{}, and the chart takes {constraint}, so l8s changed nothing there: upgrade the cluster one minor version at a time, as troubleshooting.md says, or install on another",
+                running.0, running.1
+            )),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// Compares `output` with `tests/golden/<name>.txt`, with `/` as the separator on every OS; with
@@ -2009,6 +2072,35 @@ pub fn golden(name: &str, output: &impl fmt::Display) {
 mod tests {
     use super::*;
     use crate::test_support::test_cluster;
+
+    #[test]
+    fn a_cluster_older_than_the_chart_s_kube_version_is_refused() {
+        let version =
+            |major: &str, minor: &str, git: &str| k8s_openapi::apimachinery::pkg::version::Info {
+                major: major.to_owned(),
+                minor: minor.to_owned(),
+                git_version: git.to_owned(),
+                ..Default::default()
+            };
+        let chart: ChartVersion = serde_saphyr::from_str(
+            &fs::read_to_string(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../deploy/chart/lemonnetes/Chart.yaml"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let takes = |info| chart.takes(&info);
+        assert_eq!(takes(version("1", "36", "v1.36.4")), Ok(()));
+        assert_eq!(takes(version("1", "37+", "v1.37.2-gke.1")), Ok(()));
+        assert_eq!(takes(version("", "", "v1.37.2+k3s1")), Ok(()));
+        let refused = takes(version("1", "35", "v1.35.1")).unwrap_err();
+        assert!(
+            refused.starts_with("the cluster runs Kubernetes 1.35, and the chart takes >=1.36.0-0, so l8s changed nothing there"),
+            "{refused}"
+        );
+        assert!(takes(version("", "", "v1.35.2+k3s1")).is_err());
+    }
 
     #[test]
     fn a_tool_in_a_shape_this_version_can_t_read_stops_the_upgrade() {
@@ -2241,6 +2333,22 @@ mod tests {
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
+    async fn a_k3s_off_l8s_s_networks_is_refused_before_its_installer_runs() {
+        // kind's pods and Services are on 10.244.0.0/16 and 10.96.0.0/16, as an older K3s's were on 10.42 and 10.43.
+        let kubeconfig = PathBuf::from(std::env::var("L8S_KUBECONFIG").unwrap());
+        let settings = crate::test_support::alice(crate::config::Flags::default());
+        let refused = Plan(vec![Step::K3sNetworks(kubeconfig)])
+            .run(&settings)
+            .await
+            .unwrap_err();
+        assert!(
+            refused.starts_with("the K3s on this host runs its pods and Services outside 198.18.0.0/16 and 198.19.0.0/17"),
+            "{refused}"
+        );
     }
 
     #[tokio::test(flavor = "current_thread")]

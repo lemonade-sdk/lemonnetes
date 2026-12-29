@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::Value;
 
@@ -70,14 +71,11 @@ pub fn pinned(path: &Path) -> bool {
 /// install with no internet, or fetched from get.helm.sh, checked against its pinned SHA-256, and
 /// unpacked.
 pub fn fetch_helm(path: &Path) -> Result<(), String> {
-    if path.exists() {
+    // Each fetch's own files, since other l8s runs, or threads, may fetch at once.
+    static FETCHES: AtomicUsize = AtomicUsize::new(0);
+    // L8S_HELM's runs as it is, by its path or a name on PATH.
+    if path.exists() || !pinned(path) {
         return Ok(());
-    }
-    if !pinned(path) {
-        return Err(format!(
-            "{}, which L8S_HELM names, isn't there",
-            path.display()
-        ));
     }
     let (archive, sha256) = HELM_ARCHIVES
         .iter()
@@ -91,7 +89,12 @@ pub fn fetch_helm(path: &Path) -> Result<(), String> {
             )
         })?;
     let dir = path.parent().ok_or("no directory for Helm")?;
-    let downloaded = dir.join(archive);
+    let fetch = format!(
+        "{}-{}",
+        std::process::id(),
+        FETCHES.fetch_add(1, Ordering::Relaxed)
+    );
+    let downloaded = dir.join(format!("{archive}.{fetch}"));
     let url = format!("https://get.helm.sh/helm-{HELM_VERSION}-{archive}");
     let offline = format!(
         "; without the internet, put Helm {HELM_VERSION}'s {} at {}",
@@ -115,7 +118,7 @@ pub fn fetch_helm(path: &Path) -> Result<(), String> {
         path.file_name().unwrap_or_default().to_string_lossy()
     );
     // Unpacked beside it, then moved into place whole, since a Helm at `path` counts as fetched.
-    let unpacking = dir.join(format!(".unpacking-{}", std::process::id()));
+    let unpacking = dir.join(format!(".unpacking-{fetch}"));
     let unpacked = fs::create_dir_all(&unpacking)
         .map_err(|e| format!("{}: {e}", unpacking.display()))
         .and_then(|()| {
@@ -130,7 +133,11 @@ pub fn fetch_helm(path: &Path) -> Result<(), String> {
         })
         .and_then(|()| {
             let name = path.file_name().unwrap_or_default();
-            fs::rename(unpacking.join(name), path).map_err(|e| format!("{}: {e}", path.display()))
+            match fs::rename(unpacking.join(name), path) {
+                // Windows refuses to replace a Helm another fetch put in place, or that runs.
+                Err(_) if path.exists() => Ok(()),
+                renamed => renamed.map_err(|e| format!("{}: {e}", path.display())),
+            }
         });
     let _ = fs::remove_file(&downloaded);
     let _ = fs::remove_dir_all(&unpacking);
@@ -312,6 +319,20 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
         assert!(String::from_utf8_lossy(&shown.stdout).starts_with(HELM_VERSION));
         assert_eq!(left, [path.file_name().unwrap()]);
+    }
+
+    #[test]
+    fn helm_fetched_at_once_by_several_runs_runs_for_each() {
+        let dir = cache("at-once");
+        let path = helm_path(&dir);
+        let fetched: Vec<Result<(), String>> = std::thread::scope(|scope| {
+            let fetches: Vec<_> = (0..4).map(|_| scope.spawn(|| fetch_helm(&path))).collect();
+            fetches.into_iter().map(|f| f.join().unwrap()).collect()
+        });
+        let shown = Command::new(&path).args(["version", "--short"]).output();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(fetched.iter().all(Result::is_ok), "{fetched:?}");
+        assert!(String::from_utf8_lossy(&shown.unwrap().stdout).starts_with(HELM_VERSION));
     }
 
     // A placed Helm runs as it is, with no download, as for an install with no internet.

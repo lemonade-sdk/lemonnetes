@@ -49,11 +49,12 @@ impl Gateway {
     ) -> Result<hyper::Response<hyper::body::Incoming>, String> {
         let host = self.url.host().ok_or("the gateway's URL has no host")?;
         let port = self.url.port_u16().unwrap_or(443);
-        let tcp = tokio::net::TcpStream::connect((host, port))
+        // An IPv6 address, as a URL holds it in brackets.
+        let address = host.trim_matches(['[', ']']);
+        let tcp = tokio::net::TcpStream::connect((address, port))
             .await
             .map_err(|e| format!("connecting to {}: {e}", self.url))?;
-        let name = ServerName::try_from(host.trim_matches(['[', ']']).to_owned())
-            .map_err(|e| e.to_string())?;
+        let name = ServerName::try_from(address.to_owned()).map_err(|e| e.to_string())?;
         let tls = tokio_rustls::TlsConnector::from(Arc::new(tls_config(&self.ca)?))
             .connect(name, tcp)
             .await
@@ -202,6 +203,26 @@ pub async fn chat(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_gateway_at_an_ipv6_address_is_reached_there() {
+        let Ok(listener) = tokio::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)).await
+        else {
+            return;
+        };
+        let port = listener.local_addr().unwrap().port();
+        let gateway = Gateway {
+            url: format!("https://[::1]:{port}/v1").parse().unwrap(),
+            ca: include_bytes!("../../tests/fixtures/gateway.pem").to_vec(),
+            key: "l8s-example".to_owned(),
+        };
+        // The gateway's half: take the connection, then close it, which fails the TLS handshake.
+        let accepted = tokio::spawn(async move { listener.accept().await.is_ok() });
+        let asked = gateway.send("/models", None).await;
+        assert!(asked.is_err());
+        let reached = tokio::time::timeout(std::time::Duration::from_secs(5), accepted).await;
+        assert!(matches!(reached, Ok(Ok(true))), "{:?}", asked.err());
+    }
 
     #[test]
     fn a_character_split_across_two_frames_prints_whole() {

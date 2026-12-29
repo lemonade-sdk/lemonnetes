@@ -9,6 +9,8 @@ use std::time::Duration;
 
 use k8s_openapi::api::core::v1::Node;
 use k8s_openapi::api::networking::v1::ServiceCIDR;
+use kube::Api;
+use kube::api::ListParams;
 use serde_json::Value;
 
 use crate::cmd::install::Host;
@@ -472,11 +474,44 @@ pub fn k3s_steps(
 
 /// Stops if Helm holds the release on the K3s server already here pending, read through a copy of
 /// its own kubeconfig, before K3s's installer restarts it.
-pub fn k3s_here_steps(settings: &Settings) -> [Step; 2] {
+pub fn k3s_here_steps(settings: &Settings) -> [Step; 3] {
     let here = settings.dirs.cache.join("k3s-here.yaml");
     let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
     copy.stdout = Some(here.clone());
-    [Step::Run(copy), Step::Release(Some(here))]
+    [
+        Step::Run(copy),
+        Step::K3sNetworks(here.clone()),
+        Step::Release(Some(here)),
+    ]
+}
+
+/// Refuses the K3s that `kubeconfig` reaches unless its pods and Services are on
+/// `K3S_NETWORKS`'s, which its installer gives it and which it can't move while it runs.
+pub async fn check_networks(settings: &Settings, kubeconfig: &Path) -> Result<(), String> {
+    let client = Settings {
+        kubeconfig: Some(kubeconfig.to_owned()),
+        context: None,
+        ..settings.clone()
+    }
+    .client(false)
+    .await?;
+    let nodes = Api::<Node>::all(client.clone())
+        .list(&ListParams::default())
+        .await
+        .map_err(|e| format!("reading the K3s here's Nodes: {e}"))?
+        .items;
+    let services = Api::<ServiceCIDR>::all(client)
+        .get("kubernetes")
+        .await
+        .map_err(|e| format!("reading the K3s here's ServiceCIDR kubernetes: {e}"))?;
+    if on_k3s_networks(&nodes, &services) {
+        return Ok(());
+    }
+    Err(format!(
+        "the K3s on this host runs its pods and Services outside {} and {}, the networks this l8s gives K3s, and K3s can't move a running cluster's: keep it with l8s install --no-k3s, or remove it with l8s uninstall, then l8s install sets it up on them",
+        k3s_network("--cluster-cidr"),
+        k3s_network("--service-cidr")
+    ))
 }
 
 /// The flags K3s's installer gives the K3s server: its own, with an audit log kept `audit_days`,
