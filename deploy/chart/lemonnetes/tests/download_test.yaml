@@ -483,6 +483,7 @@ tests:
           path: data["download.json"]
           value: |
             {
+              "disable_model_filtering": true,
               "llamacpp": {
                 "backend": "auto"
               },

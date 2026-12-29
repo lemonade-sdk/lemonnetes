@@ -33,6 +33,29 @@ tests:
               }
         template: configmap.yaml
 
+  - it: without the gateway, imports with hardware filtering off, which only refuses vllm models where no GPU is seen, and serves with it on
+    template: configmap.yaml
+    set:
+      gateway.enabled: false
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - equal:
+          path: data["import.json"]
+          value: |
+            {
+              "disable_model_filtering": true,
+              "llamacpp": {
+                "backend": "auto"
+              },
+              "offline": true,
+              "telemetry": {
+                "enabled": false
+              }
+            }
+      - notMatchRegex:
+          path: data["defaults.json"]
+          pattern: disable_model_filtering
+
   - it: without the gateway, waits in an init container for its revision's download, then registers the models and checks the pins offline, with the volume read-only and fresh settings, as Lemonade has them
     template: deployment.yaml
     release:
@@ -91,7 +114,7 @@ tests:
             - name: XDG_CONFIG_HOME
               value: /var/lib/lemonade-config
             - name: LEMONADE_DEFAULTS_PATH
-              value: /etc/lemonade/defaults.json
+              value: /etc/lemonade/import.json
             - name: LEMONADE_CACHE_DIR
               value: /var/lib/lemonade/builds/561c0aaf3e0253a3
       - equal:

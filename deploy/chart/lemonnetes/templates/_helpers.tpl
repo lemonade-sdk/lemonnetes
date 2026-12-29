@@ -872,7 +872,11 @@ flash attention, or caches past what the chart sets and sizes Lemonade's memory 
 {{- $only := .only }}
 {{- $files := dict "defaults.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" true) | toPrettyJson)) }}
 {{- if $root.Values.models }}
-{{- $_ := set $files "download.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" false) | toPrettyJson)) }}
+{{- /* Lemonade imports a vllm model only where it sees a GPU it supports, which the download Job and the import needn't hold; serving keeps the check. */}}
+{{- $_ := set $files "download.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" false "disable_model_filtering" true) | toPrettyJson)) }}
+{{- if not $root.Values.gateway.enabled }}
+{{- $_ := set $files "import.json" (printf "%s\n" (mergeOverwrite (deepCopy $defaults) (dict "offline" true "disable_model_filtering" true) | toPrettyJson)) }}
+{{- end }}
 {{- end }}
 {{- $pinned := list }}
 {{- $indexes := dict }}

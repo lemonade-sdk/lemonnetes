@@ -75,7 +75,7 @@ data:
   {{- $_ := set $files "registry-ca.crt" (b64dec .) }}
   {{- end }}
   {{- end }}
-  {{- omit $files "defaults.json" | toYaml | nindent 2 }}
+  {{- omit $files "defaults.json" "import.json" | toYaml | nindent 2 }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
