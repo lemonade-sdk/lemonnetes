@@ -105,7 +105,7 @@ Lemonnetes is a prototype, not meant for real patient data yet. This maps what i
 
 **Mind the order.** A blueprint that downloads models as it starts, such as the clinical diagnostic assistant, gets them with `--internet` first, before any patient data enters its namespace. `l8s connect` refuses `--internet` with `--label`, so that step holds only a public key. Then seal the namespace, as the playbook's next step does, and only then bring in patient data, at a tag.
 
-**Telemetry:** Lemonade's pod removes Lemonade's telemetry settings at each start ([issue 9](https://github.com/lemonade-sdk/lemonnetes/issues/9)), and reaches no network. A browser that loads an app's page isn't limited by NetworkPolicies, so check each app's own telemetry before patient data reaches it.
+**Telemetry:** Lemonade's pod removes Lemonade's telemetry settings at each start, since its offline mode doesn't stop telemetry export ([issue 9](https://github.com/lemonade-sdk/lemonnetes/issues/9)), and reaches no network. A browser that loads an app's page isn't limited by NetworkPolicies, so check each app's own telemetry before patient data reaches it.
 
 ## Remove a blueprint
 

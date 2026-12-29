@@ -111,7 +111,7 @@ $team = $script | kubectl -n $ns exec -i deployment/aimsb-autogenstudio-ag -c ai
 $team.messages | Where-Object type -eq "message" | ForEach-Object { $_.data | Select-Object source, type, content }
 ```
 
-**What you should see:** the answer, 7,006,652, in 3 to 5 seconds with Qwen3-4B-Instruct-2507 on kind on the CPU. A small model may first name an operator the calculator refuses, such as `multiply`, then retry with `*`.
+**What you should see:** the answer, 7,006,652, in 3 to 5 seconds with Qwen3-4B-Instruct-2507 on kind on the CPU. In 10 runs, its first call named the operator `multiply` 6 times and `乘` 4 times, which the calculator refuses, then `*`.
 
 ## How it's wired
 

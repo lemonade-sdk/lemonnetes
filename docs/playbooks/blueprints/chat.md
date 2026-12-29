@@ -139,7 +139,7 @@ kubectl -n "$ns" rollout restart deployment/envoy
 
 ## Check it from the shell
 
-With `email`, `password`, a person's `key`, and a `model` their key reaches set, this signs in, enters the key, and asks a question through Envoy. Drop `--cacert chat.crt` for a certificate from a public CA. It prints `2`, the page's policies, then the answer. On Windows, the browser's steps above are the check:
+With `email`, `password`, a person's `key`, and a `model` their key reaches set, this signs in, enters the key, and asks a question through Envoy, with no secret in an argument. Drop `--cacert chat.crt` for a certificate from a public CA. It prints `2`, the page's policies, then the answer. On Windows, the browser's steps above are the check:
 
 ```bash
 url=https://localhost:8443
@@ -158,12 +158,13 @@ echo "$answer"
 
 ## How LibreChat is wired
 
-[deploy/blueprints/chat](../../../deploy/blueprints/chat) installs LibreChat, MongoDB 8.0, and Envoy, each without root, under restricted Pod Security. LibreChat's one endpoint, `Lemonnetes`, is the gateway; its agents, MCP servers, web and file search, marketplace, and shared links are off.
+[deploy/blueprints/chat](../../../deploy/blueprints/chat) installs LibreChat, MongoDB 8.0, and Envoy, each without root, under restricted Pod Security, with a read-only root file system and no Kubernetes token. LibreChat's one endpoint, `Lemonnetes`, is the gateway; its agents, MCP servers, web and file search, marketplace, and shared links are off.
 
 - **Envoy** is the only pod that takes connections from outside the namespace. It serves HTTPS on port 443 with your certificate, and adds a Content Security Policy that allows images only from `'self'`, `data:`, and `blob:`, so a model steered by a document can't leak a chat through a Markdown image's URL.
 - **The chats,** in MongoDB's 2 GiB volume, as plain text, readable by anyone who reads its volume. MongoDB deletes each 720 hours after it starts.
 - **The keys,** in MongoDB, encrypted with `CREDS_KEY`, from the `librechat-credentials-env` Secret. Anyone who reads both can use every person's key, so keep the namespace's Secrets to the people who run LibreChat.
 - **Files:** pictures go to a 1 GiB volume, and other files to an emptyDir at `/app/uploads`, which a restart empties.
+- **No internet, and no stray DNS lookups,** which NetworkPolicies can't stop. `NPM_CONFIG_UPDATE_NOTIFIER` stops LibreChat's npm update check, `/etc/mongosh.conf`, in [mongodb.yaml](../../../deploy/blueprints/chat/mongodb.yaml), stops mongosh's telemetry, update check, and snippet index, and the pods name each Service in full, as `<service>.<namespace>.svc`. On kind, from the install through a chat, no lookup left the cluster.
 
 ## Remove it
 

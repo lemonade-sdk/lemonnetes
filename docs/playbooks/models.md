@@ -191,7 +191,7 @@ The catalog marks whether each model thinks, and `l8s models show` says which:
 A request turns thinking on with `{"chat_template_kwargs": {"enable_thinking": true}}`, or with a reasoning effort: `reasoning_effort` on `/v1/chat/completions`, or `reasoning.effort` on `/v1/responses`, is off for `none`, `off`, or `minimal`, and on for any other. `thinking` on `/v1/messages` leaves it off. The gateway then fills in the card's sampling for that mode, `thinkingSampling` or `sampling`, in each field the request leaves out.
 
 - **On `/v1/messages`,** Lemonade drops the thinking fields, so for clients such as Claude Code, set `thinking: true` on the engine. The chart takes it only on a `thinking: optional` model.
-- **Thinking counts in `max_tokens`,** so a small limit can run out while thinking ([findings](../findings.md#on-an-r9700-qwen36-35b-a3b-answered-as-accurately-with-thinking-off-as-on-in-three-tasks-with-5-to-29-times-fewer-output-tokens)).
+- **Thinking counts in `max_tokens`:** at 1,024 tokens, 16 of 30 Qwen3.6-35B-A3B answers ran out while thinking ([findings](../findings.md#on-an-r9700-qwen36-35b-a3b-answered-as-accurately-with-thinking-off-as-on-in-three-tasks-with-5-to-29-times-fewer-output-tokens)).
 - **A catalog model's sampling** comes from its card, which [catalog-inputs.json](../../.github/scripts/catalog-inputs.json) links.
 
 ## Size engines

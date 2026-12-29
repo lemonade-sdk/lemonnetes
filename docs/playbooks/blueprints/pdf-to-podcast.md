@@ -4,7 +4,7 @@
 
 ## What it needs
 
-- **A chat model:** Qwen3-VL-8B-Instruct-GGUF, AMD's choice for Radeon GPUs. Name it in `llm.model` in [values.yaml](../../../deploy/blueprints/pdf-to-podcast/chart/values.yaml). CI uses Qwen3-4B-Instruct-2507-GGUF on the CPU, which fails some podcasts with `Failed to structure podcast outline: empty result`.
+- **A chat model:** Qwen3-VL-8B-Instruct-GGUF, AMD's choice for Radeon GPUs. Name it in `llm.model` in [values.yaml](../../../deploy/blueprints/pdf-to-podcast/chart/values.yaml). CI uses Qwen3-4B-Instruct-2507-GGUF on the CPU, which failed 1 of 3 podcasts of the sample PDF, with `Failed to structure podcast outline: empty result`.
 - **A `ctxSize` that holds the longest request:** 5,727 tokens for the 4-page sample PDF, more than the CPU's default of 4,096. A longer PDF needs more.
 - **A speech model, with an engine at the key's tags:** kokoro-v1, in place of AMD's Qwen3-TTS, which Lemonade doesn't serve. Declare its engine in `engines`, as [Declare models](../models.md#declare-models) says; without one, the gateway answers speech with 403 `no_deployment_for_label`.
 - **The internet once,** for step 5's PDF models, and an image you build.

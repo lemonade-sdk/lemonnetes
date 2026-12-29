@@ -85,7 +85,7 @@ $chat[1][-1].content[0].text
 
 Each analysis sends the model one request per stock with Yahoo Finance's data for it, and each chat question one with the latest analysis, its data, and the chat so far. The analyses and the chat stay in the app's memory, which a restart clears.
 
-- **What it reaches:** `--internet` lets the namespace's pods reach any HTTPS site. On kind, through a start, an analysis, and a chat question, the pod looked up only Yahoo's hosts and the gateway. [The blueprint's folder](../../../deploy/blueprints/financial-stock-intelligence) builds the chart's packages into the image, so the app installs nothing as it starts, and turns off Gradio's analytics, which otherwise report to `api.gradio.app`.
+- **What it reaches:** `--internet` lets the namespace's pods reach any HTTPS site. On kind, through a start, an analysis, and a chat question, the pod looked up only `fc.yahoo.com`, `query1.finance.yahoo.com`, `query2.finance.yahoo.com`, `feeds.finance.yahoo.com`, and the gateway. [The blueprint's folder](../../../deploy/blueprints/financial-stock-intelligence) builds the chart's packages into the image, so the app installs nothing as it starts, and turns off Gradio's analytics, which otherwise report to `api.gradio.app`.
 - **Web pages:** by Gradio's CORS settings, its API answers pages at any `localhost` address, such as another app you serve on your computer, and no other site's. Stop the port-forward when you're done.
 
 ## Remove it

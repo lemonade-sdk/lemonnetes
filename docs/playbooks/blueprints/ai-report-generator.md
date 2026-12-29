@@ -59,7 +59,7 @@ $report | Select-Object metadata, @{n = "sections"; e = { $_.sections.name }} | 
 $report.final_report -split "`n" | Select-Object -First 40
 ```
 
-**What you should see:** the answer comes when the report is done. On a Strix Halo host, with an engine of Qwen3-30B-A3B-Instruct-2507 for keys with no tags, at `engineParallel` 2 and a `ctxSize` of 16,384, the report above took about 2 minutes, with 5 sections and about 3,300 words.
+**What you should see:** the answer comes when the report is done. On a Strix Halo host, with an engine of Qwen3-30B-A3B-Instruct-2507 for keys with no tags, at `engineParallel` 2 and a `ctxSize` of 16,384, the report above took 2 minutes 5 seconds, then 2 minutes 3 seconds, each of 5 sections and about 3,300 words.
 
 ## How it's wired
 
@@ -67,6 +67,7 @@ Without a Tavily key, as here, the app's sources are 17 summaries of AMD's pages
 
 - **The reports:** the API returns each in its answer and keeps none. The web page keeps its reports in the app's memory while the page is open.
 - **The internet:** none. As it starts, the web page asks a public site for the pod's address, and `l8s connect`'s NetworkPolicy blocks it, so its log shows `Did not auto detect external IP.`
+- **Root:** the image runs as user 1000 through [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml), and as root otherwise.
 
 ## Remove it
 
