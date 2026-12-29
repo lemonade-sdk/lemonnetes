@@ -59,6 +59,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
+          source .github/scripts/annotate-failures.sh 'Whether Trivy holds this run to every finding'
           strict=true
           version() { grep '^version:' <<< "$1"; }
           if [ "$EVENT" = pull_request ] &&
@@ -71,13 +72,25 @@ jobs:
         name: BuildKit
         run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
 
+      # On a pull request, the first runner reads the cache main's Checks saved, and the other builds cold, so the two
+      # digests show the cache changes no byte. A release reads none.
+      - if: ${{ !matrix.again && github.event_name == 'pull_request' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: buildx-${{ github.sha }}
+          restore-keys: buildx-
+
       - name: Build the image for amd64 and arm64
         run: |
+          source .github/scripts/annotate-failures.sh 'Build the image for amd64 and arm64'
           # The commit's time, so that a rebuild at the tag matches the draft's image byte for byte.
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
           mkdir "$RUNNER_TEMP/image"
-          docker buildx build --platform linux/amd64,linux/arm64 --provenance=false --sbom=false \
+          cache=()
+          [ ! -d "$RUNNER_TEMP/buildx-cache/gateway" ] || cache=(--cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/gateway")
+          docker buildx build "${cache[@]}" --platform linux/amd64,linux/arm64 --provenance=false --sbom=false \
             --output "type=oci,dest=$RUNNER_TEMP/image/gateway.tar,rewrite-timestamp=true" crates
           tar -xOf "$RUNNER_TEMP/image/gateway.tar" index.json | jq -r '.manifests[0].digest' > "$RUNNER_TEMP/image/digest"
           echo "The gateway's image is $IMAGE@$(cat "$RUNNER_TEMP/image/digest")." | tee -a "$GITHUB_STEP_SUMMARY"
@@ -88,6 +101,7 @@ jobs:
         # At the tag, matching the draft byte for byte shows these files passed; a newer database could only strand a published release.
         if: ${{ !matrix.again && github.event_name != 'release' && env.STRICT == 'true' }}
         run: |
+          source .github/scripts/annotate-failures.sh 'No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture'
           # Trivy reads the first image of an OCI layout, whatever --platform asks, so skopeo takes out each one.
           for arch in amd64 arm64; do
             skopeo --override-arch "$arch" copy "oci-archive:$RUNNER_TEMP/image/gateway.tar" "docker-archive:$RUNNER_TEMP/gateway-$arch.tar"
@@ -99,6 +113,7 @@ jobs:
       - name: An SBOM for each architecture, from the crates cargo-auditable recorded
         if: ${{ !matrix.again }}
         run: |
+          source .github/scripts/annotate-failures.sh 'An SBOM for each architecture, from the crates cargo-auditable recorded'
           for arch in amd64 arm64; do
             docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:mode=1777 -e HOME=/tmp -v "$RUNNER_TEMP/image:/image" -w /image "$(grep -om1 'docker.io/anchore/syft:[^ ]*' .github/pins/Dockerfile)" \
               scan oci-archive:gateway.tar --platform "linux/$arch" -o "spdx-json=gateway-$arch.spdx.json" -q
@@ -135,6 +150,7 @@ jobs:
 
       - name: Build the image for amd64 and arm64
         run: |
+          source .github/scripts/annotate-failures.sh 'Build the image for amd64 and arm64'
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
           mkdir "$RUNNER_TEMP/image"
@@ -146,6 +162,7 @@ jobs:
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture
         if: ${{ !matrix.again && github.event_name != 'release' && env.STRICT == 'true' }}
         run: |
+          source .github/scripts/annotate-failures.sh 'No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture'
           # Trivy reads the first image of an OCI layout, whatever --platform asks, so skopeo takes out each one.
           for arch in amd64 arm64; do
             skopeo --override-arch "$arch" copy "oci-archive:$RUNNER_TEMP/image/docs-fetch.tar" "docker-archive:$RUNNER_TEMP/docs-fetch-$arch.tar"
@@ -158,6 +175,7 @@ jobs:
       - name: An SBOM for each architecture, from the Python packages in it
         if: ${{ !matrix.again }}
         run: |
+          source .github/scripts/annotate-failures.sh 'An SBOM for each architecture, from the Python packages in it'
           for arch in amd64 arm64; do
             docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:mode=1777 -e HOME=/tmp -v "$RUNNER_TEMP/image:/image" -w /image "$(grep -om1 'docker.io/anchore/syft:[^ ]*' .github/pins/Dockerfile)" \
               scan oci-archive:docs-fetch.tar --platform "linux/$arch" -o "spdx-json=docs-fetch-$arch.spdx.json" -q
@@ -168,6 +186,7 @@ jobs:
       - name: The sources of the image's copyleft code, which sources.txt lists at the versions in the image
         if: ${{ !matrix.again }}
         run: |
+          source .github/scripts/annotate-failures.sh "The sources of the image's copyleft code, which sources.txt lists at the versions in the image"
           list=deploy/docs-fetch/sources.txt
           # The Debian source packages in the image with no GPL, LGPL, MPL, or Sleepycat code in it.
           permissive=" bzip2 e2fsprogs expat krb5 libffi libzstd media-types ncurses openssl python3.13 sqlite3 tzdata util-linux xz-utils zlib "
@@ -243,6 +262,7 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
         run: |
+          source .github/scripts/annotate-failures.sh "Build the image for $ARCH"
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
           docker buildx build --platform "linux/$ARCH" --provenance=false --sbom=false \
@@ -285,6 +305,7 @@ jobs:
 
       - name: One image of the two architectures' builds
         run: |
+          source .github/scripts/annotate-failures.sh "One image of the two architectures' builds"
           layout=$RUNNER_TEMP/layout
           mkdir "$layout" "$RUNNER_TEMP/image"
           for arch in amd64 arm64; do
@@ -309,6 +330,7 @@ jobs:
       - name: Push it to a registry of this job's own, as publish pushes it to ghcr.io, keeping its digest
         if: ${{ !matrix.again }}
         run: |
+          source .github/scripts/annotate-failures.sh "Push it to a registry of this job's own, as publish pushes it to ghcr.io, keeping its digest"
           docker run -d -p 127.0.0.1:5000:5000 "$(grep -om1 'docker.io/library/registry:[^ ]*' .github/pins/Dockerfile)"
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:5000/v2/
           skopeo copy --all --preserve-digests --dest-tls-verify=false \
@@ -319,6 +341,7 @@ jobs:
       - name: No compiler, linker, or apt in it, on amd64; Check's arm64 job runs the same on arm64
         if: ${{ !matrix.again }}
         run: |
+          source .github/scripts/annotate-failures.sh "No compiler, linker, or apt in it, on amd64; Check's arm64 job runs the same on arm64"
           found=$(docker run --rm localhost:5000/l8s-lemonade:dry-run sh -c \
             'for tool in cc gcc c++ g++ clang ld as make apt apt-get; do command -v "$tool"; done; true')
           if [ -n "$found" ]; then
@@ -329,6 +352,7 @@ jobs:
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture
         if: ${{ !matrix.again && github.event_name != 'release' && env.STRICT == 'true' }}
         run: |
+          source .github/scripts/annotate-failures.sh 'No HIGH or CRITICAL vulnerability with a fix, by Trivy, in either architecture'
           # Trivy reads the first image of an OCI layout, whatever --platform asks, so skopeo takes out each one.
           for arch in amd64 arm64; do
             skopeo --override-arch "$arch" copy "oci-archive:$RUNNER_TEMP/image/lemonade.tar" "docker-archive:$RUNNER_TEMP/lemonade-$arch.tar"
@@ -340,6 +364,7 @@ jobs:
       - name: An SBOM for each architecture, from the Debian packages in it
         if: ${{ !matrix.again }}
         run: |
+          source .github/scripts/annotate-failures.sh 'An SBOM for each architecture, from the Debian packages in it'
           for arch in amd64 arm64; do
             docker run --rm --user "$(id -u):$(id -g)" --tmpfs /tmp:mode=1777 -e HOME=/tmp -v "$RUNNER_TEMP/image:/image" -w /image "$(grep -om1 'docker.io/anchore/syft:[^ ]*' .github/pins/Dockerfile)" \
               scan oci-archive:lemonade.tar --platform "linux/$arch" -o "spdx-json=lemonade-$arch.spdx.json" -q
@@ -348,6 +373,7 @@ jobs:
       - name: The sources of the image's copyleft code, which sources.txt lists at the versions in each architecture
         if: ${{ !matrix.again }}
         run: |
+          source .github/scripts/annotate-failures.sh "The sources of the image's copyleft code, which sources.txt lists at the versions in each architecture"
           list=deploy/lemonade/sources.txt
           # The Debian source packages in the image with no GPL, LGPL, MPL, or Sleepycat code in it.
           permissive=" bzip2 e2fsprogs expat krb5 libffi libzstd media-types ncurses openssl sqlite3 tzdata unzip xz-utils zlib "
@@ -398,23 +424,35 @@ jobs:
     strategy:
       matrix:
         again: [false, true]
+        # cache: Checks' build cache for this platform, which the first runner reads on a pull request.
         build:
-          - {platform: linux/amd64, file: l8s-linux-amd64}
+          - {platform: linux/amd64, file: l8s-linux-amd64, cache: cli}
           - {platform: linux/arm64, file: l8s-linux-arm64}
-          - {platform: windows/amd64, file: l8s-windows-amd64.exe}
+          - {platform: windows/amd64, file: l8s-windows-amd64.exe, cache: cli-windows}
           - {platform: windows/arm64, file: l8s-windows-arm64.exe}
     steps:
       - *checkout
 
       - *buildkit
 
+      - if: ${{ !matrix.again && github.event_name == 'pull_request' && matrix.build.cache }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/buildx-cache
+          key: ${{ matrix.build.cache }}-buildx-${{ github.sha }}
+          restore-keys: ${{ matrix.build.cache }}-buildx-
+
       - name: Build it
         env:
           FILE: ${{ matrix.build.file }}
           PLATFORM: ${{ matrix.build.platform }}
+          CACHE: ${{ matrix.build.cache }}
         run: |
+          source .github/scripts/annotate-failures.sh 'Build it'
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          docker buildx build --platform "$PLATFORM" --target cli --build-arg "L8S_VERSION=$version" \
+          cache=()
+          [ -z "$CACHE" ] || [ ! -d "$RUNNER_TEMP/buildx-cache/$CACHE" ] || cache=(--cache-from "type=local,src=$RUNNER_TEMP/buildx-cache/$CACHE")
+          docker buildx build "${cache[@]}" --platform "$PLATFORM" --target cli --build-arg "L8S_VERSION=$version" \
             --output "type=local,dest=$RUNNER_TEMP/build" crates
           mkdir "$RUNNER_TEMP/cli"
           mv "$RUNNER_TEMP"/build/l8s* "$RUNNER_TEMP/cli/$FILE"
@@ -451,7 +489,7 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
-          auditable=$(sed -n 's/.*cargo-auditable@\([0-9.]*\).*/\1/p' Dockerfile)
+          auditable=$(sed -n 's|.*cargo-auditable/v\([0-9.]*\).*|\1|p' Dockerfile)
           [ -n "$auditable" ]
           cargo install --locked "cargo-auditable@$auditable"
           L8S_VERSION=$(sed -n 's/^version: //p' ../deploy/chart/lemonnetes/Chart.yaml)
@@ -596,6 +634,7 @@ jobs:
         if: github.event_name != 'release'
         working-directory: crates
         run: |
+          source ../.github/scripts/annotate-failures.sh 'Licenses, advisories, and sources of the crates, by cargo-deny, as Checks runs it'
           rustup toolchain install
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$RUNNER_TEMP/cargo-deny.tar.gz" \
             https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz
@@ -639,6 +678,7 @@ jobs:
 
       - name: The other runners built the same images and CLI, byte for byte, as the tag's run must to publish
         run: |
+          source .github/scripts/annotate-failures.sh "The other runners built the same images and CLI, byte for byte, as the tag's run must to publish"
           cmp "$RUNNER_TEMP/again/digest" "$RUNNER_TEMP/image/digest"
           cmp "$RUNNER_TEMP/again/docs-fetch-digest" "$RUNNER_TEMP/docs-fetch-image/docs-fetch-digest"
           cmp "$RUNNER_TEMP/again/lemonade-digest" "$RUNNER_TEMP/lemonade-image/lemonade-digest"
@@ -649,6 +689,7 @@ jobs:
 
       - name: An SBOM for each CLI, from the crates cargo-auditable recorded, to attach to the release
         run: |
+          source .github/scripts/annotate-failures.sh 'An SBOM for each CLI, from the crates cargo-auditable recorded, to attach to the release'
           mkdir "$RUNNER_TEMP/syft"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           # The commit's time and the file's address in place of syft's clock and random namespace, so the tag's run
@@ -677,12 +718,14 @@ jobs:
       - name: No HIGH or CRITICAL vulnerability with a fix, by Trivy, in any CLI
         if: github.event_name != 'release' && env.STRICT == 'true'
         run: |
+          source .github/scripts/annotate-failures.sh 'No HIGH or CRITICAL vulnerability with a fix, by Trivy, in any CLI'
           docker run --rm -v "$RUNNER_TEMP/release:/release:ro" \
             "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
             rootfs --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 /release
 
       - name: Write the CLI's completions for bash, zsh, and fish, and its manual page, which the packages install
         run: |
+          source .github/scripts/annotate-failures.sh "Write the CLI's completions for bash, zsh, and fish, and its manual page, which the packages install"
           cli=$RUNNER_TEMP/release/l8s-linux-amd64
           chmod +x "$cli"
           share=$RUNNER_TEMP/share
@@ -695,6 +738,7 @@ jobs:
 
       - name: Package the CLI for apt and dnf with nfpm, twice, on two hostnames
         run: |
+          source .github/scripts/annotate-failures.sh 'Package the CLI for apt and dnf with nfpm, twice, on two hostnames'
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           # The commit's time, so that the tag's run packages the draft's files byte for byte.
           epoch=$(git log -1 --format=%ct)
@@ -723,6 +767,7 @@ jobs:
 
       - name: apt and dnf install the amd64 .deb and .rpm from the file, offline, and each package holds its arch's CLI, the notices, the completions, and the manual page
         run: |
+          source .github/scripts/annotate-failures.sh "apt and dnf install the amd64 .deb and .rpm from the file, offline, and each package holds its arch's CLI, the notices, the completions, and the manual page"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           ubuntu=$(grep -om1 'docker.io/library/ubuntu:[^ ]*' .github/pins/Dockerfile)
           fedora=$(grep -om1 'docker.io/library/fedora:[^ ]*' .github/pins/Dockerfile)
@@ -757,6 +802,7 @@ jobs:
       - name: Package the chart, with the gateway's, the docs fetcher's, and the slim Lemonade images pinned by digest, add the notices and the CLI's SBOMs, and write the checksums
         id: package
         run: |
+          source .github/scripts/annotate-failures.sh "Package the chart, with the gateway's, the docs fetcher's, and the slim Lemonade images pinned by digest, add the notices and the CLI's SBOMs, and write the checksums"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
           # The commit's time, not the checkout's, so that a rebuild at the tag matches the draft's archive byte for byte.
           epoch=$(git log -1 --format=%ct)
@@ -834,6 +880,7 @@ jobs:
         env:
           VERSION: ${{ steps.package.outputs.version }}
         run: |
+          source .github/scripts/annotate-failures.sh "The Homebrew formula and Scoop manifest the release's pull request writes pin each file by its SHA-256"
           release=$RUNNER_TEMP/release
           out=$RUNNER_TEMP/manifests
           python3 -I .github/scripts/package-manifests.py --release "$release" --version "$VERSION" --out "$out"
@@ -862,6 +909,7 @@ jobs:
           LEMONADE_DIGEST: ${{ steps.package.outputs.lemonade-digest }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
+          source .github/scripts/annotate-failures.sh "Artifact Hub's linter reads the chart's license, pre-release, changes, and every image pinned by digest"
           mkdir "$RUNNER_TEMP/artifacthub"
           tar -xzf "$RUNNER_TEMP/release/lemonnetes-$VERSION.tgz" -C "$RUNNER_TEMP/artifacthub"
           docker run --rm --network none -v "$RUNNER_TEMP/artifacthub:/chart:ro" "$(grep -om1 'docker.io/artifacthub/ah:[^ ]*' .github/pins/Dockerfile)" \
@@ -880,6 +928,7 @@ jobs:
           LEMONADE_DIGEST: ${{ steps.package.outputs.lemonade-digest }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
+          source .github/scripts/annotate-failures.sh "Push the images and the charts to a registry of this job's own, as publish pushes them to ghcr.io, keeping each image's digest"
           docker run -d -p 127.0.0.1:5000:5000 "$(grep -om1 'docker.io/library/registry:[^ ]*' .github/pins/Dockerfile)"
           curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:5000/v2/
           while read -r archive name digest; do
@@ -901,6 +950,7 @@ jobs:
           BEFORE: ${{ github.event.before }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
+          source .github/scripts/annotate-failures.sh "Draft a release only if this push changed the version to an unreleased release's"
           "$GITHUB_WORKSPACE/.github/scripts/retry.sh" git fetch --no-tags --depth=1 origin "$BEFORE"
           chart=deploy/chart/lemonnetes/Chart.yaml
           if ! git cat-file -e "FETCH_HEAD:$chart" 2>/dev/null; then
@@ -923,6 +973,7 @@ jobs:
         env:
           VERSION: ${{ steps.package.outputs.version }}
         run: |
+          source .github/scripts/annotate-failures.sh "Write the notes' prototype warning, how to upgrade, and how to verify the release's files"
           mkdir "$RUNNER_TEMP/notes"
           tree=https://github.com/lemonade-sdk/lemonnetes/blob/v$VERSION
           if [ -e docs/playbooks/upgrade.md ]; then
@@ -956,6 +1007,7 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
           VERSION: ${{ steps.package.outputs.version }}
         run: |
+          source .github/scripts/annotate-failures.sh "Check the published release against this tag's files"
           bash .github/scripts/release-version.sh check "$VERSION"
           if [ "$TAG" != "v$VERSION" ]; then
             echo "::error::The tag $TAG doesn't match the chart's version, $VERSION"
@@ -1089,6 +1141,7 @@ jobs:
         env:
           VERSION: ${{ needs.package.outputs.version }}
         run: |
+          source .github/scripts/annotate-failures.sh "Commit the release's formula and Scoop manifest to a branch of their own"
           python3 -I .github/scripts/package-manifests.py --release "$RUNNER_TEMP/release" --version "$VERSION" --out .
           git switch -c "manifests-v$VERSION"
           git add Formula/l8s.rb bucket/l8s.json
@@ -1134,6 +1187,7 @@ jobs:
         env:
           VERSION: ${{ needs.package.outputs.version }}
         run: |
+          source .github/scripts/annotate-failures.sh "The playbook's steps as written, with this run's CRD chart in place of the release's"
           release=$RUNNER_TEMP/release
           crds=(users sessions models modeldeployments tools)
           owner() { kubectl get crd "$1.l8s.lemonade-server.ai" -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}'; }
@@ -1503,6 +1557,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.package.outputs.version }}
         run: |
+          source .github/scripts/annotate-failures.sh "Push the branch, and link the pull request to open in the run's summary"
           branch=manifests-v$VERSION
           gh auth setup-git
           # Never over fixes made on it since: a re-run fails here, until the branch is deleted.
