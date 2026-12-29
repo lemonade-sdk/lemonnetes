@@ -62,44 +62,38 @@ tests:
       - equal:
           path: metadata.annotations["helm.sh/hook"]
           value: test
-      - isKind:
-          of: NetworkPolicy
-        documentIndex: 0
       - equal:
           path: metadata.annotations["helm.sh/hook-delete-policy"]
           value: before-hook-creation
-        documentIndex: 0
+        documentSelector: {path: kind, value: NetworkPolicy}
       - equal:
           path: spec.egress[1].to[0].podSelector.matchLabels["app.kubernetes.io/component"]
           value: gateway
-        documentIndex: 0
+        documentSelector: {path: kind, value: NetworkPolicy}
       - equal:
           path: spec.egress[1].ports
           value: [{port: https}]
-        documentIndex: 0
-      - isKind:
-          of: Pod
-        documentIndex: 1
+        documentSelector: {path: kind, value: NetworkPolicy}
       - equal:
           path: metadata.annotations["helm.sh/hook-delete-policy"]
           value: before-hook-creation
-        documentIndex: 1
+        documentSelector: {path: kind, value: Pod}
       - equal:
           path: spec.automountServiceAccountToken
           value: false
-        documentIndex: 1
+        documentSelector: {path: kind, value: Pod}
       - equal:
           path: spec.securityContext.runAsNonRoot
           value: true
-        documentIndex: 1
+        documentSelector: {path: kind, value: Pod}
       - equal:
           path: spec.containers[0].securityContext.allowPrivilegeEscalation
           value: false
-        documentIndex: 1
+        documentSelector: {path: kind, value: Pod}
       - equal:
           path: spec.containers[0].securityContext.capabilities.drop
           value: [ALL]
-        documentIndex: 1
+        documentSelector: {path: kind, value: Pod}
   - it: asks the gateway at its Service name, with the CA in its TLS Secret, and offers the chat models alone
     documentIndex: 1
     asserts:

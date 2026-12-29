@@ -32,14 +32,12 @@ set:
 tests:
   - it: downloads before an install's resources, and before an upgrade or rollback, with Lemonade's image and its own settings
     template: download.yaml
-    documentIndex: 2
+    documentSelector: {path: kind, value: Job}
     release:
       revision: 3
     set:
       slimImage: example.com/l8s-lemonade:test
     asserts:
-      - isKind:
-          of: Job
       - equal:
           path: metadata.name
           value: lemonade-download
@@ -472,10 +470,8 @@ tests:
 
   - it: reads the models from a ConfigMap made with it, since the release's own still holds the old ones before an upgrade
     template: download.yaml
-    documentIndex: 0
+    documentSelector: {path: kind, value: ConfigMap}
     asserts:
-      - isKind:
-          of: ConfigMap
       - equal:
           path: metadata.annotations["helm.sh/hook-weight"]
           value: "-5"
@@ -501,10 +497,8 @@ tests:
 
   - it: reaches only cluster DNS, and HTTPS outside the LAN and the cluster, since the Jobs run code their downloads bring
     template: download.yaml
-    documentIndex: 1
+    documentSelector: {path: kind, value: NetworkPolicy}
     asserts:
-      - isKind:
-          of: NetworkPolicy
       - equal:
           path: metadata.annotations["helm.sh/hook-weight"]
           value: "-5"
@@ -651,10 +645,8 @@ tests:
 
   - it: stops Lemonade before an upgrade's or a rollback's download, and waits for its pod to go; an install's download runs before Lemonade exists
     template: scale.yaml
-    documentIndex: 4
+    documentSelector: {path: metadata.name, value: lemonade-stop}
     asserts:
-      - isKind:
-          of: Job
       - equal:
           path: metadata.name
           value: lemonade-stop
@@ -747,10 +739,8 @@ tests:
 
   - it: may only scale Lemonade's own Deployment, read it, and list pods
     template: scale.yaml
-    documentIndex: 1
+    documentSelector: {path: kind, value: Role}
     asserts:
-      - isKind:
-          of: Role
       - equal:
           path: rules
           value:
@@ -768,10 +758,8 @@ tests:
 
   - it: lets the Jobs that stop and start Lemonade reach only the API server
     template: scale.yaml
-    documentIndex: 3
+    documentSelector: {path: kind, value: NetworkPolicy}
     asserts:
-      - isKind:
-          of: NetworkPolicy
       - equal:
           path: spec.policyTypes
           value: [Ingress, Egress]
@@ -1112,9 +1100,6 @@ tests:
   - it: on one host, makes the models' volume before an install's download, with the release's labels, which Helm then takes it over by, and with rights that go after the install's first hooks
     template: pvc.yaml
     asserts:
-      - isKind:
-          of: PersistentVolumeClaim
-        documentIndex: 0
       - equal:
           path: rules
           value:

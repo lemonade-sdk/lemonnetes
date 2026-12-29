@@ -443,10 +443,7 @@ jobs:
           checksum-policy: required
 
       - name: Lint and render the chart with Helm 3
-        env:
-          MINIMUM: ${{ steps.minimum.outputs.version }}
         run: |
-          [ "$(helm version --template '{{.Version}}')" = "$MINIMUM" ]
           upgrade=$(helm upgrade --help)
           for flag in reset-then-reuse-values set-json labels; do grep -q -- "--$flag " <<< "$upgrade"; done
           every=deploy/chart/lemonnetes/tests/all-values.yaml

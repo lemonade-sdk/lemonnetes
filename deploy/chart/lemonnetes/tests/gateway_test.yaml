@@ -272,10 +272,8 @@ tests:
 
   - it: gives each engine exactly its tags, on the declared Node
     template: engines.yaml
-    documentIndex: 2
+    documentSelector: {path: metadata.name, value: lemonade-finance-legal-770a1ab5}
     asserts:
-      - isKind:
-          of: ModelDeployment
       - equal:
           path: spec
           value:
@@ -286,12 +284,10 @@ tests:
 
   - it: labels each ModelDeployment with its release, which l8s's wait for engines selects by
     template: engines.yaml
-    documentIndex: 2
+    documentSelector: {path: metadata.name, value: beta-finance-legal-18b9c55f}
     release:
       name: beta
     asserts:
-      - isKind:
-          of: ModelDeployment
       - isSubset:
           path: metadata.labels
           content:
@@ -447,10 +443,8 @@ tests:
 
   - it: approves a model for its engines' tags unless told otherwise
     template: engines.yaml
-    documentIndex: 0
+    documentSelector: {path: kind, value: Model}
     asserts:
-      - isKind:
-          of: Model
       - equal:
           path: spec.approvedFor
           value: [finance, legal]
@@ -1225,10 +1219,8 @@ tests:
 
   - it: makes the PriorityClass the gateway and Lemonade share, which never preempts
     template: cluster.yaml
-    documentIndex: 6
+    documentSelector: {path: kind, value: PriorityClass}
     asserts:
-      - isKind:
-          of: PriorityClass
       - equal:
           path: value
           value: 100000
