@@ -258,7 +258,8 @@ fn settling(pod: &Pod) -> bool {
 }
 
 /// Why `pod` can't start, with the newest warning about it, and what to do; none for a pod that's
-/// ready, done, or only on its way, or a failed Job's, which its Job's problem covers.
+/// ready, done, or only on its way, a failed Job's, which its Job's problem covers, or an evicted
+/// pod its replica set replaced, whose Deployment's row says whether the replacement serves.
 pub fn pod_problem(pod: &Pod, warning: Option<&Event>, namespace: &str) -> Option<Problem> {
     let status = pod.status.as_ref()?;
     let phase = status.phase.as_deref().unwrap_or_default();
@@ -268,7 +269,12 @@ pub fn pod_problem(pod: &Pod, warning: Option<&Event>, namespace: &str) -> Optio
         .flatten()
         .any(|c| c.type_ == "Ready" && c.status == "True");
     let of_job = pod.owner_references().iter().any(|o| o.kind == "Job");
-    if ready || phase == "Succeeded" || (phase == "Failed" && of_job) {
+    let replaced = status.reason.as_deref() == Some("Evicted")
+        && pod
+            .owner_references()
+            .iter()
+            .any(|o| o.kind == "ReplicaSet");
+    if ready || phase == "Succeeded" || (phase == "Failed" && (of_job || replaced)) {
         return None;
     }
     let scheduled = status
@@ -969,6 +975,27 @@ mod tests {
         assert_eq!(
             pod_problem(&failed, None, "ai").unwrap().text,
             "Pod lemonade-1: failed: UnexpectedAdmissionError: Allocate failed due to no healthy devices present; the kubelet admitted it before the device plugin offered the GPU again, after a reboot; a replacement runs: kubectl -n ai delete pod -l app.kubernetes.io/component=lemonade --field-selector=status.phase=Failed"
+        );
+    }
+
+    #[test]
+    fn an_evicted_pod_its_replica_set_replaced_is_no_problem() {
+        let evicted = |owners: serde_json::Value| {
+            pod(serde_json::json!({
+                "metadata": {"name": "lemonade-gateway-6d4cf56db6-x", "ownerReferences": owners},
+                "status": {"phase": "Failed", "reason": "Evicted",
+                           "message": "The node was low on resource: ephemeral-storage. Threshold quantity: 100Gi, available: 99Gi. "}
+            }))
+        };
+        let replica_set = serde_json::json!([{
+            "apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "lemonade-gateway-6d4cf56db6", "uid": "u"
+        }]);
+        assert_eq!(pod_problem(&evicted(replica_set), None, "lemonade"), None);
+        assert!(
+            pod_problem(&evicted(serde_json::json!([])), None, "lemonade")
+                .unwrap()
+                .text
+                .starts_with("Pod lemonade-gateway-6d4cf56db6-x: failed: Evicted: The node was low on resource: ephemeral-storage")
         );
     }
 
