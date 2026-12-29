@@ -231,6 +231,10 @@ fn a_tool_choice_naming_a_namespaces_function_by_its_namespace_reaches_the_engin
             r#"{"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{"type": "function", "name": "run_code", "namespace": "mcp__l8s"}, {"type": "function", "function": {"name": "shell"}}]}}"#,
             json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [flat, {"type": "function", "function": {"name": "shell"}}]}}),
         ),
+        (
+            r#"{"type": "allowed_tools", "allowed_tools": {"mode": "required", "tools": [{"type": "function", "function": {"name": "run_code", "namespace": "mcp__l8s"}}]}}"#,
+            json!({"type": "allowed_tools", "allowed_tools": {"mode": "required", "tools": [flat]}}),
+        ),
     ] {
         let body = format!(r#"{{"model": "m", "input": "hi", {tools}, "tool_choice": {choice}}}"#);
         let sent = sent(Responses, &serde_json::from_str(&body).unwrap());
@@ -239,4 +243,16 @@ fn a_tool_choice_naming_a_namespaces_function_by_its_namespace_reaches_the_engin
     let absent = r#"{"type": "function", "name": "run_code", "namespace": "mcp__other"}"#;
     let body = format!(r#"{{"model": "m", "input": "hi", {tools}, "tool_choice": {absent}}}"#);
     assert_eq!(check_refused(Responses, &body), "invalid_body");
+}
+
+#[test]
+fn a_namespace_is_refused_beside_extra_params_tools_which_replace_it() {
+    // The engine gets extra_params' tools instead, so a call of one of the namespace's flat names
+    // would go back to the client as a namespace's call it never offered.
+    let body = format!(
+        r#"{{"model": "m", "input": "hi", "tools": {CODEX_TOOLS}, "extra_params": {{"tools": [{{"type": "function", "function": {{"name": "mcp__l8s__run_code"}}}}]}}}}"#
+    );
+    assert_eq!(check_refused(Responses, &body), "invalid_body");
+    let replaced = r#"{"model": "m", "input": "hi", "tools": [{"type": "function", "name": "shell"}], "extra_params": {"tools": [{"type": "function", "function": {"name": "shell"}}]}}"#;
+    assert_eq!(check_refused(Responses, replaced), "");
 }
