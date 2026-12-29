@@ -36,7 +36,7 @@ Then the release pull request:
 3. **Commit it to a new branch,** which starts a pull request.
 4. **Replace the old version** with the new one everywhere in the README and the [playbooks](../docs/playbooks), on that branch: in each `--version` of the chart, each `releases/download/v<version>/` of the CLI, the `--branch v<version>` that the [agents playbook](../docs/playbooks/agents-with-coder.md) clones, and the files and tags that [Verify a release](../docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) names.
 
-**Check:** the pull request changes only Chart.yaml's `version` and `artifacthub.io/changes`, and those lines, and the two required checks pass.
+**Check:** the pull request changes only Chart.yaml's `version` and `artifacthub.io/changes`, the version strings, and the docs that name the release's new files, and the two required checks pass.
 
 - **Checks** fails if any of them differs from Chart.yaml's version, or if the README or a playbook installs or upgrades from `deploy/chart`, which readers without a clone don't have. It also fails if the new version isn't `0.MINOR.PATCH-alpha.N` or `0.MINOR.PATCH`, or comes before the latest release in SemVer's order: `0.1.0-alpha` < `0.1.0-alpha.1` < `0.1.0-alpha.10` < `0.1.0`.
 - **Package the chart, and check the release's files,** the pull request's **Release** run, builds every file the release publishes, and publishes nothing. **Run workflow** on the Release workflow does the same, from any branch.

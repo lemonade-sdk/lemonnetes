@@ -43,7 +43,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
 3. Turn on the code runner: install agent-sandbox with [Give keys shared tools](shared-tools.md#turn-tools-on) step 1, then turn tools on for keys with no tags, such as alice's:
 
    ```bash
-   helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values --set tools.enabled=true
+   helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --set tools.enabled=true
    ```
 
 4. Turn on the docs fetcher with its example's sites, from [Give keys shared tools](shared-tools.md#turn-tools-on) step 4.

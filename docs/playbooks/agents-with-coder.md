@@ -20,7 +20,7 @@ Give each person on your team a coding agent of their own. [Coder](https://coder
 Run the script from a clone at the release's tag. On kind, minikube, and k3d, their own CLI loads the images; on K3s, RKE2, kubeadm, and k0s, `sudo` does:
 
 ```bash
-git clone --branch v0.1.0-alpha.1 https://github.com/lemonade-sdk/lemonnetes
+git clone --branch v0.1.0-alpha https://github.com/lemonade-sdk/lemonnetes
 cd lemonnetes
 deploy/coder/demo.sh --distribution k3s
 ```

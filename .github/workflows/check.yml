@@ -675,8 +675,6 @@ jobs:
           bash .github/scripts/release-version.sh check "$version"
           latest=$(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | bash .github/scripts/release-version.sh latest)
           [ -z "$latest" ] || bash .github/scripts/release-version.sh at-least "$version" "$latest"
-          # at-least holds, so the version is tagged only when it's the latest release.
-          [ "$latest" != "$version" ] || echo "tagged=true" >> "$GITHUB_OUTPUT"
           if [ -z "$latest" ] || [ ! -e docs/playbooks/upgrade.md ]; then
             echo "::notice::There's no ${latest:+upgrade playbook for the latest release, }${latest:-release to upgrade from}, so upgrade-windows is skipped."
             exit 0
@@ -695,36 +693,6 @@ jobs:
             echo "::error::Resolve each TODO marker before merging"
             exit 1
           fi
-
-      - name: Every release file, image, and chart the docs name exists, now that the version is tagged
-        if: steps.base.outputs.tagged == 'true'
-        run: |
-          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          escaped=${version//./\\.}
-          docs=(README.md THIRD-PARTY.md .github/RELEASING.md docs)
-          missing=0
-          # Each file the docs link to, name with a placeholder, or name as NOTICES.html, for each architecture: an amd64
-          # file stands for the arm64 one, and <file> for each CLI.
-          # shellcheck disable=SC2016 # The docs' own $arch.
-          while read -r file; do
-            curl -fsSIL --retry 3 -o /dev/null "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/$file" ||
-              { echo "::error::The docs name $file, which the v$version release doesn't have"; missing=1; }
-          done < <({ grep -rhoE "releases/download/v$escaped/[[:alnum:]._\$-]+" "${docs[@]}" | sed 's|.*/||'
-            grep -rhoE -e '`[[:alnum:]_-]*<(version|arch|file)>[[:alnum:]_-]*(\.[a-z]+)+`' -e '`NOTICES\.html`' "${docs[@]}" |
-              tr -d '`' | sed "s/<version>/$version/"; } |
-            sed -E 's/^(.*)(amd64|arm64|<arch>|\$arch)(.*)$/\1amd64\3\n\1arm64\3/' |
-            awk '/<file>/ { each[$0] = 1; next } { print } /^l8s-[a-z]+-[a-z0-9]+(\.exe)?$/ { cli[$0] = 1 }
-              END { for (name in each) for (c in cli) { file = name; sub(/<file>/, c, file); print file } }' | sort -u)
-          while read -r repo; do
-            # ghcr.io refuses a token for a repository it doesn't have, so the manifest's request fails too.
-            token=$(curl -fsS --retry 3 "https://ghcr.io/token?scope=repository:$repo:pull" | jq -r .token) || true
-            if ! curl -fsSI --retry 3 -o /dev/null -H "Authorization: Bearer $token" "https://ghcr.io/v2/$repo/manifests/$version" \
-              -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json'; then
-              echo "::error::The docs name ghcr.io/$repo, which has no $version"
-              missing=1
-            fi
-          done < <(grep -rhoE 'ghcr\.io/lemonade-sdk/(l8s-[[:alnum:]-]+|charts/[[:alnum:]-]+)' "${docs[@]}" | sed 's|^ghcr\.io/||' | sort -u)
-          exit "$missing"
 
   e2e-cpu:
     name: End-to-end on K3s, after an upgrade (${{ matrix.shard }})

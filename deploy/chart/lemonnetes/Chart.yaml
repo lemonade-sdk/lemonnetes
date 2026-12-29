@@ -2,7 +2,7 @@ apiVersion: v2
 name: lemonnetes
 description: "Prototype: Lemonade's server on Kubernetes, on one host or several"
 type: application
-version: 0.1.0-alpha.1
+version: 0.1.0-alpha
 kubeVersion: ">=1.36.0-0"
 home: https://github.com/lemonade-sdk/lemonnetes
 icon: https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/main/docs/assets/brand/mascot.svg
@@ -18,13 +18,6 @@ annotations:
   artifacthub.io/license: Apache-2.0
   artifacthub.io/prerelease: "true"
   artifacthub.io/changes: |
-    - kind: added
-      description: AMD's solution blueprints, twelve AI apps that call your models through the gateway, each with a playbook CI runs
-    - kind: added
-      description: l8s watch, which shows each request through the gateway live, with each engine's busy slots and speed
-    # TODO(key-env): keep once merged.
-    - kind: changed
-      description: "Breaking: l8s key create saves the key for l8s env and prints its path; --print prints the key once and saves nothing"
     - kind: added
       description: l8s node token and l8s join, which join a host to the cluster with one command
     - kind: added
@@ -49,29 +42,3 @@ annotations:
       description: "Breaking: l8s install and l8s join have each amdgpu GPU that can run one process at a time and clear its local memory between processes, and Lemonade starts engines of more than one label on a host only where every GPU does"
     - kind: security
       description: Coder workspaces in their own user namespace
-    - kind: fixed
-      description: "Breaking: a Model's top_k above 4294967295 is refused at apply, where before control stopped reading every Model and the gateway refused everyone"
-    - kind: fixed
-      description: A CPU-only Lemonade pod starts on an amdgpu host with several labels' engines, where it crash-looped
-    - kind: changed
-      description: Every pod carries Kubernetes's recommended part-of and managed-by labels, so this upgrade restarts each pod once
-    - kind: changed
-      description: "Breaking: Helm 3.17.0 or later, which pulls charts by digest"
-    # TODO(simplify-cli): keep once merged; drop the registries.yaml clause unless X8 lands there.
-    - kind: changed
-      description: "Breaking: l8s install sets up again only a K3s it created, and refuses a registries.yaml it didn't write; --remove-k3s, --restart-k3s, --quiet, --server-kind, --device-group, and --time-server go"
-    # TODO(simplify-chart, simplify-gateway): keep once merged.
-    - kind: changed
-      description: "Breaking: a plain helm upgrade --reuse-values from an earlier release is refused, naming the missing value; upgrade with --reset-then-reuse-values, as l8s does"
-    # TODO(simplify-gateway): keep once merged.
-    - kind: changed
-      description: "Breaking: the gateway drops its l8s_gateway_tokens_total metric, for Lemonade's own token counters, and its L8s-Cold-Start header"
-    # TODO(simplify-control): keep once merged; with the CRD rename, name the field engineServiceName.
-    - kind: changed
-      description: "Breaking: Kubernetes refuses a perLabel Tool without internet, and a ModelDeployment without engineService, at apply, where control left them unserved; Ready's reason NotAdmitted is now NotAccepted"
-    # TODO(crd-rename, L1): keep once merged.
-    - kind: changed
-      description: "Breaking: the custom resources' fields follow Kubernetes's API conventions: delete every Session and Tool before upgrading, and issue new keys; l8s install refuses until they're gone"
-    # TODO(lemonade-bump): keep once committed and merged, with its version.
-    - kind: changed
-      description: Lemonade's server v2026.52.0
