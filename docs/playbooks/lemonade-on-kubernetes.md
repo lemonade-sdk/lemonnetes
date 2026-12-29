@@ -139,7 +139,7 @@ A key carries the tags of the data in its conversations, and reaches only engine
        tags: []
    ```
 
-   [Size engines](models.md#size-engines) gives each engine's context and memory.
+   They take the default `ctxSize`, so on the CPU, Lemonade's pod asks Kubernetes for 10,194 MiB of memory for the two. [Size engines](models.md#size-engines) gives each engine's context and memory.
 
 2. Upgrade with them, and check that each engine is ready. `--allow-removal` lets them replace the default engines:
 
