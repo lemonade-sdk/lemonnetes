@@ -145,7 +145,7 @@ async fn a_request_for_a_model_starts_only_where_that_model_is_served() {
         model("other", "Other-GGUF", &["finance"]),
     );
     let mut serving_other = deployment("engine-other-model", NODE, &["finance"]);
-    serving_other.spec.model = "other".to_owned();
+    serving_other.spec.model_name = "other".to_owned();
     put(&mut world.deployments, serving_other);
     put(
         &mut world.endpoint_slices,
@@ -981,7 +981,7 @@ async fn only_the_oldest_model_of_a_name_is_served() {
         model("qwen3-copy", MODEL, &["finance", "legal"]),
     );
     let mut copy = deployment("engine-copy", NODE, &["finance"]);
-    copy.spec.model = "qwen3-copy".to_owned();
+    copy.spec.model_name = "qwen3-copy".to_owned();
     put(&mut world.deployments, copy);
     put(
         &mut world.endpoint_slices,
@@ -1013,7 +1013,7 @@ async fn listing_models_reads_eligibility() {
     let mut world = World::new();
     put(&mut world.models, model("other", "Other-GGUF", &["legal"]));
     let mut serving_other = deployment("engine-legal", NODE, &["legal"]);
-    serving_other.spec.model = "other".to_owned();
+    serving_other.spec.model_name = "other".to_owned();
     put(&mut world.deployments, serving_other);
     put(
         &mut world.endpoint_slices,
@@ -1607,9 +1607,9 @@ async fn a_retagged_engine_cuts_its_open_answers_and_any_other_change_lets_them_
         )
     };
     let mut node = replacement();
-    node.spec.node = OTHER_NODE.to_owned();
+    node.spec.node_name = OTHER_NODE.to_owned();
     let mut model = replacement();
-    model.spec.model = "other".to_owned();
+    model.spec.model_name = "other".to_owned();
     let mut service = replacement();
     service.spec.engine_service = ServiceRef {
         name: "engine-elsewhere".to_owned(),

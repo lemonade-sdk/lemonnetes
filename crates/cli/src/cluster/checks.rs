@@ -542,7 +542,7 @@ async fn job_problems(client: Client, settings: &Settings) -> Result<Vec<Problem
 /// Why `engine` isn't ready, from its `Accepted` and `Ready` conditions, and what to do.
 pub fn engine_problem(engine: &ModelDeployment) -> Option<Problem> {
     let name = engine.name_any();
-    let node = &engine.spec.node;
+    let node = &engine.spec.node_name;
     let conditions = engine
         .status
         .as_ref()
@@ -643,7 +643,7 @@ async fn clock_problems(client: Client, nodes: &[Node]) -> Result<Vec<Problem>, 
     Ok(skew(nodes, &leases.items))
 }
 
-/// Each field path of a custom resource definition's schemas, such as `v1alpha1 spec.node`.
+/// Each field path of a custom resource definition's schemas, such as `v1alpha1 spec.nodeName`.
 fn fields(definition: &CustomResourceDefinition) -> BTreeSet<String> {
     fn walk(schema: &Value, path: &str, found: &mut BTreeSet<String>) {
         if let Some(properties) = schema.get("properties").and_then(Value::as_object) {
@@ -1021,13 +1021,13 @@ mod tests {
                     "Accepted",
                     "False",
                     "ModelNotFound",
-                    "spec.model names no Model in this namespace"
+                    "spec.modelName names no Model in this namespace"
                 ),
                 condition("Ready", "False", "NotAccepted", ""),
             ]))
             .unwrap()
             .text,
-            "Engine lemonade-qwen-1 on host-1: ModelNotFound: spec.model names no Model in this namespace; declare its model in models (docs/playbooks/models.md, \"Declare models\")"
+            "Engine lemonade-qwen-1 on host-1: ModelNotFound: spec.modelName names no Model in this namespace; declare its model in models (docs/playbooks/models.md, \"Declare models\")"
         );
         assert_eq!(
             engine_problem(&engine(&[condition("Ready", "True", "EngineReady", "")])),

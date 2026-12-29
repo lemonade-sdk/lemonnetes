@@ -85,8 +85,8 @@ pub const TAG_LABEL_PREFIX: &str = "node-restriction.kubernetes.io/l8s-tag-";
     category = "l8s",
     status = "ResourceStatus",
     shortname = "mdep",
-    printcolumn = r#"{"name":"Node","type":"string","jsonPath":".spec.node"}"#,
-    printcolumn = r#"{"name":"Model","type":"string","jsonPath":".spec.model"}"#,
+    printcolumn = r#"{"name":"Node","type":"string","jsonPath":".spec.nodeName"}"#,
+    printcolumn = r#"{"name":"Model","type":"string","jsonPath":".spec.modelName"}"#,
     printcolumn = r#"{"name":"Trusted","type":"string","jsonPath":".spec.trustedFor"}"#,
     printcolumn = r#"{"name":"Ready","type":"string","jsonPath":".status.conditions[?(@.type==\"Ready\")].status"}"#,
     printcolumn = r#"{"name":"Age","type":"date","jsonPath":".metadata.creationTimestamp"}"#
@@ -97,24 +97,24 @@ pub const TAG_LABEL_PREFIX: &str = "node-restriction.kubernetes.io/l8s-tag-";
 pub struct ModelDeploymentSpec {
     /// The Node of this cluster the engine runs on.
     #[schemars(length(min = 1, max = 253))]
-    pub node: String,
+    pub node_name: String,
     /// The `metadata.name` of the Model it serves.
     #[schemars(length(min = 1, max = 253))]
-    pub model: String,
+    pub model_name: String,
     /// Tags this engine serves. The engine's label is the tags both here and in its Model's
     /// `approvedFor`, and it serves only sessions of exactly that label: a `[finance]` session
     /// never goes to a `[finance, legal]` engine. Empty: public sessions only.
     #[schemars(with = "Tags")]
     pub trusted_for: Vec<String>,
     /// The Service in front of the engine pod, in this namespace: the engine is ready when its
-    /// `EndpointSlices`, whoever keeps them, list ready endpoints on `node` and on no other Node,
+    /// `EndpointSlices`, whoever keeps them, list ready endpoints on `nodeName` and on no other Node,
     /// and the gateway connects to one of them, at its port named `http`.
     pub engine_service: ServiceRef,
-    /// With several hosts, the kind of host the chart placed the engine on by `node`'s labels.
-    /// Control then serves it only while `node` is labeled
+    /// With several hosts, the kind of host the chart placed the engine on by `nodeName`'s labels.
+    /// Control then serves it only while `nodeName` is labeled
     /// `node-restriction.kubernetes.io/l8s-host-kind` with this kind, and
     /// `node-restriction.kubernetes.io/l8s-tag-<tag>=true` for every tag of its label, at each
-    /// decision. Unset: control reads none of `node`'s labels.
+    /// decision. Unset: control reads none of `nodeName`'s labels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(
         length(min = 1, max = 63),

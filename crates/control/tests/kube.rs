@@ -694,13 +694,13 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         ),
         (
             &deployment_kind,
-            Merge(DEPLOYMENT, json!({"spec": {"node": "elsewhere"}})),
+            Merge(DEPLOYMENT, json!({"spec": {"nodeName": "elsewhere"}})),
             "a ModelDeployment never changes",
             None,
         ),
         (
             &deployment_kind,
-            Merge(DEPLOYMENT, json!({"spec": {"model": "another"}})),
+            Merge(DEPLOYMENT, json!({"spec": {"modelName": "another"}})),
             "a ModelDeployment never changes",
             None,
         ),
@@ -1568,13 +1568,13 @@ async fn control_runs_on_its_rbac_alone() {
     let as_control = Client::try_from(as_control).unwrap();
 
     let mut orphan = deployment("engine-orphan", &cluster.node, &["finance"]);
-    orphan.spec.model = "missing".to_owned();
+    orphan.spec.model_name = "missing".to_owned();
     cluster.create(&orphan).await;
     cluster
         .create(&model("qwen3-copy", MODEL, &["finance"]))
         .await;
     let mut copy = deployment("engine-copy", &cluster.node, &["finance"]);
-    copy.spec.model = "qwen3-copy".to_owned();
+    copy.spec.model_name = "qwen3-copy".to_owned();
     cluster.create(&copy).await;
     cluster.until_conditions(DEPLOYMENT, READY).await;
     cluster
@@ -1659,7 +1659,7 @@ async fn a_refused_model_yields_one_warning_event_on_controls_rbac() {
         .create(&model("qwen3-copy", MODEL, &["finance"]))
         .await;
     let mut copy = deployment("engine-copy", &cluster.node, &["finance"]);
-    copy.spec.model = "qwen3-copy".to_owned();
+    copy.spec.model_name = "qwen3-copy".to_owned();
     cluster.create(&copy).await;
     let (_control, _running) = cluster
         .control(impersonating(cluster.config.clone(), &account, &[]))

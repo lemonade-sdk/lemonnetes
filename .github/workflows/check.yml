@@ -2540,7 +2540,7 @@ jobs:
           [ "$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-host-kind}')" = cpu ]
           # The server stays trusted for finance, whose engine it served alone, and serves it still.
           [ "$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-tag-finance}')" = true ]
-          [ "$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.metadata.name} {.spec.node}{"\n"}{end}' | awk '$1 ~ /^lemonade-finance-/ { print $2 }')" = k3d-l8s-server-0 ]
+          [ "$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' | awk '$1 ~ /^lemonade-finance-/ { print $2 }')" = k3d-l8s-server-0 ]
           if kubectl -n lemonade get deploy lemonade >/dev/null 2>&1; then echo "::error::the one-host Lemonade is still there"; exit 1; fi
           sleep 30
 
@@ -2603,11 +2603,11 @@ jobs:
           [ "$(label k3d-l8s-server-0 l8s-host-kind)" = cpu ]
           # However it switched, the server stays trusted for finance, whose engine it served alone, beside agent-1.
           [ "$(label k3d-l8s-server-0 l8s-tag-finance)" = true ]
-          finance=$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.metadata.name} {.spec.node}{"\n"}{end}' | awk '$1 ~ /^lemonade-finance-/ { print $2 }' | sort | paste -sd' ')
+          finance=$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' | awk '$1 ~ /^lemonade-finance-/ { print $2 }' | sort | paste -sd' ')
           echo "The finance engine runs on: $finance"
           [ "$finance" = "$host k3d-l8s-server-0" ]
           [ -z "$(label k3d-l8s-agent-0 l8s-tag-finance)" ] && [ -z "$(label k3d-l8s-agent-0 l8s-host-kind)" ]
-          nodes=$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}' | sort -u | paste -sd' ')
+          nodes=$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort -u | paste -sd' ')
           echo "The public engine runs on: $nodes"
           [ "$nodes" = "$host k3d-l8s-server-0" ]
           if kubectl -n lemonade get deploy lemonade >/dev/null 2>&1; then echo "::error::the one-host Lemonade is still there"; exit 1; fi
@@ -2618,7 +2618,7 @@ jobs:
           [ -z "$(label k3d-l8s-agent-0 l8s-host-kind)" ]
           # Nor does it run anything of the release's: no Lemonade, and no engine.
           [ -z "$(kubectl -n lemonade get deploy lemonade-k3d-l8s-agent-0 --ignore-not-found -o name)" ]
-          if grep -qx k3d-l8s-agent-0 < <(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}'); then
+          if grep -qx k3d-l8s-agent-0 < <(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}'); then
             echo "::error::an engine runs on agent-0, which no cluster admin admitted"
             exit 1
           fi
@@ -2635,7 +2635,7 @@ jobs:
           echo "shrink $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
           l8s node remove k3d-l8s-agent-1
           echo "shrunk $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
-          [ "$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}' | sort -u)" = k3d-l8s-server-0 ]
+          [ "$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort -u)" = k3d-l8s-server-0 ]
           [ -z "$(kubectl get node k3d-l8s-agent-1 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-tag-finance}')" ]
           [ -z "$(kubectl -n kube-system get configmap l8s-admitted-hosts -o jsonpath='{.data.k3d-l8s-agent-1}')" ]
           sleep 30

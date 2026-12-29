@@ -530,15 +530,15 @@ impl Engine {
     ) -> Self {
         let name = engine.name_any();
         let queue = queues.get(&name).copied();
-        let model = models.get(&engine.spec.model);
+        let model = models.get(&engine.spec.model_name);
         Self {
             queue,
             ready: status::condition(engine.status.as_ref(), "Ready").is_ok(),
-            model: model.map_or_else(|| engine.spec.model.clone(), |m| m.spec.name.clone()),
+            model: model.map_or_else(|| engine.spec.model_name.clone(), |m| m.spec.name.clone()),
             tags: status::engine_tags(&engine, model),
             speed: speeds.get(&name).copied(),
             service: Some(engine.spec.engine_service.name),
-            host: engine.spec.node,
+            host: engine.spec.node_name,
         }
     }
 }

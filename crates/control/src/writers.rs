@@ -775,7 +775,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_status_write_under_way_when_control_stops_writing_publishes_no_event() {
-        let deployment = r#"{"apiVersion":"l8s.lemonade-server.ai/v1alpha1","kind":"ModelDeployment","metadata":{"name":"engine","namespace":"lemonade","uid":"uid-engine"},"spec":{"node":"node-a","model":"qwen3","trustedFor":[],"engineService":{"name":"engine"}}}"#;
+        let deployment = r#"{"apiVersion":"l8s.lemonade-server.ai/v1alpha1","kind":"ModelDeployment","metadata":{"name":"engine","namespace":"lemonade","uid":"uid-engine"},"spec":{"nodeName":"node-a","modelName":"qwen3","trustedFor":[],"engineService":{"name":"engine"}}}"#;
         let (control, _, client, requests) = stopping_api_server("200 OK", deployment).await;
         let context = Arc::new(Context {
             control,
@@ -1091,7 +1091,7 @@ mod tests {
         let (control, _) = control_through(client.clone());
         let deployment: ModelDeployment = serde_json::from_value(json!({
             "metadata": {"name": "engine", "namespace": "lemonade", "uid": "uid-engine"},
-            "spec": {"node": "node-a", "model": "qwen3", "trustedFor": [], "engineService": {"name": "engine"}},
+            "spec": {"nodeName": "node-a", "modelName": "qwen3", "trustedFor": [], "engineService": {"name": "engine"}},
         }))
         .unwrap();
         let context = Arc::new(Context {

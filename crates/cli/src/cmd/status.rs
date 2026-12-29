@@ -515,12 +515,12 @@ fn engine_table(
             .iter()
             .flat_map(|s| &s.conditions)
             .any(|c| c.type_ == "Ready" && c.reason == "NotRegistered");
-        if unregistered && let Some(short) = short.get(&engine.spec.node) {
+        if unregistered && let Some(short) = short.get(&engine.spec.node_name) {
             why = Err(short.clone());
         }
         ready &= why.is_ok();
         // A Lemonade that didn't answer is named under the hosts.
-        let registered = match lemonades.get(&engine.spec.node) {
+        let registered = match lemonades.get(&engine.spec.node_name) {
             Some(Ok(lemonade)) => lemonade.engines.get(&name).copied(),
             _ => None,
         };
@@ -534,11 +534,11 @@ fn engine_table(
         };
         rows.push([
             name,
-            engine.spec.node.clone(),
+            engine.spec.node_name.clone(),
             models
-                .get(&engine.spec.model)
-                .map_or_else(|| engine.spec.model.clone(), |m| m.spec.name.clone()),
-            engine_tags(engine, models.get(&engine.spec.model)),
+                .get(&engine.spec.model_name)
+                .map_or_else(|| engine.spec.model_name.clone(), |m| m.spec.name.clone()),
+            engine_tags(engine, models.get(&engine.spec.model_name)),
             known(registered.and_then(|r| r.context)),
             registered
                 .map_or("?", |r| if r.loaded { "yes" } else { "no" })

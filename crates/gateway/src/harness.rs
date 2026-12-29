@@ -249,7 +249,7 @@ impl World {
                 session.metadata.uid = Some("uid-other-session".to_owned());
                 let service = format!("lemonade-lemonade-{i}");
                 deployment.metadata = meta(&format!("engine-finance-{i}"));
-                deployment.spec.node = format!("node-{i}");
+                deployment.spec.node_name = format!("node-{i}");
                 deployment.spec.engine_service = ServiceRef {
                     name: service.clone(),
                 };
@@ -540,8 +540,8 @@ pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node
     let deployment = ModelDeployment {
         metadata: meta("engine-finance"),
         spec: ModelDeploymentSpec {
-            node: "node-a".to_owned(),
-            model: "qwen3".to_owned(),
+            node_name: "node-a".to_owned(),
+            model_name: "qwen3".to_owned(),
             trusted_for: vec!["finance".to_owned()],
             engine_service: ServiceRef {
                 name: "lemonade-lemonade".to_owned(),

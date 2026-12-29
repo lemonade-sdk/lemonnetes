@@ -76,7 +76,7 @@ pub(crate) fn engine(
         "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
         "kind": "ModelDeployment",
         "metadata": {"name": name},
-        "spec": {"node": node, "model": model, "trustedFor": trusted_for, "engineService": {"name": "lemonade"}},
+        "spec": {"nodeName": node, "modelName": model, "trustedFor": trusted_for, "engineService": {"name": "lemonade"}},
         "status": {"conditions": conditions}
     }))
     .unwrap()

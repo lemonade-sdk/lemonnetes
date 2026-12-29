@@ -212,7 +212,7 @@ impl Control {
     fn engine(&self, deployment: &ModelDeployment) -> Result<Engine, Unaccepted> {
         let spec = &deployment.spec;
         let model = self
-            .get(&self.inner.stores.models, &spec.model)
+            .get(&self.inner.stores.models, &spec.model_name)
             .ok_or(Unaccepted::ModelNotFound)?;
         let older = self.inner.stores.models.find(|other| {
             other.spec.name == model.spec.name
@@ -224,7 +224,7 @@ impl Control {
                 served: model.spec.name.clone(),
             });
         }
-        let node_seen = self.get(&self.inner.stores.nodes, &spec.node);
+        let node_seen = self.get(&self.inner.stores.nodes, &spec.node_name);
         let label = Label::new(&spec.trusted_for).meet(&Label::new(&model.spec.approved_for));
         let trust = spec
             .host_kind
@@ -251,9 +251,9 @@ impl Control {
             model_created: model.creation_timestamp().map(|t| t.0),
             served: model.spec.name.clone(),
             label,
-            model: spec.model.clone(),
+            model: spec.model_name.clone(),
             trusted_for: Label::new(&spec.trusted_for),
-            node: spec.node.clone(),
+            node: spec.node_name.clone(),
             node_seen,
             version_of: deployment
                 .labels()
@@ -356,7 +356,10 @@ impl Control {
         // A pod that turned ready on another node before control saw it could be anything there.
         if ready.is_empty() {
             Err(Unready::EndpointNotReady { service })
-        } else if ready.iter().any(|(on, ..)| *on != Some(spec.node.as_str())) {
+        } else if ready
+            .iter()
+            .any(|(on, ..)| *on != Some(spec.node_name.as_str()))
+        {
             Err(Unready::EndpointOnOtherNode { service })
         } else {
             ready
@@ -414,7 +417,7 @@ impl Control {
                 let (reason, message) = match unaccepted {
                     Unaccepted::ModelNotFound => (
                         "ModelNotFound",
-                        "spec.model names no Model in this namespace".to_owned(),
+                        "spec.modelName names no Model in this namespace".to_owned(),
                     ),
                     Unaccepted::DuplicateModelName { served } => (
                         "DuplicateModelName",
@@ -432,7 +435,7 @@ impl Control {
         } else {
             format!("serves only sessions labeled {}", engine.label)
         };
-        let node = &deployment.spec.node;
+        let node = &deployment.spec.node_name;
         let (status, reason, message) = match self.readiness(deployment, &engine) {
             Ok(_) => (true, "EngineReady", String::new()),
             Err(Unready::NodeNotFound) => (false, "NodeNotFound", format!("no Node {node}")),

@@ -109,8 +109,8 @@ pub fn deployment(name: &str, node: &str, trusted_for: &[&str]) -> ModelDeployme
     ModelDeployment {
         metadata: meta(name, &format!("uid-{name}")),
         spec: ModelDeploymentSpec {
-            node: node.to_owned(),
-            model: "qwen3".to_owned(),
+            node_name: node.to_owned(),
+            model_name: "qwen3".to_owned(),
             trusted_for: trusted_for.iter().map(|c| (*c).to_owned()).collect(),
             engine_service: ServiceRef {
                 name: name.to_owned(),

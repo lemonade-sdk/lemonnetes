@@ -152,7 +152,7 @@ tests:
       - failedTemplate:
           errorPattern: "engine images would run on host host-b, which is arm64, but Lemonade's Linux builds of sd-cpp are x86-64 only"
 
-  - it: refuses to place hosts while the cluster's ModelDeployment definition predates hostKind, which the API server would drop
+  - it: refuses to place hosts while the cluster's ModelDeployment definition predates nodeName, which the API server would drop
     kubernetesProvider:
       scheme: &nodeCustomResourceDefinitionScheme
         "v1/Node":
@@ -177,12 +177,12 @@ tests:
                       spec:
                         properties:
                           node: {type: string}
-                          trustedFor: {type: array}
+                          hostKind: {type: string}
     asserts:
       - failedTemplate:
-          errorPattern: "this cluster's ModelDeployment CRD predates hostKinds"
+          errorPattern: "this cluster's ModelDeployment CRD is older than this chart's"
 
-  - it: places hosts once the cluster's ModelDeployment definition has hostKind
+  - it: places hosts once the cluster's ModelDeployment definition has nodeName
     kubernetesProvider:
       scheme: *nodeCustomResourceDefinitionScheme
       objects:
@@ -200,7 +200,7 @@ tests:
                     properties:
                       spec:
                         properties:
-                          node: {type: string}
+                          nodeName: {type: string}
                           hostKind: {type: string}
     asserts:
       - notFailedTemplate: {}

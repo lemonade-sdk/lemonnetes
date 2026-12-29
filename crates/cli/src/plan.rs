@@ -2450,7 +2450,7 @@ mod tests {
             "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
             "kind": "ModelDeployment",
             "metadata": {"name": "waits", "labels": {"l8s-test": "engines"}},
-            "spec": {"node": "node-a", "model": "m", "trustedFor": [], "engineService": {"name": "lemonade"}}
+            "spec": {"nodeName": "node-a", "modelName": "m", "trustedFor": [], "engineService": {"name": "lemonade"}}
         }))
         .unwrap();
         let api: Api<ModelDeployment> = Api::namespaced(client.clone(), namespace);

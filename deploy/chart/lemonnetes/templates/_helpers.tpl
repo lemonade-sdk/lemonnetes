@@ -199,16 +199,16 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- $lemonades = append $lemonades (dict "name" .Release.Name "node" $node "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "backend" .Values.backend "gpuMemoryMiB" (.Values.gpuMemoryMiB | default 0) "engines" $engines) }}
 {{- else }}
 {{- include "l8s.zotOnServer" . }}
-{{- /* Helm installs crds/ only on a first install, and an older definition would drop spec.hostKind, the field control's trust check reads. */}}
+{{- /* Helm installs crds/ only on a first install, and an older definition would drop spec.nodeName and spec.hostKind, which control reads. */}}
 {{- with lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "modeldeployments.l8s.lemonade-server.ai" }}
 {{- $current := false }}
 {{- range .spec.versions }}
-{{- if and (eq .name "v1alpha1") (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" dict .) "hostKind") }}
+{{- if and (eq .name "v1alpha1") (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" dict .) "nodeName") }}
 {{- $current = true }}
 {{- end }}
 {{- end }}
 {{- if not $current }}
-{{- fail (printf "this cluster's ModelDeployment CRD predates hostKinds and would drop spec.hostKind: first run helm show crds <this chart> --version %s | kubectl apply --server-side --force-conflicts --field-manager=helm -f -" $.Chart.Version) }}
+{{- fail (printf "this cluster's ModelDeployment CRD is older than this chart's and would drop its fields: first run helm show crds <this chart> --version %s | kubectl apply --server-side --force-conflicts --field-manager=helm -f -" $.Chart.Version) }}
 {{- end }}
 {{- end }}
 {{- $settings := .Values.settings | default dict }}
@@ -702,7 +702,7 @@ otherwise every tag its engines serve. */}}
 {{- define "l8s.deploymentSpec" -}}
 {{- $root := index . 0 }}
 {{- $engine := index . 1 }}
-{{- $spec := dict "node" $engine.node "model" (include "l8s.modelObject" (list $root $engine.model)) "trustedFor" ($engine.tags | default list | uniq | sortAlpha) "engineService" (dict "name" $engine.service) }}
+{{- $spec := dict "nodeName" $engine.node "modelName" (include "l8s.modelObject" (list $root $engine.model)) "trustedFor" ($engine.tags | default list | uniq | sortAlpha) "engineService" (dict "name" $engine.service) }}
 {{- with $engine.hostKind }}
 {{- $_ := set $spec "hostKind" . }}
 {{- end }}

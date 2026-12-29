@@ -71,7 +71,7 @@ def ask(gateway: Lemonade, key: str, content: str) -> tuple[dict, str]:
 def placements() -> list[tuple[str, str]]:
     """Each ModelDeployment's name, and the node it places its engine on."""
     items = json.loads(kubectl("get", "modeldeployments", "-o", "json"))["items"]
-    return [(item["metadata"]["name"], item["spec"]["node"]) for item in items]
+    return [(item["metadata"]["name"], item["spec"]["nodeName"]) for item in items]
 
 
 def placed() -> dict[str, set[str]]:
