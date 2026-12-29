@@ -106,7 +106,9 @@ impl Events {
     fn take(&mut self, data: &[u8]) -> (String, Option<String>) {
         let mut text = String::new();
         self.pending.extend_from_slice(data);
-        while let Some(end) = self.pending.iter().position(|b| *b == b'\n') {
+        // A line ends at a carriage return, a line feed, or both; the empty line between a
+        // carriage return and its line feed is an event's end, which reads as nothing.
+        while let Some(end) = self.pending.iter().position(|b| matches!(b, b'\r' | b'\n')) {
             let line: Vec<u8> = self.pending.drain(..=end).collect();
             let Some(event) = String::from_utf8_lossy(&line)
                 .trim()
@@ -230,6 +232,13 @@ mod tests {
         let (mut printed, _) = events.take(&bytes[..split]);
         printed.push_str(&events.take(&bytes[split..]).0);
         assert_eq!(printed, "na\u{ef}ve \u{1f34b}");
+    }
+
+    #[test]
+    fn events_end_their_lines_with_a_carriage_return_alone_too() {
+        let mut events = Events::default();
+        let answer = "data: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\r\rdata: {\"choices\":[{\"delta\":{\"content\":\"2\"}}]}\r\n\r\n";
+        assert_eq!(events.take(answer.as_bytes()), ("42".to_owned(), None));
     }
 
     #[test]
