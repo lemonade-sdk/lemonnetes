@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures::channel::mpsc;
-use futures::{StreamExt, future};
+use futures::{Stream, StreamExt, future};
 use k8s_openapi::api::core::v1::{ConfigMap, Node, Pod};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
@@ -17,6 +17,7 @@ use kube::api::{DeleteParams, Patch, PatchParams, Preconditions};
 use kube::core::object::HasStatus;
 use kube::runtime::controller::{self, Action, Controller};
 use kube::runtime::events::{Event, EventType, Recorder, Reporter};
+use kube::runtime::reflector::Store;
 use kube::runtime::{WatchStreamExt, reflector, watcher};
 use kube::{Api, Client, Config, Resource, ResourceExt};
 use serde::de::DeserializeOwned;
@@ -77,24 +78,35 @@ async fn sweeps(control: Control) {
 }
 
 /// Holds control's writers while a gateway pod of its release older than `own` may still write,
-/// then lets them start; ends once they stop.
-async fn while_older(pods: Api<Pod>, own: String, control: Control) {
-    let (store, writer) = reflector::store();
-    let changes = watcher(pods, watcher::Config::default().labels(GATEWAYS))
-        .default_backoff()
-        .reflect(writer);
+/// and lets them run while none may; ends once they stop.
+async fn while_older<S>(changes: S, store: Store<Pod>, own: String, control: Control)
+where
+    S: Stream<Item = watcher::Result<watcher::Event<Pod>>>,
+{
     let mut changes = pin!(changes);
     while let Some(event) = changes.next().await {
         if matches!(event, Ok(watcher::Event::InitDone)) {
             break;
         }
     }
+    let mut stopped = pin!(control.until_stopped());
     loop {
         let now = Timestamp::now();
         let older = older(&store.state(), &own, now);
-        if older.is_empty() {
-            break;
-        }
+        // Pods created in the same second sort by name, so one already writing may meet an older
+        // one: it holds again.
+        let next = if older.is_empty() {
+            Writes::Live
+        } else {
+            Writes::Held
+        };
+        control.inner.writes.send_if_modified(|writes| {
+            let changes = *writes != Writes::Stopped && *writes != next;
+            if changes {
+                *writes = next;
+            }
+            changes
+        });
         let wake = older
             .into_iter()
             .flatten()
@@ -103,16 +115,9 @@ async fn while_older(pods: Api<Pod>, own: String, control: Control) {
         tokio::select! {
             _ = changes.next() => {}
             () = tokio::time::sleep(wake.unwrap_or_default()), if wake.is_some() => {}
+            () = &mut stopped => return,
         }
     }
-    control.inner.writes.send_if_modified(|writes| {
-        let held = *writes == Writes::Held;
-        if held {
-            *writes = Writes::Live;
-        }
-        held
-    });
-    control.until_stopped().await;
 }
 
 /// The gateway pods of `own`'s release older than it, by `creationTimestamp` and then name, that
@@ -241,8 +246,14 @@ impl Control {
         let mut tasks = JoinSet::new();
         if let Some(own) = pod.clone() {
             control.inner.writes.send_replace(Writes::Held);
-            let pods = Api::namespaced(client.clone(), namespace);
-            tasks.spawn(while_older(pods, own, control.clone()));
+            let (store, writer) = reflector::store();
+            let changes = watcher(
+                Api::namespaced(client.clone(), namespace),
+                watcher::Config::default().labels(GATEWAYS),
+            )
+            .default_backoff()
+            .reflect(writer);
+            tasks.spawn(while_older(changes, store, own, control.clone()));
         }
         tasks.spawn(mirror(
             Api::<User>::namespaced(client.clone(), namespace),
@@ -405,6 +416,9 @@ async fn reconcile<K: Judged>(
     object: Arc<K>,
     context: Arc<Context<K>>,
 ) -> Result<Action, kube::Error> {
+    if !context.control.live() {
+        return Ok(Action::requeue(RETRY));
+    }
     let held: Vec<&Condition> = object
         .status()
         .iter()
@@ -529,13 +543,14 @@ async fn configure_tools(
             "data": {"config.yaml": control.tools_config(&cluster_domain).to_string()},
         });
         // An apply of what the ConfigMap already holds writes nothing.
-        if let Err(error) = api
-            .patch(
-                &name,
-                &PatchParams::apply(FIELD_MANAGER).force(),
-                &Patch::Apply(patch),
-            )
-            .await
+        if control.live()
+            && let Err(error) = api
+                .patch(
+                    &name,
+                    &PatchParams::apply(FIELD_MANAGER).force(),
+                    &Patch::Apply(patch),
+                )
+                .await
         {
             tracing::event!(
                 tracing::Level::WARN,
@@ -564,7 +579,7 @@ mod tests {
     use k8s_openapi::jiff::{SignedDuration, Timestamp};
     use kube::core::Status;
     use kube::runtime::reflector::{self, store::Writer};
-    use kube::runtime::watcher;
+    use kube::runtime::{WatchStreamExt, watcher};
     use kube::{Api, Client, Config};
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -579,8 +594,8 @@ mod tests {
     };
     use crate::crd::{Model, ModelDeployment, Session, SessionSpec, Tool, User};
     use crate::facts::{
-        Control, PROBE_INTERVAL, PROBE_TIMEOUT, STALE_AFTER, Stores, api_failure, mirror, probe,
-        watch_failure,
+        Control, PROBE_INTERVAL, PROBE_TIMEOUT, STALE_AFTER, Stores, Writes, api_failure, mirror,
+        probe, watch_failure,
     };
 
     /// Control deleting sessions through `client`, with every kind but `EndpointSlice` listed.
@@ -924,6 +939,54 @@ mod tests {
                 && refused <= PROBE_INTERVAL + PROBE_TIMEOUT + STALE_AFTER + Duration::from_secs(1),
             "{refused:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_writing_pod_holds_again_once_a_pod_of_its_second_sorts_older() {
+        let client = Client::try_from(Config::new("http://127.0.0.1:1".parse().unwrap())).unwrap();
+        let (control, _) = control_through(client);
+        control.inner.writes.send_replace(Writes::Held);
+        let pod = |name: &str| {
+            serde_json::from_value::<Pod>(json!({
+                "metadata": {
+                    "name": name,
+                    "creationTimestamp": "2026-12-28T11:00:00Z",
+                    "labels": {"app.kubernetes.io/instance": "l8s"},
+                },
+                "status": {"phase": "Running"},
+            }))
+            .unwrap()
+        };
+        let (store, writer) = reflector::store();
+        let (events, received) = futures::channel::mpsc::unbounded();
+        let changes = received.reflect(writer);
+        tokio::spawn(super::while_older(
+            changes,
+            store,
+            "gw-z".to_owned(),
+            control.clone(),
+        ));
+        for event in [
+            watcher::Event::Init,
+            watcher::Event::InitApply(pod("gw-z")),
+            watcher::Event::InitDone,
+        ] {
+            events.unbounded_send(Ok(event)).unwrap();
+        }
+        let wait = |want: Writes| {
+            let mut state = control.inner.writes.subscribe();
+            async move {
+                tokio::time::timeout(Duration::from_secs(5), state.wait_for(|w| *w == want))
+                    .await
+                    .is_ok()
+            }
+        };
+        assert!(wait(Writes::Live).await, "alone, it writes");
+        // Created in the same second, gw-a sorts first by name, and writes once it starts.
+        events
+            .unbounded_send(Ok(watcher::Event::Apply(pod("gw-a"))))
+            .unwrap();
+        assert!(wait(Writes::Held).await, "both would write");
     }
 
     #[test]

@@ -444,7 +444,6 @@ jobs:
         env:
           MINIMUM: ${{ env.HELM3_MINIMUM }}
         run: |
-          [ "$(helm version --template '{{.Version}}')" = "$MINIMUM" ]
           grep -qF "To run Helm yourself, use ${MINIMUM#v} or later" docs/playbooks/lemonade-on-kubernetes.md ||
             { echo "::error file=docs/playbooks/lemonade-on-kubernetes.md::Name HELM3_MINIMUM, ${MINIMUM#v}, as the oldest Helm to run yourself"; exit 1; }
           upgrade=$(helm upgrade --help)

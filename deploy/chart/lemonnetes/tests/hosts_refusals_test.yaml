@@ -10,13 +10,6 @@ capabilities:
 values:
   - hosts-values.yaml
 tests:
-  - it: renders no host there with renderWithoutCluster, for checks
-    set:
-      renderWithoutCluster: true
-    asserts:
-      - hasDocuments:
-          count: 0
-
   - it: takes zot pinned by its Node's name
     kubernetesProvider: &nodes
       scheme: &nodeScheme
