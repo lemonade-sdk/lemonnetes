@@ -4,8 +4,11 @@ description: "Prototype: Lemonade's server on Kubernetes, on one host or several
 type: application
 version: 0.1.0-alpha.1
 kubeVersion: ">=1.36.0-0"
+home: https://github.com/lemonade-sdk/lemonnetes
+icon: https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/main/docs/assets/brand/mascot.svg
 sources:
   - https://github.com/lemonade-sdk/lemonnetes
+keywords: [lemonade, llm, inference, llama.cpp, gpu, amd, gateway]
 dependencies:
   - name: zot
     version: 0.1.136

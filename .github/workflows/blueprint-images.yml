@@ -12,8 +12,9 @@ defaults:
 
 jobs:
   # Each build runs twice, on two runners, so an image another build couldn't repeat byte for byte fails, since each
-  # blueprint's playbook builds its image on the operator's machine and checks it makes this digest. Nothing is
-  # published: the images hold Debian's GPL packages, whose sources a published image would have to offer.
+  # blueprint's playbook builds its image on the operator's machine and checks it makes this digest. A pull request
+  # that leaves an image's folder as main has it builds it once, cold, against the digest main's two builds pinned.
+  # Nothing is published: the images hold Debian's GPL packages, whose sources a published image would have to offer.
   image:
     name: Build the ${{ matrix.blueprint }} blueprint's ${{ matrix.image && format('{0} ', matrix.image) || '' }}image${{ matrix.again && ', again on another runner' || '' }}
     runs-on: ubuntu-24.04
@@ -41,12 +42,30 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      - name: Whether this runner builds the image
+        id: build
+        env:
+          EVENT: ${{ github.event_name }}
+          AGAIN: ${{ matrix.again }}
+        run: |
+          source .github/scripts/annotate-failures.sh 'Whether this runner builds the image'
+          context=deploy/blueprints/$BLUEPRINT/image${IMAGE:+/$IMAGE}
+          if [ "$EVENT" = pull_request ] && [ "$AGAIN" = false ] && git diff --quiet HEAD^1 HEAD -- "$context"; then
+            echo "This pull request leaves $context as main has it, so the other runner's cold build alone checks its digest" |
+              tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: BuildKit
+        if: steps.build.outputs.build
         timeout-minutes: 5
         run: docker buildx create --use --driver docker-container --driver-opt "image=$(grep -om1 'docker.io/moby/buildkit:[^ ]*' .github/pins/Dockerfile)" --bootstrap
 
       - name: Build the image for amd64, the only platform AMD's blueprint images are built for
+        if: steps.build.outputs.build
         run: |
+          source .github/scripts/annotate-failures.sh "Build the image for amd64, the only platform AMD's blueprint images are built for"
           mkdir "$RUNNER_TEMP/image"
           # A fixed time, not the commit's, so the digest moves only when what's in the image does.
           SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
@@ -57,10 +76,11 @@ jobs:
       # A pull request fails on what it adds to the image, against main's build of it; main's pushes and the nightly run
       # fail on every finding.
       - name: No HIGH or CRITICAL vulnerability with a fix that this change adds to the image, by Trivy, outside trivyignore.yaml
-        if: ${{ !matrix.again }}
+        if: ${{ !matrix.again && steps.build.outputs.build }}
         env:
           EVENT: ${{ github.event_name }}
         run: |
+          source .github/scripts/annotate-failures.sh 'No HIGH or CRITICAL vulnerability with a fix that this change adds to the image, by Trivy, outside trivyignore.yaml'
           context=deploy/blueprints/$BLUEPRINT/image${IMAGE:+/$IMAGE}
           base=
           if [ "$EVENT" = pull_request ]; then
@@ -82,6 +102,7 @@ jobs:
           .github/scripts/new-findings.sh "$scan" ${base:+"$base"}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.build.outputs.build
         with:
           name: ${{ matrix.again && 'again-' || '' }}${{ matrix.blueprint }}${{ matrix.image && format('-{0}', matrix.image) || '' }}-digest
           path: ${{ runner.temp }}/image/digest
@@ -103,15 +124,16 @@ jobs:
           pattern: "*-digest"
           path: ${{ runner.temp }}/digests
 
-      - name: Both digests of each image, and the one its playbook's build step checks for, in bash and PowerShell
+      - name: Both digests of each image, or the cold one where the pull request leaves its folder alone, and the one its playbook's build step checks for, in bash and PowerShell
         run: |
+          source .github/scripts/annotate-failures.sh "Both digests of each image, or the cold one where the pull request leaves its folder alone, and the one its playbook's build step checks for, in bash and PowerShell"
           failed=
-          for dir in "$RUNNER_TEMP"/digests/*-digest; do
-            name=${dir##*/}
+          for dir in "$RUNNER_TEMP"/digests/again-*-digest; do
+            name=${dir##*/again-}
             name=${name%-digest}
-            [[ $name != again-* ]] || continue
             built=$(cat "$dir/digest")
-            cmp "$RUNNER_TEMP/digests/again-$name-digest/digest" "$dir/digest"
+            first=$RUNNER_TEMP/digests/$name-digest/digest
+            [ ! -e "$first" ] || cmp "$first" "$dir/digest"
             lines=$(grep -F "l8s-bp-$name.tar index.json" docs/playbooks/blueprints/*.md)
             named=$(grep -o 'sha256:[0-9a-f]\{64\}' <<< "$lines" | sort -u)
             if [ "$named" != "$built" ]; then

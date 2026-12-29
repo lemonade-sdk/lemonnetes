@@ -16,7 +16,7 @@ zot:
   pvc:
     storage: 5Gi
 hostKinds:
-  cpu: {}
+  cpu: {backend: cpu}
 engines:
   - {name: finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 8192}
   - {name: finance-legal, model: Qwen3-0.6B, tags: [finance, legal], ctxSize: 4096}

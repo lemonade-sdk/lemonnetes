@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use gateway::server::mcp;
+use gateway::mcp;
 use libfuzzer_sys::fuzz_target;
 use serde_json::Value;
 use serde_json::value::RawValue;

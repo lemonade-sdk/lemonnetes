@@ -1,8 +1,9 @@
 coder:
   image:
-    # The chart's default tag, named so the lint job can hold it to the pins file's.
-    tag: v2.40.2
-    digest: sha256:16a783a01a206a836e1fce306786b49f54c75b772aeb0fe98cc95853d033fdb5
+    # The chart reads repo; Dependabot reads repository and the tag's digest.
+    repo: ghcr.io/coder/coder
+    repository: ghcr.io/coder/coder
+    tag: v2.40.2@sha256:16a783a01a206a836e1fce306786b49f54c75b772aeb0fe98cc95853d033fdb5
   env:
     - name: CODER_PG_CONNECTION_URL
       valueFrom:

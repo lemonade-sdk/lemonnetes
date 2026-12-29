@@ -9,20 +9,15 @@ Run the chart on another Kubernetes, on Windows, as a namespace admin, or from a
 
 The gateway's Service is a LoadBalancer, which stays Pending unless the cluster provides one. Without one, set `service.type` to `NodePort`, and give apps the node's address and port. Either way, add the address apps use to `tls.ipAddresses` or `tls.dnsNames`.
 
-| Distribution | LoadBalancer |
-| --- | --- |
-| K3s, Rancher Desktop | built in (ServiceLB), unless K3s was installed with `--disable=servicelb` |
-| RKE2 | `--enable-servicelb`, or MetalLB |
-| kubeadm | Cilium's LB IPAM, or MetalLB |
-| k0s | MetalLB |
-| kind | cloud-provider-kind |
-| minikube | `minikube tunnel` |
+- **K3s and Rancher Desktop:** built in (ServiceLB), unless K3s was installed with `--disable=servicelb`.
+- **RKE2, kubeadm, and k0s:** MetalLB, or RKE2's `--enable-servicelb`, or Cilium's LB IPAM on kubeadm.
+- **kind and minikube:** cloud-provider-kind for kind, and `minikube tunnel` for minikube.
 
 ## Windows
 
 On Windows, Lemonnetes runs on the CPU in Rancher Desktop, as the [Quickstart](quickstart.md#on-windows) installs it, with kubectl's and Helm's kubeconfig.
 
-l8s keeps its settings, such as the namespace and release, `lemonade` by default, in `%APPDATA%\l8s\config.json`; flags and `L8S_` variables override them. It keeps a chart or version only when you give one, with `--chart` or `L8S_CHART`, and `--version` or `L8S_CHART_VERSION`; otherwise `l8s install` and `l8s models` use the chart of the CLI's own release.
+l8s keeps its settings, such as the namespace and release, `lemonade` by default, in `%LOCALAPPDATA%\l8s\config.json`; flags and `L8S_` variables override them. It keeps a chart or version only when you give one, with `--chart` or `L8S_CHART`, and `--version` or `L8S_CHART_VERSION`; otherwise `l8s install` and `l8s models` use the chart of the CLI's own release.
 
 ## Install as a namespace admin
 
@@ -51,6 +46,8 @@ The namespace admin then installs with `--skip-crds --set clusterResources=false
 - `node`, from `kubectl get nodes`, and the addresses apps use, in `tls.ipAddresses` or `tls.dnsNames`.
 
 To remove the cluster-scoped objects after an uninstall, the cluster admin pipes the same `helm template` command into `kubectl delete -f -`.
+
+`helm uninstall` leaves the objects the chart's hooks made, as Helm always does. `kubectl delete namespace lemonade` removes those in the namespace, and `kubectl delete validatingadmissionpolicy,validatingadmissionpolicybinding l8s-lemonade-lemonade-lemonade-pods-first` the one cluster-scoped pair, named `l8s-<namespace>-<release>-lemonade-pods-first`. The download Job's finished pod keeps the models' volume in use, so to delete only the volume, first run `kubectl -n lemonade delete job lemonade-download`.
 
 ## The custom resource definitions as a chart
 
@@ -83,14 +80,6 @@ GitOps tools such as Argo CD render the chart without reading the cluster, so se
 - On the CPU, `devices: {}`. A null, as `--set devices=null` gives, doesn't survive in a custom resource's values, such as Argo CD's `valuesObject`, so the chart would ask for a GPU.
 - With tools, `tools.agentgateway.existingSecret`, and `clusterDNS.serviceIP`, from `kubectl -n kube-system get service -l k8s-app=kube-dns`.
 
-Every pull request's CI checks Argo CD 3.6.6 on kind, on the CPU with `backend: cpu`:
+CI checks Argo CD 3.6.6 on kind with `backend: cpu`. It can make the first install, or take over a release Helm installed with the same values. Deleting the Application, even with its resources, leaves the models' volume, as `helm uninstall` does. With a `backend` of `auto`, `rocm`, or `cuda`, each sync stops Lemonade while the download Job holds its devices ([engine builds, by backend](models.md#engine-builds-by-backend)).
 
-- It makes the first install, and takes over a release Helm installed with the same values.
-- Each later sync runs the download Job once. With no change, or an engine's context changed, Lemonade's pod stays, and stays ready.
-- Deleting the Application, even with its resources, leaves the models' volume and the models on it, as `helm uninstall` does.
-
-With a `backend` of `auto`, `rocm`, or `cuda`, each sync stops Lemonade while the download Job holds its devices ([engine builds, by backend](models.md#engine-builds-by-backend)): once on kind, for 19 s of a 50 s sync with no change.
-
-**Enable prune,** with `prune: true` under `syncPolicy.automated`, or `argocd app sync --prune`. Without it, a changed or removed engine leaves its old ModelDeployment, a removed model its Model, and the Application OutOfSync.
-
-Argo CD runs one host only: [several hosts](several-hosts.md#upgrade) need the Helm CLI or `l8s`.
+**Enable prune,** with `prune: true` under `syncPolicy.automated`, or `argocd app sync --prune`. Without it, a changed or removed engine leaves its old ModelDeployment, a removed model its Model, and the Application OutOfSync. Argo CD runs one host only: [several hosts](several-hosts.md#upgrade) need the Helm CLI or `l8s`.

@@ -17,11 +17,11 @@ body:
     id: setup
     attributes:
       label: Your setup
-      description: As much as you know of the chart's version, from `helm -n lemonade list`; the Kubernetes distribution; the OS; and the device and backend.
+      description: The output of `l8s --version` and `l8s status`, or the chart's version from `helm -n lemonade list` if you installed it with Helm; the Kubernetes distribution; the OS; and the device and backend.
       placeholder: K3s v1.37.2+k3s1, Ubuntu 24.04, Ryzen AI Max+ 395 on Vulkan
   - type: textarea
     id: logs
     attributes:
       label: Logs
-      description: With your namespace and release name in place of `lemonade`, Lemonade's, including the containers that download and check its models, from `kubectl -n lemonade logs deploy/lemonade --all-containers --prefix`; a download Job's, if `kubectl -n lemonade get jobs` lists one, from `kubectl -n lemonade logs job/lemonade-download`; and, with the gateway on, the gateway's, from `kubectl -n lemonade logs deploy/lemonade-gateway`. Remove API keys and conversation content first, here and above.
+      description: From `l8s logs lemonade --tail 200` and, with the gateway on, `l8s logs gateway --tail 200`; and if `l8s status` names a failed download, `l8s logs download --tail 200`. Remove API keys and conversation content first, here and above.
       render: text

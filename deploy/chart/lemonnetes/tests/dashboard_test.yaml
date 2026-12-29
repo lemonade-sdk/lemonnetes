@@ -12,13 +12,6 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: renders with values from a release that had no metrics, as --reuse-values keeps them
-    set:
-      metrics: null
-    asserts:
-      - hasDocuments:
-          count: 0
-
   - it: makes no dashboard without the gateway, whose metrics it shows
     set:
       gateway.enabled: false
@@ -81,11 +74,3 @@ tests:
       - equal:
           path: metadata.namespace
           value: "123"
-
-  - it: refuses the dashboard without Perses's namespace
-    set:
-      gateway.enabled: true
-      metrics.dashboard: true
-    asserts:
-      - failedTemplate:
-          errorPattern: "metrics.dashboard needs metrics.namespace"

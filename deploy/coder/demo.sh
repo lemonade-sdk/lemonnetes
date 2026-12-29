@@ -172,12 +172,14 @@ EOF
 # Sets issuer, the namespace that issued the key in agents' Secret $1, old, the key's ID, and session, that ID if its
 # Session there is live: one that expired or is being deleted may linger, with its key refused already.
 live_key() {
-  issuer=$(kubectl -n agents get secret "$1" -o jsonpath='{.metadata.annotations.l8s\.lemonade-server\.ai/namespace}' 2>/dev/null || true)
+  local secret
+  secret=$(kubectl -n agents get secret "$1" --ignore-not-found -o json) || exit 2
+  issuer=$(jq -b -r '.metadata.annotations["l8s.lemonade-server.ai/namespace"] // ""' <<< "$secret") || exit 2
   session=
-  if [ -n "$issuer" ] && kubectl get namespace "$issuer" >/dev/null 2>&1; then
-    old=$(kubectl -n agents get secret "$1" -o jsonpath='{.data.key}' | base64 -d | sha256sum | cut -d' ' -f1)
+  if [ -n "$issuer" ]; then
+    old=$(jq -b -r .data.key <<< "$secret" | base64 -d | sha256sum | cut -d' ' -f1) || exit 2
     session=$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" --ignore-not-found -o json |
-      jq -b -r 'select(.metadata.deletionTimestamp == null and (.spec.expiresAt | fromdateiso8601) > now) | .metadata.name')
+      jq -b -r 'select(.metadata.deletionTimestamp == null and (.spec.expiresAt | fromdateiso8601) > now) | .metadata.name') || exit 2
   fi
 }
 
@@ -271,37 +273,42 @@ echo "== PostgreSQL, the agents namespace, and Coder"
 kubectl create namespace coder --dry-run=client -o yaml | kubectl apply -f -
 kubectl label namespace coder pod-security.kubernetes.io/enforce=restricted l8s.lemonade-server.ai/on-server=true --overwrite
 # agents.yaml labels agents too, but after the check below, whose restarts need the label already.
-agents=$(kubectl get namespace agents --ignore-not-found -o name)
+agents=$(kubectl get namespace agents --ignore-not-found -o name) || exit 2
 [ -z "$agents" ] || kubectl label namespace agents l8s.lemonade-server.ai/on-server=true --overwrite
 # A host that ran a pod in coder or agents could read alice's key, or Coder's token, which starts pods that read it.
 off=
 if [ -n "$server" ]; then
   off=$(for ns in coder agents; do
-    kubectl -n "$ns" get pods -o jsonpath='{range .items[*]}{.metadata.namespace} {.metadata.name} {.spec.nodeName}{"\n"}{end}'
-  done | awk -v server="$server" 'NF == 3 && $3 != server')
+    kubectl -n "$ns" get pods -o jsonpath='{range .items[*]}{.metadata.namespace} {.metadata.name} {.spec.nodeName}{"\n"}{end}' || exit 2
+  done | awk -v server="$server" 'NF == 3 && $3 != server') || exit 2
 fi
-# An earlier version of the demo left this file from moving such pods until it had replaced alice's key.
-if [ -n "$off" ] || [ -f .demo/key-exposed ]; then
+# The mark stays until the keys are replaced, so a run after the pods moved, or after this one failed, still stops.
+[ -z "$off" ] || [ -z "$agents" ] || kubectl label namespace agents l8s.lemonade-server.ai/keys-exposed=true --overwrite >/dev/null
+exposed=
+[ -z "$agents" ] ||
+  exposed=$(kubectl get namespace agents -o jsonpath='{.metadata.labels.l8s\.lemonade-server\.ai/keys-exposed}') || exit 2
+if [ -n "$off" ] || [ -n "$exposed" ]; then
   {
     if [ -n "$off" ]; then
       echo "Pods run off the K3s server, $server, where their hosts could read alice's key or Coder's token:"
       awk '{print "  " $1 "/" $2 " on " $3}' <<< "$off"
-      echo "Move them, replace alice's key once they're gone, restart the workspaces with it, and run the demo again:"
     else
-      echo "An earlier run moved pods off the K3s server, whose hosts could read alice's key, but stopped before it replaced"
-      echo "the key, as .demo/key-exposed records. Replace it, restart the workspaces with it, and run the demo again:"
+      echo "An earlier run found pods off the K3s server, so their hosts could read the keys in agents."
     fi
+    keys=$(kubectl -n agents get secret -o name | sed -n 's|^secret/\(l8s-key-.*\)|\1|p') || exit 2
+    echo "Run these, which move any pods above, replace the keys once the pods are gone, restart the workspaces with" \
+      "the new keys, and clear the mark, then run the demo again:"
     for ns in coder agents; do
       pods=$(awk -v ns="$ns" '$1 == ns {printf " pod/%s", $2}' <<< "$off")
       [ -z "$pods" ] || echo "  kubectl -n $ns rollout restart deployment && kubectl -n $ns wait --for=delete$pods --timeout=5m"
     done
-    # A key that closed or expired works nowhere, and the demo's next run issues alice another.
-    for key in $(kubectl -n agents get secret -o name | sed -n 's|^secret/\(l8s-key-.*\)|\1|p'); do
+    for key in $keys; do
       live_key "$key"
-      [ -z "$session" ] || echo "  $l8s -n $issuer key rotate --as l8s-demo --as-group l8s:operators --secret agents/$key --expires 7d"
+      [ -z "$session" ] ||
+        echo "  $l8s -n $issuer key rotate --as l8s-demo --as-group l8s:operators --secret agents/$key --expires 7d"
     done
     echo "  kubectl -n agents rollout restart deployment"
-    [ ! -f .demo/key-exposed ] || echo "  rm .demo/key-exposed"
+    echo "  kubectl label namespace agents l8s.lemonade-server.ai/keys-exposed-"
     [ -z "$off" ] || echo "A pod whose local-path volume is bound to its host stays there until the volume's data moves."
   } >&2
   exit 2

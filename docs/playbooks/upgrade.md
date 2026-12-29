@@ -5,7 +5,7 @@ Bring a v0.1.0 install up to this release. Here's what changed, and what to do:
 - **Model names:** the catalog takes Lemonade's own names, and the chart refuses the old ones, so [rename them](#rename-the-models) first.
 - **vLLM models:** the chart refuses a `vllm` model without its checkpoint's `revision` and the SHA-256 of every file in its snapshot. Add them, as [Declare models](models.md#declare-models) says.
 - **Networks:** a new K3s cluster puts pods in 198.18.0.0/16 and Services in 198.19.0.0/17 ([why](../design.md#distributions-networkpolicy-and-windows)). A v0.1.0 cluster keeps 10.42.0.0/16 and 10.43.0.0/16, which K3s can't move, so `l8s install` without `--values` refuses it.
-- **Several hosts:** zot's default port moved from 30500 to 30050, and the chart refuses a release whose `registry.address` names 30500, since every host's `registries.yaml` pulls from it. Keep it with `zot.service.nodePort: 30500` in `upgrade.yaml` ([Upgrade](several-hosts.md#upgrade)).
+- **Several hosts:** zot's default port moved from 30500 to 30050, and the chart refuses a release whose `registry.address` names 30500, since every host's `registries.yaml` pulls from it. Keep it in `upgrade.yaml`, as [Upgrade](several-hosts.md#upgrade) shows.
 - **GPU isolation:** where engines of more than one set of tags share a host with an amdgpu GPU, Lemonade's pod now starts only once amdgpu's `enforce_isolation` is 1 ([why](../security.md#threats)). Before upgrading, write `ACTION=="add|bind", SUBSYSTEM=="pci", DRIVER=="amdgpu", TEST=="enforce_isolation", TEST=="run_cleaner_shader", PROGRAM=="/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation", ATTR{enforce_isolation}="%c"` to `/etc/udev/rules.d/90-gpu-isolation.rules` on the host, and set it now with `for d in /sys/class/drm/card*/device; do [ -e "$d/run_cleaner_shader" ] && [ -e "$d/enforce_isolation" ] || continue; v=$(sed s/[0-3]/1/g "$d/enforce_isolation"); echo "$v" | sudo tee "$d/enforce_isolation"; done`.
 - **Slim image:** Lemonade's pods run Lemonnetes's slim image, except with a vLLM engine ([why](../design.md#lemonades-image)). To keep Lemonade's own, add `slim: false` to your upgrade's values.
 - **`top_k`:** the chart and Kubernetes refuse a `top_k` above 4294967295 in a model's `sampling` or `thinkingSampling`, so lower it in `upgrade.yaml`.
@@ -83,9 +83,13 @@ curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://gith
 ```
 
 ```powershell
-curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-windows-amd64.exe
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\l8s" | Out-Null
+Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force
 .\l8s.exe install --values upgrade.yaml --allow-removal
 ```
+
+On Windows, l8s now keeps its settings in `%LOCALAPPDATA%\l8s`, not `%APPDATA%\l8s`, so the `New-Item` and `Move-Item` lines move v0.1.0-alpha's there first.
 
 `--allow-removal` lets it remove the old names, and their engines, which its first step lists. It ends with `l8s: upgraded lemonade with the values given.` With a `backend` of `auto`, `rocm`, or `cuda`, Lemonade stops while the download Job installs the new engine builds; with `cpu` or `vulkan`, it serves until it restarts onto them.
 

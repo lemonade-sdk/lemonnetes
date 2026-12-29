@@ -1,7 +1,7 @@
 {{- if .Values.models }}
 {{- /* With hostKinds, an upgrade runs this Job, which pushes as l8s-push, before it applies that credential. */}}
 {{- if and .Release.IsUpgrade .Values.hostKinds (not (lookup "v1" "Secret" .Release.Namespace "l8s-registry-push")) }}
-{{- fail "this release predates the download Job's own registry credential, as one that gave registry.existingSecret does, and an upgrade runs that Job before it creates the credential: uninstall it, which keeps its models' volume and zot's images, then install, as docs/playbooks/several-hosts.md's section Upgrade says" }}
+{{- fail "this release predates the download Job's own registry credential, and an upgrade runs that Job before it creates the credential: uninstall it, which keeps its models' volume and zot's images, then install, as docs/playbooks/several-hosts.md's section Upgrade says" }}
 {{- end }}
 {{- $engines := list }}
 {{- if not .Values.hostKinds }}
@@ -14,7 +14,14 @@ on one host, it installs the builds under their key beside a serving Lemonade, h
 stopped, only for builds that Lemonade picks by the devices it sees. */}}
 {{- $devices := ternary (include "l8s.devices" . | fromJson) (dict) (and (not .Values.hostKinds) $builds.changed) }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $devices }}
-{{- $requests := (.Values.resources).requests | default dict }}
+{{- $requests := deepCopy ((.Values.resources).requests | default dict) }}
+{{- /* Measured peaks: a core, and about 330 MiB the kernel can't reclaim. No limit, as the page cache it fills is
+reclaimable; a limit set alone is its request, and a larger default request would be refused. */}}
+{{- range $resource, $quantity := dict "cpu" "250m" "memory" "512Mi" }}
+{{- if not (or (hasKey $requests $resource) (hasKey $limits $resource)) }}
+{{- $_ := set $requests $resource $quantity }}
+{{- end }}
+{{- end }}
 {{- /* Argo CD runs these once per sync, in wave 1: after zot, with the models' volume, and before Lemonade. */}}
 apiVersion: v1
 kind: ConfigMap
@@ -68,7 +75,7 @@ data:
   {{- $_ := set $files "registry-ca.crt" (b64dec .) }}
   {{- end }}
   {{- end }}
-  {{- omit $files "defaults.json" | toYaml | nindent 2 }}
+  {{- omit $files "defaults.json" "import.json" | toYaml | nindent 2 }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -128,8 +135,6 @@ metadata:
   labels:
     {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
-    {{- /* The revision whose hook it is, which l8s reads a failed upgrade's download by. */}}
-    l8s.lemonade-server.ai/revision: {{ .Release.Revision | quote }}
   annotations:
     helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "0"
@@ -236,7 +241,7 @@ spec:
               repository moves aside when its snapshot isn't the pinned revision, or when a file differs in a snapshot
               directory Lemonade lists, as vllm's, which counts as downloaded while it stands. Lemonade may be serving it,
               so if this run fails, each moves back, and a failed replacement leaves the volume as it was. */}}
-              {{- include "l8s.checkPins" . | nindent 14 }}
+              {{- include "l8s.script" (list . "check-pins.sh" dict) | nindent 14 }}
               aside=/var/lib/lemonade/l8s/aside
               restore() {
                 [ -s "$aside.txt" ] || return 0
@@ -301,7 +306,7 @@ spec:
               touch "$LEMONADE_CACHE_DIR/l8s-downloaded"
               {{- end }}
               {{- if .Values.hostKinds }}
-              {{- include "l8s.pack" (list . "images.txt") | nindent 14 }}
+              {{- include "l8s.script" (list . "pack.sh" (dict "L8S_LIST" "images.txt")) | nindent 14 }}
               {{- end }}
           env:
             - name: HOME
@@ -320,7 +325,6 @@ spec:
             {{- end }}
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
-          {{- if or $requests $limits }}
           resources:
             {{- with $requests }}
             requests:
@@ -330,7 +334,6 @@ spec:
             limits:
               {{- toYaml . | nindent 14 }}
             {{- end }}
-          {{- end }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
             {{- if .Values.huggingFace.existingSecret }}

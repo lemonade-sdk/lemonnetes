@@ -218,6 +218,17 @@ tests:
         documentSelector:
           path: metadata.name
           value: lemonade-start
+      # lets the stop Job read only the Deployments it stops
+      - contains:
+          path: rules
+          content:
+            apiGroups: [apps]
+            resources: [deployments]
+            resourceNames: [lemonade-host-c, lemonade-host-e]
+            verbs: [get]
+        documentSelector:
+          path: kind
+          value: Role
 
   - it: refuses an upgrade that builds for ROCm from a release before the ROCm build Jobs' credential, which the upgrade would apply only after them
     template: build.yaml
@@ -255,23 +266,7 @@ tests:
           data: {username: bDhzLXJvY20tcHVzaA==, password: cHVzaA==}
     asserts:
       - failedTemplate:
-          errorPattern: "this release predates the download Job's own registry credential, as one that gave registry.existingSecret does, and an upgrade runs that Job before it creates the credential: uninstall it"
-
-  - it: lets the stop Job read only the Deployments it stops
-    template: scale.yaml
-    release:
-      upgrade: true
-    asserts:
-      - contains:
-          path: rules
-          content:
-            apiGroups: [apps]
-            resources: [deployments]
-            resourceNames: [lemonade-host-c, lemonade-host-e]
-            verbs: [get]
-        documentSelector:
-          path: kind
-          value: Role
+          errorPattern: "this release predates the download Job's own registry credential, and an upgrade runs that Job before it creates the credential: uninstall it"
 
   - it: on a first install, stops the building host for its build, and starts every host
     template: scale.yaml

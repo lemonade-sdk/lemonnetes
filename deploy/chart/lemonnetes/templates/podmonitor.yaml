@@ -1,13 +1,10 @@
-{{- if ((.Values.metrics).podMonitor).enabled }}
-{{- if .Values.gateway.enabled }}
-{{- fail "metrics.podMonitor.enabled scrapes Lemonade's pod with its api-key, which only the gateway reaches: with the gateway, set metrics.gatewayPodMonitor=true, which reads Lemonade's metrics through it with no key, and metrics.podMonitor.enabled=false" }}
-{{- end }}
+{{- if .Values.metrics.podMonitor.enabled }}
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata:
   name: {{ .Release.Name }}
   labels:
-    {{- merge (deepCopy (((.Values.metrics).podMonitor).labels | default (dict))) (include "l8s.labels" . | fromYaml) | toYaml | nindent 4 }}
+    {{- merge (deepCopy (.Values.metrics.podMonitor.labels | default (dict))) (include "l8s.labels" . | fromYaml) | toYaml | nindent 4 }}
 spec:
   selector:
     matchLabels:
@@ -19,10 +16,7 @@ spec:
           name: {{ .Values.apiKey.existingSecret | default (printf "%s-api-key" .Release.Name) }}
           key: api-key
 {{- end }}
-{{- if and .Values.gateway.enabled ((.Values.metrics).gatewayPodMonitor) }}
-{{- if not .Values.metrics.namespace }}
-{{- fail "metrics.gatewayPodMonitor needs metrics.namespace, your Prometheus's namespace, whose pods alone reach the gateway's metrics" }}
-{{- end }}
+{{- if and .Values.gateway.enabled .Values.metrics.gatewayPodMonitor }}
 {{- /* Only against a cluster: its discovery, which anyone may read, lists each kind, as v1/ServiceAccount; helm template and lint list API versions alone. */}}
 {{- if and (.Capabilities.APIVersions.Has "v1/ServiceAccount") (not (and (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PodMonitor") (.Capabilities.APIVersions.Has "monitoring.coreos.com/v1/PrometheusRule"))) }}
 {{- fail "metrics.gatewayPodMonitor needs the Prometheus Operator, whose PodMonitor and PrometheusRule (monitoring.coreos.com/v1) this cluster doesn't serve: install it as docs/playbooks/dashboards.md says, then install again, or set metrics.gatewayPodMonitor=false" }}
@@ -33,7 +27,7 @@ kind: PodMonitor
 metadata:
   name: {{ .Release.Name }}-gateway
   labels:
-    {{- merge (deepCopy (((.Values.metrics).podMonitor).labels | default (dict))) (include "l8s.gatewayLabels" . | fromYaml) | toYaml | nindent 4 }}
+    {{- merge (deepCopy (.Values.metrics.podMonitor.labels | default (dict))) (include "l8s.gatewayLabels" . | fromYaml) | toYaml | nindent 4 }}
 spec:
   selector:
     matchLabels:
@@ -52,7 +46,7 @@ kind: PrometheusRule
 metadata:
   name: {{ .Release.Name }}-gateway
   labels:
-    {{- merge (deepCopy (((.Values.metrics).podMonitor).labels | default (dict))) (include "l8s.gatewayLabels" . | fromYaml) | toYaml | nindent 4 }}
+    {{- merge (deepCopy (.Values.metrics.podMonitor.labels | default (dict))) (include "l8s.gatewayLabels" . | fromYaml) | toYaml | nindent 4 }}
 spec:
-  {{- .Files.Get "files/alerts.yaml" | fromYaml | toYaml | nindent 2 }}
+  {{- .Files.Get "files/alerts.yaml" | replace "lemonade/lemonade-gateway" (printf "%s/%s-gateway" .Release.Namespace .Release.Name) | fromYaml | toYaml | nindent 2 }}
 {{- end }}

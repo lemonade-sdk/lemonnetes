@@ -4,25 +4,28 @@ Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s
 
 ## Errors from the gateway
 
-`error.code` says why; on `/v1/messages`, `error.message` starts with it. Other codes, such as `model_load_error`, are Lemonade's own.
+`error.code` says why; on `/v1/messages`, `error.message` starts with it. Other codes, such as `model_load_error`, are Lemonade's own. The answer's `x-request-id` header finds its request's audit lines, as their `trace_id`.
 
 | Status | Codes | Cause and fix |
 | --- | --- | --- |
-| 401 | `invalid_api_key` | The key is missing, closed, or expired, or its User was deleted; the gateway's log says which. Send it as `Authorization: Bearer <key>` or `x-api-key: <key>`, or issue a new one |
+| 401 | `invalid_api_key` | The key is missing, closed, or expired, or its User was deleted. Send it as `Authorization: Bearer <key>` or `x-api-key: <key>`, or issue a new one |
 | 403 | `no_deployment_for_label`, `label_exceeds_clearance` | No engine serves that model at the key's exact tags, or the tags exceed the User's clearance. Add an engine, or issue a key with the right tags |
-| 403 | `unknown_deployment`, `deployment_serves_other_label`, `deployment_serves_other_model`, `request_cut` | The engine was deleted, retagged, or replaced, as by an upgrade that changes `engines`. Retry |
+| 403 | `unknown_deployment`, `deployment_serves_other_label`, `deployment_serves_other_model`, `request_cut`, `node_not_trusted` | The engine was deleted, retagged, or replaced, as by an upgrade that changes `engines`, or its host stopped being trusted for the key's tags. Retry |
+| 403 | `denied` | The key may not use that model. Use one that `/v1/models` lists |
 | 400 | `operator_field`, `stored_state`, `unsupported_input`, `missing_model`, `invalid_model`, `invalid_json`, `invalid_body`, `duplicate_field`, `too_many_fields`, `nesting_too_deep` | Fix the field the message names. A body has each field once, at most 128, nested at most 64 deep |
 | 400 | `field_not_served`, `invalid_form` | Send only the fields the message lists. Send speech to text as `multipart/form-data`, with the audio as `file` |
 | 400 | `field_out_of_range` | Bring the field the message names into its range, as the number or text it is |
+| 400 | `template_argument` | Send `chat_template_kwargs` only at the top level, with only `enable_thinking`, true or false. An operator sets a model's other chat template arguments in its `llamacpp_args` |
 | 400 | `prompt_control` | Take `sd_cpp_extra_args` out of the image's prompt |
 | 400 | `system_role` | On `/v1/messages`, put system text in the top-level `system` field, not `messages` |
-| 400 | none, and no body | The gateway can't read the request as HTTP, as with a stray carriage return in a header. Its log says why, at warn |
+| 400 | none, and no body | The gateway can't read the request as HTTP, as with a stray carriage return in a header |
 | 404 | `route_not_served` | The gateway doesn't serve that path. The message lists those it does |
 | 404 | `model_not_found` | `/v1/models/{id}` names no model the key's tags may use. `/v1/models` lists those |
 | 405 | `method_not_allowed` | Send `/v1/models` as GET, `/mcp` as POST or DELETE, and other paths as POST |
 | 408, 413 | `body_timeout`, `body_too_large` | Send the body within 30 seconds, and under 16 MiB |
-| 429, 503 | `engine_busy`, `user_bodies_busy`, `gateway_busy` | The engine's slots and queue are full, or the person's or gateway's share of request bodies is ([bounds](../design.md#bounds-before-and-after-the-key)). Retry after `Retry-After` |
-| 502 | `engine_unreachable`, `engine_timeout`, `engine_answer_truncated`, `engine_answer_unreadable` | Lemonade stopped, hung, or answered what the gateway can't read, such as unstreamed JSON past 8 MiB. `l8s logs` shows why |
+| 429 | `user_bodies_busy` | The person's share of request bodies is full, across their keys ([bounds](../design.md#bounds-before-and-after-the-key)). Retry after `Retry-After` |
+| 503 | `engine_busy`, `gateway_busy` | The engine's slots and queue are full, or the gateway's share of request bodies is ([bounds](../design.md#bounds-before-and-after-the-key)). Retry after `Retry-After` |
+| 502, 504 | `engine_unreachable`, `engine_timeout`, `engine_answer_truncated`, `engine_answer_unreadable` | Lemonade stopped, hung (504), or answered what the gateway can't read, such as unstreamed JSON past 8 MiB. `l8s logs` shows why |
 | Lemonade's status | `engine_error` | Lemonade answered a failure with no JSON body to say why. `l8s logs` shows why |
 | 502 | `engine_misconfigured` | Lemonade refused the gateway's key, or didn't know the engine. After replacing Lemonade's keys, restart the gateway |
 | 503 | `deployment_not_ready`, `node_not_ready`, `not_ready`, `unavailable` | The engine or gateway is starting or stopped. Retry after `Retry-After`; `l8s status` shows each engine's readiness, and why |
@@ -30,15 +33,16 @@ Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s
 | 400 on `/mcp` | `batch_not_served`, `method_not_served`, `invalid_message` | Send one JSON-RPC message per request, with a method the message lists |
 | 404, 503 on `/mcp` | `tools_not_enabled`, `no_tools` | [Turn tools on](shared-tools.md#turn-tools-on), or wait for a Tool to be served |
 | 200 on `/mcp` | `too_many_tool_calls` | The key has 2 tool calls running. Try again once one ends |
+| 403 on `/mcp` | `origin_not_allowed` | The request carried an `Origin` header, as a page in a browser sends, and no browser's client is served. Call `/mcp` from an app |
 | 403, 404 on `/mcp` | `session_of_another_key`, `session_not_found` | An MCP session belongs to the key that began it, and ends after 30 minutes unused, or at a gateway restart. Begin another |
-| 502 on `/mcp` | `tools_unreachable`, `tools_timeout` | agentgateway didn't answer. `kubectl -n lemonade logs deploy/lemonade-agentgateway` shows why |
+| 502, 504 on `/mcp` | `tools_unreachable`, `tools_timeout` | agentgateway didn't answer, or not within 10 minutes. `kubectl -n lemonade logs deploy/lemonade-agentgateway` shows why |
 | 500 | `internal_error`, `unknown_request`, `request_not_unstarted`, `request_not_started` | A gateway bug. Retry, then report it with `l8s logs gateway` |
 
 ## Problems and fixes
 
 ### Apps fail with an expired certificate
 
-`l8s status` shows when it expires. Upgrade for a new one:
+`l8s status` shows when it expires. With your own Secret, from `tls.existingSecret`, renew the certificate in it; the gateway serves the new one within minutes, with no restart. With cert-manager's, check the Certificate's events. With the chart's own, upgrade for a new one:
 
 ```bash
 helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values
@@ -48,21 +52,15 @@ Then give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#g
 
 ### An app in a namespace `l8s connect` set up fails to verify the gateway's certificate
 
-The certificate reaches only pods made after `l8s connect`, in containers that don't set `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, or `NODE_EXTRA_CA_CERTS` themselves.
-
-**Fix:** restart the app's pods. After the gateway's certificate changes, run `l8s connect` again first. An app that reads none of those needs `/etc/l8s-ca-bundle/ca.crt` in its own CA setting.
+The certificate reaches only pods made after `l8s connect`, in containers that don't set their own TLS variables ([which](connect-apps.md#apps-in-the-cluster)). **Fix:** restart the app's pods. After the gateway's certificate changes, run `l8s connect` again first. An app that reads none of them needs `/etc/l8s-ca-bundle/ca.crt` in its own CA setting.
 
 ### Every request gets 503 `unavailable` after the API server's address changed
 
-The chart reads the API server's address, and the node's for its own certificate, at each install and upgrade. DHCP can change them; a fixed address avoids this.
-
-**Fix:** upgrade:
+The chart reads the API server's address, and the node's for its own certificate, at each install and upgrade. DHCP can change them; a fixed address avoids this. **Fix:** upgrade, then, if the certificate changed, give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5):
 
 ```bash
 helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values
 ```
-
-If the certificate changed, give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5).
 
 ### The pod stays Pending
 
@@ -77,7 +75,7 @@ kubectl get node -o jsonpath='{.items[0].status.allocatable}'
 
 `l8s logs download` says why, and [Declare models](models.md#declare-models) covers each failure. Lemonade keeps serving the previous models, unless the upgrade stopped it to install engine builds that need its devices.
 
-`l8s install --values` and `l8s models add` print the download Job's failing lines, then roll back to the last revision that deployed. If that rollback fails too, l8s prints the one to run.
+`l8s install --values` and `l8s models add` run Helm with `--rollback-on-failure`, so Helm rolls back to the last revision that deployed, and l8s prints the download Job's failing lines.
 
 **Fix:** fix the values and upgrade again. Or roll back to the revision before the failed one, which downloads the previous models and starts Lemonade. With `3` before a failed `4`:
 
@@ -89,34 +87,21 @@ helm -n lemonade rollback lemonade 3
 Good to know:
 
 - **Name the revision:** `helm rollback` without one fails after a failed upgrade on Helm 3, and on Helm 4 before 4.2.0.
-- **l8s rolls nothing back** with `HELM_DRIVER` set to `configmap` or `sql`, or once another operation has made a newer revision.
 - **The Job retries** failures twice, within Helm's `--timeout`, except a pin's.
 - **A recipe that needs a device the Job lacks,** such as `flm` without an NPU, fails to import.
 - **A failed `lemonade-stop` Job's** log says why.
 
 ### `helm rollback --wait` times out with "Service lemonade-lemonade has no ready endpoint"
 
-A chart before 0.2.0 made that revision, which leaves Lemonade stopped until a Job that runs after Helm's wait starts it.
-
-**Fix:** roll back without `--wait`, which ends with Lemonade serving.
-
-### Lemonade says it's in offline mode
-
-It serves only declared models, and refuses `lemonade pull`. [Declare the model](models.md#declare-models).
+A chart before 0.2.0 made that revision, which leaves Lemonade stopped until a Job that runs after Helm's wait starts it. **Fix:** roll back without `--wait`, which ends with Lemonade serving.
 
 ### `helm install --wait` fails with "PVC is not Bound", or times out on the models' volume or a ModelDeployment
 
-With several hosts, Helm 3, or a chart before 0.2.0, an install's download runs only after Helm stops waiting. On K3s's and kind's default storage, a volume binds when a pod first uses it.
-
-**Fix:** install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
+With several hosts, Helm 3, or a chart before 0.2.0, an install's download runs only after Helm stops waiting. On K3s's and kind's default storage, a volume binds when a pod first uses it. **Fix:** install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
 
 ```bash
 helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values
 ```
-
-### `helm install` stops with "Set deviceGroups"
-
-Pass the host groups that open the GPU's device files: `--set "deviceGroups={$(getent group render | cut -d: -f3)}"`.
 
 ### `helm install` or `helm upgrade` stops with "chart requires kubeVersion"
 
@@ -124,7 +109,7 @@ Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`).
 
 **Fix:** upgrade K3s one minor version at a time, the server first, then each other host to the server's version. Give K3s's install script each host's settings, or it drops them, the [hardening](../security.md#the-clusters-own-hardening) among them:
 
-- **Where `l8s install` installed K3s,** run a newer release's `l8s install` with the options you installed with. On a server with [several hosts](several-hosts.md), give it at least one install option, such as `--cpu` or `--device-groups`: with none, it leaves K3s as it is.
+- **Where `l8s install` installed K3s,** run a newer release's `l8s install` with the options you installed with. On a server with [several hosts](several-hosts.md), give it at least one install option, such as `--cpu` or `--audit-days`: with none, it leaves K3s as it is.
 - **Where the several-hosts playbook installed it,** rerun K3s's install script with a newer `INSTALL_K3S_VERSION` ([Set up the hosts](several-hosts.md#set-up-the-hosts) step 3).
 - **On a host `l8s join` added,** rerun the script with the agent's command line and environment file:
 
@@ -137,9 +122,7 @@ Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`).
 
 ### `l8s join` stops with "K3s's agent hasn't joined, and keeps trying"
 
-The message names a log that says why, such as an expired join token, or port 6443 closed between the hosts.
-
-**Fix:** once the port opens, the host joins. For an expired token, run `l8s join` again and follow what it says, with a new token from the server.
+The message names a log that says why, such as an expired join token, or port 6443 closed between the hosts. **Fix:** once the port opens, the host joins. For an expired token, run `l8s join` again and follow what it says, with a new token from the server.
 
 ### The download Job fails with "Couldn't resolve host name"
 
@@ -164,9 +147,7 @@ kubectl -n kube-system rollout restart deploy/coredns
 
 ### A computer on a VPN or Wi-Fi gets no replies from a host, SSH included
 
-Its address falls in a pod, Service, or Docker network on the host, which routes the replies there, as `ip route` shows.
-
-**Fix:** move Docker's networks as [Keep Docker's networks off clients' addresses](several-hosts.md#keep-dockers-networks-off-clients-addresses) says.
+Its address falls in a pod, Service, or Docker network on the host, which routes the replies there, as `ip route` shows. **Fix:** move Docker's networks as [Keep Docker's networks off clients' addresses](several-hosts.md#keep-dockers-networks-off-clients-addresses) says.
 
 ### The port-forward fails
 
@@ -176,11 +157,7 @@ Another program holds port 13308. Forward another local port, and use it in the 
 l8s forward --port 13309
 ```
 
-For Open WebUI's `kubectl port-forward`, a lone `[::1]` line, or an error, means another program has port 8080: press Ctrl+C, run it again with `18080:80`, and open port 18080.
-
-### Apps get "connection refused" after an upgrade or restart, without the gateway
-
-The port-forward ended with the old pod. Start it again.
+For Open WebUI's `kubectl port-forward`, a lone `[::1]` line, or an error, means another program has port 8080: press Ctrl+C, run it again with `18080:80`, and open port 18080. Without the gateway, apps get "connection refused" once an upgrade or restart ends the port-forward with the old pod: start it again.
 
 ### Requests are slow, or get `engine_busy`
 
@@ -190,13 +167,7 @@ The port-forward ended with the old pod. Start it again.
 
 Lemonade sizes the context itself: on a Strix Halo, Qwen3-4B-Instruct-2507 took about 39 GiB, against under 4 GiB at 8,192 tokens.
 
-**Fix:** try a size first:
-
-```bash
-l8s models load Qwen3-4B-Instruct-2507-GGUF --ctx-size 8192
-```
-
-To keep it, set an engine's `ctxSize`, or every model's size in a values file, such as `ctx.yaml`:
+**Fix:** set an engine's `ctxSize`, or every model's size in a values file, such as `ctx.yaml`:
 
 ```yaml
 settings:
@@ -209,33 +180,25 @@ l8s install --values ctx.yaml
 
 ### The pod restarts when it loads a model
 
-If `l8s status` shows `last ended OOMKilled`, Lemonade sized the context past the pod's memory limit, or a containerized node's.
+If `l8s status` shows `last ended OOMKilled`, Lemonade sized the context past the pod's memory limit, or a containerized node's. `l8s logs --previous` shows the log up to the kill.
 
 **Fix:** set a smaller one, as `ctx.yaml` above does.
 
 ### A model's engines stay unregistered, or every engine on a host stops serving
 
-A model's file changed after its download. Before its engines register, that model's engines stay unregistered, with the reason `NotRegistered` in `kubectl -n lemonade get modeldeployments -o wide`, while the pod's other engines serve on. Changed while its engines serve, it takes every engine on that Lemonade out of rotation until the files match again, since Lemonade can't unregister an engine.
-
-**Fix:** check the pin, or rerun `l8s install` with your install's flags, such as `--cpu`, to download it again.
+A model's file changed after its download. Before its engines register, they stay unregistered, with the reason `NotRegistered` in `kubectl -n lemonade get modeldeployments -o wide`. Changed while they serve, it takes every engine on that Lemonade out of rotation until the files match again. **Fix:** check the pin, or rerun `l8s install` with your install's flags, such as `--cpu`, to download it again.
 
 ### K3s stops after a restore
 
-Without the archive's token, K3s stops with `bootstrap data already found and encrypted with different token`. Over a folder a server already ran from, it stops, naming files "newer than datastore".
-
-**Fix:** restore into an empty folder, with the token from the same archive, as [Back up and restore](lemonade-on-kubernetes.md#k3ss-datastore) does.
+Without the archive's token, K3s stops with `bootstrap data already found and encrypted with different token`. Over a folder a server already ran from, it stops, naming files "newer than datastore". **Fix:** restore into an empty folder, with the token from the same archive, as [Back up and restore](lemonade-on-kubernetes.md#k3ss-datastore) does.
 
 ### Every upgrade and rollback fails after the Prometheus Operator's CRDs are removed
 
-The chart's PodMonitor needs them. Turn the monitor off, with `metrics: {podMonitor: {enabled: false}}` in an upgrade, before you remove them.
-
-**Fix:** apply the PodMonitor CRD again, then upgrade with the monitor off.
+The chart's PodMonitor needs them. **Fix:** apply the PodMonitor CRD again, then upgrade with `metrics: {podMonitor: {enabled: false}}`.
 
 ### A model runs on the CPU, though the host has a GPU
 
-With `backend=auto`, Lemonade picks the best llama.cpp build on the volume, and a lone CPU build stays in use.
-
-**Fix:** set the backend, and the pod's GPU if needed, in a values file such as `gpu.yaml`:
+With `backend=auto`, Lemonade picks the best llama.cpp build on the volume, and a lone CPU build stays in use. **Fix:** set the backend, and the pod's GPU if needed, in a values file such as `gpu.yaml`:
 
 ```yaml
 backend: vulkan
@@ -249,15 +212,9 @@ l8s install --values gpu.yaml
 
 After an install with `--cpu`, run `l8s install` without it first, then set `backend: auto` and `devices: {amd.com/gpu: 1}`.
 
-### An install or upgrade fails with "the engines on host … take … MiB of GPU memory, more than its gpuMemoryMiB"
-
-The release is unchanged. [On a GPU](models.md#on-a-gpu) shows how each engine is counted, and how to fit them.
-
 ### After a reboot, a Lemonade pod shows `UnexpectedAdmissionError`
 
-It started before AMD's device plugin offered the GPU again. A replacement pod runs.
-
-**Fix:** remove the failed one:
+It started before AMD's device plugin offered the GPU again. A replacement pod runs. **Fix:** remove the failed one:
 
 ```bash
 kubectl -n lemonade delete pod --field-selector=status.phase=Failed
@@ -265,9 +222,7 @@ kubectl -n lemonade delete pod --field-selector=status.phase=Failed
 
 ### The GPU's memory stays taken after `sudo systemctl stop k3s`
 
-Stopping K3s leaves its pods running, engines included.
-
-**Fix:** stop them, keeping the cluster's data:
+Stopping K3s leaves its pods running, engines included. **Fix:** stop them, keeping the cluster's data:
 
 ```bash
 sudo /usr/local/bin/k3s-killall.sh
@@ -275,22 +230,12 @@ sudo /usr/local/bin/k3s-killall.sh
 
 ### `kubectl` says K3s's certificate has expired
 
-K3s's certificates last a year, and K3s renews them only when it starts within 120 days of their end.
-
-**Fix:** run `sudo systemctl restart k3s` in that window each year.
+K3s's certificates last a year, and K3s renews them only when it starts within 120 days of their end. **Fix:** run `sudo systemctl restart k3s` in that window each year.
 
 ### The host's disk fills up
 
-K3s keeps the volume under `/var/lib/rancher/k3s/storage` by default, its size unenforced.
-
-**Fix:** remove unneeded models from `models`, and upgrade. Or install K3s with `--default-local-storage-path` on a larger disk.
-
-K3s's audit log takes about 0.076 GB a day on an idle install, at most 2.2 GB over its default 14 days. Each day more that `l8s install --audit-days` keeps may take up to 0.15 GB; reruns keep the number.
+K3s keeps the volume under `/var/lib/rancher/k3s/storage` by default, its size unenforced. Its audit log takes about 0.076 GB a day idle, at most 2.2 GB over its default 14 days; each day more that `l8s install --audit-days` keeps may take up to 0.15 GB. **Fix:** remove unneeded models from `models`, and upgrade. Or install K3s with `--default-local-storage-path` on a larger disk.
 
 ## Questions
 
 **How safe is it?** With the gateway, [security.md](../security.md) says what's protected, and what isn't. Without it, only the host reaches Lemonade, with no TLS and one shared key. That key can't change Lemonade's settings, but can load and delete models, read Lemonade's log and slots, and erase slots.
-
-**Does it work with other GPUs, or with NPUs?** The chart requests any device a device plugin offers, through `devices`. [The hardware](../design.md#the-hardware) lists what's tested. `flm` models on the NPU are accepted but untested ([why](../design.md#the-recipes-the-chart-accepts)).
-
-**Why Kubernetes instead of Lemonade on its own?** For one person on one host, Lemonade alone takes fewer steps. Lemonnetes adds HTTPS, a key per person, an engine per set of data tags, and several hosts behind one URL ([compared](lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own)).

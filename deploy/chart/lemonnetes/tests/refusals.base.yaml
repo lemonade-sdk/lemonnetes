@@ -1,0 +1,5 @@
+slimImage: l8s-lemonade:test
+deviceGroups: [992]
+node: node-a
+clusterDNS: {serviceIP: 10.96.0.10}
+gateway: {image: l8s-gateway:test, apiServer: {cidrs: [192.0.2.1/32], ports: [6443]}}

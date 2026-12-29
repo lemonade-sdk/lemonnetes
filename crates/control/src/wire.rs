@@ -125,3 +125,23 @@ impl From<KeyHash> for String {
         hex::encode(hash.0)
     }
 }
+
+/// A request's ID, the gateway's to each client and the audit's to each of its lines: 16 random
+/// bytes, written as a W3C trace-id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TraceId([u8; 16]);
+
+impl TraceId {
+    pub fn random() -> Self {
+        let mut bytes = [0u8; 16];
+        // AWS-LC's RAND_bytes aborts rather than fail, so this never errs.
+        let _ = aws_lc_rs::rand::fill(&mut bytes);
+        Self(bytes)
+    }
+}
+
+impl fmt::Display for TraceId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&hex::encode(self.0))
+    }
+}

@@ -94,12 +94,12 @@ docker run --rm -v "$PWD:/input:ro" -w /input "$lychee" --offline --include-frag
 
 ### The chart
 
-Lint, with every catalog model checked against the schema, two renders that must match, the schema check against Kubernetes 1.36 and 1.37, and the unit tests:
+Lint, with every catalog model checked against the schema, two renders that must match, the schema check against Kubernetes 1.36 and 1.37 and Lemonnetes's own CRDs, and the unit tests and refusals:
 
 ```bash
 out=$(mktemp -d)
 every=deploy/chart/lemonnetes/tests/all-values.yaml
-k3s=$(tr -d '\r\n' < crates/cli/src/install.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
+k3s=$(tr -d '\r\n' < crates/cli/src/host/k3s.rs | grep -o 'const K3S_VERSION: &str = "v[^+"]*' | cut -d'"' -f2)
 helm lint --strict deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev
 helm lint --strict deploy/chart/lemonnetes -f "$every"
 helm lint --strict deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
@@ -114,10 +114,13 @@ helm lint --strict deploy/chart/lemonnetes --set gateway.enabled=false --set sli
 } > "$out/chart.yaml"
 helm template lemonade deploy/chart/lemonnetes -f "$every" | diff "$out/every.yaml" -
 for kubernetes in 1.36.0 "${k3s#v}"; do
-  bash .github/scripts/kubeconform.sh "$kubernetes" Model,ModelDeployment,Tool,SandboxTemplate,SandboxWarmPool < "$out/chart.yaml"
+  bash .github/scripts/kubeconform.sh "$kubernetes" SandboxTemplate,SandboxWarmPool < "$out/chart.yaml"
 done
+yq=$(pin docker.io/mikefarah/yq:)
+comm -13 <(docker run --rm -i "$yq" -N 'select(.metadata.labels["rbac.authorization.k8s.io/aggregate-to-admin"] == "true") | .rules[].resources[]' < "$out/chart.yaml" | sort -u) \
+  <(docker run --rm -i "$yq" -N 'select(.kind == "Role") | .rules[] | select(.apiGroups[] == "l8s.lemonade-server.ai") | .resources[]' < "$out/chart.yaml" | sort -u) | grep . && exit 1
 docker build --target tools -t l8s-workspace-tools deploy/coder/claude-code
-docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart l8s-workspace-tools helm unittest lemonnetes
+docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/deploy/chart:/chart" -w /chart l8s-workspace-tools sh -c 'helm unittest lemonnetes && sh lemonnetes/tests/refusals.sh lemonnetes'
 ```
 
 ### The workflows and scripts
@@ -128,7 +131,7 @@ bash .github/scripts/workflows-check.sh
 
 ### The Rust crates
 
-These commands run in Rust's image, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The `shuttle` feature runs control's requests and the gateway's admission under thousands of [shuttle](https://github.com/awslabs/shuttle) thread schedules, and prints a failing one for `shuttle::replay`. The API-server tests use a throwaway kind cluster:
+These commands run in Rust's image, with caches in `/tmp/l8s-cargo`, and write nothing to your home directory. The API-server tests use a throwaway kind cluster:
 
 ```bash
 mkdir -p /tmp/l8s-cargo
@@ -139,10 +142,7 @@ rust() {
 }
 rust cargo fmt --all --check
 rust cargo clippy --workspace --all-targets --locked -- -D warnings
-rust cargo clippy -p control -p gateway --all-targets --features shuttle --locked -- -D warnings
 rust cargo test --workspace --locked
-rust cargo test -p control --features shuttle --lib --locked
-rust cargo test -p gateway --features shuttle --lib --locked
 bash .github/scripts/docker-network.sh l8s-kind
 KIND_EXPERIMENTAL_DOCKER_NETWORK=l8s-kind kind create cluster --name l8s-test --wait 5m --kubeconfig /tmp/l8s-cargo/kubeconfig --image "$(pin kindest/node:)"
 rust cargo test --workspace --locked --test kube -- --ignored
@@ -266,7 +266,7 @@ Lemonnetes follows [Lemonade's philosophy](https://github.com/lemonade-sdk/lemon
 - **Holds up on a shared cluster:** upgrades, restarts, eviction, a full disk.
 - **Clear to the person using it:** someone installing for the first time, or connecting an app.
 
-Every error says what happened and what to do next, as the CLI's do in [install.rs](../crates/cli/src/install.rs):
+Every error says what happened and what to do next, as the CLI's do in [install.rs](../crates/cli/src/cmd/install.rs):
 
 ```text
 l8s: l8s installs K3s on Linux and Rancher Desktop on Windows; here, pass --no-k3s to install on the cluster your kubeconfig reaches
@@ -287,12 +287,12 @@ Much of Lemonnetes's code is written with AI coding agents, and you may use them
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/ci-map.dark.svg">
-  <img alt="A pull request runs lint, the build, Helm 3's chart check, and the comment check; the install jobs wait for the build. On the CPU: 8 jobs on K3s (read, upgrade, five download jobs, and apps); 10 on Windows, in K3s in WSL2, the same with apps split in three; 3 on several hosts in k3d (tests, upgrade, and apps); and 1 smoke job each on kind, k0s, minikube, RKE2, and kubeadm. Beside them: the release's dry run, and more checks, such as cargo-mutants in 8 shards, a minute of fuzzing per target, arm64, and the playbooks as written. A pull request merges once Checks and the dry run pass. Nightly, on main: every job on every cluster, the full 8 each, cargo-mutants in 8 shards, half an hour of fuzzing per target, and the other blueprints; a failure opens an issue labeled nightly, or comments on the open one." src="../docs/assets/ci-map.light.svg" width="720">
+  <img alt="A pull request runs lint, the build, Helm 3's chart check, and the comment check; the install jobs wait for the build. On the CPU: 8 jobs on K3s (read, upgrade, five download jobs, and apps); 10 on Windows, in K3s in WSL2, the same with apps split in three; 3 on several hosts in k3d (tests, upgrade, and apps); and 1 smoke job each on kind, k0s, minikube, RKE2, and kubeadm. Beside them: the release's dry run, and more checks, such as cargo-mutants in a shard per 20 mutants, a minute of fuzzing per target, arm64, and the playbooks as written. A pull request merges once Checks and the dry run pass. Nightly, on main: every job on every cluster, the full 8 each, cargo-mutants in 8 shards, half an hour of fuzzing per target, and the other blueprints; a failure opens an issue labeled nightly, or comments on the open one." src="../docs/assets/ci-map.light.svg" width="720">
 </picture>
 
 A pull request merges once **Checks** and [the release's dry run](#the-releases-dry-run), **Package the chart, and check the release's files**, pass.
 
-A run that fails on its first attempt runs once more on its own, by [retry.yml](workflows/retry.yml): its failed jobs, or the whole run when a job was cancelled or timed out, as a hung checkout is. A job that fails both times has a real failure.
+A run that fails on its first attempt runs once more on its own, by [retry.yml](workflows/retry.yml): its failed jobs, or the whole run when a job was cancelled or timed out, as a hung checkout is. It doesn't when every failed job would fail the same way again: in an offline check, on a Trivy finding, or on a missing command or file. A job that fails both times has a real failure, and one that passes only the second time is listed in [an issue](workflows/failures.yml) labeled `flaky`.
 
 ### What every pull request runs
 
@@ -303,7 +303,7 @@ A run that fails on its first attempt runs once more on its own, by [retry.yml](
 - **Monitoring and agents:** promtool tests of the alerts', dashboard's, and recording rules' queries; Terraform's checks of the agents template; and Claude Code's permissions in the workspace image.
 - **Versions and platforms:** the Rust that rust-toolchain.toml pins, the oldest Helm `l8s` takes, and the CLI natively on Windows, on x64 and Arm, and on macOS on Arm. Also the crates' licenses, advisories, and notices.
 - **Fuzzing:** a minute of [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) on each of the gateway's [fuzz targets](../crates/gateway/fuzz/fuzz_targets), from the seeds its tests gave, uploading any input that fails.
-- **Mutants:** [cargo-mutants](https://mutants.rs) on the Rust the pull request changes, in eight shards, by [mutants.sh](scripts/mutants.sh); nightly, on a sixth of all of it in turn, also in eight, so on all of it every six nights. It reports, without failing, each change to the code that no test notices, in the job's summary and as annotations, since some are reachable only from a cluster. [mutants.toml](../crates/.cargo/mutants.toml) leaves out test code and code no output reaches.
+- **Mutants:** [cargo-mutants](https://mutants.rs) on the Rust the pull request changes, in a shard for each 20 of its mutants, up to 24, by [mutants.sh](scripts/mutants.sh), with [nextest](https://nexte.st); nightly, on a sixth of all of it in turn, in eight, so on all of it every six nights. It reports, without failing, each change to the code that no test notices, in the job's summary and as annotations, since some are reachable only from a cluster. [mutants.toml](../crates/.cargo/mutants.toml) leaves out test code and code no output reaches.
 
 ### The end-to-end tests, on the CPU
 
@@ -316,7 +316,7 @@ Jobs run on Linux in K3s, kind, k0s, minikube, RKE2, kubeadm, and k3d across hos
 - **Pull requests, on K3s and Windows:** `read`, `upgrade`, five `download-*` jobs (`upgrade`, `change`, `files`, `removal`, and `rollback`), and the demo, Open WebUI, and the dashboards: in one `apps` job on K3s, and on Windows in three, `apps-demo`, `apps-open-webui`, and `apps-dashboards`.
 - **Pull requests, on several hosts in k3d:** `tests`, `upgrade`, and `apps`: the demo and the playbook's check of zot.
 - **Pull requests, on kind, k0s, minikube, RKE2, and kubeadm:** one `smoke` job: the NetworkPolicy check, the demo, and the tests marked `smoke`.
-- **[Nightly](workflows/nightly.yml), on `main`, on every cluster:** all of it, and half an hour of fuzzing per target. A failure opens an issue labeled `nightly`, or comments on the open one.
+- **[Nightly](workflows/nightly.yml), on `main`, on every cluster:** all of it, half an hour of fuzzing per target, and zizmor's online audits of the workflows. While Nightly, the image scan, or Scorecard fails on `main`, [an issue](workflows/failures.yml) labeled `failing-on-main` lists each failed job, the day it started failing, and its causes; it comments only when the set of failing jobs changes, and closes when the workflow passes again.
 
 Each cluster also checks:
 
@@ -345,7 +345,7 @@ These jobs run steps as written, with the pull request's chart and CLI, checking
 
 ### The build, and its cache
 
-One job builds the images and the CLI for Linux and Windows. The gateway's [Dockerfile](../crates/Dockerfile) compiles the crates' dependencies in a layer of their own, cached from main's last build. Pull requests only read that cache, a run started by hand on a branch keeps its own, and releases use none. Install jobs, but the Quickstart's Linux one, wait for the build alone.
+One job builds the images, the CLI for Linux and Windows, and a release's Linux CLI for the Quickstart's job. The gateway's [Dockerfile](../crates/Dockerfile) compiles the crates' dependencies in a layer of their own, cached from main's last build. Pull requests only read that cache, a run started by hand on a branch keeps its own, and releases use none. Install jobs wait for the build alone.
 
 ### The release's dry run
 
@@ -362,17 +362,17 @@ Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) 
 ## Pinned versions
 
 - **Dependabot:** the actions; the test requirements and the docs fetcher's; the Rust crates and toolchain; the base images in crates, deploy/coder/claude-code, deploy/docs-fetch, and tests/e2e/workspace; [Open WebUI's](../deploy/open-webui/values.yaml) image; Lemonade's image in [values.yaml](../deploy/chart/lemonnetes/values.yaml), with [the catalog](#the-catalogs-push); [the pins file](pins/Dockerfile), with kind, K3s, and k0s held to patch releases; and the agents template's Terraform providers.
-- **Dependabot, then by hand:** zot's chart, in [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml): run `helm dependency update deploy/chart/lemonnetes`, and update [about.hbs](../crates/about.hbs). Coder's image, in the pins file: copy its tag and digest to [deploy/coder/values.yaml](../deploy/coder/values.yaml), and its chart's version to [demo.sh](../deploy/coder/demo.sh). The blueprints' base images: a bump changes the blueprint's image digest, so Blueprint images fails, with an annotation naming the new digest; set it in both of the playbook's build steps, bash and PowerShell, and push to Dependabot's branch. Lemonade's image: name its release's embeddable archives, with their SHA-256, in the slim image's [Dockerfile](../deploy/lemonade/Dockerfile), and run `python3 .github/scripts/engine-pins.py`, which downloads and pins the release's engine builds in [engine-pins.json](../deploy/lemonade/engine-pins.json). Checks fails until the archives are that release's, and the slim image doesn't build until the pins are.
+- **Dependabot, then by hand:** zot's chart, in [Chart.yaml](../deploy/chart/lemonnetes/Chart.yaml): run `helm dependency update deploy/chart/lemonnetes`, and update [about.hbs](../crates/about.hbs). Coder's image, in [deploy/coder/values.yaml](../deploy/coder/values.yaml): pin the chart of the same version, by its digest, in [demo.sh](../deploy/coder/demo.sh)'s `coder_chart`, with the version in its comment. The blueprints' base images: a bump changes the blueprint's image digest, so Blueprint images fails, with an annotation naming the new digest; set it in both of the playbook's build steps, bash and PowerShell, and push to Dependabot's branch. Lemonade's image: name its release's embeddable archives, with their SHA-256, in the slim image's [Dockerfile](../deploy/lemonade/Dockerfile), and run `python3 .github/scripts/engine-pins.py`, which downloads and pins the release's engine builds in [engine-pins.json](../deploy/lemonade/engine-pins.json). Checks fails until the archives are that release's, and the slim image doesn't build until the pins are.
 - **By hand:**
   - **In [check.yml](workflows/check.yml) and [scan.yml](workflows/scan.yml):** every version and commit but the actions', such as Helm, ruff, cargo-deny, and the schema catalog's.
   - **In [release.yml](workflows/release.yml):** Helm, Xcode, cargo-deny, and Scoop's installer.
-  - **In [install.rs](../crates/cli/src/install.rs):** `HELM_MINIMUM`, the oldest Helm `l8s` takes, with the requirements in the [Quickstart](../docs/playbooks/quickstart.md) and [the playbook](../docs/playbooks/lemonade-on-kubernetes.md#requirements).
-  - **In the gateway's [Dockerfile](../crates/Dockerfile):** Rust's version, with each bump of rust-toolchain.toml; zig, cargo-zigbuild, cargo-auditable, and cargo-about.
+  - **In [check.yml](workflows/check.yml):** `HELM3_MINIMUM`, the oldest Helm the chart takes, with [the playbook's requirements](../docs/playbooks/lemonade-on-kubernetes.md#requirements); and `HELM_VERSION` with [helm.rs](../crates/cli/src/cluster/helm.rs)'s pinned archives, which l8s fetches.
+  - **In the gateway's [Dockerfile](../crates/Dockerfile):** Rust's version, with each bump of rust-toolchain.toml; zig, cargo-zigbuild, cargo-auditable, cargo-chef, and cargo-about.
   - **In the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile):** Helm, typos, Claude Code, and the Debian snapshot, which the [test workspace's](../tests/e2e/workspace/Dockerfile) matches.
   - **In the slim Lemonade image's [Dockerfile](../deploy/lemonade/Dockerfile):** `SNAPSHOT`, Debian's archive date, once Debian fixes a HIGH or CRITICAL vulnerability; the Mesa source RADV is built from; and [its sources.txt](../deploy/lemonade/sources.txt). Dependabot moves its `FROM` images.
   - **In each blueprint's image folder, under [deploy/blueprints](../deploy/blueprints):** the base images' tags; the Debian snapshot, once Debian fixes a HIGH or CRITICAL vulnerability; and the Python requirements and npm lockfiles, made as each Dockerfile's comment says. Dependabot moves the base images' digests.
   - **In [sources.txt](../deploy/docs-fetch/sources.txt):** the sources of the docs fetcher's copyleft code, with each change of its lxml or base image.
-  - **Elsewhere:** the versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), [install.rs](../crates/cli/src/install.rs), the README, and the playbooks; the images in [deploy/monitoring](../deploy/monitoring) and the blueprints' manifests and chart values; and the schemas' commits in [kubeconform.sh](scripts/kubeconform.sh), which must hold each Kubernetes the schema check runs.
+  - **Elsewhere:** the versions in [cluster.sh](scripts/cluster.sh), the [end-to-end action](actions/e2e-cpu/action.yml), [install.rs](../crates/cli/src/cmd/install.rs) and [k3s.rs](../crates/cli/src/host/k3s.rs), the README, and the playbooks; the images in [deploy/monitoring](../deploy/monitoring) and the blueprints' manifests and chart values; and the schemas' commits in [kubeconform.sh](scripts/kubeconform.sh), which must hold each Kubernetes the schema check runs.
 
 A pin by hand changes with its checksum or digest. A new Rust or zig also updates [about.hbs](../crates/about.hbs). Keep kind, the schema check, and the chart's `kubeVersion` on the oldest supported Kubernetes.
 

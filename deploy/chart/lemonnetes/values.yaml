@@ -2,8 +2,7 @@
 # image here doesn't change what the other engines run.
 image: ghcr.io/lemonade-sdk/lemonade-server:v2026.52.0@sha256:9d9bb0813fed04a0c65944ad31e53284deb61063d73c4cf39961dc3994a2e60d
 
-# Lemonade's pods and Jobs run slimImage, Lemonnetes's image of image's lemond on Debian, without its compiler, except
-# a pod with a vLLM engine, which compiles at runtime and runs image. false: all run image, to rule the slim image out.
+# Run slimImage, Lemonade without its compiler, in every pod but a vLLM engine's. false: run image everywhere.
 slim: true
 # A released chart pins it; a chart from the repository needs one built from deploy/lemonade.
 slimImage: ""
@@ -24,9 +23,8 @@ engines: []
 # Requests each engine works on at once, and a llama.cpp engine's slots, each of the engine's ctxSize.
 engineParallel: 4
 
-# On a device, the host memory each engine's process takes, in MiB, which Lemonade's pod requests per
-# engine; not measured. On the CPU, the pod requests each engine's memory from its model's sizes instead:
-# docs/playbooks/models.md, Size engines.
+# Host memory each engine's process takes beside a device, in MiB, which Lemonade's pod requests; on
+# the CPU, its model's sizes count instead: docs/playbooks/models.md, Size engines.
 engineMemoryMiB: 1024
 
 # Seconds a stopping Lemonade gives its engines' open answers, while the gateway holds new requests.
@@ -40,7 +38,7 @@ gpuMemoryMiB: 0
 # gpuMemoryMiB counts: docs/playbooks/models.md, On a GPU.
 engineOverheadMiB: 1536
 
-# With the gateway, the PriorityClass value of its pod and Lemonade's, which never preempts. 0: none.
+# With the gateway, the PriorityClass value of its pod, Lemonade's, and the tools', which never preempts. 0: none.
 priority: 100000
 
 # The Node for Lemonade and its engines, or with hostKinds, the server's. Empty: the cluster's only Node.
@@ -85,7 +83,6 @@ zot:
   # range, 30000-32767, min(max(16, 2768/32), 128) = 86 ports, 30000-30085, so a Service's random node port can't take
   # it first. Every host's registries.yaml names it in registry.address, so keep it across upgrades.
   service:
-    type: NodePort
     nodePort: 30050
     externalTrafficPolicy: Local
   httpGet:
@@ -184,7 +181,7 @@ gateway:
       memory: 1Gi
   # Seconds a streamed answer may be silent before it ends as cut off, on /v1/messages at least 10 minutes; and a client may read none of an answer before its connection closes.
   idleTimeoutSeconds: 60
-  # Seconds a request waits for one of its engine's slots before 429 engine_busy: a model's load and a long answer ahead.
+  # Seconds a request waits for one of its engine's slots before 503 engine_busy: a model's load and a long answer ahead.
   slotWaitSeconds: 300
   # Seconds an answer that isn't streamed gets to load, prefill, and generate; also how long /v1/messages may be silent.
   headersTimeoutSeconds: 600
@@ -263,10 +260,11 @@ tools:
           memory: 256Mi
 
 egress:
-  # The download and ROCm build Jobs, and the docs fetcher's proxy, never connect on port 443 to the
-  # private, shared, loopback, link-local, IETF protocol, benchmarking, reserved, and NAT64 ranges,
-  # which hold the LAN and, on most clusters, the pods and Services, whatever a name resolves to.
-  # More such addresses, such as the cluster's or the LAN's own outside those ranges.
+  # The download and ROCm build Jobs, the docs fetcher's proxy, and namespaces l8s connect --internet
+  # opens never connect on port 443 to the private, shared, loopback, link-local, IETF protocol,
+  # benchmarking, reserved, and NAT64 ranges, which hold the LAN and, on most clusters, the pods and
+  # Services, whatever a name resolves to. More such addresses, such as the cluster's or the LAN's
+  # own outside those ranges.
   extraExcludedCIDRs: []
   # Addresses those Jobs may still reach on port 443 though excluded, such as a mirror of Hugging Face
   # on the LAN; the docs fetcher's proxy never may.
@@ -310,10 +308,8 @@ sessions:
 # Make the cluster-scoped objects; false when a cluster admin applies them for a namespace admin.
 clusterResources: true
 
-# Devices for Lemonade's pod and the download Job, by resource name. Unset, one amd.com/gpu; a map
-# replaces it, such as {amd.com/gpu-pro-w7900: 1} under the device plugin's product naming; 0 leaves
-# one out, and null or {} runs on the CPU: {} in values a custom resource holds, such as Argo CD's
-# valuesObject, which drops a null. Left out here, since a default would merge with your map.
+# Devices for Lemonade's pod and the download Job, by resource name; unset: one amd.com/gpu.
+# A map replaces it, a count of 0 drops one, and {} runs on the CPU. Unset here so your map isn't merged.
 # devices: {amd.com/gpu: 1}
 
 # The host groups that may open those devices, such as the render group's ID; [] if none.
@@ -340,7 +336,8 @@ huggingFace:
   # A Secret whose key, token, is a Hugging Face token, which the download Job alone sends, for gated repositories.
   existingSecret: ""
 
-# CPU and memory for Lemonade's pod and the download Job; with a memory limit, also set settings.ctx_size.
+# CPU and memory for Lemonade's pod and the download Job, which requests 250m and 512Mi of what this leaves unset;
+# with a memory limit, also set settings.ctx_size.
 resources: {}
 
 # Where Lemonade's pod and the download Job run; on K3s's local-path storage, set them at install.

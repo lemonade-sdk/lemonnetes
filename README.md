@@ -104,11 +104,13 @@ Any app that speaks OpenAI's Chat Completions or Responses API, or Anthropic's M
 
 ## Getting started
 
-1. **Install:** on a fresh computer, `l8s install` sets up the chart, with K3s on Linux and AMD's GPU plugin for a GPU ([Linux](docs/playbooks/quickstart.md#on-linux) · [Windows](docs/playbooks/quickstart.md#on-windows)); on [your own cluster](docs/playbooks/other-distributions.md), use Helm alone
-2. **Add models:** `l8s models catalog`, then `l8s models add Qwen3-0.6B-GGUF`
-3. **Give alice a key:** `l8s user add alice`, then `export L8S_KEY=$(l8s key create --user alice)`, or in PowerShell, `$env:L8S_KEY = l8s key create --user alice`
-4. **Connect apps:** `eval "$(l8s env)"`, or in PowerShell, `l8s env | Invoke-Expression`, for local apps ([Say hello](docs/playbooks/quickstart.md#2-say-hello)), or `l8s connect` for apps in the cluster
-5. **Grow:** run `l8s node add host-2`, then the `l8s join` command it prints on the new host ([how](docs/playbooks/several-hosts.md#set-up-the-hosts))
+1. **Install** on [Linux](docs/playbooks/quickstart.md#on-linux) · [Windows](docs/playbooks/quickstart.md#on-windows) · [your own cluster](docs/playbooks/other-distributions.md)
+2. **Add models** from the catalog: `l8s models catalog`, then `l8s models add Qwen3-0.6B-GGUF`
+3. **Give alice a key, and say hello:** `l8s user add alice`, `l8s key create --user alice`, which saves it, then `l8s chat "Hello"`
+4. **Connect apps:** `eval "$(l8s env)"`, or in PowerShell, `l8s env | Invoke-Expression`, for apps on your computer ([Say hello](docs/playbooks/quickstart.md#2-say-hello)), or `l8s connect` for apps in the cluster
+5. **Grow:** `l8s node add host-2` on the first computer, then run the `l8s join` command it prints on the new host ([how](docs/playbooks/several-hosts.md#set-up-the-hosts))
+
+The [Quickstart](docs/playbooks/quickstart.md) walks through each step, with what you should see.
 
 ## Supported platforms
 

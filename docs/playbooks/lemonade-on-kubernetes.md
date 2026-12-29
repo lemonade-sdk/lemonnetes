@@ -1,21 +1,12 @@
 # Run Lemonade on Kubernetes
 
-This playbook runs Lemonnetes day to day: its settings, people's keys, backups, metrics, and uninstall. It picks up after the [Quickstart](quickstart.md), and [design.md](../design.md) defines its terms, such as label, engine, Session, and control. Other tasks:
-
-- [Serve models](models.md): declare models, the Lemonade features that work, and engine sizes.
-- [Run it on several hosts](several-hosts.md).
-- [Give keys shared tools](shared-tools.md): the code runner and the docs fetcher.
-- [Run it on other distributions and Windows](other-distributions.md).
-- [Connect apps to the gateway](connect-apps.md), [Host agents with Coder](agents-with-coder.md), and [Watch the hosts on a dashboard](dashboards.md).
-- [Run AMD's solution blueprints](blueprints/README.md), and [Run the demo](run-the-demo.md).
-- [Troubleshooting and questions](troubleshooting.md).
-- [Upgrade from v0.1.0](upgrade.md).
+This playbook runs Lemonnetes day to day: its settings, people's keys, backups, metrics, and uninstall. It picks up after the [Quickstart](quickstart.md), and [design.md](../design.md) defines its terms, such as label, engine, Session, and control. Other tasks have their own playbooks: [Serve models](models.md), [Give keys shared tools](shared-tools.md), [Run it on several hosts](several-hosts.md), [Run it on other distributions and Windows](other-distributions.md), [Connect apps to the gateway](connect-apps.md), [Host agents with Coder](agents-with-coder.md), [Watch the hosts on a dashboard](dashboards.md), [Run AMD's solution blueprints](blueprints/README.md), [Run the demo](run-the-demo.md), [Troubleshooting and questions](troubleshooting.md), and [Upgrade from v0.1.0](upgrade.md).
 
 ## Requirements
 
-- **Linux on x86-64, or on Arm with `--cpu`,** with `curl`, Helm, WireGuard in the kernel (Linux 5.6 and later), and an AMD GPU with the kernel's amdgpu driver, or `--cpu`. Lemonade's GPU builds are x86-64 only, so the chart runs Lemonade on x86-64 nodes for models that need one, as every recipe but `llamacpp` does.
+- **Linux on x86-64, or on Arm with `--cpu`,** with `curl`, WireGuard in the kernel (Linux 5.6 and later), and an AMD GPU with the kernel's amdgpu driver, or `--cpu`. Lemonade's GPU builds are x86-64 only, so the chart runs Lemonade on x86-64 nodes for models that need one, as every recipe but `llamacpp` does.
 - **`kernel.yama.ptrace_scope` of 1 or more,** Ubuntu's default, so an engine can't read another engine's memory through ptrace. `l8s install` stops at 0.
-- **Helm 3.17.0 or later, or Helm 4.** `l8s` stops at an older one.
+- **Helm:** `l8s` runs its own Helm v4.3.3, which it fetches into its cache, checked by SHA-256. With no internet, put that release's `helm` at `~/.cache/l8s/helm-v4.3.3/helm` (`%LOCALAPPDATA%\l8s\helm-v4.3.3\helm.exe` on Windows) first. Set `L8S_HELM` to use your own Helm 4, for example an approved or offline one. To run Helm yourself, use 3.17.0 or later.
 - **Port 13308,** so a Lemonade already on the host keeps its 13305. The two then share the GPU's memory with nothing dividing it.
 - **Windows:** Windows 11 or Windows Server 2025 on x64, with WSL (`wsl --install`) and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), set up as the [Quickstart](quickstart.md#on-windows) says. Engines run on the CPU: pods can't use WSL2's `/dev/dxg`.
 - **Disk for the audit log:** `l8s install --audit-days` sets how long K3s keeps its audit log, 14 days by default ([disk use](troubleshooting.md#the-hosts-disk-fills-up)).
@@ -25,11 +16,11 @@ This playbook runs Lemonnetes day to day: its settings, people's keys, backups, 
 
 - **K3s,** with WireGuard between hosts and K3s's embedded registry, and AMD's GPU device plugin.
 - **Reboot after a kernel panic,** as every kubelet sets; on a shared machine, pass `--no-panic-reboot` to `l8s install` and `l8s join` ([why](../security.md#the-clusters-own-hardening)).
-- **GPU isolation:** amdgpu's `enforce_isolation` on each GPU that offers it and its cleaner shader (`run_cleaner_shader`), so GPU processes there take turns and the shader clears local memory between them. On a GPU without either, Lemonade won't start engines of more than one label ([why, and its cost](../design.md#the-back-end-and-gpu-local-memory-cleared)). `--no-gpu-isolation` turns it off.
+- **GPU isolation:** amdgpu's `enforce_isolation` and its cleaner shader on each GPU that offers them, so GPU processes take turns and local memory is cleared between them. On a GPU without either, Lemonade won't start engines of more than one label ([why, and its cost](../design.md#the-back-end-and-gpu-local-memory-cleared)). `--no-gpu-isolation` turns it off.
 
 ## Behind a corporate proxy
 
-Set the proxy in your shell, then run `l8s install` or `l8s join` there. They read `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY`, in either case, and `--dry-run` shows what they pass on, with any credentials in the URL as `***`:
+Set the proxy in your shell, then run `l8s install` or `l8s join` there. They read `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY`, in either case. `--dry-run` shows what they pass on, with credentials as `***`:
 
 ```bash
 export HTTPS_PROXY=http://proxy.example.lan:3128 NO_PROXY=.example.lan
@@ -39,9 +30,8 @@ What uses it:
 
 - **K3s and its image pulls** get it from `/etc/rancher/k3s/l8s-proxy.env`, which only root reads. Its `NO_PROXY` always holds local, private, and cluster addresses; on a joined host, the server's name; then yours. Add the host's public addresses, if any.
 - **The download and ROCm build Jobs** fetch through it, and may reach the internet only through it. `l8s install` sets the chart's `proxy` values for them, with `--no-k3s` too; a `--values` file of yours overrides them. With Helm alone, set `proxy.https`, `proxy.noProxy`, and, for a proxy named by its host name, its addresses in `proxy.cidrs`.
-- **Lemonade and its engines** never reach the internet, and the docs fetcher doesn't use the proxy.
 - **On Windows,** set it in Rancher Desktop first, in **Preferences**, **WSL**, **Proxy**, an [experimental setting](https://docs.rancherdesktop.io/ui/preferences/wsl/proxy/).
-- **Credentials in the URL,** as in `http://alice:s3cret@proxy.example.lan:3128`, stay out of the chart's values. `l8s install` puts the URL in the Secret `l8s-proxy`, and sets `proxy.existingSecret` to it. With Helm, make that Secret yourself, with the URL under `url`, and set `proxy.existingSecret` to it and `proxy.https` to the URL without credentials. Anyone who may read Secrets in the namespace can read them.
+- **Credentials in the URL,** as in `http://alice:s3cret@proxy.example.lan:3128`, stay out of the chart's values: `l8s install` puts the URL in the Secret `l8s-proxy`, and sets `proxy.existingSecret` to it. With Helm, make that Secret yourself, with the URL under `url`, and set `proxy.existingSecret` to it and `proxy.https` to the URL without credentials. Anyone who may read Secrets in the namespace can read them.
 
 ## Verify a release
 
@@ -136,9 +126,7 @@ Both run the same Lemonade server. Lemonade's Linux package runs it as `lemond`,
 
 ## Change a setting
 
-Put the setting in a values file, and upgrade with `l8s install --values`. Your other settings stay, and the rest take the chart's new defaults. [values.yaml](../../deploy/chart/lemonnetes/values.yaml) lists every setting.
-
-For example, to use ROCm, save as `rocm.yaml`:
+Put the setting in a values file, and upgrade with `l8s install --values`. Your other settings stay, and the rest take the chart's new defaults. [values.yaml](../../deploy/chart/lemonnetes/values.yaml) lists every setting. For example, to use ROCm, save as `rocm.yaml`:
 
 ```yaml
 backend: rocm
@@ -150,25 +138,18 @@ l8s install --values rocm.yaml
 
 Other common settings:
 
-| Setting | Example | Good to know |
-| --- | --- | --- |
-| Devices, by resource name | CPU only: `backend: cpu` and `devices: {amd.com/gpu: 0}`. A GPU under the device plugin's product naming: `devices: {amd.com/gpu-pro-w7900: 1}` | Yours replace `amd.com/gpu`. A count of 0 leaves one out, in later upgrades too. Back to the GPU after `--cpu`: [A model runs on the CPU](troubleshooting.md#a-model-runs-on-the-cpu-though-the-host-has-a-gpu) |
-| Another Service port | `service: {port: 13310}` | Use it in the URL. For a port-forward's local port, see [The port-forward fails](troubleshooting.md#the-port-forward-fails) |
-| Lemonade's settings, by their names in its `config.json` | `settings: {ctx_size: 8192}`; the llama.cpp backend is `backend` | Set what the download Job needs, such as `backend`, here: a change made through Lemonade reaches only its pod. [What the chart sets](models.md#what-lemonade-features-work-and-how-to-set-them) lists the ones it refuses or drops |
-| The pod's CPU and memory, on a shared host | `resources: {requests: {cpu: 2, memory: 8Gi}}` | A memory limit needs room for models held in host memory, and `settings.ctx_size`, or Lemonade sizes the context past it |
-| The node, in a cluster with several | `nodeSelector`, `tolerations`, and `affinity` | The download Job takes them too. On K3s's default storage, set them at install: the volume stays on its first pod's node |
-| Keys from your own Secret | `apiKey: {existingSecret: <name>}` | Two different, non-empty keys, `api-key` and `admin-api-key`. [GitOps tools](other-distributions.md#gitops-tools) need it |
-
-Good to know:
-
+- **Devices, by resource name:** `backend: cpu` and `devices: {amd.com/gpu: 0}` for the CPU only, or `devices: {amd.com/gpu-pro-w7900: 1}` for a GPU under the device plugin's product naming. Yours replace `amd.com/gpu`, and a count of 0 leaves one out, in later upgrades too. Back to the GPU after `--cpu`: [A model runs on the CPU](troubleshooting.md#a-model-runs-on-the-cpu-though-the-host-has-a-gpu).
+- **Another Service port:** `service: {port: 13310}`, then use it in the URL. For a port-forward's local port, see [The port-forward fails](troubleshooting.md#the-port-forward-fails).
+- **Lemonade's settings,** by their names in its `config.json`, such as `settings: {ctx_size: 8192}`, never through Lemonade itself ([which, and why](models.md#what-lemonade-features-work-and-how-to-set-them)).
+- **The pod's CPU and memory, on a shared host:** `resources: {requests: {cpu: 2, memory: 8Gi}}`. A memory limit needs room for models held in host memory, and `settings.ctx_size`, or Lemonade sizes the context past it.
+- **The node, in a cluster with several:** `nodeSelector`, `tolerations`, and `affinity`, which the download Job takes too. On K3s's default storage, set them at install: the volume stays on its first pod's node.
+- **Keys from your own Secret:** `apiKey: {existingSecret: <name>}`, with two different, non-empty keys, `api-key` and `admin-api-key`. [GitOps tools](other-distributions.md#gitops-tools) need it.
 - **Leaving out models or engines:** a file's `models` and `engines` replace the release's. `l8s install` refuses a file that leaves out one the release has, and names it, unless you add `--allow-removal`.
 - **The volume's size and storage class** can't change in an upgrade. Set them at install.
 
 ## Give each person a key
 
-Give each person a key of their own. A key carries the tags of the data in its conversations, and reaches only engines that serve exactly those tags. The gateway checks it on every request, over HTTPS on port 13308, from any computer that reaches the host.
-
-Without `engines`, the chart makes one engine per chat model in `models`, for keys with no tags. An engine without a `ctxSize` gets 16,384, or 4,096 on the CPU.
+A key carries the tags of the data in its conversations, and reaches only engines that serve exactly those tags. The gateway checks it on every request, over HTTPS on port 13308, from any computer that reaches the host. Without `engines`, the chart makes one engine per chat model in `models`, for keys with no tags.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/key-path.dark.svg">
@@ -187,7 +168,7 @@ Without `engines`, the chart makes one engine per chat model in `models`, for ke
        tags: []
    ```
 
-   They take the default `ctxSize`, so on the CPU, Lemonade's pod asks Kubernetes for 10,194 MiB of memory for the two. [Size engines](models.md#size-engines) gives each engine's memory, and how `approvedFor` sets its label.
+   They take the default `ctxSize`, so on the CPU, Lemonade's pod asks Kubernetes for 10,194 MiB of memory for the two. [Size engines](models.md#size-engines) gives each engine's context and memory.
 
 2. Upgrade with them, and check that each engine is ready. `--allow-removal` lets them replace the default engines:
 
@@ -206,10 +187,10 @@ Without `engines`, the chart makes one engine per chat model in `models`, for ke
 
    Run it again to change alice's clearance. `l8s user list` lists Users, and `l8s user remove alice` removes alice and closes every key alice holds.
 
-4. Issue a key. `l8s key create` prints it once, or writes it into a Secret with `--secret <namespace>/<name>`. Lemonnetes keeps only its SHA-256:
+4. Issue a key. `l8s key create` saves it for your own `l8s env`, `--print` prints it once to hand on, and `--secret <namespace>/<name>` writes it into a Secret. Lemonnetes keeps only its SHA-256:
 
    ```bash
-   l8s key create --user alice --label finance --expires 30d
+   l8s key create --user alice --label finance --expires 30d --print
    ```
 
    `--label` sets the key's tags, within alice's clearance. A key without one reaches only engines with no tags, such as the default ones. A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. `l8s key list` lists keys by ID, and `l8s key close <ID>` closes one; or pipe the key in, `l8s key close < key.txt`, to keep it out of your shell history.
@@ -230,7 +211,7 @@ Without `engines`, the chart makes one engine per chat model in `models`, for ke
 
    The answer lists the models alice's key reaches, here `Qwen3-4B-Instruct-2507-GGUF`.
 
-   `l8s env` sets `OPENAI_BASE_URL`; `L8S_MCP_URL`, the gateway's `/mcp`; `OPENAI_API_KEY`, from `L8S_KEY`; and `L8S_CA`, the certificate's path: the CA with cert-manager, or else the gateway's own. On Windows it prints PowerShell, and sets nothing without a key. Apps trust the certificate for this URL only, never system-wide:
+   `l8s env` sets `OPENAI_BASE_URL`; `L8S_MCP_URL`, the gateway's `/mcp`; `OPENAI_API_KEY`, from `L8S_KEY`, else the key `l8s key create` saved; and `L8S_CA`, the certificate's path: the CA with cert-manager, or else the gateway's own. On Windows it prints PowerShell, and sets nothing without a key. Apps trust the certificate for this URL only, never system-wide:
 
    - **Python's OpenAI SDK** reads the URL and key from the same variables. Outside a namespace `l8s connect` set up, give it a client that trusts only `L8S_CA`, and leave Python's certificate bundle and `SSL_CERT_FILE` alone:
 
@@ -248,7 +229,7 @@ Without `engines`, the chart makes one engine per chat model in `models`, for ke
    - **Node.js:** `l8s env` sets `NODE_EXTRA_CA_CERTS`, which Node adds to its own CAs.
    - **Other apps:** enter the URL, the key, and the CA file in the app's settings. [Connect apps](connect-apps.md) shows `l8s connect` for apps in the cluster, and Open WebUI, Continue, and n8n.
 
-   Apps name a model as `models` does, and use the routes the [features table](models.md#what-lemonade-features-work-and-how-to-set-them) marks Yes, with the key as `Authorization: Bearer` or `x-api-key`, as Anthropic's SDKs send it. `/v1/models` lists the models the key reaches, and `/mcp` serves [shared tools](shared-tools.md).
+   Apps name a model as `models` does, send the key as `Authorization: Bearer` or `x-api-key`, and use the routes the [features table](models.md#what-lemonade-features-work-and-how-to-set-them) marks Yes, and `/mcp` for [shared tools](shared-tools.md).
 
 A namespace admin without cluster-wide rights follows [Install as a namespace admin](other-distributions.md#install-as-a-namespace-admin) instead.
 
@@ -261,18 +242,16 @@ A namespace admin without cluster-wide rights follows [Install as a namespace ad
   - **The chart's own** is self-signed and lasts 825 days. The `lemonade-gateway-tls` Secret keeps it across upgrades and uninstalls. A rollback reapplies the old one.
   - **cert-manager's** is signed by the install's own CA and renewed by cert-manager, so apps notice only a new CA.
   - **Expiry:** `l8s status` shows when it expires, and for the chart's own, when an upgrade starts replacing it.
-- **Priority:** the gateway and Lemonade share the chart's PriorityClass, which keeps them on a node short of memory and never preempts other pods.
+- **Priority:** the gateway, Lemonade, and the tools share the chart's PriorityClass, which keeps them on a node short of memory and never preempts other pods.
 - **What the gateway does with each request** is in [design.md](../design.md#the-gateway). It adds the `L8s-Label` header to every answer to a valid key, as [label.schema.json](../../deploy/chart/lemonnetes/label.schema.json) describes, and shares its prompt cache within the same tags, never across them ([a stated risk](../security.md#threats)). [Errors from the gateway](troubleshooting.md#errors-from-the-gateway) lists each refusal.
 
 ### Tune the gateway
 
-Five of the gateway's [bounds](../design.md#bounds-before-and-after-the-key) are settings, with their defaults there. Behind a LoadBalancer that rewrites clients' addresses, all clients share `gateway.connectionsPerSource`; `service: {externalTrafficPolicy: Local}` keeps them apart, where your distribution supports it. On the CPU, raise `gateway.headersTimeoutSeconds`, which also bounds a `/v1/messages` stream's silence.
+Five of the gateway's [bounds](../design.md#bounds-before-and-after-the-key) are settings. Behind a LoadBalancer that rewrites clients' addresses, all clients share `gateway.connectionsPerSource`; `service: {externalTrafficPolicy: Local}` keeps them apart, where your distribution supports it. On the CPU, raise `gateway.headersTimeoutSeconds`, which also bounds a `/v1/messages` stream's silence.
 
 ## Run it without the gateway
 
-Without the gateway, every app shares Lemonade's one key, and every conversation shares the engines. Set `gateway: {enabled: false}` in a values file, at install or upgrade, with `engines: []` if you declared engines, since only the gateway routes to them. Lemonade's own Service then takes port 13308, and apps reach it through a port-forward with Lemonade's `api-key`. Other computers need an SSH forward too, such as `ssh -N -L 13308:localhost:13308 <you>@<host>`.
-
-An upgrade's Jobs stop and start Lemonade's pod, so Helm returns before the new pod is ready. Wait for it, then start the port-forward:
+Without the gateway, every app shares Lemonade's one key, and every conversation shares the engines. Set `gateway: {enabled: false}` in a values file, at install or upgrade, with `engines: []` if you declared engines, since only the gateway routes to them. Apps then reach Lemonade's Service, on port 13308, through a port-forward with Lemonade's `api-key`. Other computers need an SSH forward too, such as `ssh -N -L 13308:localhost:13308 <you>@<host>`. Helm returns before the new pod is ready, so wait for it, then start the port-forward:
 
 ```bash
 kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
@@ -281,8 +260,6 @@ export OPENAI_BASE_URL=http://localhost:13308/v1
 export OPENAI_API_KEY=$(kubectl -n lemonade get secret lemonade-api-key -o go-template='{{index .data "api-key" | base64decode}}')
 ```
 
-On Windows, in PowerShell:
-
 ```powershell
 kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
 Start-Job { kubectl -n lemonade port-forward svc/lemonade 13308 } | Out-Null
@@ -290,16 +267,9 @@ $env:OPENAI_BASE_URL = 'http://localhost:13308/v1'
 $env:OPENAI_API_KEY = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}')))
 ```
 
-The port-forward follows one pod, so start it again after an upgrade or restart.
-
 ## Issue new keys
 
-The `lemonade-api-key` Secret holds Lemonade's two keys:
-
-- **`api-key`** serves apps without the gateway, and only the gateway with it.
-- **`admin-api-key`** can also change Lemonade's settings, so keep it to yourself. `kubectl -n lemonade exec deploy/lemonade -- lemonade ...` uses it inside the pod.
-
-To replace both, delete the Secret, and run `l8s install` with the flags you installed with, such as `--cpu` or `--no-k3s`:
+The `lemonade-api-key` Secret holds Lemonade's two keys: `api-key`, which serves apps without the gateway, and only the gateway with it; and `admin-api-key`, which can also change Lemonade's settings, so keep it to yourself. To replace both, delete the Secret, and run `l8s install` with the flags you installed with, such as `--cpu` or `--no-k3s`:
 
 ```bash
 kubectl -n lemonade delete secret lemonade-api-key
@@ -311,22 +281,14 @@ The old keys stop working once the pod restarts. With the gateway, also run `kub
 
 ## Back up and restore
 
-What to keep, and what losing it costs:
+What to keep:
 
-| What | Where | Lost without a backup |
-| --- | --- | --- |
-| K3s's datastore and token: Users, keys, engines, Tools, and every Secret | `db` and `token` in `/var/lib/rancher/k3s/server` on the K3s server | Every key, User, and setting: people need new keys, and apps the new certificate |
-| Open WebUI's accounts and chats | Its volume | Every chat |
-| Coder's accounts and templates | Its PostgreSQL | Coder's users and templates |
-| Workspaces' files | Each workspace's volume | Work not pushed elsewhere |
-| zot's images, with several hosts | Its volume | The images it holds |
-| The models | Their volume | Only time: the next install downloads them again, checked against their pins |
+- **K3s's datastore and token,** `db` and `token` in `/var/lib/rancher/k3s/server` on the K3s server: Users, keys, engines, Tools, and every Secret. Lose them, and people need new keys, and apps the new certificate.
+- **Volumes:** Open WebUI's accounts and chats, Coder's PostgreSQL, workspaces' files, and, with several hosts, zot's images. The models' volume costs only time to lose: the next install downloads them again.
 
 ### K3s's datastore
 
-It's SQLite, since `l8s install` sets no `--cluster-init`, so K3s's `etcd-snapshot` doesn't apply.
-
-**To back up,** stop K3s on the server, archive its datastore and token with the two files `l8s install` writes beside them, and start it again. Keep the archive encrypted and off the host, since its token decrypts every Secret in it; `install` writes it readable only by you, even over an earlier one:
+It's SQLite, since `l8s install` sets no `--cluster-init`, so K3s's `etcd-snapshot` doesn't apply. **To back up,** stop K3s on the server, archive its datastore and token with the two files `l8s install` writes beside them, and start it again. Keep the archive encrypted and off the host, since its token decrypts every Secret in it; `install` writes it readable only by you, even over an earlier one:
 
 ```bash
 sudo systemctl stop k3s
@@ -344,7 +306,7 @@ sudo tar -C /var/lib/rancher/k3s/server -xzf k3s-server-2026-12-16.tgz
 sudo systemctl start k3s
 ```
 
-K3s remakes its certificates and the Secrets' key from the datastore and token. If it doesn't start, see [K3s stops after a restore](troubleshooting.md#k3s-stops-after-a-restore). These steps are untested with systemd, but in a K3s v1.37.2 container with `--secrets-encryption`, a Secret came back readable this way.
+K3s remakes its certificates and the Secrets' key from the datastore and token. If it doesn't start, see [K3s stops after a restore](troubleshooting.md#k3s-stops-after-a-restore). A Secret came back readable this way in a K3s container; the steps are untested with systemd.
 
 **Then close every key,** since keys closed after the backup work again:
 
@@ -354,15 +316,11 @@ kubectl -n lemonade delete sessions.l8s.lemonade-server.ai --all
 
 Between K3s's start and that line, the old keys work, so run it before anyone uses the cluster. Then issue new keys as [Give each person a key](#give-each-person-a-key) says. `l8s status` should show every engine ready, and a new key should get its model list.
 
-### Volumes
-
-On K3s's local-path storage, each volume is a folder under `/var/lib/rancher/k3s/storage` on its host. Copy it while its pods are stopped, such as with Open WebUI's StatefulSet scaled to 0. For Coder, dump its database: `kubectl -n coder exec deploy/postgres -- pg_dump -U coder coder > coder.sql`.
+**Volumes:** on K3s's local-path storage, each volume is a folder under `/var/lib/rancher/k3s/storage` on its host. Copy it while its pods are stopped, such as with Open WebUI's StatefulSet scaled to 0. For Coder, dump its database: `kubectl -n coder exec deploy/postgres -- pg_dump -U coder coder > coder.sql`.
 
 ## Collect its metrics
 
-This section is for installs without the gateway. With it, [Watch the hosts on a dashboard](dashboards.md) collects Lemonade's metrics through the gateway, with no key.
-
-Lemonade serves `/metrics`: requests, tokens, time to first token, throughput, loaded models, and llama.cpp's metrics per loaded model. `lemonade_cpu_usage_percent` and `lemonade_memory_used_gb` are the host's, not the pod's.
+This section is for installs without the gateway. With it, [Watch the hosts on a dashboard](dashboards.md) collects Lemonade's metrics through the gateway, with no key. Lemonade serves `/metrics`: requests, tokens, time to first token, throughput, loaded models, and llama.cpp's metrics per loaded model. `lemonade_cpu_usage_percent` and `lemonade_memory_used_gb` are the host's, not the pod's.
 
 > [!WARNING]
 > Reading `/metrics` takes the `api-key`, which can also call the API. The Prometheus Operator copies the key into its generated configuration Secret, so anyone who reads Secrets in Prometheus's namespace can call the API.
@@ -413,9 +371,7 @@ metrics:
 l8s install --values podmonitor.yaml
 ```
 
-Prometheus's Targets page then lists `podMonitor/lemonade/lemonade/0` as up, and `lemonade_server_up` returns 1.
-
-**Without the Prometheus Operator,** admit your scraper the same way, and scrape `lemonade.lemonade.svc:13308` with the `api-key` as bearer token.
+Prometheus's Targets page then lists `podMonitor/lemonade/lemonade/0` as up, and `lemonade_server_up` returns 1. **Without the Prometheus Operator,** admit your scraper the same way, and scrape `lemonade.lemonade.svc:13308` with the `api-key` as bearer token.
 
 ## Uninstall
 
@@ -428,14 +384,14 @@ Uninstall host by host, ending with the server.
 l8s uninstall
 ```
 
-`l8s uninstall --dry-run` prints each step first. A run that stops partway finishes when you run it again.
+Before it removes K3s, or with `--remove-keys` every User and key, it asks you to type yes; `--yes` skips the question, as in a script. `l8s uninstall --dry-run` prints each step first. A run that stops partway finishes when you run it again.
 
 ### What it removes
 
-- **K3s, where `l8s install` installed it,** with everything K3s stored: the release, models, and keys included. Where l8s found K3s running, it keeps K3s and says so; `--remove-k3s` removes it anyway.
+- **K3s, where `l8s install` installed it,** with everything K3s stored: the release, models, and keys included. With it go the keys `l8s key create` saved, l8s's copy of K3s's kubeconfig, the gateway's CA, config.json, and l8s's cache. `--remove-keys` removes the saved keys on any cluster.
 - **On the server,** it refuses to remove K3s while hosts are joined, or while K3s doesn't answer, so it can't tell, and names the hosts. `--force-agents` removes it anyway.
 - **On a joined host:** K3s's agent, and the files and ufw rules `l8s join` added. Its Node stays on the server, NotReady, until `kubectl delete node <name>` there. Until then, the host keeps its node password, so it can join again under that name.
-- **On a cluster l8s didn't install, or with `--keep-k3s`:** the release, and what Helm leaves, such as the download Jobs, zot's volume, the `lemonade-metrics` policy if you made it, and, once no other Helm release is in the namespace, your `l8s-registry-tls` Secret and the proxy's Secret. With `--keep-k3s`, also l8s's entries in K3s's `registries.yaml`, the load balancer's label on the server's Node, and the gateway's image from `--image-archive`. `--restart-k3s` restarts K3s, so it rereads `registries.yaml` now.
+- **On a cluster l8s didn't install, or with `--keep-k3s`:** the release, and what Helm leaves, such as the download Jobs, zot's volume, the `lemonade-metrics` policy if you made it, and, once no other Helm release is in the namespace, your `l8s-registry-tls` Secret and the proxy's Secret. With `--keep-k3s`, also the `registries.yaml` l8s wrote for K3s, the load balancer's label on the server's Node, and the gateway's image from `--image-archive`. `sudo systemctl restart k3s` has K3s reread `registries.yaml` now.
 - **The host's own settings:** the `--no-panic-reboot` unit; the GPU isolation rule l8s wrote, with each GPU back at 0; and the kernel settings the kubelet changed, back to their values before l8s. It keeps the kernel settings, and says so, while a kubelet, K3s, or RKE2 runs, or where `/etc/sysctl.d/90-kubelet.conf` was there before l8s. With `--keep-k3s` on the server, it removes the GPU rule only once no Lemonade pod, of any release, runs on its Node.
 
 ### What it keeps
@@ -448,5 +404,4 @@ On a cluster l8s didn't install, and with `--keep-k3s` on one it did:
 - **Each host's image copies, with several hosts and `--keep-k3s`:** on each host, `sudo k3s crictl rmi` each image that `sudo k3s crictl images` lists under the registry's address.
 - **Rancher Desktop, on Windows:** Reset Kubernetes, on its Troubleshooting page, removes the rest.
 - **agent-sandbox, with tools:** `kubectl delete -f agent-sandbox.yaml` removes it and its namespace, `agent-sandbox-system`.
-
-It keeps the `lemonade` namespace, as `helm uninstall` does, and says how to delete it: `kubectl delete namespace lemonade`.
+- **The `lemonade` namespace,** as `helm uninstall` does. `kubectl delete namespace lemonade` deletes it.

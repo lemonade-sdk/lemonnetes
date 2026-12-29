@@ -8,6 +8,7 @@ use control::crd::{
     Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, ServiceRef, Session,
     SessionSpec, Tool, User, UserSpec,
 };
+use control::policy::Denial;
 use control::{
     Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, KeyHash, Name, Stores,
 };
@@ -18,7 +19,6 @@ use k8s_openapi::jiff::{SignedDuration, Timestamp};
 use kube::runtime::reflector::{self, store::Writer};
 use kube::runtime::watcher;
 use kube::{Api, Client, Config, Resource};
-use policy::Denial;
 use serde_json::Value;
 
 pub const NAMESPACE: &str = "lemonade";
@@ -114,9 +114,9 @@ pub fn deployment(name: &str, node: &str, trusted_for: &[&str]) -> ModelDeployme
             node: node.to_owned(),
             model: "qwen3".to_owned(),
             trusted_for: trusted_for.iter().map(|c| (*c).to_owned()).collect(),
-            engine_service: Some(ServiceRef {
+            engine_service: ServiceRef {
                 name: name.to_owned(),
-            }),
+            },
             host_kind: None,
         },
         status: None,

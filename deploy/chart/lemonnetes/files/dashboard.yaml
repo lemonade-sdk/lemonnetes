@@ -13,7 +13,7 @@ spec:
         name: view
         display:
           name: View
-          description: "With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps and tool sandboxes a person called; Agents' work is Coder workspaces, supervised, and tool sandboxes an agent called, supervised or unattended; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is sandboxes whose caller is unknown, in both People's and Agents' work."
+          description: "With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps; Agents' work is Coder workspaces, supervised; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is tool sandboxes, whose caller isn't known, in both People's and Agents' work."
         allowAllValue: false
         allowMultiple: false
         defaultValue: host
@@ -27,1300 +27,825 @@ spec:
                 label: "Serving (shared)"
               - value: "people|unattributed"
                 label: "People's work"
-              - value: "agents-supervised|agents-unattended|unattributed"
+              - value: "agents-supervised|unattributed"
                 label: "Agents' work"
               - value: system
                 label: Lemonnetes system
+  # Each panel's name, description, chart and its spec, and queries; the chart adds Perses's own nesting.
   panels:
     cpu:
-      kind: Panel
+      name: "CPU"
+      description: "CPU cores in use on each host, by the View's scope. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps; Agents' work is Coder workspaces, supervised; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is tool sandboxes, whose caller isn't known, in both People's and Agents' work."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: CPU
-          description: "CPU cores in use on each host, by the View's scope. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps and tool sandboxes a person called; Agents' work is Coder workspaces, supervised, and tool sandboxes an agent called, supervised or unattended; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is sandboxes whose caller is unknown, in both People's and Agents' work."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: decimal
-              min: 0
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "l8s:scope_cpu_cores:rate5m{scope=~\"$view\"}"
-                  seriesNameFormat: "{{node}} {{scope}}"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: decimal
+          min: 0
+      queries:
+        - seriesNameFormat: "{{node}} {{scope}}"
+          query: "l8s:scope_cpu_cores:rate5m{scope=~\"$view\"}"
     memory:
-      kind: Panel
+      name: "Memory"
+      description: "Memory in use on each host, by the View's scope: for pods, their working set. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps; Agents' work is Coder workspaces, supervised; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is tool sandboxes, whose caller isn't known, in both People's and Agents' work."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Memory
-          description: "Memory in use on each host, by the View's scope: for pods, their working set. With View: Host total is the whole host, from node-exporter; Serving (shared) is Lemonade and its engines; People's work is chat apps and tool sandboxes a person called; Agents' work is Coder workspaces, supervised, and tool sandboxes an agent called, supervised or unattended; Lemonnetes system is the gateway with control, the download Job, Coder's server, and the monitoring stack. Unattributed is sandboxes whose caller is unknown, in both People's and Agents' work."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: bytes
-              min: 0
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "l8s:scope_memory_bytes{scope=~\"$view\"}"
-                  seriesNameFormat: "{{node}} {{scope}}"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: bytes
+          min: 0
+      queries:
+        - seriesNameFormat: "{{node}} {{scope}}"
+          query: "l8s:scope_memory_bytes{scope=~\"$view\"}"
     share:
-      kind: Panel
+      name: "Share of each host"
+      description: "The View's scope as a share of each host's CPU and memory in use; Host total is all of it."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Share of each host
-          description: "The View's scope as a share of each host's CPU and memory in use; Host total is all of it."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: percent-decimal
-              min: 0
-              max: 1
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "l8s:scope_cpu_cores:rate5m{scope=~\"$view\"} / on (node) group_left () l8s:scope_cpu_cores:rate5m{scope=\"host\"}"
-                  seriesNameFormat: "{{node}} {{scope}} CPU"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "l8s:scope_memory_bytes{scope=~\"$view\"} / on (node) group_left () l8s:scope_memory_bytes{scope=\"host\"}"
-                  seriesNameFormat: "{{node}} {{scope}} memory"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: percent-decimal
+          min: 0
+          max: 1
+      queries:
+        - seriesNameFormat: "{{node}} {{scope}} CPU"
+          query: "l8s:scope_cpu_cores:rate5m{scope=~\"$view\"} / on (node) group_left () l8s:scope_cpu_cores:rate5m{scope=\"host\"}"
+        - seriesNameFormat: "{{node}} {{scope}} memory"
+          query: "l8s:scope_memory_bytes{scope=~\"$view\"} / on (node) group_left () l8s:scope_memory_bytes{scope=\"host\"}"
     request-mix:
-      kind: Panel
+      name: "Serving's request mix"
+      description: "Through the gateway: the share of streamed requests in the last hour from agents, whose requests offer tools, and from chat. Lemonade's engines serve both at once, so Serving (shared) isn't split by them; one row reading None without streamed requests. A row reading No data from the gateway means Prometheus has none of its metrics."
+      chart: Table
       spec:
-        display:
-          name: "Serving's request mix"
-          description: "Through the gateway: the share of streamed requests in the last hour from agents, whose requests offer tools, and from chat. Lemonade's engines serve both at once, so Serving (shared) isn't split by them; one row reading None without streamed requests. A row reading No data from the gateway means Prometheus has none of its metrics."
-        plugin:
-          kind: Table
-          spec:
-            density: compact
-            columnSettings:
-              - name: kind
-                header: Kind
-              - name: value
-                header: Share
-                format:
-                  unit: percent-decimal
-              - name: timestamp
-                hide: true
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "(sum by (kind) (increase(l8s_gateway_first_token_seconds_count[1h])) / scalar(sum(increase(l8s_gateway_first_token_seconds_count[1h]))) >= 0) or on () (label_replace(vector(0), \"kind\", \"None: no streamed requests in the last hour\", \"\", \"\") and on () count(l8s_gateway_first_token_seconds_count)) or on () label_replace(vector(0), \"kind\", \"No data from the gateway\", \"\", \"\")"
+        density: compact
+        columnSettings:
+        - name: kind
+          header: Kind
+        - name: value
+          header: Share
+          format:
+            unit: percent-decimal
+        - name: timestamp
+          hide: true
+      queries:
+        - query: "(sum by (kind) (increase(l8s_gateway_first_token_seconds_count[1h])) / scalar(sum(increase(l8s_gateway_first_token_seconds_count[1h]))) >= 0) or on () (label_replace(vector(0), \"kind\", \"None: no streamed requests in the last hour\", \"\", \"\") and on () count(l8s_gateway_first_token_seconds_count)) or on () label_replace(vector(0), \"kind\", \"No data from the gateway\", \"\", \"\")"
     gpu-busy:
-      kind: Panel
+      name: "GPU busy"
+      description: "Whole host: how busy each AMD GPU is, from 0 to 100%, whatever runs on it; empty on a host without one."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: GPU busy
-          description: "Whole host: how busy each AMD GPU is, from 0 to 100%, whatever runs on it; empty on a host without one."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: percent
-              min: 0
-              max: 100
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: node_drm_gpu_busy_percent
-                  seriesNameFormat: "{{instance}} {{card}}"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: percent
+          min: 0
+          max: 100
+      queries:
+        - seriesNameFormat: "{{instance}} {{card}}"
+          query: "node_drm_gpu_busy_percent"
     gpu-memory:
-      kind: Panel
+      name: "GPU memory used"
+      description: "Whole host: GTT and VRAM in use on each AMD GPU, by every process, with each pool's size dashed; on an APU, such as a Strix Halo, the models are in GTT. Empty on a host without one."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: GPU memory used
-          description: "Whole host: GTT and VRAM in use on each AMD GPU, by every process, with each pool's size dashed; on an APU, such as a Strix Halo, the models are in GTT. Empty on a host without one."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: bytes
-              min: 0
-            querySettings:
-              - queryIndex: 1
-                lineStyle: dashed
-              - queryIndex: 3
-                lineStyle: dashed
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: node_drm_memory_gtt_used_bytes
-                  seriesNameFormat: "{{instance}} {{card}} GTT"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: node_drm_memory_gtt_size_bytes
-                  seriesNameFormat: "{{instance}} {{card}} GTT size"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: node_drm_memory_vram_used_bytes
-                  seriesNameFormat: "{{instance}} {{card}} VRAM"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: node_drm_memory_vram_size_bytes
-                  seriesNameFormat: "{{instance}} {{card}} VRAM size"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: bytes
+          min: 0
+        querySettings:
+        - queryIndex: 1
+          lineStyle: dashed
+        - queryIndex: 3
+          lineStyle: dashed
+      queries:
+        - seriesNameFormat: "{{instance}} {{card}} GTT"
+          query: "node_drm_memory_gtt_used_bytes"
+        - seriesNameFormat: "{{instance}} {{card}} GTT size"
+          query: "node_drm_memory_gtt_size_bytes"
+        - seriesNameFormat: "{{instance}} {{card}} VRAM"
+          query: "node_drm_memory_vram_used_bytes"
+        - seriesNameFormat: "{{instance}} {{card}} VRAM size"
+          query: "node_drm_memory_vram_size_bytes"
     gpus:
-      kind: Panel
+      name: "GPUs"
+      description: "Whole host: each AMD GPU, how busy it is, and its GTT and VRAM in use and in all. Fullest pool is the share in use of the pool holding most, as the GPU memory tile shows: yellow from 85%, red from 95%. Empty on hosts without one."
+      chart: Table
       spec:
-        display:
-          name: GPUs
-          description: "Whole host: each AMD GPU, how busy it is, and its GTT and VRAM in use and in all. Fullest pool is the share in use of the pool holding most, as the GPU memory tile shows: yellow from 85%, red from 95%. Empty on hosts without one."
-        plugin:
-          kind: Table
-          spec:
-            density: compact
-            columnSettings:
-              - name: instance
-                header: Host
-              - name: card
-                header: GPU
-              - name: "value #1"
-                header: Busy
-                format:
-                  unit: percent
-              - name: "value #2"
-                header: GTT used
-                format:
-                  unit: bytes
-              - name: "value #3"
-                header: GTT size
-                format:
-                  unit: bytes
-              - name: "value #4"
-                header: VRAM used
-                format:
-                  unit: bytes
-              - name: "value #5"
-                header: VRAM size
-                format:
-                  unit: bytes
-              - name: "value #6"
-                header: Fullest pool
-                format:
-                  unit: percent-decimal
-                cellSettings:
-                  - condition:
-                      kind: Range
-                      spec:
-                        min: 0.95
-                    textColor: "#FFFFFF"
-                    backgroundColor: "#C42B2B"
-                  - condition:
-                      kind: Range
-                      spec:
-                        min: 0.85
-                        max: 0.95
-                    textColor: "#1F2328"
-                    backgroundColor: "#B8860B"
-              - name: timestamp
-                hide: true
-            transforms:
-              - kind: MergeSeries
-                spec: {}
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (instance, card) (node_drm_gpu_busy_percent)"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (instance, card) (node_drm_memory_gtt_used_bytes)"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (instance, card) (node_drm_memory_gtt_size_bytes)"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (instance, card) (node_drm_memory_vram_used_bytes)"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (instance, card) (node_drm_memory_vram_size_bytes)"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (instance, card) ((node_drm_memory_vram_used_bytes / node_drm_memory_vram_size_bytes and on (instance, card) (node_drm_memory_vram_used_bytes >= on (instance, card) node_drm_memory_gtt_used_bytes)) or on (instance, card) (node_drm_memory_gtt_used_bytes / node_drm_memory_gtt_size_bytes))"
+        density: compact
+        columnSettings:
+        - name: instance
+          header: Host
+        - name: card
+          header: GPU
+        - name: 'value #1'
+          header: Busy
+          format:
+            unit: percent
+        - name: 'value #2'
+          header: GTT used
+          format:
+            unit: bytes
+        - name: 'value #3'
+          header: GTT size
+          format:
+            unit: bytes
+        - name: 'value #4'
+          header: VRAM used
+          format:
+            unit: bytes
+        - name: 'value #5'
+          header: VRAM size
+          format:
+            unit: bytes
+        - name: 'value #6'
+          header: Fullest pool
+          format:
+            unit: percent-decimal
+          cellSettings:
+          - condition:
+              kind: Range
+              spec:
+                min: 0.95
+            textColor: '#FFFFFF'
+            backgroundColor: '#C42B2B'
+          - condition:
+              kind: Range
+              spec:
+                min: 0.85
+                max: 0.95
+            textColor: '#1F2328'
+            backgroundColor: '#B8860B'
+        - name: timestamp
+          hide: true
+        transforms:
+        - kind: MergeSeries
+          spec: {}
+      queries:
+        - query: "max by (instance, card) (node_drm_gpu_busy_percent)"
+        - query: "max by (instance, card) (node_drm_memory_gtt_used_bytes)"
+        - query: "max by (instance, card) (node_drm_memory_gtt_size_bytes)"
+        - query: "max by (instance, card) (node_drm_memory_vram_used_bytes)"
+        - query: "max by (instance, card) (node_drm_memory_vram_size_bytes)"
+        - query: "max by (instance, card) ((node_drm_memory_vram_used_bytes / node_drm_memory_vram_size_bytes and on (instance, card) (node_drm_memory_vram_used_bytes >= on (instance, card) node_drm_memory_gtt_used_bytes)) or on (instance, card) (node_drm_memory_gtt_used_bytes / node_drm_memory_gtt_size_bytes))"
     temperature:
-      kind: Panel
+      name: "CPU and GPU temperature"
+      description: "Whole host: the hottest sensor of each host's CPU and AMD GPU; empty on a host that reports none, as in a virtual machine."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: CPU and GPU temperature
-          description: "Whole host: the hottest sensor of each host's CPU and AMD GPU; empty on a host that reports none, as in a virtual machine."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: celsius
-              min: 0
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (instance, chip_name) (node_hwmon_temp_celsius * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~\"k10temp|zenpower|coretemp|amdgpu\"})"
-                  seriesNameFormat: "{{instance}} {{chip_name}}"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: celsius
+          min: 0
+      queries:
+        - seriesNameFormat: "{{instance}} {{chip_name}}"
+          query: "max by (instance, chip_name) (node_hwmon_temp_celsius * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=~\"k10temp|zenpower|coretemp|amdgpu\"})"
     power:
-      kind: Panel
+      name: "Power"
+      description: "Whole host: watts each AMD GPU reports, which on an APU, such as a Strix Halo, is the whole chip's; empty on a host that reports none."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Power
-          description: "Whole host: watts each AMD GPU reports, which on an APU, such as a Strix Halo, is the whole chip's; empty on a host that reports none."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: decimal
-              min: 0
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (instance, chip_name) ((node_hwmon_power_watt or node_hwmon_power_average_watt) * on (instance, chip) group_left (chip_name) node_hwmon_chip_names)"
-                  seriesNameFormat: "{{instance}} {{chip_name}} W"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: decimal
+          min: 0
+      queries:
+        - seriesNameFormat: "{{instance}} {{chip_name}} W"
+          query: "max by (instance, chip_name) ((node_hwmon_power_watt or node_hwmon_power_average_watt) * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=\"amdgpu\"})"
     nodes-down:
-      kind: Panel
+      name: "Nodes not ready"
+      description: "The cluster: how many nodes aren't Ready, red from one; the table Nodes not ready names them. Empty while kube-state-metrics is down."
+      chart: StatChart
       spec:
-        display:
-          name: Nodes not ready
-          description: "The cluster: how many nodes aren't Ready, red from one; the table Nodes not ready names them. Empty while kube-state-metrics is down."
-        plugin:
-          kind: StatChart
+        calculation: last-number
+        valueFontSize: 24
+        format:
+          unit: decimal
+        thresholds:
+          defaultColor: '#25855F'
+          steps:
+          - value: 1
+            color: '#C42B2B'
+        mappings:
+        - kind: Value
           spec:
-            calculation: last-number
-            valueFontSize: 24
-            format:
-              unit: decimal
-            thresholds:
-              defaultColor: "#25855F"
-              steps:
-                - value: 1
-                  color: "#C42B2B"
-            mappings:
-              - kind: Value
-                spec:
-                  value: "0"
-                  result:
-                    value: all ready
-                    color: "#25855F"
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "count(kube_node_info) - sum(kube_node_status_condition{condition=\"Ready\", status=\"true\"})"
+            value: '0'
+            result:
+              value: all ready
+              color: '#25855F'
+      queries:
+        - query: "count(kube_node_info) - sum(kube_node_status_condition{condition=\"Ready\", status=\"true\"})"
     engines-down:
-      kind: Panel
+      name: "Engines not ready"
+      description: "Control: how many engines it doesn't find ready, red from one; the table Engines not ready names them and why. Empty when kube-state-metrics reports no ModelDeployment, as before one is declared or while it's down."
+      chart: StatChart
       spec:
-        display:
-          name: Engines not ready
-          description: "Control: how many engines it doesn't find ready, red from one; the table Engines not ready names them and why. Empty when kube-state-metrics reports no ModelDeployment, as before one is declared or while it's down."
-        plugin:
-          kind: StatChart
+        calculation: last-number
+        valueFontSize: 24
+        format:
+          unit: decimal
+        thresholds:
+          defaultColor: '#25855F'
+          steps:
+          - value: 1
+            color: '#C42B2B'
+        mappings:
+        - kind: Value
           spec:
-            calculation: last-number
-            valueFontSize: 24
-            format:
-              unit: decimal
-            thresholds:
-              defaultColor: "#25855F"
-              steps:
-                - value: 1
-                  color: "#C42B2B"
-            mappings:
-              - kind: Value
-                spec:
-                  value: "0"
-                  result:
-                    value: all ready
-                    color: "#25855F"
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "count(l8s_modeldeployment_condition{type=\"Ready\"}) - sum(l8s_modeldeployment_condition{type=\"Ready\"})"
+            value: '0'
+            result:
+              value: all ready
+              color: '#25855F'
+      queries:
+        - query: "count(l8s_modeldeployment_condition{type=\"Ready\"}) - sum(l8s_modeldeployment_condition{type=\"Ready\"})"
     waiting:
-      kind: Panel
+      name: "Waiting now"
+      description: "Through the gateway: requests waiting for a slot at any engine, chat's and agents' together; Requests at each engine, below, splits them by engine."
+      chart: StatChart
       spec:
-        display:
-          name: Waiting now
-          description: "Through the gateway: requests waiting for a slot at any engine, chat's and agents' together; Requests at each engine, below, splits them by engine."
-        plugin:
-          kind: StatChart
-          spec:
-            calculation: last-number
-            valueFontSize: 24
-            colorMode: none
-            format:
-              unit: decimal
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "sum(l8s_gateway_engine_requests{state=\"waiting\"})"
+        calculation: last-number
+        valueFontSize: 24
+        colorMode: none
+        format:
+          unit: decimal
+      queries:
+        - query: "sum(l8s_gateway_engine_requests{state=\"waiting\"})"
     longest-wait:
-      kind: Panel
+      name: "Longest wait"
+      description: "Through the gateway: the longest any request had waited for a slot at any engine, as scraped in the last 5 minutes. Yellow from 150 s, red from 300 s, the default gateway.slotWaitSeconds, after which a request is refused as engine_busy."
+      chart: StatChart
       spec:
-        display:
-          name: Longest wait
-          description: "Through the gateway: the longest wait for a slot at any engine in the last 5 minutes, counting requests still waiting. Yellow from 150 s, red from 300 s, the default gateway.slotWaitSeconds, after which a request is refused as engine_busy."
-        plugin:
-          kind: StatChart
-          spec:
-            calculation: last-number
-            valueFontSize: 24
-            format:
-              unit: seconds
-            thresholds:
-              defaultColor: "#25855F"
-              steps:
-                - value: 150
-                  color: "#B8860B"
-                - value: 300
-                  color: "#C42B2B"
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max(l8s_gateway_engine_longest_wait_seconds)"
+        calculation: last-number
+        valueFontSize: 24
+        format:
+          unit: seconds
+        thresholds:
+          defaultColor: '#25855F'
+          steps:
+          - value: 150
+            color: '#B8860B'
+          - value: 300
+            color: '#C42B2B'
+      queries:
+        - query: "max(max_over_time(l8s_gateway_engine_longest_wait_seconds[5m]))"
     gpu-fit:
-      kind: Panel
+      name: "GPU memory"
+      description: "Whole host: the fullest AMD GPU's memory in use, of the pool holding most of it: GTT on an APU such as a Strix Halo, VRAM on a discrete GPU or an APU with a large carve-out. Yellow from 85%, red from 95%, where the next model may not fit. Empty on hosts without one."
+      chart: GaugeChart
       spec:
-        display:
-          name: GPU memory
-          description: "Whole host: the fullest AMD GPU's memory in use, of the pool holding most of it: GTT on an APU such as a Strix Halo, VRAM on a discrete GPU or an APU with a large carve-out. Yellow from 85%, red from 95%, where the next model may not fit. Empty on hosts without one."
-        plugin:
-          kind: GaugeChart
-          spec:
-            calculation: last-number
-            format:
-              unit: percent-decimal
-            thresholds:
-              mode: absolute
-              defaultColor: "#25855F"
-              steps:
-                - value: 0.85
-                  color: "#B8860B"
-                - value: 0.95
-                  color: "#C42B2B"
-            legend:
-              show: false
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max((node_drm_memory_vram_used_bytes / node_drm_memory_vram_size_bytes and on (instance, card) (node_drm_memory_vram_used_bytes >= on (instance, card) node_drm_memory_gtt_used_bytes)) or on (instance, card) (node_drm_memory_gtt_used_bytes / node_drm_memory_gtt_size_bytes))"
+        calculation: last-number
+        format:
+          unit: percent-decimal
+        thresholds:
+          mode: absolute
+          defaultColor: '#25855F'
+          steps:
+          - value: 0.85
+            color: '#B8860B'
+          - value: 0.95
+            color: '#C42B2B'
+        legend:
+          show: false
+      queries:
+        - query: "max((node_drm_memory_vram_used_bytes / node_drm_memory_vram_size_bytes and on (instance, card) (node_drm_memory_vram_used_bytes >= on (instance, card) node_drm_memory_gtt_used_bytes)) or on (instance, card) (node_drm_memory_gtt_used_bytes / node_drm_memory_gtt_size_bytes))"
     certificate:
-      kind: Panel
+      name: "Certificate expires in"
+      description: "The gateway: days until the certificate it serves expires. Yellow under 30 days, when L8sCertificateExpiring fires and cert-manager should have renewed it; red once expired, when apps refuse it."
+      chart: StatChart
       spec:
-        display:
-          name: Certificate expires in
-          description: "The gateway: days until the certificate it serves expires. Yellow under 30 days, when L8sCertificateExpiring fires and cert-manager should have renewed it; red once expired, when apps refuse it."
-        plugin:
-          kind: StatChart
-          spec:
-            calculation: last-number
-            valueFontSize: 24
-            format:
-              unit: days
-              decimalPlaces: 0
-            thresholds:
-              defaultColor: "#C42B2B"
-              steps:
-                - value: 0
-                  color: "#B8860B"
-                - value: 30
-                  color: "#25855F"
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "(min(l8s_gateway_certificate_expiration_timestamp_seconds) - time()) / 86400"
+        calculation: last-number
+        valueFontSize: 24
+        format:
+          unit: days
+          decimalPlaces: 0
+        thresholds:
+          defaultColor: '#C42B2B'
+          steps:
+          - value: 0
+            color: '#B8860B'
+          - value: 30
+            color: '#25855F'
+      queries:
+        - query: "(min(l8s_gateway_certificate_expiration_timestamp_seconds) - time()) / 86400"
     people:
-      kind: Panel
+      name: "Users and sessions"
+      description: "Control: the Users, and sessions open or not yet ended, it knows, as counts."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Users and sessions
-          description: "Control: the Users, and sessions open or not yet ended, it knows, as counts."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: decimal
-              min: 0
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (namespace) (l8s_users)"
-                  seriesNameFormat: "{{namespace}} Users"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (namespace) (l8s_sessions)"
-                  seriesNameFormat: "{{namespace}} sessions"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: decimal
+          min: 0
+      queries:
+        - seriesNameFormat: "{{namespace}} Users"
+          query: "max by (namespace) (l8s_users)"
+        - seriesNameFormat: "{{namespace}} sessions"
+          query: "max by (namespace) (l8s_sessions)"
     nodes-not-ready:
-      kind: Panel
+      name: "Nodes not ready"
+      description: "The cluster: each node that isn't Ready, with its Ready condition's status, and each cordoned node; one row reading None when all are Ready and none is cordoned. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
+      chart: Table
       spec:
-        display:
-          name: Nodes not ready
-          description: "The cluster: each node that isn't Ready, with its Ready condition's status, and each cordoned node; one row reading None when all are Ready and none is cordoned. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
-        plugin:
-          kind: Table
-          spec:
-            density: compact
-            columnSettings:
-              - name: node
-                header: Node
-              - name: status
-                header: Ready
-              - name: timestamp
-                hide: true
-              - name: value
-                hide: true
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "(max by (node, status) (kube_node_status_condition{condition=\"Ready\", status!=\"true\"} == 1) or label_replace(max by (node) (kube_node_spec_unschedulable == 1), \"status\", \"cordoned\", \"\", \"\")) or on () (label_replace(vector(1), \"node\", \"None: all Ready\", \"\", \"\") and on () count(kube_node_info)) or on () label_replace(vector(1), \"node\", \"No data from kube-state-metrics\", \"\", \"\")"
+        density: compact
+        columnSettings:
+        - name: node
+          header: Node
+        - name: status
+          header: Ready
+        - name: timestamp
+          hide: true
+        - name: value
+          hide: true
+      queries:
+        - query: "(max by (node, status) (kube_node_status_condition{condition=\"Ready\", status!=\"true\"} == 1) or label_replace(max by (node) (kube_node_spec_unschedulable == 1), \"status\", \"cordoned\", \"\", \"\")) or on () (label_replace(vector(1), \"node\", \"None: all Ready\", \"\", \"\") and on () count(kube_node_info)) or on () label_replace(vector(1), \"node\", \"No data from kube-state-metrics\", \"\", \"\")"
     engines-not-ready:
-      kind: Panel
+      name: "Engines not ready"
+      description: "Control: each engine control doesn't find ready, with its node and its Ready condition's reason, such as NodeNotReady or EndpointNotReady; one row reading None when all are ready. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
+      chart: Table
       spec:
-        display:
-          name: Engines not ready
-          description: "Control: each engine control doesn't find ready, with its node and its Ready condition's reason, such as NodeNotReady or EndpointNotReady; one row reading None when all are ready. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
-        plugin:
-          kind: Table
-          spec:
-            density: compact
-            columnSettings:
-              - name: modeldeployment
-                header: ModelDeployment
-              - name: node
-                header: Node
-              - name: reason
-                header: Reason
-              - name: timestamp
-                hide: true
-              - name: value
-                hide: true
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "(max by (modeldeployment, node, reason) (l8s_modeldeployment_condition{type=\"Ready\"} == 0)) or on () (label_replace(vector(1), \"modeldeployment\", \"None: all ready\", \"\", \"\") and on () count(l8s_modeldeployment_condition{type=\"Ready\"})) or on () (label_replace(vector(1), \"modeldeployment\", \"None reported: no ModelDeployment, or kube-state-metrics lacks their config\", \"\", \"\") and on () count(kube_node_info)) or on () label_replace(vector(1), \"modeldeployment\", \"No data from kube-state-metrics\", \"\", \"\")"
+        density: compact
+        columnSettings:
+        - name: modeldeployment
+          header: ModelDeployment
+        - name: node
+          header: Node
+        - name: reason
+          header: Reason
+        - name: timestamp
+          hide: true
+        - name: value
+          hide: true
+      queries:
+        - query: "(max by (modeldeployment, node, reason) (l8s_modeldeployment_condition{type=\"Ready\"} == 0)) or on () (label_replace(vector(1), \"modeldeployment\", \"None: all ready\", \"\", \"\") and on () count(l8s_modeldeployment_condition{type=\"Ready\"})) or on () (label_replace(vector(1), \"modeldeployment\", \"None reported: no ModelDeployment, or kube-state-metrics lacks their config\", \"\", \"\") and on () count(kube_node_info)) or on () label_replace(vector(1), \"modeldeployment\", \"No data from kube-state-metrics\", \"\", \"\")"
     pods-not-ready:
-      kind: Panel
+      name: "Pods not ready"
+      description: "Lemonnetes's pods: each pod running or pending in Lemonnetes's namespace or the monitoring stack's that isn't Ready, with its phase and the reason a container of it is waiting, an init container's first, such as CrashLoopBackOff; one row reading None when all are Ready. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
+      chart: Table
       spec:
-        display:
-          name: Pods not ready
-          description: "Lemonnetes's pods: each pod running or pending in Lemonnetes's namespace or the monitoring stack's that isn't Ready, with its phase and the reason a container of it is waiting, an init container's first, such as CrashLoopBackOff; one row reading None when all are Ready. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
-        plugin:
-          kind: Table
-          spec:
-            density: compact
-            columnSettings:
-              - name: namespace
-                header: Namespace
-              - name: pod
-                header: Pod
-              - name: phase
-                header: Phase
-              - name: reason
-                header: Waiting because
-              - name: timestamp
-                hide: true
-              - name: value
-                hide: true
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "(max by (namespace, pod, phase) (kube_pod_status_phase{phase=~\"Pending|Running|Unknown\"} == 1) * on (namespace, pod) group_left (reason) topk by (namespace, pod) (1, max by (namespace, pod, reason) (kube_pod_init_container_status_waiting_reason == 1) or on (namespace, pod) max by (namespace, pod, reason) (kube_pod_container_status_waiting_reason == 1)) or on (namespace, pod) max by (namespace, pod, phase) (kube_pod_status_phase{phase=~\"Pending|Running|Unknown\"} == 1) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_ready{condition=\"false\"} == 1)) or on () (label_replace(vector(1), \"namespace\", \"None: all Ready\", \"\", \"\") and on () count(kube_pod_status_phase)) or on () label_replace(vector(1), \"namespace\", \"No data from kube-state-metrics\", \"\", \"\")"
+        density: compact
+        columnSettings:
+        - name: namespace
+          header: Namespace
+        - name: pod
+          header: Pod
+        - name: phase
+          header: Phase
+        - name: reason
+          header: Waiting because
+        - name: timestamp
+          hide: true
+        - name: value
+          hide: true
+      queries:
+        - query: "(max by (namespace, pod, phase) (kube_pod_status_phase{phase=~\"Pending|Running|Unknown\"} == 1) * on (namespace, pod) group_left (reason) topk by (namespace, pod) (1, max by (namespace, pod, reason) (kube_pod_init_container_status_waiting_reason == 1) or on (namespace, pod) max by (namespace, pod, reason) (kube_pod_container_status_waiting_reason == 1)) or on (namespace, pod) max by (namespace, pod, phase) (kube_pod_status_phase{phase=~\"Pending|Running|Unknown\"} == 1) * on (namespace, pod) group_left () max by (namespace, pod) (kube_pod_status_ready{condition=\"false\"} == 1)) or on () (label_replace(vector(1), \"namespace\", \"None: all Ready\", \"\", \"\") and on () count(kube_pod_status_phase)) or on () label_replace(vector(1), \"namespace\", \"No data from kube-state-metrics\", \"\", \"\")"
     restarts:
-      kind: Panel
+      name: "Restarts"
+      description: "Lemonnetes's pods: each pod in Lemonnetes's namespace or the monitoring stack's whose containers, init containers included, restarted in the last hour, and how many times; one row reading None when none did. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
+      chart: Table
       spec:
-        display:
-          name: Restarts
-          description: "Lemonnetes's pods: each pod in Lemonnetes's namespace or the monitoring stack's whose containers, init containers included, restarted in the last hour, and how many times; one row reading None when none did. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
-        plugin:
-          kind: Table
-          spec:
-            density: compact
-            columnSettings:
-              - name: namespace
-                header: Namespace
-              - name: pod
-                header: Pod
-              - name: value
-                header: Restarts
-              - name: timestamp
-                hide: true
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "(round(sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total[1h]) or increase(kube_pod_init_container_status_restarts_total[1h]))) > 0 and on (namespace, pod) kube_pod_info) or on () (label_replace(vector(0), \"namespace\", \"None in the last hour\", \"\", \"\") and on () count(kube_pod_container_status_restarts_total)) or on () label_replace(vector(0), \"namespace\", \"No data from kube-state-metrics\", \"\", \"\")"
+        density: compact
+        columnSettings:
+        - name: namespace
+          header: Namespace
+        - name: pod
+          header: Pod
+        - name: value
+          header: Restarts
+        - name: timestamp
+          hide: true
+      queries:
+        - query: "(round(sum by (namespace, pod) (increase(kube_pod_container_status_restarts_total[1h]) or increase(kube_pod_init_container_status_restarts_total[1h]))) > 0 and on (namespace, pod) kube_pod_info) or on () (label_replace(vector(0), \"namespace\", \"None in the last hour\", \"\", \"\") and on () count(kube_pod_container_status_restarts_total)) or on () label_replace(vector(0), \"namespace\", \"No data from kube-state-metrics\", \"\", \"\")"
     download:
-      kind: Panel
+      name: "Model download"
+      description: "Lemonnetes's pods: the download Job, which fetches every declared Model at each install and upgrade while Lemonade is stopped: its state, succeeded, failed, running, or retrying after a failed pod, its host, how long ago it started, how long it took, and how many Models are declared. Progress per model is only in its log, until several hosts add a state per model."
+      chart: Table
       spec:
-        display:
-          name: Model download
-          description: "Lemonnetes's pods: the download Job, which fetches every declared Model at each install and upgrade while Lemonade is stopped: its state, succeeded, failed, running, or retrying after a failed pod, its host, how long ago it started, how long it took, and how many Models are declared. Progress per model is only in its log, until several hosts add a state per model."
-        plugin:
-          kind: Table
-          spec:
-            density: compact
-            columnSettings:
-              - name: job_name
-                header: Job
-              - name: state
-                header: State
-              - name: node
-                header: Host
-              - name: "value #1"
-                header: Models
-              - name: "value #2"
-                header: Started ago
-                format:
-                  unit: seconds
-              - name: "value #3"
-                header: Took
-                format:
-                  unit: seconds
-              - name: timestamp
-                hide: true
-            transforms:
-              - kind: MergeSeries
-                spec: {}
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "(group by (job_name, state) (label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * scalar(count(l8s_model_info) or vector(0))"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "(group by (job_name, state) (label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * on (job_name) group_left () (time() - max by (job_name) (kube_job_status_start_time{job_name=~\".+-download\"}))"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "(group by (job_name, state) (label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * on (job_name) group_left () max by (job_name) (kube_job_status_completion_time{job_name=~\".+-download\"} - kube_job_status_start_time{job_name=~\".+-download\"})"
+        density: compact
+        columnSettings:
+        - name: job_name
+          header: Job
+        - name: state
+          header: State
+        - name: node
+          header: Host
+        - name: 'value #1'
+          header: Models
+        - name: 'value #2'
+          header: Started ago
+          format:
+            unit: seconds
+        - name: 'value #3'
+          header: Took
+          format:
+            unit: seconds
+        - name: timestamp
+          hide: true
+        transforms:
+        - kind: MergeSeries
+          spec: {}
+      queries:
+        - query: "(group by (job_name, state) (label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * scalar(count(l8s_model_info) or vector(0))"
+        - query: "(group by (job_name, state) (label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * on (job_name) group_left () (time() - max by (job_name) (kube_job_status_start_time{job_name=~\".+-download\"}))"
+        - query: "(group by (job_name, state) (label_replace(max by (job_name) (kube_job_complete{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"succeeded\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_failed{job_name=~\".+-download\", condition=\"true\"} == 1), \"state\", \"failed\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_active{job_name=~\".+-download\"} > 0), \"state\", \"running\", \"\", \"\") or on (job_name) label_replace(max by (job_name) (kube_job_status_failed{job_name=~\".+-download\"} > 0), \"state\", \"retrying\", \"\", \"\")) * on (job_name) group_left (node) topk by (job_name) (1, max by (job_name, node) (label_replace(kube_pod_info{created_by_kind=\"Job\", created_by_name=~\".+-download\"}, \"job_name\", \"$1\", \"created_by_name\", \"(.+)\")))) * on (job_name) group_left () max by (job_name) (kube_job_status_completion_time{job_name=~\".+-download\"} - kube_job_status_start_time{job_name=~\".+-download\"})"
     models:
-      kind: Panel
+      name: "Models declared"
+      description: "Lemonnetes's Models: each Model the download Job fetches, by the name it's served as, with its recipe, and, with several hosts, whether the registry holds its images: InRegistry or NotInRegistry. One row reading None before any is declared. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
+      chart: Table
       spec:
-        display:
-          name: Models declared
-          description: "Lemonnetes's Models: each Model the download Job fetches, by the name it's served as, with its recipe, and, with several hosts, whether the registry holds its images: InRegistry or NotInRegistry. One row reading None before any is declared. A row reading No data from kube-state-metrics means it isn't answering, not that all is well."
-        plugin:
-          kind: Table
-          spec:
-            density: compact
-            columnSettings:
-              - name: model
-                header: Model
-              - name: recipe
-                header: Recipe
-              - name: reason
-                header: Registry
-              - name: timestamp
-                hide: true
-              - name: value
-                hide: true
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "(max by (model, recipe, reason) (l8s_model_info * on (namespace, model_object) group_left (reason) (l8s_model_available == 1) or on (namespace, model_object) l8s_model_info)) or on () (label_replace(vector(1), \"model\", \"None reported: no Model, or kube-state-metrics lacks their config\", \"\", \"\") and on () count(kube_node_info)) or on () label_replace(vector(1), \"model\", \"No data from kube-state-metrics\", \"\", \"\")"
+        density: compact
+        columnSettings:
+        - name: model
+          header: Model
+        - name: recipe
+          header: Recipe
+        - name: reason
+          header: Registry
+        - name: timestamp
+          hide: true
+        - name: value
+          hide: true
+      queries:
+        - query: "(max by (model, recipe, reason) (l8s_model_info * on (namespace, model_object) group_left (reason) (l8s_model_available == 1) or on (namespace, model_object) l8s_model_info)) or on () (label_replace(vector(1), \"model\", \"None reported: no Model, or kube-state-metrics lacks their config\", \"\", \"\") and on () count(kube_node_info)) or on () label_replace(vector(1), \"model\", \"No data from kube-state-metrics\", \"\", \"\")"
     prompt-tokens:
-      kind: Panel
+      name: "Prompt processing"
+      description: "Lemonade's count: prompt tokens each llama.cpp engine read outside its prompt cache, per second, on every route; 0 while idle."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Prompt processing
-          description: "Lemonade's count: prompt tokens each llama.cpp engine read outside its prompt cache, per second, on every route; 0 while idle."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: decimal
-              min: 0
-            visual:
-              areaOpacity: 0.15
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "sum by (model_name) (rate(lemonade_llamacpp_prompt_tokens_total[$__rate_interval]))"
-                  seriesNameFormat: "{{model_name}}"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: decimal
+          min: 0
+        visual:
+          areaOpacity: 0.15
+      queries:
+        - seriesNameFormat: "{{model_name}}"
+          query: "sum by (model_name) (rate(lemonade_llamacpp_prompt_tokens_total[$__rate_interval]))"
     generated-tokens:
-      kind: Panel
+      name: "Generation"
+      description: "Lemonade's count: tokens each llama.cpp engine generated, per second, on every route; 0 while idle."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Generation
-          description: "Lemonade's count: tokens each llama.cpp engine generated, per second, on every route; 0 while idle."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: decimal
-              min: 0
-            visual:
-              areaOpacity: 0.15
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_total[$__rate_interval]))"
-                  seriesNameFormat: "{{model_name}}"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: decimal
+          min: 0
+        visual:
+          areaOpacity: 0.15
+      queries:
+        - seriesNameFormat: "{{model_name}}"
+          query: "sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_total[$__rate_interval]))"
     engine-requests:
-      kind: Panel
+      name: "Slots busy / total"
+      description: "Through the gateway: each engine's slots in use, its slots in all, engineParallel, dotted, and requests waiting for one, dashed; 0 busy and waiting while idle."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Slots busy / total
-          description: "Through the gateway: each engine's slots in use, its slots in all, engineParallel, dotted, and requests waiting for one, dashed; 0 busy and waiting while idle."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: decimal
-              min: 0
-            querySettings:
-              - queryIndex: 1
-                lineStyle: dotted
-              - queryIndex: 2
-                lineStyle: dashed
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "sum by (engine) (l8s_gateway_engine_requests{state=\"running\"})"
-                  seriesNameFormat: "{{engine}} busy"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (engine) (l8s_gateway_engine_slots)"
-                  seriesNameFormat: "{{engine}} slots"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "sum by (engine) (l8s_gateway_engine_requests{state=\"waiting\"})"
-                  seriesNameFormat: "{{engine}} waiting"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: decimal
+          min: 0
+        querySettings:
+        - queryIndex: 1
+          lineStyle: dotted
+        - queryIndex: 2
+          lineStyle: dashed
+      queries:
+        - seriesNameFormat: "{{engine}} busy"
+          query: "sum by (engine) (l8s_gateway_engine_requests{state=\"running\"})"
+        - seriesNameFormat: "{{engine}} slots"
+          query: "max by (engine) (l8s_gateway_engine_slots)"
+        - seriesNameFormat: "{{engine}} waiting"
+          query: "sum by (engine) (l8s_gateway_engine_requests{state=\"waiting\"})"
     first-token:
-      kind: Panel
+      name: "Time to first token"
+      description: "Through the gateway: from a request's arrival at the gateway to the first generated output of its streamed answer, for chat, in blue, and agents, whose requests offer tools, in amber: p50 over 5 minutes solid, p95 dashed, and p95 over 24 hours dotted. A quiet stretch leaves a gap in the 5-minute lines, while the 24-hour line keeps the day's value; empty only after a day without requests."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Time to first token
-          description: "Through the gateway: from a request's arrival at the gateway to the first generated output of its streamed answer, for chat, in blue, and agents, whose requests offer tools, in amber: p50 over 5 minutes solid, p95 dashed, and p95 over 24 hours dotted. A quiet stretch leaves a gap in the 5-minute lines, while the 24-hour line keeps the day's value; empty only after a day without requests."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: seconds
-              min: 0
-            querySettings:
-              - queryIndex: 0
-                colorMode: fixed-single
-                colorValue: "#326CE5"
-              - queryIndex: 1
-                colorMode: fixed-single
-                colorValue: "#326CE5"
-                lineStyle: dashed
-              - queryIndex: 2
-                colorMode: fixed-single
-                colorValue: "#326CE5"
-                lineStyle: dotted
-              - queryIndex: 3
-                colorMode: fixed-single
-                colorValue: "#B07A12"
-              - queryIndex: 4
-                colorMode: fixed-single
-                colorValue: "#B07A12"
-                lineStyle: dashed
-              - queryIndex: 5
-                colorMode: fixed-single
-                colorValue: "#B07A12"
-                lineStyle: dotted
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "histogram_quantile(0.5, sum by (kind, le) (rate(l8s_gateway_first_token_seconds_bucket{kind=\"chat\"}[5m]))) >= 0"
-                  seriesNameFormat: "chat p50"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "histogram_quantile(0.95, sum by (kind, le) (rate(l8s_gateway_first_token_seconds_bucket{kind=\"chat\"}[5m]))) >= 0"
-                  seriesNameFormat: "chat p95"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "histogram_quantile(0.95, sum by (kind, le) (rate(l8s_gateway_first_token_seconds_bucket{kind=\"chat\"}[24h]))) >= 0"
-                  seriesNameFormat: "chat p95 over 24 h"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "histogram_quantile(0.5, sum by (kind, le) (rate(l8s_gateway_first_token_seconds_bucket{kind=\"agent\"}[5m]))) >= 0"
-                  seriesNameFormat: "agents p50"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "histogram_quantile(0.95, sum by (kind, le) (rate(l8s_gateway_first_token_seconds_bucket{kind=\"agent\"}[5m]))) >= 0"
-                  seriesNameFormat: "agents p95"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "histogram_quantile(0.95, sum by (kind, le) (rate(l8s_gateway_first_token_seconds_bucket{kind=\"agent\"}[24h]))) >= 0"
-                  seriesNameFormat: "agents p95 over 24 h"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: seconds
+          min: 0
+        querySettings:
+        - queryIndex: 0
+          colorMode: fixed-single
+          colorValue: '#326CE5'
+        - queryIndex: 1
+          colorMode: fixed-single
+          colorValue: '#326CE5'
+          lineStyle: dashed
+        - queryIndex: 2
+          colorMode: fixed-single
+          colorValue: '#326CE5'
+          lineStyle: dotted
+        - queryIndex: 3
+          colorMode: fixed-single
+          colorValue: '#B07A12'
+        - queryIndex: 4
+          colorMode: fixed-single
+          colorValue: '#B07A12'
+          lineStyle: dashed
+        - queryIndex: 5
+          colorMode: fixed-single
+          colorValue: '#B07A12'
+          lineStyle: dotted
+      queries:
+        - seriesNameFormat: "chat p50"
+          query: "histogram_quantile(0.5, sum by (kind, le) (rate(l8s_gateway_first_token_seconds_bucket{kind=\"chat\"}[5m]))) >= 0"
+        - seriesNameFormat: "chat p95"
+          query: "histogram_quantile(0.95, sum by (kind, le) (rate(l8s_gateway_first_token_seconds_bucket{kind=\"chat\"}[5m]))) >= 0"
+        - seriesNameFormat: "chat p95 over 24 h"
+          query: "histogram_quantile(0.95, sum by (kind, le) (rate(l8s_gateway_first_token_seconds_bucket{kind=\"chat\"}[24h]))) >= 0"
+        - seriesNameFormat: "agents p50"
+          query: "histogram_quantile(0.5, sum by (kind, le) (rate(l8s_gateway_first_token_seconds_bucket{kind=\"agent\"}[5m]))) >= 0"
+        - seriesNameFormat: "agents p95"
+          query: "histogram_quantile(0.95, sum by (kind, le) (rate(l8s_gateway_first_token_seconds_bucket{kind=\"agent\"}[5m]))) >= 0"
+        - seriesNameFormat: "agents p95 over 24 h"
+          query: "histogram_quantile(0.95, sum by (kind, le) (rate(l8s_gateway_first_token_seconds_bucket{kind=\"agent\"}[24h]))) >= 0"
     requests:
-      kind: Panel
+      name: "Requests by outcome"
+      description: "Through the gateway: requests per second, served in blue, ok or cut short by the client; refused in red, by any code in Refused, by reason; and failed in dashed amber, by Lemonade, the tools, or the gateway; 0 while idle."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Requests by outcome
-          description: "Through the gateway: requests per second, served in blue, ok or cut short by the client; refused in red, by any code in Refused, by reason; and failed in dashed amber, by Lemonade, the tools, or the gateway; 0 while idle."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: requests/sec
-              min: 0
-            querySettings:
-              - queryIndex: 0
-                colorMode: fixed-single
-                colorValue: "#3B82F6"
-              - queryIndex: 1
-                colorMode: fixed-single
-                colorValue: "#E5484D"
-              - queryIndex: 2
-                colorMode: fixed-single
-                colorValue: "#B07A12"
-                lineStyle: dashed
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "sum(rate(l8s_gateway_requests_total{outcome=~\"ok|cut\"}[$__rate_interval])) or on () 0 * count(l8s_gateway_control_current)"
-                  seriesNameFormat: served
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "sum(rate(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[$__rate_interval])) or on () 0 * count(l8s_gateway_control_current)"
-                  seriesNameFormat: refused
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "sum(rate(l8s_gateway_requests_total{outcome=~\"engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[$__rate_interval])) or on () 0 * count(l8s_gateway_control_current)"
-                  seriesNameFormat: failed
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: requests/sec
+          min: 0
+        querySettings:
+        - queryIndex: 0
+          colorMode: fixed-single
+          colorValue: '#3B82F6'
+        - queryIndex: 1
+          colorMode: fixed-single
+          colorValue: '#E5484D'
+        - queryIndex: 2
+          colorMode: fixed-single
+          colorValue: '#B07A12'
+          lineStyle: dashed
+      queries:
+        - seriesNameFormat: "served"
+          query: "sum(rate(l8s_gateway_requests_total{outcome=~\"ok|cut\"}[$__rate_interval])) or on () 0 * count(l8s_gateway_control_current)"
+        - seriesNameFormat: "refused"
+          query: "sum(rate(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[$__rate_interval])) or on () 0 * count(l8s_gateway_control_current)"
+        - seriesNameFormat: "failed"
+          query: "sum(rate(l8s_gateway_requests_total{outcome=~\"engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[$__rate_interval])) or on () 0 * count(l8s_gateway_control_current)"
     refused:
-      kind: Panel
+      name: "Refused, by reason"
+      description: "Through the gateway: requests refused in the last 15 minutes, by the code they were refused with and their key's tags, /mcp's tool refusals included; failures of the gateway, Lemonade, or the tools aren't refusals. One row reading None without refusals."
+      chart: Table
       spec:
-        display:
-          name: Refused, by reason
-          description: "Through the gateway: requests refused in the last 15 minutes, by the code they were refused with and their key's tags, /mcp's tool refusals included; failures of the gateway, Lemonade, or the tools aren't refusals. One row reading None without refusals."
-        plugin:
-          kind: Table
-          spec:
-            density: compact
-            columnSettings:
-              - name: outcome
-                header: Reason
-              - name: tags
-                header: Tags
-              - name: value
-                header: Refused
-              - name: timestamp
-                hide: true
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m and on (namespace, pod, container) (kube_pod_container_state_started > time() - 900)) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
+        density: compact
+        columnSettings:
+        - name: outcome
+          header: Reason
+        - name: tags
+          header: Tags
+        - name: value
+          header: Refused
+        - name: timestamp
+          hide: true
+      queries:
+        - query: "(round(sum by (outcome, tags) ((last_over_time(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]) unless l8s_gateway_requests_total offset 15m and on (namespace, pod, container) (kube_pod_container_state_started > time() - 900)) or increase(l8s_gateway_requests_total{outcome!~\"ok|cut|engine_error|tools_error|engine_unreachable|engine_timeout|engine_answer_truncated|engine_answer_unreadable|engine_misconfigured|tools_unreachable|tools_timeout|internal_error|unknown_request|request_not_unstarted|request_not_started\"}[15m]))) > 0) or on () (label_replace(vector(0), \"outcome\", \"None in the last 15 minutes\", \"\", \"\") and on () count(l8s_gateway_control_current)) or on () label_replace(vector(0), \"outcome\", \"No data from the gateway\", \"\", \"\")"
     engine-wait:
-      kind: Panel
+      name: "Wait for an engine"
+      description: "Through the gateway: how long requests admitted to each engine waited for one of its slots, at p50 and p95 over 5 minutes, and the longest any waiting request had waited, as scraped in the last 5 minutes; a request that waits gateway.slotWaitSeconds, 300 s by default, is refused as engine_busy and counts here too. A quiet stretch leaves a gap in the 5-minute percentiles, while the 24-hour line keeps the day's value; empty only after a day without requests."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Wait for an engine
-          description: "Through the gateway: how long requests admitted to each engine waited for one of its slots, at p50 and p95 over 5 minutes, and the longest wait in the last 5 minutes, counting requests still waiting; a request that waits gateway.slotWaitSeconds, 300 s by default, is refused as engine_busy and counts here too. A quiet stretch leaves a gap in the 5-minute percentiles, while the 24-hour line keeps the day's value; empty only after a day without requests."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: seconds
-              min: 0
-            querySettings:
-              - queryIndex: 1
-                lineStyle: dashed
-              - queryIndex: 2
-                lineStyle: dotted
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "histogram_quantile(0.5, sum by (engine, le) (rate(l8s_gateway_engine_wait_seconds_bucket[5m]))) >= 0"
-                  seriesNameFormat: "{{engine}} p50"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "histogram_quantile(0.95, sum by (engine, le) (rate(l8s_gateway_engine_wait_seconds_bucket[5m]))) >= 0"
-                  seriesNameFormat: "{{engine}} p95"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "histogram_quantile(0.95, sum by (engine, le) (rate(l8s_gateway_engine_wait_seconds_bucket[24h]))) >= 0"
-                  seriesNameFormat: "{{engine}} p95 over 24 h"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (engine) (l8s_gateway_engine_longest_wait_seconds)"
-                  seriesNameFormat: "{{engine}} longest in 5 min"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: seconds
+          min: 0
+        querySettings:
+        - queryIndex: 1
+          lineStyle: dashed
+        - queryIndex: 2
+          lineStyle: dotted
+      queries:
+        - seriesNameFormat: "{{engine}} p50"
+          query: "histogram_quantile(0.5, sum by (engine, le) (rate(l8s_gateway_engine_wait_seconds_bucket[5m]))) >= 0"
+        - seriesNameFormat: "{{engine}} p95"
+          query: "histogram_quantile(0.95, sum by (engine, le) (rate(l8s_gateway_engine_wait_seconds_bucket[5m]))) >= 0"
+        - seriesNameFormat: "{{engine}} p95 over 24 h"
+          query: "histogram_quantile(0.95, sum by (engine, le) (rate(l8s_gateway_engine_wait_seconds_bucket[24h]))) >= 0"
+        - seriesNameFormat: "{{engine}} longest in 5 min"
+          query: "max by (engine) (max_over_time(l8s_gateway_engine_longest_wait_seconds[5m]))"
     duration:
-      kind: Panel
+      name: "Time to answer"
+      description: "Through the gateway: from a request's arrival at the gateway to the end of its engine's answer, by route, at p50 and p95 over 5 minutes. A quiet stretch leaves a gap in the 5-minute lines, while the 24-hour line keeps the day's value; empty only after a day without requests."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Time to answer
-          description: "Through the gateway: from a request's arrival at the gateway to the end of its engine's answer, by route, at p50 and p95 over 5 minutes. A quiet stretch leaves a gap in the 5-minute lines, while the 24-hour line keeps the day's value; empty only after a day without requests."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: seconds
-              min: 0
-            querySettings:
-              - queryIndex: 1
-                lineStyle: dashed
-              - queryIndex: 2
-                lineStyle: dotted
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "histogram_quantile(0.5, sum by (route, le) (rate(l8s_gateway_request_duration_seconds_bucket[5m]))) >= 0"
-                  seriesNameFormat: "{{route}} p50"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "histogram_quantile(0.95, sum by (route, le) (rate(l8s_gateway_request_duration_seconds_bucket[5m]))) >= 0"
-                  seriesNameFormat: "{{route}} p95"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "histogram_quantile(0.95, sum by (route, le) (rate(l8s_gateway_request_duration_seconds_bucket[24h]))) >= 0"
-                  seriesNameFormat: "{{route}} p95 over 24 h"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: seconds
+          min: 0
+        querySettings:
+        - queryIndex: 1
+          lineStyle: dashed
+        - queryIndex: 2
+          lineStyle: dotted
+      queries:
+        - seriesNameFormat: "{{route}} p50"
+          query: "histogram_quantile(0.5, sum by (route, le) (rate(l8s_gateway_request_duration_seconds_bucket[5m]))) >= 0"
+        - seriesNameFormat: "{{route}} p95"
+          query: "histogram_quantile(0.95, sum by (route, le) (rate(l8s_gateway_request_duration_seconds_bucket[5m]))) >= 0"
+        - seriesNameFormat: "{{route}} p95 over 24 h"
+          query: "histogram_quantile(0.95, sum by (route, le) (rate(l8s_gateway_request_duration_seconds_bucket[24h]))) >= 0"
     control:
-      kind: Panel
+      name: "Control"
+      description: "The gateway: whether control's watches of the API server are current; while stale, it refuses every request."
+      chart: StatChart
       spec:
-        display:
-          name: Control
-          description: "The gateway: whether control's watches of the API server are current; while stale, it refuses every request."
-        plugin:
-          kind: StatChart
+        calculation: last-number
+        valueFontSize: 24
+        mappings:
+        - kind: Value
           spec:
-            calculation: last-number
-            valueFontSize: 24
-            mappings:
-              - kind: Value
-                spec:
-                  value: "1"
-                  result:
-                    value: current
-                    color: "#25855F"
-              - kind: Value
-                spec:
-                  value: "0"
-                  result:
-                    value: stale
-                    color: "#C42B2B"
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "min(l8s_gateway_control_current)"
+            value: '1'
+            result:
+              value: current
+              color: '#25855F'
+        - kind: Value
+          spec:
+            value: '0'
+            result:
+              value: stale
+              color: '#C42B2B'
+      queries:
+        - query: "min(l8s_gateway_control_current)"
     bodies:
-      kind: Panel
+      name: "Request bodies held"
+      description: "The gateway: bytes of request bodies it holds, twice each body's length while it's read, then the size it sends on, against its budget; a request that finds no room for 30 s is refused as gateway_busy."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Request bodies held
-          description: "The gateway: bytes of request bodies it holds, twice each body's length while it's read, then the size it sends on, against its budget; a request that finds no room for 30 s is refused as gateway_busy."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: bytes
-              min: 0
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max(l8s_gateway_bodies_held_bytes)"
-                  seriesNameFormat: held
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max(l8s_gateway_body_budget_bytes)"
-                  seriesNameFormat: budget
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: bytes
+          min: 0
+      queries:
+        - seriesNameFormat: "held"
+          query: "max(l8s_gateway_bodies_held_bytes)"
+        - seriesNameFormat: "budget"
+          query: "max(l8s_gateway_body_budget_bytes)"
     loaded-models:
-      kind: Panel
+      name: "Models loaded"
+      description: "Lemonade's report: the models each Lemonade has loaded; 0 before its first request."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Models loaded
-          description: "Lemonade's report: the models each Lemonade has loaded; 0 before its first request."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: decimal
-              min: 0
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "sum by (engine_service) (lemonade_loaded_models)"
-                  seriesNameFormat: "{{engine_service}}"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: decimal
+          min: 0
+      queries:
+        - seriesNameFormat: "{{engine_service}}"
+          query: "sum by (engine_service) (lemonade_loaded_models)"
     prompt-cache:
-      kind: Panel
+      name: "Prompt cache hits"
+      description: "Lemonade's report: of the prompt tokens each engine read, the share it took from its prompt cache, over 5 minutes and over 24 hours. A quiet stretch leaves a gap in the 5-minute line; empty only after a day without requests."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Prompt cache hits
-          description: "Lemonade's report: of the prompt tokens each engine read, the share it took from its prompt cache, over 5 minutes and over 24 hours. A quiet stretch leaves a gap in the 5-minute line; empty only after a day without requests."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: percent-decimal
-              min: 0
-              max: 1
-            querySettings:
-              - queryIndex: 1
-                lineStyle: dotted
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "sum by (model_name) (rate(lemonade_model_cache_tokens_total[5m])) / sum by (model_name) (rate(lemonade_model_prompt_tokens_total[5m])) >= 0"
-                  seriesNameFormat: "{{model_name}}"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "sum by (model_name) (rate(lemonade_model_cache_tokens_total[24h])) / sum by (model_name) (rate(lemonade_model_prompt_tokens_total[24h])) >= 0"
-                  seriesNameFormat: "{{model_name}} over 24 h"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: percent-decimal
+          min: 0
+          max: 1
+        querySettings:
+        - queryIndex: 1
+          lineStyle: dotted
+      queries:
+        - seriesNameFormat: "{{model_name}}"
+          query: "sum by (model_name) (rate(lemonade_model_cache_tokens_total[5m])) / sum by (model_name) (rate(lemonade_model_prompt_tokens_total[5m])) >= 0"
+        - seriesNameFormat: "{{model_name}} over 24 h"
+          query: "sum by (model_name) (rate(lemonade_model_cache_tokens_total[24h])) / sum by (model_name) (rate(lemonade_model_prompt_tokens_total[24h])) >= 0"
     model-speed:
-      kind: Panel
+      name: "Generation speed by engine"
+      description: "Lemonade's report, for llama.cpp engines: the tokens per second each engine generated, on average over 5 minutes and over 24 hours, from llama.cpp's counters. A quiet stretch leaves a gap in the 5-minute line; empty only after a day without answers, and for other recipes."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Generation speed by engine
-          description: "Lemonade's report: tokens per second each engine generated in its latest answer within a day, held through a restart of Lemonade; empty after a day without answers."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: decimal
-              min: 0
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (model_name) (lemonade_model_tokens_per_second) or max by (model_name) (last_over_time((max by (model_name) (lemonade_model_tokens_per_second))[24h:5m]))"
-                  seriesNameFormat: "{{model_name}}"
-    model-first-token:
-      kind: Panel
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: decimal
+          min: 0
+        querySettings:
+        - queryIndex: 1
+          lineStyle: dotted
+      queries:
+        - seriesNameFormat: "{{model_name}}"
+          query: "sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_total[5m])) / sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_seconds_total[5m])) >= 0"
+        - seriesNameFormat: "{{model_name}} over 24 h"
+          query: "sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_total[24h])) / sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_seconds_total[24h])) >= 0"
+    model-prompt-speed:
+      name: "Prompt speed by engine"
+      description: "Lemonade's report, for llama.cpp engines: the prompt tokens per second each engine read outside its prompt cache, on average over 5 minutes and over 24 hours, from llama.cpp's counters; a long prompt waits that long for its first token. A quiet stretch leaves a gap in the 5-minute line; empty only after a day without answers, and for other recipes."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: First token by engine
-          description: "Lemonade's report: time to first token of each engine's latest answer within a day, from the request's arrival at Lemonade, held through a restart of Lemonade; empty after a day without answers."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: seconds
-              min: 0
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (model_name) (lemonade_model_time_to_first_token_seconds) or max by (model_name) (last_over_time((max by (model_name) (lemonade_model_time_to_first_token_seconds))[24h:5m]))"
-                  seriesNameFormat: "{{model_name}}"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: decimal
+          min: 0
+        querySettings:
+        - queryIndex: 1
+          lineStyle: dotted
+      queries:
+        - seriesNameFormat: "{{model_name}}"
+          query: "sum by (model_name) (rate(lemonade_llamacpp_prompt_tokens_total[5m])) / sum by (model_name) (rate(lemonade_llamacpp_prompt_seconds_total[5m])) >= 0"
+        - seriesNameFormat: "{{model_name}} over 24 h"
+          query: "sum by (model_name) (rate(lemonade_llamacpp_prompt_tokens_total[24h])) / sum by (model_name) (rate(lemonade_llamacpp_prompt_seconds_total[24h])) >= 0"
     slots:
-      kind: Panel
+      name: "Busy slots and deferred requests"
+      description: "Lemonade's report: for each llama.cpp engine, the slots busy in each decode step on average since its last start, held through a restart, and the requests it's deferring now because every slot is busy; empty for other engines, and after a day without an engine loaded."
+      chart: TimeSeriesChart
       spec:
-        display:
-          name: Busy slots and deferred requests
-          description: "Lemonade's report: for each llama.cpp engine, the slots busy in each decode step on average since its last start, held through a restart, and the requests it's deferring now because every slot is busy; empty for other engines, and after a day without an engine loaded."
-        plugin:
-          kind: TimeSeriesChart
-          spec:
-            legend:
-              mode: list
-              position: bottom
-            yAxis:
-              format:
-                unit: decimal
-              min: 0
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (model_name) (lemonade_llamacpp_n_busy_slots_per_decode) or max by (model_name) (last_over_time((max by (model_name) (lemonade_llamacpp_n_busy_slots_per_decode))[24h:5m]))"
-                  seriesNameFormat: "{{model_name}} busy slots"
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "max by (model_name) (lemonade_llamacpp_requests_deferred) or 0 * max by (model_name) (last_over_time((max by (model_name) (lemonade_llamacpp_requests_deferred))[24h:5m]))"
-                  seriesNameFormat: "{{model_name}} deferred"
+        legend:
+          mode: list
+          position: bottom
+        yAxis:
+          format:
+            unit: decimal
+          min: 0
+      queries:
+        - seriesNameFormat: "{{model_name}} busy slots"
+          query: "max by (model_name) (lemonade_llamacpp_n_busy_slots_per_decode) or max by (model_name) (last_over_time((max by (model_name) (lemonade_llamacpp_n_busy_slots_per_decode))[24h:5m]))"
+        - seriesNameFormat: "{{model_name}} deferred"
+          query: "max by (model_name) (lemonade_llamacpp_requests_deferred) or 0 * max by (model_name) (last_over_time((max by (model_name) (lemonade_llamacpp_requests_deferred))[24h:5m]))"
     lemonade-reachable:
-      kind: Panel
+      name: "Lemonade reachable"
+      description: "The gateway: whether it read every engine Service's Lemonade at its last relay of their metrics; the alert L8sLemonadeUnreachable names one it hasn't reached for 5 minutes."
+      chart: StatChart
       spec:
-        display:
-          name: Lemonade reachable
-          description: "The gateway: whether it read every engine Service's Lemonade at its last relay of their metrics; the alert L8sLemonadeUnreachable names one it hasn't reached for 5 minutes."
-        plugin:
-          kind: StatChart
+        calculation: last-number
+        valueFontSize: 24
+        mappings:
+        - kind: Value
           spec:
-            calculation: last-number
-            valueFontSize: 24
-            mappings:
-              - kind: Value
-                spec:
-                  value: "1"
-                  result:
-                    value: reachable
-                    color: "#25855F"
-              - kind: Value
-                spec:
-                  value: "0"
-                  result:
-                    value: unreachable
-                    color: "#C42B2B"
-        queries:
-          - kind: TimeSeriesQuery
-            spec:
-              plugin:
-                kind: PrometheusTimeSeriesQuery
-                spec:
-                  query: "min(l8s_gateway_lemonade_scrape_ok)"
+            value: '1'
+            result:
+              value: reachable
+              color: '#25855F'
+        - kind: Value
+          spec:
+            value: '0'
+            result:
+              value: unreachable
+              color: '#C42B2B'
+      queries:
+        - query: "min(l8s_gateway_lemonade_scrape_ok)"
+  # Each item: its panel, x, y, width, and height.
   layouts:
     - kind: Grid
       spec:
@@ -1329,54 +854,14 @@ spec:
           collapse:
             open: true
         items:
-          - x: 0
-            "y": 0
-            width: 3
-            height: 5
-            content:
-              "$ref": "#/spec/panels/nodes-down"
-          - x: 3
-            "y": 0
-            width: 3
-            height: 5
-            content:
-              "$ref": "#/spec/panels/engines-down"
-          - x: 6
-            "y": 0
-            width: 3
-            height: 5
-            content:
-              "$ref": "#/spec/panels/control"
-          - x: 9
-            "y": 0
-            width: 3
-            height: 5
-            content:
-              "$ref": "#/spec/panels/lemonade-reachable"
-          - x: 12
-            "y": 0
-            width: 3
-            height: 5
-            content:
-              "$ref": "#/spec/panels/waiting"
-          - x: 15
-            "y": 0
-            width: 3
-            height: 5
-            content:
-              "$ref": "#/spec/panels/longest-wait"
-          - x: 18
-            "y": 0
-            width: 3
-            height: 5
-            content:
-              "$ref": "#/spec/panels/gpu-fit"
-          - x: 21
-            "y": 0
-            width: 3
-            height: 5
-            content:
-              "$ref": "#/spec/panels/certificate"
+          - [nodes-down, 0, 0, 3, 5]
+          - [engines-down, 3, 0, 3, 5]
+          - [control, 6, 0, 3, 5]
+          - [lemonade-reachable, 9, 0, 3, 5]
+          - [waiting, 12, 0, 3, 5]
+          - [longest-wait, 15, 0, 3, 5]
+          - [gpu-fit, 18, 0, 3, 5]
+          - [certificate, 21, 0, 3, 5]
     - kind: Grid
       spec:
         display:
@@ -1384,54 +869,14 @@ spec:
           collapse:
             open: true
         items:
-          - x: 0
-            "y": 0
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/engine-requests"
-          - x: 12
-            "y": 0
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/first-token"
-          - x: 0
-            "y": 8
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/engine-wait"
-          - x: 12
-            "y": 8
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/requests"
-          - x: 0
-            "y": 16
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/duration"
-          - x: 12
-            "y": 16
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/refused"
-          - x: 0
-            "y": 24
-            width: 12
-            height: 6
-            content:
-              "$ref": "#/spec/panels/people"
-          - x: 12
-            "y": 24
-            width: 12
-            height: 6
-            content:
-              "$ref": "#/spec/panels/bodies"
+          - [engine-requests, 0, 0, 12, 8]
+          - [first-token, 12, 0, 12, 8]
+          - [engine-wait, 0, 8, 12, 8]
+          - [requests, 12, 8, 12, 8]
+          - [duration, 0, 16, 12, 8]
+          - [refused, 12, 16, 12, 8]
+          - [people, 0, 24, 12, 6]
+          - [bodies, 12, 24, 12, 6]
     - kind: Grid
       spec:
         display:
@@ -1439,48 +884,13 @@ spec:
           collapse:
             open: true
         items:
-          - x: 0
-            "y": 0
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/prompt-tokens"
-          - x: 12
-            "y": 0
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/generated-tokens"
-          - x: 0
-            "y": 8
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/model-speed"
-          - x: 12
-            "y": 8
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/model-first-token"
-          - x: 0
-            "y": 16
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/slots"
-          - x: 12
-            "y": 16
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/prompt-cache"
-          - x: 0
-            "y": 24
-            width: 24
-            height: 6
-            content:
-              "$ref": "#/spec/panels/loaded-models"
+          - [prompt-tokens, 0, 0, 12, 8]
+          - [generated-tokens, 12, 0, 12, 8]
+          - [model-speed, 0, 8, 12, 8]
+          - [model-prompt-speed, 12, 8, 12, 8]
+          - [slots, 0, 16, 12, 8]
+          - [prompt-cache, 12, 16, 12, 8]
+          - [loaded-models, 0, 24, 24, 6]
     - kind: Grid
       spec:
         display:
@@ -1488,60 +898,15 @@ spec:
           collapse:
             open: true
         items:
-          - x: 0
-            "y": 0
-            width: 24
-            height: 5
-            content:
-              "$ref": "#/spec/panels/gpus"
-          - x: 0
-            "y": 5
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/gpu-memory"
-          - x: 12
-            "y": 5
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/gpu-busy"
-          - x: 0
-            "y": 13
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/temperature"
-          - x: 12
-            "y": 13
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/power"
-          - x: 0
-            "y": 21
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/cpu"
-          - x: 12
-            "y": 21
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/memory"
-          - x: 0
-            "y": 29
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/share"
-          - x: 12
-            "y": 29
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/request-mix"
+          - [gpus, 0, 0, 24, 5]
+          - [gpu-memory, 0, 5, 12, 8]
+          - [gpu-busy, 12, 5, 12, 8]
+          - [temperature, 0, 13, 12, 8]
+          - [power, 12, 13, 12, 8]
+          - [cpu, 0, 21, 12, 8]
+          - [memory, 12, 21, 12, 8]
+          - [share, 0, 29, 12, 8]
+          - [request-mix, 12, 29, 12, 8]
     - kind: Grid
       spec:
         display:
@@ -1549,39 +914,9 @@ spec:
           collapse:
             open: true
         items:
-          - x: 0
-            "y": 0
-            width: 12
-            height: 6
-            content:
-              "$ref": "#/spec/panels/nodes-not-ready"
-          - x: 12
-            "y": 0
-            width: 12
-            height: 6
-            content:
-              "$ref": "#/spec/panels/engines-not-ready"
-          - x: 0
-            "y": 6
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/pods-not-ready"
-          - x: 12
-            "y": 6
-            width: 12
-            height: 8
-            content:
-              "$ref": "#/spec/panels/restarts"
-          - x: 0
-            "y": 14
-            width: 16
-            height: 5
-            content:
-              "$ref": "#/spec/panels/download"
-          - x: 16
-            "y": 14
-            width: 8
-            height: 5
-            content:
-              "$ref": "#/spec/panels/models"
+          - [nodes-not-ready, 0, 0, 12, 6]
+          - [engines-not-ready, 12, 0, 12, 6]
+          - [pods-not-ready, 0, 6, 12, 8]
+          - [restarts, 12, 6, 12, 8]
+          - [download, 0, 14, 16, 5]
+          - [models, 16, 14, 8, 5]

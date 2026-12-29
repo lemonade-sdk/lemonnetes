@@ -65,6 +65,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          source .github/scripts/annotate-failures.sh "Every image the chart runs, with every value and with several hosts, and the latest release's own images"
           yq=$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)
           chart_images() {
             local chart=$1/deploy/chart/lemonnetes
@@ -154,15 +155,16 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
         run: |
+          source .github/scripts/annotate-failures.sh 'HIGH and CRITICAL vulnerabilities with a fix, by Trivy'
           docker run --rm -v "$RUNNER_TEMP:/out" "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
             image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format sarif --output /out/trivy.sarif "$IMAGE"
 
-      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/trivy.sarif
           category: ${{ matrix.category }}
 
-      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: matrix.release-category != ''
         with:
           sarif_file: ${{ runner.temp }}/trivy.sarif
@@ -191,6 +193,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           SCANS: ${{ needs.images.outputs.scans }}
         run: |
+          source .github/scripts/annotate-failures.sh "The categories with Trivy results that this run doesn't scan"
           analyses=$(bash .github/scripts/retry.sh gh api --paginate \
             "repos/$GH_REPO/code-scanning/analyses?tool_name=Trivy&ref=refs/heads/main&per_page=100" --jq '.[]')
           # Each category whose newest analysis on main has results, and that this run doesn't scan. upload-sarif ends
@@ -219,10 +222,11 @@ jobs:
 
       - name: A Trivy result with no findings
         run: |
+          source .github/scripts/annotate-failures.sh 'A Trivy result with no findings'
           jq -n '{"$schema": "https://json.schemastore.org/sarif-2.1.0.json", version: "2.1.0",
             runs: [{tool: {driver: {name: "Trivy"}}, results: []}]}' > "$RUNNER_TEMP/empty.sarif"
 
-      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: ${{ runner.temp }}/empty.sarif
           category: ${{ matrix.category }}
@@ -273,6 +277,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           IMAGES: ${{ needs.images.outputs.main }}
         run: |
+          source .github/scripts/annotate-failures.sh "Trivy on each of main's images, then the issue"
           mkdir "$RUNNER_TEMP/findings"
           jq -r '.[]' <<< "$IMAGES" | while read -r image; do
             FINDINGS=$RUNNER_TEMP/findings/$(sha256sum <<< "$image" | cut -c1-16).json .github/scripts/new-findings.sh "$image" || true

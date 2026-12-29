@@ -5,13 +5,13 @@ use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+use control::api_failure;
 use k8s_openapi::api::core::v1::Pod;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Status;
 use kube::api::{ApiResource, AttachParams, DeleteParams, DynamicObject, PostParams};
 use kube::core::GroupVersionKind;
 use kube::runtime::wait::await_condition;
 use kube::{Api, Client, ResourceExt};
-use policy::CallerKind;
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -20,11 +20,13 @@ use tokio_util::sync::CancellationToken;
 
 /// How long a sandbox may take to start.
 const START_TIMEOUT: Duration = Duration::from_secs(60);
-/// The longest a program may run: with its sandbox's start and a margin for the claim and the
-/// answer, a call ends before the gateway and agentgateway stop waiting for it.
-pub const MAX_RUN: Duration = Duration::from_secs(480);
+/// The longest a program may run, as the chart's `tools.codeRunner.runSeconds` allows: with its
+/// sandbox's start and a margin for the claim and the answer, a call ends before the gateway and
+/// agentgateway stop waiting for it.
+const MAX_RUN: Duration = Duration::from_secs(480);
 const _: () = assert!(
-    START_TIMEOUT.as_secs() + MAX_RUN.as_secs() + 60 <= policy::TOOL_ANSWER_TIMEOUT.as_secs()
+    START_TIMEOUT.as_secs() + MAX_RUN.as_secs() + 60
+        <= control::policy::TOOL_ANSWER_TIMEOUT.as_secs()
 );
 /// How long past its run a claim lives if the runner stops before deleting it: agent-sandbox
 /// deletes it then.
@@ -32,11 +34,10 @@ const CLAIM_MARGIN: Duration = Duration::from_secs(60);
 /// How long one call to the API server may take: kube's client sets no read timeout of its own,
 /// so a stalled call would hold a run's place.
 const API_TIMEOUT: Duration = Duration::from_secs(10);
-/// Tries at deleting a claim, a second apart, before its shutdown time is left to delete it.
-const DELETE_ATTEMPTS: u32 = 3;
-const DELETE_RETRY: Duration = Duration::from_secs(1);
 /// The bytes kept of each of stdout and stderr; the rest is read and counted.
 pub const MAX_OUTPUT: usize = 64 << 10;
+/// The label of a pod a call has claimed, which the monitoring stack counts as unattributed work.
+const CLAIMED: &str = "l8s.lemonade-server.ai/claimed";
 /// The annotation of a Sandbox whose pod came from a warm pool, naming the pod.
 const POD_NAME: &str = "agents.x-k8s.io/pod-name";
 
@@ -187,7 +188,6 @@ impl Sandboxes {
         &self,
         language: Language,
         code: &str,
-        caller: CallerKind,
         cancelled: &CancellationToken,
     ) -> Result<Ran, Failed> {
         // A ready sandbox is one that can't reach cluster DNS, which shows its NetworkPolicy
@@ -213,7 +213,7 @@ impl Sandboxes {
             "metadata": {"name": name, "labels": {"app.kubernetes.io/managed-by": "l8s-code-runner"}},
             "spec": {
                 "warmPoolRef": {"name": self.pool},
-                "additionalPodMetadata": {"labels": {CallerKind::LABEL: caller.as_str()}},
+                "additionalPodMetadata": {"labels": {CLAIMED: "true"}},
                 "lifecycle": {"shutdownTime": shutdown.to_string(), "shutdownPolicy": "Delete"},
             },
         }))
@@ -361,7 +361,7 @@ impl Sandboxes {
 }
 
 /// A sandbox's claim, deleted by `delete`, or else when it's dropped, as a call is when its client
-/// goes away. It stays armed until a delete succeeds, finds the claim gone, or runs out of tries.
+/// goes away. agent-sandbox deletes one that a delete missed at its shutdown time.
 struct Claim {
     claims: Api<DynamicObject>,
     name: String,
@@ -369,27 +369,23 @@ struct Claim {
 
 impl Claim {
     async fn delete(&mut self) {
-        for attempt in 1..=DELETE_ATTEMPTS {
-            let deleted = tokio::time::timeout(
-                API_TIMEOUT,
-                self.claims.delete(&self.name, &DeleteParams::default()),
-            )
-            .await;
-            let failure = match deleted {
-                Ok(Ok(_)) => break,
-                Ok(Err(kube::Error::Api(status))) if status.code == 404 => break,
-                Ok(Err(error)) => api_failure(&error),
-                Err(_) => format!("no answer within {} s", API_TIMEOUT.as_secs()),
-            };
-            if attempt == DELETE_ATTEMPTS {
-                tracing::warn!(
-                    claim = self.name,
-                    error = failure,
-                    "deleting a sandbox failed; agent-sandbox deletes it at its shutdown time"
-                );
-            } else {
-                tokio::time::sleep(DELETE_RETRY).await;
-            }
+        let deleted = tokio::time::timeout(
+            API_TIMEOUT,
+            self.claims.delete(&self.name, &DeleteParams::default()),
+        )
+        .await;
+        let failure = match deleted {
+            Ok(Ok(_)) => None,
+            Ok(Err(kube::Error::Api(status))) if status.code == 404 => None,
+            Ok(Err(error)) => Some(api_failure(&error)),
+            Err(_) => Some(format!("no answer within {} s", API_TIMEOUT.as_secs())),
+        };
+        if let Some(error) = failure {
+            tracing::warn!(
+                claim = self.name,
+                error,
+                "deleting a sandbox failed; agent-sandbox deletes it at its shutdown time"
+            );
         }
         self.name.clear();
     }
@@ -405,14 +401,6 @@ impl Drop for Claim {
             name: std::mem::take(&mut self.name),
         };
         tokio::spawn(async move { dropped.delete().await });
-    }
-}
-
-/// A failed call to the API server, without its message, which can name the program.
-fn api_failure(error: &kube::Error) -> String {
-    match error {
-        kube::Error::Api(status) => format!("{} {}", status.code, status.reason),
-        other => other.to_string(),
     }
 }
 
@@ -505,15 +493,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_claim_is_deleted_until_it_is_gone_or_the_tries_run_out() {
-        for (statuses, tries) in [(vec![500, 404], 2), (vec![500, 500, 500, 500], 3)] {
-            let (claims, served) = api_server(statuses).await;
+    async fn a_claim_is_deleted_once_whatever_the_api_server_answers() {
+        for status in [200, 404, 500] {
+            let (claims, served) = api_server(vec![status]).await;
             let mut claim = Claim {
                 claims,
                 name: "run-1".to_owned(),
             };
             claim.delete().await;
-            assert_eq!(served.load(Ordering::SeqCst), tries);
+            assert_eq!(served.load(Ordering::SeqCst), 1, "{status}");
             assert!(claim.name.is_empty(), "disarmed once done");
         }
     }
@@ -544,8 +532,7 @@ mod tests {
 
         assert_eq!(claim.name, "");
         assert!(
-            took >= API_TIMEOUT * DELETE_ATTEMPTS
-                && took < (API_TIMEOUT + DELETE_RETRY) * DELETE_ATTEMPTS + Duration::from_secs(5),
+            took >= API_TIMEOUT && took < API_TIMEOUT + Duration::from_secs(5),
             "{took:?}"
         );
     }
@@ -618,12 +605,7 @@ mod tests {
         sandboxes.cluster_dns = address;
         let run = tokio::spawn(async move {
             sandboxes
-                .run(
-                    Language::Shell,
-                    "true",
-                    CallerKind::Unknown,
-                    &CancellationToken::new(),
-                )
+                .run(Language::Shell, "true", &CancellationToken::new())
                 .await
         });
         for _ in 0..50 {
@@ -644,6 +626,18 @@ mod tests {
         let methods = methods.lock().unwrap();
         assert_eq!(methods.first(), Some(&http::Method::POST), "{methods:?}");
         assert_eq!(methods.last(), Some(&http::Method::DELETE), "{methods:?}");
+    }
+
+    #[test]
+    fn the_chart_allows_runs_of_at_most_max_run() {
+        let schema: Value = serde_json::from_str(include_str!(
+            "../../../deploy/chart/lemonnetes/values.schema.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            schema.pointer("/properties/tools/properties/codeRunner/properties/runSeconds/maximum"),
+            Some(&json!(MAX_RUN.as_secs()))
+        );
     }
 
     #[test]

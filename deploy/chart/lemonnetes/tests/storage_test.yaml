@@ -20,10 +20,3 @@ tests:
       - equal:
           path: spec.storageClassName
           value: fast-ssd
-
-  - it: refuses a size that isn't a Kubernetes quantity
-    set:
-      storage.size: 100GB
-    asserts:
-      - failedTemplate:
-          errorPattern: "at '/storage/size': '100GB' does not match pattern"

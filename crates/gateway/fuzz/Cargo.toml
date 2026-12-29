@@ -36,13 +36,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "headers"
-path = "fuzz_targets/headers.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "answer"
 path = "fuzz_targets/answer.rs"
 test = false
@@ -52,6 +45,20 @@ bench = false
 [[bin]]
 name = "mcp"
 path = "fuzz_targets/mcp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "relay"
+path = "fuzz_targets/relay.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lemonade"
+path = "fuzz_targets/lemonade.rs"
 test = false
 doc = false
 bench = false

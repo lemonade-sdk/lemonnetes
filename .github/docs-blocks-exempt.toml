@@ -16,9 +16,6 @@
 ["docs/playbooks/dashboards.md"."## Open it"]
 "ssh -N -L 8081:localhost:8081" = "Forwards the port over SSH from another computer"
 
-["docs/playbooks/quickstart.md"."## 3. Add a model"]
-"Set-Content hello-small.json" = "Step 3, which the walk-through says to skip on Windows with 16 GB of memory, as the Windows runner has. The kind job runs its bash twin"
-
 ["docs/playbooks/lemonade-on-kubernetes.md"."## Behind a corporate proxy"]
 "export HTTPS_PROXY=http://proxy.example.lan:3128" = "Sets the reader's own proxy. The kind job runs the download through a proxy of its own. The CLI's tests pass one to l8s install and l8s join, check the proxy file, Secret, and chart values they plan, run their K3s install command with that file to see the script get the proxy, and send l8s status to a remote cluster through one"
 
@@ -71,7 +68,6 @@
 "--reset-then-reuse-values" = "Upgrades to the released chart. The K3s upgrade job runs the same upgrade with this commit's chart"
 "helm -n lemonade rollback lemonade" = "Rolls back to the previous revision. The K3s upgrade job rolls back to the base chart's by its number"
 "dns=" = "Changes the host: K3s's resolv.conf, with sudo"
-"l8s models load Qwen3-4B-Instruct-2507-GGUF --ctx-size 8192" = "Sizes the context for a GPU's memory. The CPU jobs install with a settings.ctx_size of 8192"
 "l8s install --values ctx.yaml" = "Sizes the context for a GPU's memory. The CPU jobs install with a settings.ctx_size of 8192"
 "gpu.yaml" = "Needs an AMD GPU"
 "k3s-killall.sh" = "Changes the host: stops K3s's pods, with sudo"

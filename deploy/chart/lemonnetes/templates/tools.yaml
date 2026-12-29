@@ -1,7 +1,4 @@
 {{- if .Values.tools.enabled }}
-{{- if not .Values.gateway.enabled }}
-{{- fail "tools need the gateway: set gateway.enabled" }}
-{{- end }}
 {{- /* Only against a cluster: its discovery, which anyone may read, lists each kind, as v1/ServiceAccount; helm template and lint list API versions alone. */}}
 {{- if and (.Capabilities.APIVersions.Has "v1/ServiceAccount") (not (.Capabilities.APIVersions.Has "extensions.agents.x-k8s.io/v1beta1/SandboxTemplate")) }}
 {{- fail "tools.enabled needs agent-sandbox v1.0.12, whose SandboxTemplate (extensions.agents.x-k8s.io/v1beta1) this cluster doesn't serve: install it as docs/playbooks/shared-tools.md says, then install again, or set tools.enabled=false" }}
@@ -59,6 +56,9 @@ spec:
       {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
+      {{- if .Values.priority }}
+      priorityClassName: {{ include "l8s.priorityClass" . }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -176,6 +176,9 @@ spec:
       # On the server, where the gateway's image is imported and the gateway runs, rather than on a workstation.
       {{- include "l8s.onServer" . | nindent 6 }}
       {{- end }}
+      {{- if .Values.priority }}
+      priorityClassName: {{ include "l8s.priorityClass" . }}
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 10003
@@ -269,15 +272,14 @@ spec:
     internet: false
   approvedFor: {{ .Values.tools.codeRunner.approvedFor | default list | uniq | sortAlpha | toJson }}
   isolation: perCall
-  tools: [run]
-  descriptions:
-    run: {{ printf "Runs a Python 3 program (language python) or a POSIX shell script (language shell) in a new sandbox with no network, no credentials, and no files from earlier calls, and returns its exit code, stdout, and stderr, each cut to its first 64 KiB. It runs for at most %v s. It can't read the caller's files, so send what the program needs in its code. Python has its standard library and only what else the sandbox's image holds; with no network, nothing more can be installed." .Values.tools.codeRunner.runSeconds | quote }}
-  inputSchemas:
-    run:
-      type: object
-      properties:
-        language: {type: string, enum: [python, shell]}
-        code: {type: string, maxLength: 262144}
-      required: [language, code]
-      additionalProperties: false
+  tools:
+    - name: run
+      description: {{ printf "Runs a Python 3 program (language python) or a POSIX shell script (language shell) in a new sandbox with no network, no credentials, and no files from earlier calls, and returns its exit code, stdout, and stderr, each cut to its first 64 KiB. It runs for at most %v s. It can't read the caller's files, so send what the program needs in its code. Python has its standard library and only what else the sandbox's image holds; with no network, nothing more can be installed." .Values.tools.codeRunner.runSeconds | quote }}
+      inputSchema:
+        type: object
+        properties:
+          language: {type: string, enum: [python, shell]}
+          code: {type: string, maxLength: 262144}
+        required: [language, code]
+        additionalProperties: false
 {{- end }}

@@ -1,7 +1,7 @@
 {{- /* helm test: the gateway answers its readiness over TLS, as the chart's CA vouches, and refuses a request
 without a key with 401. With tests.keySecret, a short-lived key's Secret, a chat model the key reaches
-answers through it, from Lemonade; the Secret is optional, so helm test runs either way. */}}
-{{- if .Values.gateway.enabled }}
+answers through it, from Lemonade; the Secret is optional, so helm test runs either way. Without the gateway,
+Lemonade's own Service answers its liveness, and its models only with its key. */}}
 {{- $chat := list }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $labels := .labels | default list }}
@@ -35,9 +35,9 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              {{- include "l8s.gatewaySelectorLabels" . | nindent 14 }}
+              {{- include (ternary "l8s.gatewaySelectorLabels" "l8s.selectorLabels" .Values.gateway.enabled) . | nindent 14 }}
       ports:
-        - port: https
+        - port: {{ ternary "https" "http" .Values.gateway.enabled }}
 ---
 apiVersion: v1
 kind: Pod
@@ -67,6 +67,23 @@ spec:
     - name: test
       image: {{ include "l8s.lemonadeImage" (list . list) }}
       env:
+        {{- if not .Values.gateway.enabled }}
+        - name: LEMONADE
+          value: http://{{ .Release.Name }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}
+      command:
+        - sh
+        - -c
+        - |
+          set -eu
+          ask() { curl -sS --retry 10 --retry-delay 2 --retry-connrefused -o /dev/null -w '%{http_code}' "$@"; }
+          live=$(ask "$LEMONADE/live") || live="no answer"
+          [ "$live" = 200 ] || { echo "l8s: Lemonade's /live gave $live, not 200"; exit 1; }
+          refused=$(ask "$LEMONADE/api/v1/models")
+          [ "$refused" = 401 ] || { echo "l8s: without its key, Lemonade gave $refused, not 401"; exit 1; }
+          listed=$(ask -H "Authorization: Bearer $(cat /etc/l8s-key/key)" "$LEMONADE/api/v1/models")
+          [ "$listed" = 200 ] || { echo "l8s: with its key, Lemonade's /api/v1/models gave $listed, not 200"; exit 1; }
+          echo "l8s: Lemonade is live, and lists its models with its key alone"
+        {{- else }}
         - name: GATEWAY
           value: https://{{ .Release.Name }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}
         - name: CHAT_MODELS
@@ -105,6 +122,7 @@ spec:
           perl -MJSON::PP -0777 -ne 'exit !(ref decode_json($_)->{choices}[0]{message} eq "HASH")' /tmp/answer.json ||
             { echo "l8s: $model answered without a message:"; cat /tmp/answer.json; exit 1; }
           echo "l8s: $model answered through the gateway"
+        {{- end }}
       resources:
         requests:
           cpu: 10m
@@ -114,9 +132,11 @@ spec:
       securityContext:
         {{- include "l8s.containerSecurityContext" . | nindent 8 }}
       volumeMounts:
+        {{- if .Values.gateway.enabled }}
         - name: gateway-ca
           mountPath: /etc/l8s-gateway
           readOnly: true
+        {{- end }}
         - name: key
           mountPath: /etc/l8s-key
           readOnly: true
@@ -125,6 +145,7 @@ spec:
   volumes:
     - name: tmp
       emptyDir: {}
+    {{- if .Values.gateway.enabled }}
     - name: gateway-ca
       secret:
         secretName: {{ include "l8s.tlsSecret" . }}
@@ -138,4 +159,11 @@ spec:
         items:
           - key: key
             path: key
-{{- end }}
+    {{- else }}
+    - name: key
+      secret:
+        secretName: {{ .Values.apiKey.existingSecret | default (printf "%s-api-key" .Release.Name) }}
+        items:
+          - key: api-key
+            path: key
+    {{- end }}
