@@ -134,10 +134,7 @@ locals {
     name = "Lemonnetes"
     base_url = ${jsonencode("${var.gateway}/v1")}
     wire_api = "responses"
-
-    [model_providers.l8s.auth]
-    command = "printenv"
-    args = ["ANTHROPIC_AUTH_TOKEN"]
+    env_key = "ANTHROPIC_AUTH_TOKEN"
 
     [mcp_servers.l8s.identity]
     url = ${jsonencode("${var.gateway}/mcp")}

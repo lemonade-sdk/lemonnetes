@@ -1129,9 +1129,15 @@ jobs:
           CODEX_MODEL: Qwen3-4B-Instruct-2507-GGUF
         run: |
           source .github/scripts/annotate-failures.sh "Codex and the code runner"
+          # The shared tools playbook's step 1 again, over the e2e action's install of agent-sandbox, as a person who
+          # installed it before would run it.
+          sandbox=$RUNNER_TEMP/sandbox-again
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/shared-tools.md "## Turn tools on" "$sandbox" --language bash --containing 'sandbox-with-extensions.yaml' --count 2
+          (cd "$RUNNER_TEMP" && bash -euo pipefail "$sandbox/1.sh" && bash -euo pipefail "$sandbox/2.sh")
+          kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
           models=$(yq -o json -I0 '.models + [strenv(CODEX_MODEL)]' deploy/coder/demo.yaml)
           engines=$(yq -o json -I0 '.engines + [{"name": "codex", "model": strenv(CODEX_MODEL), "tags": [], "ctxSize": 32768}]' deploy/coder/demo.yaml)
-          # The e2e action installed agent-sandbox and turned tools on for finance keys; alice's has no tags.
+          # The e2e values turned tools on for finance keys; alice's has no tags.
           helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --timeout 30m --reset-then-reuse-values --set tools.enabled=true \
             --set-json 'tools.codeRunner.approvedFor=[]' --set tools.codeRunner.runSeconds=30 \
             --set-json "models=$models" --set-json "engines=$engines"

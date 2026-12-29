@@ -22,12 +22,12 @@ Turn on the gateway's shared tools, served as MCP at `/mcp`, and add them to Cla
    sed "s#image: $image\$#&@$digest#" sandbox-with-extensions.yaml > agent-sandbox.yaml
    kubectl apply --server-side -f agent-sandbox.yaml
    kubectl -n agent-sandbox-system patch deploy agent-sandbox-controller -p '{"spec":{"template":{"spec":{"securityContext":{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"agent-sandbox-controller","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}}}'
-   kubectl -n agent-sandbox-system create configmap agent-sandbox-config --from-literal=allowed-label-domains=l8s.lemonade-server.ai
-   kubectl label namespace agent-sandbox-system l8s.lemonade-server.ai/on-server=true
+   kubectl -n agent-sandbox-system create configmap agent-sandbox-config --from-literal=allowed-label-domains=l8s.lemonade-server.ai --dry-run=client -o yaml | kubectl apply -f -
+   kubectl label namespace agent-sandbox-system l8s.lemonade-server.ai/on-server=true --overwrite
    kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
    ```
 
-   The patch lets the controller start under restricted Pod Security, as `l8s install`'s K3s enforces. The ConfigMap lets the code runner label each sandbox's pod; without it, each call fails after a minute. The label keeps the controller on the K3s server of [several hosts](several-hosts.md). Installed before the chart, restart the controller again after the chart's install. Sandboxes need Linux 6.3 or later and containerd 2.0 or later, for [user namespaces](agents-with-coder.md#run-the-demo). On kind and minikube, also mount a whole sysfs on each node, as `deploy/coder/demo.sh` does.
+   The patch lets the controller start under restricted Pod Security, as `l8s install`'s K3s enforces. The ConfigMap lets the code runner label each sandbox's pod; without it, each call fails after a minute. The label keeps the controller on the K3s server of [several hosts](several-hosts.md). Installed before the chart, restart the controller again after the chart's install. The steps run again over an existing install. Sandboxes need Linux 6.3 or later and containerd 2.0 or later, for [user namespaces](agents-with-coder.md#run-the-demo). On kind and minikube, also mount a whole sysfs on each node, as `deploy/coder/demo.sh` does.
 
 2. Turn tools on, with the tags whose data the code runner may receive; without tags, it serves only keys with no tags. Save this as `tools.yaml`, and install with it:
 
