@@ -127,6 +127,8 @@ AMD's device plugin gives every GPU pod `/dev/kfd`, a risk [security.md](securit
 
 By default, Lemonade's pods and Jobs run Lemonnetes's slim image, for amd64 and arm64, built from [deploy/lemonade](../deploy/lemonade/Dockerfile): Lemonade's own `lemond` on Debian 13, with no compiler or apt. It's smaller, 67 MB compressed against 272 for Lemonade's amd64 image on v2026.52.0, and carries far fewer known vulnerabilities ([counts](security.md#the-supply-chain)). Its Mesa Vulkan driver is built at Lemonade's image's version, 25.2.8, since Debian 13's own 25.0.7 was 5% slower at prefill. Each pull request builds it twice, to the same digest.
 
+A pod with a vLLM engine runs Lemonade's own image, since vLLM's Triton compiles at runtime, and with `slim: false` every pod does. That image is amd64 only, as are Lemonade's builds for every recipe but `llamacpp`, and its ROCm llama.cpp, so the chart pins those pods to amd64 nodes.
+
 ### The recipes the chart accepts
 
 The chart accepts seven of the recipes in Lemonade v2026.52.0's backend table, the checked and untested ones below:
@@ -289,7 +291,7 @@ The code runner is Lemonnetes's own MCP server, since no open-source one ran eac
 
 ### The docs fetcher
 
-The docs fetcher fetches pages from the hosts in `tools.docsFetch.hosts`, for public sessions only; with no hosts, there's none. It's the MCP project's mcp-server-fetch 2026.11.27, unchanged, and checks every request against the list, redirects and robots.txt included, refuses private addresses, and reads at most 5 MiB of a body. The network enforces the list too. The fetcher reaches only DNS and an egress proxy, Envoy 1.40.2, which tunnels only to port 443 of a listed host, for at most 60 seconds. The proxy reaches only DNS, and port 443 outside the private and other special ranges and `egress.extraExcludedCIDRs`, so a listed name resolving into the cluster or the LAN is refused. Only agentgateway reaches the fetcher, and only the fetcher reaches the proxy.
+The docs fetcher fetches pages from the hosts in `tools.docsFetch.hosts`, for public sessions only; with no hosts, there's none. It's the MCP project's mcp-server-fetch 2026.11.27, unchanged, and checks every request against the list, redirects and robots.txt included, refuses private addresses, and reads at most 5 MiB of a body.
 
 The network enforces the list too. The fetcher reaches only DNS and an egress proxy, Envoy 1.40.2, which tunnels only to port 443 of a listed host, for at most 60 seconds. The proxy reaches only DNS, and port 443 outside the private and other special ranges and `egress.extraExcludedCIDRs`, so a listed name resolving into the cluster or the LAN is refused. Only agentgateway reaches the fetcher, and only the fetcher reaches the proxy.
 

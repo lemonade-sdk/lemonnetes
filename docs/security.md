@@ -18,7 +18,7 @@ It protects only in part against a **compromised engine**, running an attacker's
 
 It **trusts** cluster admins, who are root on the host, the hardware, the kernel and container runtime, the network plugin's NetworkPolicy, and the host's clock ([What it trusts](#what-it-trusts)).
 
-- **The key decides the label, and labels don't share engines.** No process or prompt cache spans labels, but one `lemond` per host parses every label's requests, so a crash or bug in it hits every label there.
+- **The key decides the label, and labels don't share engines.** Engines of different labels share no engine process and no prompt cache, but one `lemond` process per host parses every label's requests, so a crash or bug in it hits every label there.
 - **Within a label, keys share their engine's prompt cache,** so anyone at a label can check whether someone there recently sent a given prompt.
 - **The host's root sees everything.** A workstation's owner is in effect a cluster admin, and root on any joined host holds the keys to every host's Lemonade, kept from the others only by NetworkPolicy: treat it as reaching every label served anywhere.
 - **Agents are contained, not isolated.** Their hardened containers reach only the gateway and Coder, with no DNS, but share the host's kernel and hold their person's key.
