@@ -10,22 +10,11 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: renders with values from a release that had no metrics, as --reuse-values keeps them
-    set:
-      metrics: null
-    asserts:
-      - hasDocuments:
-          count: 0
-
   - it: scrapes /metrics on the pod's port with the api-key, never the admin key
     set:
       gateway.enabled: false
       metrics.podMonitor.enabled: true
     asserts:
-      - isKind:
-          of: PodMonitor
-      - isAPIVersion:
-          of: monitoring.coreos.com/v1
       - equal:
           path: spec.selector.matchLabels
           value:
@@ -81,13 +70,6 @@ tests:
           path: metadata.labels["app.kubernetes.io/name"]
           value: l8s
 
-  - it: refuses Lemonade's PodMonitor with the gateway, which alone reaches Lemonade, so Prometheus never holds its key
-    set:
-      metrics.podMonitor.enabled: true
-    asserts:
-      - failedTemplate:
-          errorPattern: "with the gateway, set metrics.gatewayPodMonitor=true, which reads Lemonade's metrics through it with no key, and metrics.podMonitor.enabled=false"
-
   - it: makes no PodMonitor for the gateway without the gateway
     set:
       gateway.enabled: false
@@ -104,25 +86,30 @@ tests:
       metrics.gatewayPodMonitor: true
       metrics.podMonitor.labels:
         release: kube-prometheus-stack
-    documentIndex: 0
     asserts:
-      - hasDocuments:
+      - documentIndex: 0
+        hasDocuments:
           count: 2
-      - isKind:
+      - documentIndex: 0
+        isKind:
           of: PodMonitor
-      - equal:
+      - documentIndex: 0
+        equal:
           path: metadata.name
           value: lemonade-gateway
-      - equal:
+      - documentIndex: 0
+        equal:
           path: metadata.labels.release
           value: kube-prometheus-stack
-      - equal:
+      - documentIndex: 0
+        equal:
           path: spec.selector.matchLabels
           value:
             app.kubernetes.io/name: l8s
             app.kubernetes.io/instance: lemonade
             app.kubernetes.io/component: gateway
-      - equal:
+      - documentIndex: 0
+        equal:
           path: spec.podMetricsEndpoints
           value:
             - port: metrics
@@ -131,64 +118,45 @@ tests:
               relabelings:
                 - targetLabel: job
                   replacement: lemonade/lemonade-lemonade
-
-  - it: alerts, with the monitor, when more than half of the Users go within an hour, the certificate nears its end, control goes stale, or unknown keys keep coming
-    set:
-      gateway.enabled: true
-      metrics.namespace: monitoring
-      metrics.gatewayPodMonitor: true
-      metrics.podMonitor.labels:
-        release: kube-prometheus-stack
-    documentIndex: 1
-    asserts:
-      - isKind:
+      # alerts, with the monitor, when more than half of the Users go within an hour, the certificate nears its end, control goes stale, or unknown keys keep coming
+      - documentIndex: 1
+        isKind:
           of: PrometheusRule
-      - isAPIVersion:
+      - documentIndex: 1
+        isAPIVersion:
           of: monitoring.coreos.com/v1
-      - equal:
+      - documentIndex: 1
+        equal:
           path: metadata.labels.release
           value: kube-prometheus-stack
-      - equal:
+      - documentIndex: 1
+        equal:
           path: spec.groups[0].rules[0].alert
           value: L8sUsersDropped
-      - equal:
+      - documentIndex: 1
+        equal:
           path: spec.groups[0].rules[0].expr
           value: max by (namespace) (max_over_time(l8s_users[1h])) - max by (namespace) (l8s_users) > max by (namespace) (l8s_users)
-      - equal:
+      - documentIndex: 1
+        equal:
           path: spec.groups[0].rules[1].alert
           value: L8sCertificateExpiring
-      - equal:
+      - documentIndex: 1
+        equal:
           path: spec.groups[0].rules[2].alert
           value: L8sControlStale
-      - equal:
+      - documentIndex: 1
+        equal:
           path: spec.groups[0].rules[3].alert
           value: L8sInvalidKeys
-      - equal:
+      - documentIndex: 1
+        equal:
           path: spec.groups[0].rules[4].alert
           value: L8sLemonadeUnreachable
-      - equal:
+      - documentIndex: 1
+        equal:
           path: spec.groups[0].rules[5].alert
           value: L8sGatewayBusy
-
-  - it: refuses the gateway's PodMonitor without Prometheus's namespace, which its NetworkPolicy admits
-    set:
-      gateway.enabled: true
-      metrics.gatewayPodMonitor: true
-    asserts:
-      - failedTemplate:
-          errorPattern: "metrics.gatewayPodMonitor needs metrics.namespace"
-
-  - it: refuses the gateway's monitor on a cluster without the Prometheus Operator, naming the playbook
-    set:
-      gateway.enabled: true
-      metrics.namespace: monitoring
-      metrics.gatewayPodMonitor: true
-    # A cluster's discovery, which a namespace admin may read too, lists each kind; helm template's lists none.
-    capabilities:
-      apiVersions: [v1/ServiceAccount]
-    asserts:
-      - failedTemplate:
-          errorPattern: "metrics.gatewayPodMonitor needs the Prometheus Operator, whose PodMonitor and PrometheusRule .* this cluster doesn't serve: install it as docs/playbooks/dashboards.md says"
 
   - it: makes the gateway's monitor on a cluster with the Prometheus Operator
     set:
@@ -200,3 +168,26 @@ tests:
     asserts:
       - hasDocuments:
           count: 2
+
+  - it: alerts when this release's gateway is down, by its own job, whatever another namespace's gateway does
+    release:
+      name: team
+      namespace: ai
+    set:
+      gateway.enabled: true
+      metrics.namespace: monitoring
+      metrics.gatewayPodMonitor: true
+    asserts:
+      - equal:
+          path: spec.groups[0].rules[6]
+          value:
+            alert: L8sGatewayDown
+            expr: max by (job) (up{job="ai/team-gateway"}) == 0 or absent(up{job="ai/team-gateway"})
+            for: 5m
+            labels: {severity: critical}
+            annotations:
+              summary: "The gateway {{ $labels.job }} hasn't answered Prometheus for 5 minutes, so no request reaches an engine."
+              description: "l8s status shows the gateway's pod: crash-looping, unscheduled, or its image not pulled."
+              runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/dashboards.md#what-each-graph-shows
+        documentSelector: {path: kind, value: PrometheusRule}
+

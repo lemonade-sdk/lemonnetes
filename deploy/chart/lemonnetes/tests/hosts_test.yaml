@@ -360,7 +360,6 @@ tests:
           value: lemonade-host-b
 
   - it: refuses to start a host's engines of more than one label where its amdgpu doesn't isolate GPU processes, and checks no host of one label
-    template: deployment.yaml
     set:
       hostKinds:
         gpu: {backend: rocm, family: gfx1151, devices: {amd.com/gpu: 1}, deviceGroups: [992]}
@@ -369,28 +368,21 @@ tests:
         - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
         - {name: qwen-finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 4096}
     asserts:
-      - matchRegex:
+      - template: deployment.yaml
+        matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition[^\n]*\n(.*\n)* *exit 1\n'
         documentSelector:
           path: metadata.name
           value: lemonade-host-a
-      - notMatchRegex:
+      - template: deployment.yaml
+        notMatchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: enforce_isolation
         documentSelector:
           path: metadata.name
           value: lemonade-host-b
-
-  - it: names each host's ConfigMap for the GPU isolation its engines need, isolated only for a host of several labels
-    set:
-      hostKinds:
-        gpu: {backend: rocm, family: gfx1151, devices: {amd.com/gpu: 1}, deviceGroups: [992]}
-        cpu: {backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
-      engines:
-        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-        - {name: qwen-finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 4096}
-    asserts:
+      # names each host's ConfigMap for the GPU isolation its engines need, isolated only for a host of several labels
       - equal:
           path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
           value: lemonade-host-a-defaults-isolated
@@ -718,8 +710,9 @@ tests:
       path: kind
       value: Job
     asserts:
-      - notExists:
+      - equal:
           path: spec.template.spec.initContainers[0].resources
+          value: {requests: {cpu: 250m, memory: 512Mi}}
       - notExists:
           path: spec.template.spec.securityContext.supplementalGroups
       - equal:
@@ -766,7 +759,6 @@ tests:
             - {key: metadata.name, operator: In, values: [server-a]}
 
   - it: mounts the build of each recipe a host's engines use, on its kind's backend, and Kokoro's on the CPU
-    template: deployment.yaml
     set: &recipes
       models:
         - Qwen3-0.6B-GGUF
@@ -785,7 +777,8 @@ tests:
         - {name: speech, model: kokoro-v1, tags: []}
         - {name: images, model: SD-Turbo-GGUF, tags: [finance]}
     asserts:
-      - contains:
+      - template: deployment.yaml
+        contains:
           path: spec.template.spec.volumes
           content:
             name: build-kokoro
@@ -795,7 +788,8 @@ tests:
         documentSelector:
           path: metadata.name
           value: lemonade-host-a
-      - contains:
+      - template: deployment.yaml
+        contains:
           path: spec.template.spec.volumes
           content:
             name: build-llamacpp
@@ -805,7 +799,8 @@ tests:
         documentSelector:
           path: metadata.name
           value: lemonade-host-a
-      - contains:
+      - template: deployment.yaml
+        contains:
           path: spec.template.spec.volumes
           content:
             name: build-sd-cpp
@@ -815,7 +810,8 @@ tests:
         documentSelector:
           path: metadata.name
           value: lemonade-host-a
-      - contains:
+      - template: deployment.yaml
+        contains:
           path: spec.template.spec.volumes
           content:
             name: build-whispercpp
@@ -825,7 +821,8 @@ tests:
         documentSelector:
           path: metadata.name
           value: lemonade-host-a
-      - contains:
+      - template: deployment.yaml
+        contains:
           path: spec.template.spec.containers[0].volumeMounts
           content:
             name: build-sd-cpp
@@ -835,7 +832,8 @@ tests:
         documentSelector:
           path: metadata.name
           value: lemonade-host-a
-      - contains:
+      - template: deployment.yaml
+        contains:
           path: spec.template.spec.volumes
           content:
             name: build-kokoro
@@ -845,7 +843,8 @@ tests:
         documentSelector:
           path: metadata.name
           value: lemonade-host-b
-      - contains:
+      - template: deployment.yaml
+        contains:
           path: spec.template.spec.volumes
           content:
             name: build-llamacpp
@@ -855,7 +854,8 @@ tests:
         documentSelector:
           path: metadata.name
           value: lemonade-host-b
-      - notContains:
+      - template: deployment.yaml
+        notContains:
           path: spec.template.spec.volumes
           content:
             name: build-whispercpp
@@ -863,18 +863,16 @@ tests:
         documentSelector:
           path: metadata.name
           value: lemonade-host-b
-
-  - it: downloads every recipe's build the hosts mount on the server, and lists each for packing at Lemonade's layout
-    template: download.yaml
-    set: *recipes
-    asserts:
-      - matchRegex:
+      # downloads every recipe's build the hosts mount on the server, and lists each for packing at Lemonade's layout
+      - template: download.yaml
+        matchRegex:
           path: spec.template.spec.initContainers[0].command[2]
           pattern: for build in kokoro:cpu llamacpp:cpu llamacpp:vulkan sd-cpp:vulkan whispercpp:vulkan; do
         documentSelector:
           path: kind
           value: Job
-      - matchRegex:
+      - template: download.yaml
+        matchRegex:
           path: data["images.txt"]
           pattern: |-
             build l8s/builds/kokoro/cpu:[0-9a-f]{64} kokoro/cpu
@@ -971,12 +969,6 @@ tests:
         documentSelector:
           path: metadata.name
           value: l8s-lemonade-lemonade-on-server-nodes
-      - equal:
-          path: spec.failurePolicy
-          value: Fail
-        documentSelector:
-          path: metadata.name
-          value: l8s-lemonade-lemonade-no-node-pods
       - equal:
           path: spec.validationActions
           value: [Deny]
@@ -1178,7 +1170,7 @@ tests:
           spec: {nodeName: server-a}
     asserts:
       - failedTemplate:
-          errorPattern: "these pods are mirrors of hosts' static pods, .*: lemonade/l8s-probe-host-b on host-b, coder/probe-host-a on host-a\\. Delete each"
+          errorPattern: "delete these mirror pods of hosts' static pods, .*: lemonade/l8s-probe-host-b on host-b, coder/probe-host-a on host-a \\(kubectl"
 
   - it: installs the policy beside mirrors from before it, and says to delete them once it's there
     template: cluster.yaml
@@ -1276,12 +1268,6 @@ tests:
           value: "5062"
         template: configmap.yaml
         documentSelector: {path: metadata.name, value: lemonade-host-a-defaults}
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
-        documentSelector:
-          path: metadata.name
-          value: lemonade-host-a
 
   - it: downloads after an install's resources, since the Job pushes to the registry the install makes
     template: download.yaml

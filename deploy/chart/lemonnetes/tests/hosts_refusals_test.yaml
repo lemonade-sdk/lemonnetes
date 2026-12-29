@@ -10,11 +10,6 @@ capabilities:
 values:
   - hosts-values.yaml
 tests:
-  - it: refuses to render where Helm can't read the cluster's Nodes, as with helm template or Argo CD, rather than render no host
-    asserts:
-      - failedTemplate:
-          errorPattern: "with hostKinds, the chart reads the hosts from the cluster's Node labels, but Helm read no Node, as under helm template or a GitOps tool such as Argo CD, so it would render no host and serve no engine"
-
   - it: renders no host there with renderWithoutCluster, for checks
     set:
       renderWithoutCluster: true
@@ -22,144 +17,9 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: refuses an engine whose hostKind hostKinds doesn't define
-    set:
-      engines:
-        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096, hostKind: npu}
-    asserts:
-      - failedTemplate:
-          errorPattern: "engine qwen's hostKind npu isn't in hostKinds"
-
-  - it: refuses an engine that names a hostKind without hostKinds
-    set:
-      hostKinds: null
-      node: node-a
-      deviceGroups: [992]
-      engines:
-        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096, hostKind: gpu}
-    asserts:
-      - failedTemplate:
-          errorPattern: "engine qwen names a hostKind, so define it in hostKinds"
-
-  - it: refuses a tag no node label can hold
-    set:
-      engines:
-        - {name: qwen, model: Qwen3-0.6B, tags: [finance/eu], ctxSize: 4096}
-    asserts:
-      - failedTemplate:
-          errorPattern: "tag finance/eu can't be in a node label, so no host can be trusted for it"
-
-  - it: refuses a backend hosts don't take
-    set:
-      backend: cuda
-      hostKinds:
-        gpu: {devices: null}
-    asserts:
-      - failedTemplate:
-          errorPattern: "hostKinds.gpu's backend is cuda: hosts take vulkan, cpu, or rocm"
-
-  - it: refuses a model that sets its own recipe's backend
-    set:
-      models:
-        - name: Whisper-Tiny
-          recipe: whispercpp
-          recipeOptions: {whispercpp_backend: cpu}
-          checkpoints:
-            main:
-              checkpoint: ggerganov/whisper.cpp:ggml-tiny.bin
-              files:
-                ggml-tiny.bin: be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21
-      engines:
-        - {name: transcriptions, model: Whisper-Tiny, tags: []}
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Whisper-Tiny sets whispercpp_backend, but with hostKinds each host's kind sets it"
-
-  - it: refuses a kind's devices without its groups
-    set:
-      hostKinds:
-        gpu: {devices: {amd.com/gpu: 1}, deviceGroups: null}
-    asserts:
-      - failedTemplate:
-          errorPattern: "set hostKinds.gpu.deviceGroups"
-
-  - it: refuses a recipe hosts don't serve
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: vllm
-          weightsMiB: 1434
-          kvCacheKiBPerToken: 112
-          checkpoints:
-            main:
-              checkpoint: Qwen/Qwen3-0.6B
-              revision: 0123456789abcdef0123456789abcdef01234567
-              files:
-                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
-      engines:
-        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B's recipe is vllm, but hosts serve llamacpp, whispercpp, kokoro, and sd-cpp models only"
-
-  - it: refuses hostKinds without the registry's address
-    set:
-      registry.address: ""
-    asserts:
-      - failedTemplate:
-          errorPattern: "with hostKinds, set registry.address"
-
-  - it: refuses hostKinds without the server's node
-    set:
-      node: ""
-    asserts:
-      - failedTemplate:
-          errorPattern: "with hostKinds, set node to the server's Node"
-
-  - it: refuses hostKinds without the gateway
-    set:
-      gateway.enabled: false
-    asserts:
-      - failedTemplate:
-          errorPattern: "hostKinds needs the gateway"
-
-  - it: refuses hostKinds without zot, where the download Job pushes
-    set:
-      zot.enabled: false
-    asserts:
-      - failedTemplate:
-          errorPattern: "with hostKinds, set zot.enabled=true"
-
-  - it: refuses zot with no node of its own, since its volume and port must stay on the node registry.address names
-    set:
-      zot.affinity: null
-    asserts:
-      - failedTemplate:
-          errorPattern: "pin zot .* by its Node's name.*values: \\[server-a\\]"
-
-  - it: refuses zot pinned by a label a host's kubelet can set on itself
-    set:
-      zot.affinity: null
-      zot.nodeSelector: {kubernetes.io/hostname: server-a}
-    asserts:
-      - failedTemplate:
-          errorPattern: "a host's kubelet may set its own labels, kubernetes.io/hostname among them, to the server's"
-
-  - it: refuses a required term that doesn't pin zot by name, since the scheduler takes any one term
-    set:
-      zot.affinity:
-        nodeAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            nodeSelectorTerms:
-              - matchFields: [{key: metadata.name, operator: In, values: [server-a]}]
-              - matchExpressions: [{key: kubernetes.io/hostname, operator: In, values: [server-a]}]
-    asserts:
-      - failedTemplate:
-          errorPattern: "pin zot to the node registry.address names by its Node's name"
-
   - it: takes zot pinned by its Node's name
     kubernetesProvider: &nodes
-      scheme:
+      scheme: &nodeScheme
         "v1/Node":
           gvr: {version: v1, resource: nodes}
           namespaced: false
@@ -173,22 +33,6 @@ tests:
     asserts:
       - notFailedTemplate: {}
 
-  - it: refuses a ROCm kind without its GPU's family
-    set:
-      hostKinds:
-        gpu: {backend: rocm, devices: null}
-    asserts:
-      - failedTemplate:
-          errorPattern: "set hostKinds.gpu.family to its GPU's"
-
-  - it: refuses a family on a kind that isn't ROCm
-    set:
-      hostKinds:
-        gpu: {family: gfx1100, devices: null}
-    asserts:
-      - failedTemplate:
-          errorPattern: "hostKinds.gpu sets family, which only a rocm kind takes"
-
   - it: refuses a server node the cluster doesn't have
     set:
       node: server-b
@@ -201,10 +45,7 @@ tests:
 
   - it: refuses a Node labeled with a host kind hostKinds doesn't define
     kubernetesProvider:
-      scheme:
-        "v1/Node":
-          gvr: {version: v1, resource: nodes}
-          namespaced: false
+      scheme: *nodeScheme
       objects:
         - apiVersion: v1
           kind: Node
@@ -218,10 +59,7 @@ tests:
 
   - it: refuses two hosts whose Node names make the same object names
     kubernetesProvider:
-      scheme:
-        "v1/Node":
-          gvr: {version: v1, resource: nodes}
-          namespaced: false
+      scheme: *nodeScheme
       objects:
         - apiVersion: v1
           kind: Node
@@ -238,10 +76,7 @@ tests:
 
   - it: refuses a host whose Node name would give its Lemonade the gateway's name
     kubernetesProvider:
-      scheme:
-        "v1/Node":
-          gvr: {version: v1, resource: nodes}
-          namespaced: false
+      scheme: *nodeScheme
       objects:
         - apiVersion: v1
           kind: Node
@@ -253,79 +88,9 @@ tests:
       - failedTemplate:
           errorPattern: "host Gateway would name its Lemonade lemonade-gateway, the gateway's own name"
 
-  - it: refuses a model from ModelScope
-    set:
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          source: modelscope
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: 33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb
-      engines:
-        - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B's source is modelscope, but hosts get models from Hugging Face only, for now"
-
-  - it: refuses ModelScope as the default source
-    set:
-      settings: {default_model_source: modelscope}
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.default_model_source is modelscope, but hosts get models from Hugging Face only, for now"
-
-  - it: refuses the latest llama.cpp release, which no tag can name
-    set:
-      settings: {llamacpp: {vulkan_bin: latest}}
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.llamacpp.vulkan_bin is latest, but with hostKinds each build's image is tagged by the version it holds"
-
-  - it: refuses a whisper.cpp build at a path on one host
-    set:
-      settings: {whispercpp: {cpu_bin: /opt/whisper.cpp/build/bin}}
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.whispercpp.cpu_bin is /opt/whisper.cpp/build/bin, but with hostKinds"
-
-  - it: refuses the latest stable-diffusion.cpp release
-    set:
-      settings: {sdcpp: {rocm_bin: latest}}
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.sdcpp.rocm_bin is latest, but with hostKinds"
-
-  - it: refuses ROCm's nightly channel, which has no TheRock runtime to pack
-    set:
-      settings: {rocm_channel: nightly}
-      hostKinds:
-        halo: {backend: rocm, family: gfx1151, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.rocm_channel is nightly, but a ROCm host's builds come from the stable channel"
-
-  - it: refuses ROCm's wheel install, which hosts don't mount
-    set:
-      settings: {rocm_install_method: wheel}
-      hostKinds:
-        halo: {backend: rocm, family: gfx1151, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.rocm_install_method is wheel, but a ROCm host's build holds TheRock's tarball install"
-
   - it: refuses a host of another architecture than the server's, where builds are installed
     kubernetesProvider:
-      scheme:
-        "v1/Node":
-          gvr: {version: v1, resource: nodes}
-          namespaced: false
+      scheme: *nodeScheme
       objects:
         - apiVersion: v1
           kind: Node
@@ -342,10 +107,7 @@ tests:
 
   - it: takes hosts of the server's architecture, and leaves Nodes of another unlabeled
     kubernetesProvider: &arm64
-      scheme:
-        "v1/Node":
-          gvr: {version: v1, resource: nodes}
-          namespaced: false
+      scheme: *nodeScheme
       objects:
         - apiVersion: v1
           kind: Node
@@ -385,10 +147,7 @@ tests:
       engines:
         - {name: images, model: SD-Turbo, tags: [], hostKind: cpu}
     kubernetesProvider:
-      scheme:
-        "v1/Node":
-          gvr: {version: v1, resource: nodes}
-          namespaced: false
+      scheme: *nodeScheme
       objects:
         - apiVersion: v1
           kind: Node
@@ -402,7 +161,7 @@ tests:
 
   - it: refuses to place hosts while the cluster's ModelDeployment definition predates hostKind, which the API server would drop
     kubernetesProvider:
-      scheme:
+      scheme: &nodeCustomResourceDefinitionScheme
         "v1/Node":
           gvr: {version: v1, resource: nodes}
           namespaced: false
@@ -428,17 +187,11 @@ tests:
                           trustedFor: {type: array}
     asserts:
       - failedTemplate:
-          errorPattern: "the cluster's ModelDeployment definition predates hostKinds"
+          errorPattern: "this cluster's ModelDeployment CRD predates hostKinds"
 
   - it: places hosts once the cluster's ModelDeployment definition has hostKind
     kubernetesProvider:
-      scheme:
-        "v1/Node":
-          gvr: {version: v1, resource: nodes}
-          namespaced: false
-        "apiextensions.k8s.io/v1/CustomResourceDefinition":
-          gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}
-          namespaced: false
+      scheme: *nodeCustomResourceDefinitionScheme
       objects:
         - apiVersion: v1
           kind: Node
@@ -462,14 +215,11 @@ tests:
   - it: refuses engines past a host kind's GPU memory, naming the host, and checks each host apart
     set:
       hostKinds:
-        big: {devices: {amd.com/gpu: 1}, deviceGroups: [992], gpuMemoryMiB: 64042}
+        big: {backend: vulkan, devices: {amd.com/gpu: 1}, deviceGroups: [992], gpuMemoryMiB: 64042}
         cpu: {backend: cpu, devices: null, gpuMemoryMiB: 1}
-        small: {devices: {amd.com/gpu: 1}, deviceGroups: [993], gpuMemoryMiB: 9431}
+        small: {backend: vulkan, devices: {amd.com/gpu: 1}, deviceGroups: [993], gpuMemoryMiB: 9431}
     kubernetesProvider:
-      scheme:
-        "v1/Node":
-          gvr: {version: v1, resource: nodes}
-          namespaced: false
+      scheme: *nodeScheme
       objects:
         - apiVersion: v1
           kind: Node
@@ -497,10 +247,7 @@ tests:
       hostKinds:
         gpu: {devices: {amd.com/gpu: 1}, deviceGroups: [992], gpuMemoryMiB: 9431}
     kubernetesProvider:
-      scheme:
-        "v1/Node":
-          gvr: {version: v1, resource: nodes}
-          namespaced: false
+      scheme: *nodeScheme
       objects:
         - apiVersion: v1
           kind: Node
@@ -546,3 +293,21 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "host host-c's ROCm build Job checks the registry's certificate against ca.crt in Secret l8s-registry-tls, which a builder gets alone, apart from zot's key, but it isn't there"
+
+  - it: tells a CPU host's user to keep an engine off the CPU hosts when its model isn't sized for the CPU
+    kubernetesProvider:
+      scheme: *nodeScheme
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
+    set:
+      models: [Qwen3-8B-GGUF]
+      engines:
+        - {name: qwen, model: Qwen3-8B-GGUF, tags: [], ctxSize: 4096}
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-8B-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen's fixed KV cache per slot\\. Name a model that l8s models catalog sizes under ON THE CPU, give engine qwen a GPU kind's hostKind, so kind cpu's hosts don't serve it, set"

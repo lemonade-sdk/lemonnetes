@@ -271,7 +271,7 @@ engines:
              - matchFields: [{key: metadata.name, operator: In, values: [host-1]}]
    hostKinds:
      radeon-780m:
-       backend: vulkan  # by default, the top-level backend
+       backend: vulkan
        devices: {amd.com/gpu: 1}
        deviceGroups: [992]  # its hosts' render group: getent group render | cut -d: -f3
        gpuMemoryMiB: 64042  # as l8s join reports it: models.md, Size engines
@@ -386,6 +386,8 @@ zot:
   service:
     nodePort: 30500
 ```
+
+Every kind in `hostKinds` now names its own `backend`, rather than take the top-level one. Until each does, the chart refuses with `at '/hostKinds/w7900': missing property 'backend'` (Helm 3: `hostKinds.w7900: backend is required`), so add `backend` to each kind in that values file.
 
 **Good to know:**
 

@@ -113,24 +113,50 @@ tests:
         exp_samples:
           - labels: '{job_name="lemonade-download", node="node-a", state="retrying"}'
             value: 1
-  - name: an engine's latest speed is the newest gateway's, not an older one's that ran faster, and holds once both are gone
+  - name: an engine's speeds are llama.cpp's means, read once while an old and a new gateway both relay them, through a restart of Lemonade, and over a day once it's quiet
     interval: 1m
     input_series:
-      - series: lemonade_model_tokens_per_second{model_name="engine-a", pod="lemonade-gateway-old"}
-        values: 90x10
-      - series: lemonade_model_tokens_per_second{model_name="engine-a", pod="lemonade-gateway-new"}
-        values: _x11 40x10
+      - series: lemonade_llamacpp_tokens_predicted_total{model_name="engine-a", pod="lemonade-gateway-old"}
+        values: 0+600x10 _x50
+      - series: lemonade_llamacpp_tokens_predicted_seconds_total{model_name="engine-a", pod="lemonade-gateway-old"}
+        values: 0+20x10 _x50
+      - series: lemonade_llamacpp_tokens_predicted_total{model_name="engine-a", pod="lemonade-gateway-new"}
+        values: _x5 3000+600x5 0+600x10 _x40
+      - series: lemonade_llamacpp_tokens_predicted_seconds_total{model_name="engine-a", pod="lemonade-gateway-new"}
+        values: _x5 100+20x5 0+20x10 _x40
+      - series: lemonade_llamacpp_prompt_tokens_total{model_name="engine-a", pod="lemonade-gateway-new"}
+        values: 0+4096x20 _x40
+      - series: lemonade_llamacpp_prompt_seconds_total{model_name="engine-a", pod="lemonade-gateway-new"}
+        values: 0+4x20 _x40
     promql_expr_test:
-      - expr: "max by (model_name) (lemonade_model_tokens_per_second) or max by (model_name) (last_over_time((max by (model_name) (lemonade_model_tokens_per_second))[24h:5m]))"
-        eval_time: 18m
+      - expr: "sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_total[5m])) / sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_seconds_total[5m])) >= 0"
+        eval_time: 9m
         exp_samples:
           - labels: '{model_name="engine-a"}'
-            value: 40
-      - expr: "max by (model_name) (lemonade_model_tokens_per_second) or max by (model_name) (last_over_time((max by (model_name) (lemonade_model_tokens_per_second))[24h:5m]))"
-        eval_time: 60m
+            value: 30
+      - expr: "sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_total[5m])) / sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_seconds_total[5m])) >= 0"
+        eval_time: 14m
         exp_samples:
           - labels: '{model_name="engine-a"}'
-            value: 40
+            value: 30
+      - expr: "sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_total[5m])) / sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_seconds_total[5m])) >= 0"
+        eval_time: 40m
+        exp_samples: []
+      - expr: "sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_total[24h])) / sum by (model_name) (rate(lemonade_llamacpp_tokens_predicted_seconds_total[24h])) >= 0"
+        eval_time: 40m
+        exp_samples:
+          - labels: '{model_name="engine-a"}'
+            value: 30
+      - expr: "sum by (model_name) (rate(lemonade_llamacpp_prompt_tokens_total[5m])) / sum by (model_name) (rate(lemonade_llamacpp_prompt_seconds_total[5m])) >= 0"
+        eval_time: 10m
+        exp_samples:
+          - labels: '{model_name="engine-a"}'
+            value: 1024
+      - expr: "sum by (model_name) (rate(lemonade_llamacpp_prompt_tokens_total[24h])) / sum by (model_name) (rate(lemonade_llamacpp_prompt_seconds_total[24h])) >= 0"
+        eval_time: 40m
+        exp_samples:
+          - labels: '{model_name="engine-a"}'
+            value: 1024
   - name: a pod waiting on its init container reads the init container's reason, and its restarts count
     interval: 1m
     input_series:
@@ -416,3 +442,20 @@ tests:
         exp_samples:
           - labels: '{engine="engine-finance"}'
             value: 4
+  - name: power is each AMD GPU's, not another chip's with a power sensor
+    interval: 1m
+    input_series:
+      - series: node_hwmon_power_average_watt{instance="host-a", chip="pci0000:00_0000:00:08_1_0000:c3:00_0", sensor="power1"}
+        values: 45x5
+      - series: node_hwmon_chip_names{instance="host-a", chip="pci0000:00_0000:00:08_1_0000:c3:00_0", chip_name="amdgpu"}
+        values: 1x5
+      - series: node_hwmon_power_watt{instance="host-a", chip="platform_nct6775_656", sensor="power1"}
+        values: 12x5
+      - series: node_hwmon_chip_names{instance="host-a", chip="platform_nct6775_656", chip_name="nct6775"}
+        values: 1x5
+    promql_expr_test:
+      - expr: "max by (instance, chip_name) ((node_hwmon_power_watt or node_hwmon_power_average_watt) * on (instance, chip) group_left (chip_name) node_hwmon_chip_names{chip_name=\"amdgpu\"})"
+        eval_time: 4m
+        exp_samples:
+          - labels: '{instance="host-a", chip_name="amdgpu"}'
+            value: 45

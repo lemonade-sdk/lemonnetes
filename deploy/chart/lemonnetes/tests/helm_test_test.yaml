@@ -31,13 +31,30 @@ set:
       tags: []
       ctxSize: 8192
 tests:
-  - it: makes nothing without the gateway
+  - it: without the gateway, asks Lemonade's own Service for its liveness and, with its key, its models
     set:
       gateway.enabled: false
       engines: []
     asserts:
       - hasDocuments:
-          count: 0
+          count: 2
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - podSelector:
+                  matchLabels: {app.kubernetes.io/name: l8s, app.kubernetes.io/instance: lemonade, app.kubernetes.io/component: lemonade}
+            ports:
+              - port: http
+        documentIndex: 0
+      - contains:
+          path: spec.containers[0].env
+          content: {name: LEMONADE, value: "http://lemonade.lemonade.svc:13308"}
+        documentIndex: 1
+      - equal:
+          path: spec.volumes[1].secret
+          value: {secretName: lemonade-api-key, items: [{key: api-key, path: key}]}
+        documentIndex: 1
   - it: runs as helm test, under restricted Pod Security, reaching only DNS and the gateway
     asserts:
       - hasDocuments:
