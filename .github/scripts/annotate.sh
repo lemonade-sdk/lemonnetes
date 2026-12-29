@@ -11,10 +11,10 @@ first=${3:-}
 case "$level" in error | warning) ;; *) echo "$usage" >&2; exit 2 ;; esac
 scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-# Masks what tests/conftest.py's annotate masks, lines naming a credential as redact-credentials.sh does, a key,
-# l8s- and 64 hex digits, with any part of one of 8 hex digits or more, as where a line is cut at 300 characters,
-# and what follows a bearer or an api_key. Names such as l8s-ca stay. Runs of spaces, which line up columns in the
-# log but not on the run's page, shrink to two.
+# Masks, for CI's steps and tests/conftest.py's annotate alike, lines naming a credential as redact-credentials.sh
+# does, a key, l8s- and 64 hex digits, with any part of one of 8 hex digits or more, as where a line is cut at 300
+# characters, and what follows a bearer or an api_key. Names such as l8s-ca stay. Runs of spaces, which line up
+# columns in the log but not on the run's page, shrink to two.
 text=$({ [ -z "$first" ] || echo "$first"; tr -d '\r'; } | cut -c 1-300 | bash "$scripts/redact-credentials.sh" |
   sed -E "s/l8s[-_][0-9a-fA-F]{8,}/<redacted>/g
     s/([Bb][Ee][Aa][Rr][Ee][Rr])[[:space:]]+[^[:space:]]+/\\1 <redacted>/g
