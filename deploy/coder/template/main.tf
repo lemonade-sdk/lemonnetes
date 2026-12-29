@@ -103,20 +103,10 @@ locals {
     CLAUDE_CODE_ATTRIBUTION_HEADER           = "0"
     DISABLE_AUTOUPDATER                      = "1"
   }
-  # /etc/codex/config.toml, which a person's own config.toml can change.
+  # /etc/codex/config.toml, which a person's own config.toml can change, with the image's codex.toml after it.
   codex_config = <<-EOT
     model = ${jsonencode(var.model)}
     model_context_window = ${var.context_tokens}
-
-    [analytics]
-    enabled = false
-
-    # The gateway serves only function tools, and Codex sends this one in a namespace.
-    [tools]
-    experimental_request_user_input = { enabled = false }
-
-    [projects."/home/coder"]
-    trust_level = "trusted"
   EOT
   # /etc/codex/requirements.toml, which no config.toml overrides. An empty mcp_servers allows none, since Codex sends
   # an MCP server's tools in a namespace too.
@@ -246,7 +236,7 @@ resource "kubernetes_deployment_v1" "main" {
         init_container {
           name    = "mode"
           image   = var.image
-          command = ["sh", "-c", "mkdir -p /managed/settings.d && cp \"/etc/claude-code/$MODE.json\" /managed/settings.d/ && printf '%s\\n' \"$PIN\" > /managed/settings.d/gateway.json && printf '%s\\n' \"$MCP\" > /managed/mcp.json && mkdir -p /managed/codex && printf '%s' \"$CODEX_CONFIG\" > /managed/codex/config.toml && printf '%s' \"$CODEX_REQUIREMENTS\" > /managed/codex/requirements.toml && mkdir -p /managed/home && cd /etc/skel && cp ${join(" ", local.startup_files)} /managed/home/"]
+          command = ["sh", "-c", "mkdir -p /managed/settings.d && cp \"/etc/claude-code/$MODE.json\" /managed/settings.d/ && printf '%s\\n' \"$PIN\" > /managed/settings.d/gateway.json && printf '%s\\n' \"$MCP\" > /managed/mcp.json && mkdir -p /managed/codex && printf '%s' \"$CODEX_CONFIG\" | cat - /etc/claude-code/codex.toml > /managed/codex/config.toml && printf '%s' \"$CODEX_REQUIREMENTS\" > /managed/codex/requirements.toml && mkdir -p /managed/home && cd /etc/skel && cp ${join(" ", local.startup_files)} /managed/home/"]
           env {
             name  = "MODE"
             value = data.coder_parameter.permissions.value

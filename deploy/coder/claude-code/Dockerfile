@@ -47,6 +47,8 @@ RUN curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1
 # Root's, so the agent can't widen its own permissions. ask.json or agentic.json applies only where the template, for
 # the workspace's mode, puts it among the managed settings.
 COPY managed-settings.json ask.json agentic.json /etc/claude-code/
+# Codex's config.toml after the template's model lines, which the template puts at /etc/codex.
+COPY codex.toml /etc/claude-code/
 # Claude Code takes CLAUDE_CODE_SHELL only at a path with "bash" or "zsh" in it.
 COPY --chmod=755 bash.sh /etc/claude-code/bash
 # Ahead of /usr/bin on PATH, for every git Claude Code and its commands run.
@@ -64,7 +66,7 @@ RUN sed -i -e '/^# Alias definitions\./,/^fi$/d' -e 's|test -r ~/.dircolors && e
 # A repository's own config can name programs git runs, even for git status. Config from the environment outranks it
 # for these keys, which take one value or, for credential.helper, reset on "". The managed settings' CLAUDE_ENV_FILE
 # sets them and HELM_PLUGINS again before each command Claude Code runs, whose shell keeps none of the image's
-# variables, so a shell startup file can't unset them there.
+# variables, so a shell startup file can't unset them there, and codex.toml sets them for Codex's commands.
 ENV GIT_PAGER=cat \
   GIT_CONFIG_COUNT=15 \
   GIT_CONFIG_KEY_0=commit.gpgSign GIT_CONFIG_VALUE_0=false \
@@ -82,5 +84,6 @@ ENV GIT_PAGER=cat \
   GIT_CONFIG_KEY_12=protocol.ext.allow GIT_CONFIG_VALUE_12=never \
   GIT_CONFIG_KEY_13=sequence.editor GIT_CONFIG_VALUE_13=vi \
   GIT_CONFIG_KEY_14=tag.gpgSign GIT_CONFIG_VALUE_14=false
-RUN export -p | sed -n -E 's/^declare -x ((GIT_CONFIG_[A-Z_0-9]+|GIT_PAGER|HELM_PLUGINS)=)/export \1/p' > /etc/claude-code/env.sh
+RUN export -p | sed -n -E 's/^declare -x ((GIT_CONFIG_[A-Z_0-9]+|GIT_PAGER|HELM_PLUGINS)=)/export \1/p' > /etc/claude-code/env.sh \
+  && export -p | sed -n -E 's/^declare -x (GIT_CONFIG_[A-Z_0-9]+|GIT_PAGER|HELM_PLUGINS)=("[^"]*")$/\1 = \2/p' >> /etc/claude-code/codex.toml
 USER 1000:1000

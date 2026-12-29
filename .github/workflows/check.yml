@@ -3809,7 +3809,7 @@ jobs:
     steps: *blueprint-steps
 
   claude-code:
-    name: Claude Code's permissions in the agents' workspace image
+    name: Claude Code's and Codex's permissions in the agents' workspace image
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
