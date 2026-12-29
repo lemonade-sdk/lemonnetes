@@ -191,7 +191,7 @@ Then copy [deploy/coder/template](../../deploy/coder/template) under another nam
 - **Anthropic doesn't support it:** Anthropic [doesn't support routing Claude Code to non-Claude models](https://code.claude.com/docs/en/llm-gateway), so a new release may break it, and the image pins one. Check its [terms for hosting Claude Code](https://code.claude.com/docs/en/legal-and-compliance) before offering it.
 - **Agents share the host's kernel, and the key is in the workspace** ([security.md](../security.md#threats)). Coder's owners can't open another person's workspace (`CODER_DISABLE_OWNER_WORKSPACE_ACCESS`), but Coder's control plane and template editors can mount any key. The template limits Coder's workspace token, so it can't fetch the person's Git SSH key or tokens.
 - **Keep Coder's MCP server off:** it acts in every workspace of the person whose login it holds. [values.yaml](../../deploy/coder/values.yaml) leaves it off; `coder exp mcp server` on a person's computer still uses their login.
-- **The home folder's size isn't enforced** on K3s's default storage, so an agent can fill the host's disk.
+- **The home folder's size isn't enforced** on K3s's default storage, so an agent can fill the host's disk. A stopped workspace keeps its home; `coder delete <workspace>` deletes both.
 
 ## Uninstall
 

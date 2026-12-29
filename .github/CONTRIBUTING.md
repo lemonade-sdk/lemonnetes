@@ -70,7 +70,7 @@ A CLI built this way has no release, so `l8s install` needs `--chart`. To follow
 
 ## Run the checks yourself
 
-CI runs every check, but run the ones that cover your change first. You need Docker, kubectl, [kind](https://kind.sigs.k8s.io) 0.33.0, [Helm](https://helm.sh/docs/intro/install/) 4.3.3, Python 3.12, `jq`, and `openssl`. Run the commands in one shell, from the repository's root. `pin` prints the image or URL CI uses, from [the pins file](pins/Dockerfile) or the file you name.
+CI runs every check, but run the ones that cover your change first. You need Docker, kubectl, [kind](https://kind.sigs.k8s.io) 0.33.0, [Helm](https://helm.sh/docs/intro/install/) 4.3.3, Python 3.12, `jq`, and `openssl`. Run the commands in one shell, from the repository's root. `pin` prints the image or URL CI uses, from [the pins file](pins/Dockerfile) or the file you name. On a shared host, delete each kind cluster when you're done, since kind turns off its node's image cleanup, and run `docker builder prune` after your builds.
 
 ### Spelling, Python, the docs' blocks, Markdown, and links
 
