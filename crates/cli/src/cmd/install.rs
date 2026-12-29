@@ -1333,9 +1333,7 @@ mod tests {
     use super::*;
     use crate::cluster::helm::release_advice;
     use crate::config::{Dirs, Flags, RELEASED_CHART};
-    use crate::host::gpu::{
-        GPU_ISOLATION_UDEV, GPU_ISOLATION_UDEV_EARLIER, Here, left_steps, local_node, running,
-    };
+    use crate::host::gpu::{GPU_ISOLATION_UDEV, Here, left_steps, local_node, running};
     use crate::host::k3s::{
         ADMISSION, AUDIT_GATEWAY, AUDIT_NAMESPACES, AUDIT_POLICY, K3S_ADMISSION, K3S_AUDIT_POLICY,
         K3S_CURL_HOME, K3S_SERVER_ARGS, K3S_VERSION, KERNEL_DEFAULTS, KUBELET_SYSCTLS,
@@ -1950,9 +1948,6 @@ mod tests {
         fs::write(&rule, GPU_ISOLATION_UDEV.lines().nth(1).unwrap()).unwrap();
         assert_eq!(GpuRule::at(&root), GpuRule::Foreign);
         fs::write(&rule, GPU_ISOLATION_UDEV).unwrap();
-        assert_eq!(GpuRule::at(&root), GpuRule::Ours);
-        // An earlier l8s's rule is l8s's too, to bring up to date or remove.
-        fs::write(&rule, GPU_ISOLATION_UDEV_EARLIER).unwrap();
         assert_eq!(GpuRule::at(&root), GpuRule::Ours);
         // An admin's symlink holds the place even where it points to nothing.
         fs::remove_file(&rule).unwrap();

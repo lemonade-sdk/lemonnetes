@@ -20,8 +20,6 @@ pub const NOT_HERE: &str = "--no-gpu-isolation sets up amdgpu on the Linux host 
 /// amdgpu takes one value per partition of a GPU, so the rule writes back what the GPU reports with
 /// each value 1.
 pub const GPU_ISOLATION_UDEV: &str = "# l8s install or l8s join wrote this file, and l8s uninstall removes it.\nACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", TEST==\"enforce_isolation\", TEST==\"run_cleaner_shader\", PROGRAM==\"/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation\", ATTR{enforce_isolation}=\"%c\"\n";
-/// The rule an earlier l8s wrote there, without the cleaner shader's test, which is l8s's too.
-pub const GPU_ISOLATION_UDEV_EARLIER: &str = "# l8s install or l8s join wrote this file, and l8s uninstall removes it.\nACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", TEST==\"enforce_isolation\", PROGRAM==\"/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation\", ATTR{enforce_isolation}=\"%c\"\n";
 /// Whether amdgpu runs one GPU process at a time on each of this host's GPUs that can, and clears
 /// the GPU's local memory between them, which `ROCm` leaves for any process running beside it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -115,9 +113,7 @@ impl GpuRule {
             _ => return GpuRule::Foreign,
         }
         match fs::read_to_string(&path) {
-            Ok(text) if text == GPU_ISOLATION_UDEV || text == GPU_ISOLATION_UDEV_EARLIER => {
-                GpuRule::Ours
-            }
+            Ok(text) if text == GPU_ISOLATION_UDEV => GpuRule::Ours,
             _ => GpuRule::Foreign,
         }
     }
