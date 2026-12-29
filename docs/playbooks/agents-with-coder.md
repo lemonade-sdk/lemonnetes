@@ -9,8 +9,6 @@ Give each person on your team a coding agent of their own. [Coder](https://coder
   <img alt="A person, in the browser or with coder ssh, reaches Coder, which starts the person's workspace pod in the agents namespace: Claude Code, non-root, with no Kubernetes token and its own user namespace. The pod takes the person's key from the Secret l8s-key-&lt;Coder user ID&gt; and the gateway's CA from the ConfigMap l8s-ca, and calls the gateway over HTTPS with the key, on /v1 and /mcp; the gateway sends each request to the engines of the key's tags. The internet, Lemonade's pods, and other pods are blocked." src="../assets/coder-workspace.light.svg" width="720">
 </picture>
 
-Each workspace is a [hardened pod](../design.md#the-hardened-workspace-pod). It reaches only Coder and the gateway, and looks up no names but theirs. Nothing reaches it except through Coder.
-
 ## Run the demo
 
 [demo.sh](../../deploy/coder/demo.sh) sets up Claude Code in a Coder workspace, answering through the gateway, on the distributions [Run it on other distributions](other-distributions.md) lists, k3d, or Windows with Rancher Desktop. You need:
@@ -38,7 +36,7 @@ It keeps its files, including Coder's password, in `.demo`, so only you should r
 1. Builds the workspace's image, whose [Dockerfile](../../deploy/coder/claude-code/Dockerfile) downloads Claude Code from npm and checks its SHA-256.
 2. Installs Lemonnetes on the CPU with [demo.yaml](../../deploy/coder/demo.yaml)'s Qwen3-0.6B, or with `--release lemonade` adds its engine to the Quickstart's install. It replaces the install's models and engines, so use a test cluster, or run it before you declare your own.
 3. Installs PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder 2.40.2, with path-based apps off. [postgres.yaml](../../deploy/coder/postgres.yaml) is a 1 GiB trial database; for a team, put a backed-up one's URL in the `coder-db` Secret's `url`.
-4. Copies the gateway's certificate into `agents`, gives alice a Lemonnetes User, and makes alice Coder's first admin. It issues alice's key into the Secret named for alice's Coder user ID, and pushes the [template](../../deploy/coder/template/main.tf) with the engine's `ctxSize` as `context_tokens`, without which Claude Code assumes 1,000,000 tokens.
+4. Copies the gateway's certificate into `agents`, gives alice a Lemonnetes User, and makes alice Coder's first admin. It issues alice's key into the Secret named for alice's Coder user ID, and pushes the [template](../../deploy/coder/template/main.tf) with the engine's `ctxSize` as `context_tokens` ([why](../design.md#claude-codes-settings)).
 5. Creates or updates alice's workspace, `demo`, and checks the wiring: Claude Code gets an answer through the gateway, the managed settings are read-only, and the workspace reaches the gateway, but not the internet or Lemonade's pod:
 
    ```text
@@ -67,8 +65,7 @@ Then run the script again with `--release lemonade`. It downloads the model's 23
 - **Slots:** a second slot runs a subagent or another session beside a turn, for another `ctxSize` of KV cache ([findings](../findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)). Requests beyond the slots wait up to `gateway.slotWaitSeconds`, then get 429 `engine_busy`.
 - **Thinking:** `thinking: true` keeps the engine thinking, as when Claude Code passed its tasks ([Thinking and sampling](models.md#thinking-and-sampling)). Claude Code can't turn it on.
 - **Another model:** take its pins as in [Declare models](models.md#declare-models), with a `ctxSize` of 32,768 or more for Claude Code's instructions and tools.
-- **The answer cap:** the template caps each answer at an eighth of `ctxSize`, at most 8,192 tokens, or Claude Code compacts until it stops with "Autocompact is thrashing" ([why](../design.md#claude-codes-settings)).
-- **The prompt cache:** a turn reuses its engine's cache while its conversation holds a slot ([findings](../findings.md#coder-hosted-claude-code-in-a-restricted-container-with-no-lemonnetes-code-and-the-shared-prompt-cache-cut-a-repeated-calls-first-token-from-10150-s-to-0041-s)), and people with the same tags share it ([security.md](../security.md#threats)).
+- **The prompt cache:** people with the same tags share it ([security.md](../security.md#threats)).
 
 ## Give a person an agent
 
@@ -135,9 +132,7 @@ Either way, nothing in the home folder or a repository loosens it ([settings](ht
 - **Its own environment for commands:** shell, home and config folders, `PATH`, `LD_*`, `BUN_OPTIONS`, and `NODE_OPTIONS`, whatever a settings file's `env` or the starting terminal sets.
 - **No auto mode,** which needs Claude models.
 
-### Git
-
-A repository's own config can name programs that Git runs, even on `git status`. The image's [Dockerfile](../../deploy/coder/claude-code/Dockerfile) overrides the one-value keys that name programs, such as `core.fsmonitor`, `core.hooksPath`, and `credential.helper`, and blanks every filter and textconv program. That can't cover `diff.external`, diff and merge drivers, a remote's `uploadpack`, `core.gitProxy`, or `!` aliases, so use repositories whose `.git` you made in the workspace, as [Work on a repository](#work-on-a-repository) does.
+**Git** still runs programs a repository's own config names, even on `git status`. The image's [Dockerfile](../../deploy/coder/claude-code/Dockerfile) overrides the one-value keys, such as `core.fsmonitor` and `credential.helper`, and blanks every filter and textconv, but not `diff.external`, diff and merge drivers, a remote's `uploadpack`, `core.gitProxy`, or `!` aliases. So use repositories whose `.git` you made in the workspace, as [Work on a repository](#work-on-a-repository) does.
 
 ## Work on a repository
 
@@ -225,8 +220,6 @@ The keys work until you close them or delete their Users. End the port-forwards 
 
 **Claude Code says "Not logged in · Please run /login",** after about three minutes of retries. The key is closed or expired, or its User was deleted. Issue a new one, and restart the workspace.
 
-**Claude Code says "API Error: 403 no_deployment_for_label".** No engine serves the template's model for exactly the key's tags. Add one, or issue a key with an engine's tags.
-
 **`claude -p` prints `[claude-code:unrecognized_model]`.** Claude Code doesn't know the model. Its fixes, `modelOverrides` and `behavesAs`, would give it a Claude model's context over `context_tokens`.
 
-**Another API error:** [Troubleshooting](troubleshooting.md#errors-from-the-gateway) explains the gateway's code.
+**Another API error,** such as 403 `no_deployment_for_label`: [Troubleshooting](troubleshooting.md#errors-from-the-gateway) explains the gateway's code.

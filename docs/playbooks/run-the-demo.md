@@ -11,7 +11,7 @@ This demo shows one team's private AI on its own hosts. A person reads Kubernete
 
 - **Two or more Linux hosts with AMD GPUs** on one LAN, with the ports open that [Run it on several hosts](several-hosts.md) lists. [One host](#on-one-host) or [the CPU](#on-the-cpu) works too.
 - **On the K3s server:** `curl`, `git`, Docker, Helm, `kubectl`, `jq`, and `openssl`.
-- **Room for the [model](#the-demos-settings),** 23.3 GB.
+- **Room for the [model](agents-with-coder.md#on-a-gpu),** 23.3 GB.
 
 ## Set it up
 
@@ -26,7 +26,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
    engineParallel: 2
    ```
 
-   Each host's engine takes about 27.3 GiB of GPU memory, with a second slot for a subagent or another session ([why](agents-with-coder.md#run-the-demo)). To issue keys as a cluster admin outside `l8s:operators`, act as a member:
+   Each host's engine takes about 27.3 GiB of GPU memory, with [two slots](agents-with-coder.md#on-a-gpu). To issue keys as a cluster admin outside `l8s:operators`, act as a member:
 
    ```bash
    export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators
@@ -38,7 +38,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
    deploy/coder/demo.sh --distribution k3s --release lemonade
    ```
 
-   It installs Coder, and gives alice a Coder account, a Lemonnetes User, a key, and the workspace `demo`. `deploy/coder/demo.sh --sign-ins` prints each sign-in, with Open WebUI's and Perses's after steps 5 and 6.
+   It sets up Coder and alice's workspace, `demo`, as the [agents playbook](agents-with-coder.md#run-the-demo) says. `deploy/coder/demo.sh --sign-ins` prints each sign-in, with Open WebUI's and Perses's after steps 5 and 6.
 
 3. Turn on the code runner: install agent-sandbox with [Give keys shared tools](shared-tools.md#turn-tools-on) step 1, then turn tools on for keys with no tags, such as alice's:
 
@@ -164,7 +164,7 @@ Run `l8s watch` on the K3s server, in a terminal beside the demo. It shows each 
 
 ## On one host
 
-Get the CLI as the [Quickstart](quickstart.md#1-install) does, and put the Qwen3.6-35B-A3B-GGUF entries from the agents playbook's [Run the demo](agents-with-coder.md#run-the-demo) in demo.yaml. Then run these in place of steps 1 and 2:
+Get the CLI as the [Quickstart](quickstart.md#1-install) does, and put the Qwen3.6-35B-A3B-GGUF entries from the agents playbook's [On a GPU](agents-with-coder.md#on-a-gpu) in demo.yaml. Then run these in place of steps 1 and 2:
 
 ```bash
 l8s install --model Qwen3.6-35B-A3B-GGUF
@@ -185,8 +185,6 @@ Follow [On the CPU](#on-the-cpu) in Rancher Desktop, installed as in the [Quicks
 
 ## The demo's settings
 
-- **Model:** `Qwen3.6-35B-A3B-GGUF`, unsloth's UD-Q4_K_XL GGUF with its F16 `mmproj` file, pinned by the chart's [catalog](../../deploy/chart/lemonnetes/catalog.yaml).
-- **Claude Code:** the release the workspace's [Dockerfile](../../deploy/coder/claude-code/Dockerfile) pins, with answers capped at 8,192 tokens.
 - **Docs fetcher:** `kubernetes.io`, `helm.sh`, and `docs.github.com`.
 
 **If `l8s forward` says another service answers on its port,** K3s's load balancer for a gateway on port 13308 also answers `localhost:13308`. Pass another port to `l8s forward --port`, and the same to `l8s env --gateway-url https://localhost:<port>/v1`.

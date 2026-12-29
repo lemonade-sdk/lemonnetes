@@ -87,10 +87,9 @@ Lemonade downloads a repository as its `main` branch stands, and can't fetch an 
 | Text to speech | `kokoro`, such as `kokoro-v1` |
 | Images | `sd-cpp` |
 
-- **On several hosts,** `llamacpp`, `whispercpp`, `kokoro`, and `sd-cpp` work.
 - **With `backend: cpu`,** the chart runs `whispercpp` and `sd-cpp` on the CPU too, where Lemonade would pick their Vulkan build.
-- **`vllm`** runs Lemonade's own `image`, since vLLM compiles at runtime and the slim image has no compiler. Its `files` name every file in its snapshot. A vLLM engine needs a GPU.
-- **`flm`** models have no `files`, since FastFlowLM keeps its own downloads: approving one approves a name. It needs the NPU in [`devices`](lemonade-on-kubernetes.md#change-a-setting), and CI doesn't test it.
+- **`vllm`** runs Lemonade's own `image` ([why](../design.md#lemonades-image)). Its `files` name every file in its snapshot. A vLLM engine needs a GPU.
+- **`flm`** models have no `files`, since FastFlowLM keeps its own downloads: approving one approves a name. It needs the NPU in [`devices`](lemonade-on-kubernetes.md#change-a-setting), and is untested.
 - **Engine slot and cache settings** apply only to `llamacpp` and `llamacpp-hrx`.
 
 ### What an install or upgrade does
@@ -105,7 +104,7 @@ A download Job runs at every install, upgrade, and rollback. Only it, the ROCm b
 1. **Lemonade may stop,** draining its open answers, if new engine builds need its devices to install ([Engine builds, by backend](#engine-builds-by-backend)).
 2. **The download Job** downloads the models the volume lacks, installs new engine builds beside the running ones, and checks that each pinned model has exactly its pinned files. It deletes a model you no longer declare at the next upgrade, once its engines have stopped.
 3. **Helm applies the release.** With Helm 4, `--wait` waits until each engine serves. Helm 3's doesn't, so check `l8s status` after it. On several hosts, or with Helm 3, install without `--wait` ([Troubleshooting](troubleshooting.md)).
-4. **Lemonade picks up the change.** New engine builds restart it once, after a drain; otherwise it keeps running.
+4. **Lemonade picks up the change,** restarting only as [What restarts Lemonade](#what-restarts-lemonade) says.
 5. **With the gateway, Lemonade's pod checks the pins** before it registers each model, and again within 10 s whenever a file changes. Without the gateway, it checks every pin before Lemonade starts.
 
 ### Good to know
@@ -117,9 +116,7 @@ A download Job runs at every install, upgrade, and rollback. Only it, the ROCm b
 
 ## What restarts Lemonade
 
-With the gateway, adding, removing, or changing a model or an engine leaves Lemonade running. Its pod registers new engines, and unloads removed ones once their answers end. The gateway holds requests for a new engine until it registers, up to `gateway.holdSeconds`.
-
-These changes restart Lemonade, after it gives open answers up to `drainSeconds`:
+With the gateway, adding, removing, or changing a model or an engine leaves Lemonade running. Its pod registers new engines, and unloads removed ones once their answers end. The gateway holds requests for a new engine until it registers, up to `gateway.holdSeconds`. These changes restart Lemonade, after it gives open answers up to `drainSeconds`:
 
 - **`image`, `backend`, `settings`, `devices`, `deviceGroups`, `resources`, `priority`, or `drainSeconds`:** each Lemonade whose pod the value reaches.
 - **New engine builds,** such as `settings.llamacpp.vulkan_bin`: Lemonade, once, after a drain; on several hosts, each host whose build changes.
@@ -129,12 +126,7 @@ These changes restart Lemonade, after it gives open answers up to `drainSeconds`
 
 ### Engine builds, by backend
 
-On one host, when engine builds change:
-
-- **`cpu` and `vulkan`:** Lemonade keeps serving while the download Job installs them, then restarts once onto them.
-- **`auto`, `rocm`, `cuda`, and an `flm` model's:** Lemonade stops while the Job installs them with its devices. Under Argo CD, or any tool that renders without reading the cluster, it stops at every sync.
-
-`l8s install` leaves `backend` at `auto`. To sync without a stop, set `backend: vulkan` or `cpu`.
+On one host, Lemonade keeps serving while the download Job installs new `cpu` and `vulkan` builds. For `auto`, `rocm`, `cuda`, and an `flm` model's builds, it stops while the Job installs them with its devices, and under [GitOps tools](other-distributions.md#gitops-tools) at every sync. `l8s install` leaves `backend` at `auto`; set `vulkan` or `cpu` to avoid the stop.
 
 ### Gated models
 
@@ -183,8 +175,7 @@ To configure Lemonade, set values: `backend`, the llama.cpp build (`auto`, `vulk
 
 ### What the chart sets
 
-- **Fixed:** `offline` on and `telemetry` off, in every pod. The chart refuses `settings.offline`, `settings.telemetry`, and `settings.port`; use `service.port`. Each new pod starts from the chart's settings, and every model's `auto_update` is off.
-- **Context:** an engine's `ctx_size` is its `ctxSize` times `engineParallel`.
+- **Fixed:** the chart refuses `settings.offline`, `settings.telemetry`, and `settings.port`; use `service.port`. Each new pod starts from the chart's settings, and every model's `auto_update` is off.
 - **Flags it adds:** `llamacpp` and `llamacpp-hrx` models run with `--cache-ram 0` ([why](../design.md#llamacpps-host-memory-cache-off)), and their engines with `-fa on`, unless the model sets flash attention ([findings](../findings.md#two-engine-flags-changed-speed-the-others-measured-didnt-help)). An `embeddings` or `reranking` engine gets `-b` and `-ub` of its `ctxSize`, since llama-server can't split one input across batches. A `moe: true` model gets `-b 2048 -ub 2048`. A model that sets either keeps its own.
 - **Flags it refuses:** the host-memory prompt cache, a shared KV cache, and saved slots, in any model's arguments and in `settings.llamacpp`'s or `settings.hrx`'s, and slots in a model an engine serves. Those settings, which Lemonade adds to every model's arguments, also can't set a batch, slots, or flash attention: set them in the model's own. A flag spelled two ways, such as `--ubatch_size` and `--ubatch-size`, is refused too.
 - **No eviction yet:** the chart refuses `auto_evict` and the other eviction settings, since eviction would unload engines the gateway counts as loaded.
@@ -197,22 +188,17 @@ The catalog marks whether each model thinks, and `l8s models show` says which:
 - **`thinking: optional`:** the chat template takes `enable_thinking`, as in Qwen3. Its engines start with thinking off ([why](../design.md#thinking-off-and-each-cards-sampling)).
 - **`thinking: always`:** the card says it always thinks, as for gpt-oss, or gives no reliable way off.
 
-A request turns thinking on with `{"chat_template_kwargs": {"enable_thinking": true}}`, or with a reasoning effort: `reasoning_effort` on `/v1/chat/completions`, or `reasoning.effort` on `/v1/responses`, is off for `none`, `off`, or `minimal`, and on for any other. `thinking` on `/v1/messages` leaves it off.
-
-The gateway then fills in the card's sampling for that mode, `thinkingSampling` or `sampling`, in each field the request leaves out.
+A request turns thinking on with `{"chat_template_kwargs": {"enable_thinking": true}}`, or with a reasoning effort: `reasoning_effort` on `/v1/chat/completions`, or `reasoning.effort` on `/v1/responses`, is off for `none`, `off`, or `minimal`, and on for any other. `thinking` on `/v1/messages` leaves it off. The gateway then fills in the card's sampling for that mode, `thinkingSampling` or `sampling`, in each field the request leaves out.
 
 - **On `/v1/messages`,** Lemonade drops the thinking fields, so for clients such as Claude Code, set `thinking: true` on the engine. The chart takes it only on a `thinking: optional` model.
-- **For a model you declare,** set `thinking: optional` to start its engines without thinking.
 - **Thinking counts in `max_tokens`,** so a small limit can run out while thinking ([findings](../findings.md#on-an-r9700-qwen36-35b-a3b-answered-as-accurately-with-thinking-off-as-on-in-three-tasks-with-5-to-29-times-fewer-output-tokens)).
-- **A catalog model's sampling** comes from its card, which [catalog-inputs.json](../../.github/scripts/catalog-inputs.json) links. A request's own fields override it.
+- **A catalog model's sampling** comes from its card, which [catalog-inputs.json](../../.github/scripts/catalog-inputs.json) links.
 
 ## Size engines
 
-Each engine is a full copy of its model, with KV cache for `engineParallel` requests at once, each of `ctxSize` tokens. `engineParallel` is 4 by default, and 2 where `l8s install` runs engines on the CPU, unless a `--values` file sets it. A lower one fits more engines, with more requests waiting at the gateway. `l8s models show` gives a model's `ctxSize`, its KV cache per token, and an engine's memory on the CPU and a GPU.
+Each engine is a full copy of its model, with KV cache for `engineParallel` requests at once, each of `ctxSize` tokens. `engineParallel` is 4 by default, and 2 where `l8s install` runs engines on the CPU, unless a `--values` file sets it. A lower one fits more engines, with more requests waiting at the gateway. `l8s models show` gives a model's `ctxSize`, its KV cache per token, and an engine's memory on the CPU and a GPU. `ctxSize` sets a `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm` engine's context. Without one, an engine gets its model's `ctxSize` from the catalog on a device, or else 16,384, and 4,096 on the CPU. Agents need at least 16,384 ([findings](../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)).
 
-`ctxSize` sets a `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm` engine's context. Without one, an engine gets its model's `ctxSize` from the catalog on a device, or else 16,384, and 4,096 on the CPU. Agents need at least 16,384 ([findings](../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)).
-
-Changing an engine's tags makes new engines under new names, and the old ones' answers not yet streamed are withheld. Removing an engine, or changing its context or model, lets its open answers finish. Lemonade unloads each old engine once its answers end, so no engine holds data of two labels.
+Changing an engine's tags, context, or model makes new engines under new names ([what happens to open answers](../design.md#revocation)). Lemonade unloads each old engine once its answers end, so no engine holds data of two labels.
 
 ### On a GPU
 

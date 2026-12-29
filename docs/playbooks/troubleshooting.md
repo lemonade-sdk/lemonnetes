@@ -48,19 +48,15 @@ Then give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#g
 
 ### An app in a namespace `l8s connect` set up fails to verify the gateway's certificate
 
-The certificate reaches only pods made after `l8s connect`, in containers that don't set `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, or `NODE_EXTRA_CA_CERTS` themselves. **Fix:** restart the app's pods. After the gateway's certificate changes, run `l8s connect` again first. An app that reads none of those needs `/etc/l8s-ca-bundle/ca.crt` in its own CA setting.
+The certificate reaches only pods made after `l8s connect`, in containers that don't set their own TLS variables ([which](connect-apps.md#apps-in-the-cluster)). **Fix:** restart the app's pods. After the gateway's certificate changes, run `l8s connect` again first. An app that reads none of them needs `/etc/l8s-ca-bundle/ca.crt` in its own CA setting.
 
 ### Every request gets 503 `unavailable` after the API server's address changed
 
-The chart reads the API server's address, and the node's for its own certificate, at each install and upgrade. DHCP can change them; a fixed address avoids this.
-
-**Fix:** upgrade:
+The chart reads the API server's address, and the node's for its own certificate, at each install and upgrade. DHCP can change them; a fixed address avoids this. **Fix:** upgrade, then, if the certificate changed, give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5):
 
 ```bash
 helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values
 ```
-
-If the certificate changed, give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5).
 
 ### The pod stays Pending
 
@@ -86,23 +82,13 @@ Name the revision: `helm rollback` without one fails after a failed upgrade on H
 
 A chart before 0.2.0 made that revision, which leaves Lemonade stopped until a Job that runs after Helm's wait starts it. **Fix:** roll back without `--wait`, which ends with Lemonade serving.
 
-### Lemonade says it's in offline mode
-
-It serves only declared models, and refuses `lemonade pull`. [Declare the model](models.md#declare-models).
-
 ### `helm install --wait` fails with "PVC is not Bound", or times out on the models' volume or a ModelDeployment
 
-With several hosts, Helm 3, or a chart before 0.2.0, an install's download runs only after Helm stops waiting. On K3s's and kind's default storage, a volume binds when a pod first uses it.
-
-**Fix:** install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
+With several hosts, Helm 3, or a chart before 0.2.0, an install's download runs only after Helm stops waiting. On K3s's and kind's default storage, a volume binds when a pod first uses it. **Fix:** install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
 
 ```bash
 helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values
 ```
-
-### `helm install` stops with "Set deviceGroups"
-
-Pass the host groups that open the GPU's device files: `--set "deviceGroups={$(getent group render | cut -d: -f3)}"`.
 
 ### `helm install` or `helm upgrade` stops with "chart requires kubeVersion"
 
@@ -158,11 +144,7 @@ Another program holds port 13308. Forward another local port, and use it in the 
 l8s forward --port 13309
 ```
 
-For Open WebUI's `kubectl port-forward`, a lone `[::1]` line, or an error, means another program has port 8080: press Ctrl+C, run it again with `18080:80`, and open port 18080.
-
-### Apps get "connection refused" after an upgrade or restart, without the gateway
-
-The port-forward ended with the old pod. Start it again.
+For Open WebUI's `kubectl port-forward`, a lone `[::1]` line, or an error, means another program has port 8080: press Ctrl+C, run it again with `18080:80`, and open port 18080. Without the gateway, apps get "connection refused" once an upgrade or restart ends the port-forward with the old pod: start it again.
 
 ### Requests are slow, or get `engine_busy`
 
@@ -223,10 +205,6 @@ l8s install --values gpu.yaml
 
 After an install with `--cpu`, run `l8s install` without it first, then set `backend: auto` and `devices: {amd.com/gpu: 1}`.
 
-### An install or upgrade fails with "the engines on host … take … MiB of GPU memory, more than its gpuMemoryMiB"
-
-The release is unchanged. [On a GPU](models.md#on-a-gpu) shows how each engine is counted, and how to fit them.
-
 ### After a reboot, a Lemonade pod shows `UnexpectedAdmissionError`
 
 It started before AMD's device plugin offered the GPU again. A replacement pod runs. **Fix:** remove the failed one:
@@ -254,5 +232,3 @@ K3s keeps the volume under `/var/lib/rancher/k3s/storage` by default, its size u
 ## Questions
 
 **How safe is it?** With the gateway, [security.md](../security.md) says what's protected, and what isn't. Without it, only the host reaches Lemonade, with no TLS and one shared key. That key can't change Lemonade's settings, but can load and delete models, read Lemonade's log and slots, and erase slots.
-
-**Does it work with other GPUs, or with NPUs?** The chart requests any device a device plugin offers, through `devices`. [The hardware](../design.md#the-hardware) lists what's tested. `flm` models on the NPU are accepted but untested ([why](../design.md#the-recipes-the-chart-accepts)).

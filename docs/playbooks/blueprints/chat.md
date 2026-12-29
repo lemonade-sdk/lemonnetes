@@ -2,7 +2,7 @@
 
 Give people a chat page that calls your models through the gateway. AMD's [llm-chat](https://github.com/amd-enterprise-ai/solution-blueprints/tree/e2126f78c665c4fe9715a153b92ff795023e2c76/solution-blueprints/llm-chat) blueprint is Open WebUI with its own model server. On Lemonnetes, two chat apps call the gateway instead, and differ in whose key a chat runs with:
 
-- **Open WebUI** is for one person, or a group that may share a key and its tags. Everyone signed in acts as the key's person, at its tags, and the gateway's audit logs every chat under that person. Install it as [Connect apps](../connect-apps.md#open-webui) says; for bob's own tags, install a second one with his key, in its own namespace.
+- **Open WebUI** is for one person, or a group that may [share a key](../connect-apps.md#open-webui) and its tags. Install it as [Connect apps](../connect-apps.md#open-webui) says; for bob's own tags, install a second one with his key, in its own namespace.
 - **LibreChat** is for several people, each at their own tags. Each person enters their own key, which LibreChat keeps encrypted, so the audit logs each chat under the person who sent it. You reach it at an HTTPS address, through an Envoy in its namespace.
 
 Checked with Open WebUI 0.13.5, from its chart 18.5.0, and LibreChat 0.8.9, from its chart 3.2.4, on kind, on the CPU.

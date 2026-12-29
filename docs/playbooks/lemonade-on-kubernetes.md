@@ -111,7 +111,7 @@ Other common settings:
 
 - **Devices, by resource name:** `backend: cpu` and `devices: {amd.com/gpu: 0}` for the CPU only, or `devices: {amd.com/gpu-pro-w7900: 1}` for a GPU under the device plugin's product naming. Yours replace `amd.com/gpu`, and a count of 0 leaves one out, in later upgrades too. Back to the GPU after `--cpu`: [A model runs on the CPU](troubleshooting.md#a-model-runs-on-the-cpu-though-the-host-has-a-gpu).
 - **Another Service port:** `service: {port: 13310}`, then use it in the URL. For a port-forward's local port, see [The port-forward fails](troubleshooting.md#the-port-forward-fails).
-- **Lemonade's settings,** by their names in its `config.json`: `settings: {ctx_size: 8192}`, or `backend` for the llama.cpp backend. Set what the download Job needs, such as `backend`, here: a change made through Lemonade reaches only its pod. [What the chart sets](models.md#what-lemonade-features-work-and-how-to-set-them) lists the ones it refuses or drops.
+- **Lemonade's settings,** by their names in its `config.json`, such as `settings: {ctx_size: 8192}`, never through Lemonade itself ([which, and why](models.md#what-lemonade-features-work-and-how-to-set-them)).
 - **The pod's CPU and memory, on a shared host:** `resources: {requests: {cpu: 2, memory: 8Gi}}`. A memory limit needs room for models held in host memory, and `settings.ctx_size`, or Lemonade sizes the context past it.
 - **The node, in a cluster with several:** `nodeSelector`, `tolerations`, and `affinity`, which the download Job takes too. On K3s's default storage, set them at install: the volume stays on its first pod's node.
 - **Keys from your own Secret:** `apiKey: {existingSecret: <name>}`, with two different, non-empty keys, `api-key` and `admin-api-key`. [GitOps tools](other-distributions.md#gitops-tools) need it.
@@ -120,7 +120,7 @@ Other common settings:
 
 ## Give each person a key
 
-A key carries the tags of the data in its conversations, and reaches only engines that serve exactly those tags. The gateway checks it on every request, over HTTPS on port 13308, from any computer that reaches the host. Without `engines`, the chart makes one engine per chat model in `models`, for keys with no tags. An engine without a `ctxSize` gets 16,384, or 4,096 on the CPU.
+A key carries the tags of the data in its conversations, and reaches only engines that serve exactly those tags. The gateway checks it on every request, over HTTPS on port 13308, from any computer that reaches the host. Without `engines`, the chart makes one engine per chat model in `models`, for keys with no tags.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/key-path.dark.svg">
@@ -139,7 +139,7 @@ A key carries the tags of the data in its conversations, and reaches only engine
        tags: []
    ```
 
-   [Size engines](models.md#size-engines) gives each engine's memory, and how `approvedFor` sets its label.
+   [Size engines](models.md#size-engines) gives each engine's context and memory.
 
 2. Upgrade with them, and check that each engine is ready. `--allow-removal` lets them replace the default engines:
 
@@ -200,7 +200,7 @@ A key carries the tags of the data in its conversations, and reaches only engine
    - **Node.js:** `l8s env` sets `NODE_EXTRA_CA_CERTS`, which Node adds to its own CAs.
    - **Other apps:** enter the URL, the key, and the CA file in the app's settings. [Connect apps](connect-apps.md) shows `l8s connect` for apps in the cluster, and Open WebUI, Continue, and n8n.
 
-   Apps name a model as `models` does, and use the routes the [features table](models.md#what-lemonade-features-work-and-how-to-set-them) marks Yes, with the key as `Authorization: Bearer` or `x-api-key`, as Anthropic's SDKs send it. `/v1/models` lists the models the key reaches, and `/mcp` serves [shared tools](shared-tools.md).
+   Apps name a model as `models` does, send the key as `Authorization: Bearer` or `x-api-key`, and use the routes the [features table](models.md#what-lemonade-features-work-and-how-to-set-them) marks Yes, and `/mcp` for [shared tools](shared-tools.md).
 
 A namespace admin without cluster-wide rights follows [Install as a namespace admin](other-distributions.md#install-as-a-namespace-admin) instead.
 

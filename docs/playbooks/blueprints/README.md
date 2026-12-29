@@ -21,7 +21,7 @@ Each uses Qwen3-VL-8B-Instruct unless it says otherwise:
 - **[PDF to podcast](pdf-to-podcast.md)** turns a PDF into a podcast with two hosts, with kokoro-v1 for speech. It needs the internet once, and an image you build.
 - **[Preventative healthcare](preventative-healthcare.md)** drafts emails that invite patients to a screening.
 
-CI runs every playbook's steps as written, on kind on the CPU, in bash and then in PowerShell 7 on Linux: MRI analysis, agentic RAG, AutoGen Studio, and chat's LibreChat on each pull request, and the other eight each night. Windows PowerShell 5.1 hasn't run them. AMD's other blueprints have no playbook yet ([#178](https://github.com/lemonade-sdk/lemonnetes/issues/178)): some need routes the gateway doesn't serve, and some run no LLM.
+CI runs every playbook's steps as written, on kind on the CPU, in bash and then in PowerShell 7 on Linux ([when](../../../.github/CONTRIBUTING.md#the-install-steps-as-written)). Windows PowerShell 5.1 hasn't run them. AMD's other blueprints have no playbook yet ([#178](https://github.com/lemonade-sdk/lemonnetes/issues/178)): some need routes the gateway doesn't serve, and some run no LLM.
 
 ## What Lemonnetes hosts, and what it doesn't
 
@@ -40,7 +40,7 @@ kubectl -n "$ns" apply -f deploy/blueprints/network-policy.yaml
 ```
 
 - **[restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml)** is a cluster-wide admission policy, so a cluster admin applies it once. In a namespace with the `blueprint=true` label, it fills in what restricted Pod Security requires and a pod leaves unset: no root, user and group 1000, the runtime's default seccomp profile, no privilege escalation, and no capabilities. A pod that asks for root is still refused.
-- **`l8s connect`** makes the namespace, with restricted Pod Security, the gateway's certificate in each new pod, bob's key in the `l8s-key` Secret, and a NetworkPolicy that lets its pods reach only cluster DNS, the gateway, and each other. Add `--label` for tags, or `--internet` for the internet, never both. [Apps in the cluster](../connect-apps.md#apps-in-the-cluster) explains each part.
+- **`l8s connect`** makes the namespace, with bob's key in the `l8s-key` Secret and a NetworkPolicy that lets its pods reach only cluster DNS, the gateway, and each other ([each part](../connect-apps.md#apps-in-the-cluster)). Add `--label` for tags, or `--internet` for the internet, never both.
 - **[network-policy.yaml](../../../deploy/blueprints/network-policy.yaml)** lets only the namespace's own pods reach its pods. A port-forward bypasses it.
 - **Volumes** come from the storage class `local-path`, which K3s and Rancher Desktop have. On another distribution, make a class of that name from your default one, as CI does on kind:
 
@@ -72,12 +72,11 @@ A blueprint reaches your models without ever holding the key. Its chart starts i
 
 - **Catalog models:** blueprints' own defaults, such as Llama 3.3 70B, aren't in the [catalog](../models.md#declare-models), so each playbook names catalog models that suit it.
 - **Models that think first,** such as Qwen3.6-35B-A3B, can run out of a blueprint's token or time limits.
-- **Blueprints at one tag share its engines,** slots, and queue with each other and with people's chats and agents ([bounds](../../design.md#bounds-before-and-after-the-key)). A blueprint adds no GPU memory unless it needs a model or tags no engine serves.
-- **Each further engine of Qwen3.6-35B-A3B** takes about 25 to 28 GiB of GPU memory. [Size engines](../models.md#size-engines) has the rest.
+- **Blueprints at one tag share its engines,** slots, and queue with each other and with people's chats and agents ([bounds](../../design.md#bounds-before-and-after-the-key)). A blueprint adds no GPU memory unless it needs a model or tags no engine serves ([Size engines](../models.md#size-engines)).
 
 ## Build a blueprint's image
 
-Some blueprints run an image you build: AMD's, or the Python image its chart names, with what the chart installs at each start installed ahead, pinned by hash, and fixes for the vulnerabilities a scan finds. Lemonnetes doesn't publish them, since they hold GPL-licensed Debian packages, whose sources a published image would have to offer. The playbook builds the image with each base image named by digest, and checks that it's byte for byte the image the playbook was checked with.
+Some blueprints run an image you build: AMD's, or the Python image its chart names, with what the chart installs at each start installed ahead, pinned by hash, and fixes for the vulnerabilities a scan finds. The playbook builds the image with each base image named by digest, and checks that it's byte for byte the image the playbook was checked with.
 
 - **You need** Docker with Buildx and its containerd image store. In PowerShell, `$env:SOURCE_DATE_EPOCH = "0"` comes before the same build line.
 - **The build** writes `l8s-bp-<name>.tar` in the clone. Delete it once it's loaded; `docker builder prune` frees the build cache. A digest that differs means a different Dockerfile, lock, or BuildKit: don't load it.

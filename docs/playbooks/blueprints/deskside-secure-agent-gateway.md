@@ -119,7 +119,7 @@ kubectl -n $ns exec deploy/deskside -c agent -- bash -c 'cd /data/work && node /
 
 ### Check that nothing escalates
 
-The proxy sends a request to a cloud model only when its router (off) or `LEMON_FORCE_FRONTIER=1` (unset) says so, and it has a frontier key, which it hasn't. Only the key sidecar holds bob's key, and the proxy calls it for the local tier alone. To see it fail anyway, start a second proxy with escalation forced and a made-up frontier key, and send it a request. bash prints `502 frontier`, then `TypeError: fetch failed`: the NetworkPolicy lets the pod reach nothing outside the cluster, so the connection to `api.anthropic.com` times out, and the gateway's audit gets no line:
+The proxy sends a request to a cloud model only when its router (off) or `LEMON_FORCE_FRONTIER=1` (unset) says so, and it has a frontier key, which it hasn't. To see it fail anyway, start a second proxy with escalation forced and a made-up frontier key, and send it a request. bash prints `502 frontier`, then `TypeError: fetch failed`: the NetworkPolicy lets the pod reach nothing outside the cluster, so the connection to `api.anthropic.com` times out, and the gateway's audit gets no line:
 
 ```bash
 kubectl -n "$ns" exec -i deploy/deskside -c agent -- bash -s > escalate.txt <<'EOF'
@@ -170,7 +170,7 @@ $failclosed -replace "`r", "" | kubectl -n $ns exec -i deploy/deskside -c agent 
 ## What stays outside Lemonnetes
 
 - **Who it is:** the blueprint's audit user is asserted, not authenticated, as AMD's [own notes](https://github.com/amd-enterprise-ai/solution-blueprints/blob/bb233d0cc997c3da39fd8f5d1263103f2140c466/platform-blueprints/deskside-secure-agent-gateway/stack/README.md) say: `AXIS_USER=alice` before `claude` puts `alice` in it. Anyone who can `kubectl exec` into the pod acts as bob, at his key's tags. Trust the gateway's audit for who.
-- **The audit:** a file in the pod's volume. A command in the sandbox can't read or change it, but anyone who can exec into the pod can, and it isn't shipped anywhere. If the proxy or the connector can't open it as it starts, it refuses every call. A write that fails later, such as on a full disk, is only logged, and the call goes on.
+- **The audit:** a file in the pod's volume. A command in the sandbox can't read or change it, but anyone who can exec into the pod can, and it isn't shipped anywhere. It [fails closed](#check-that-the-audit-fails-closed) at start, but a write that fails later, such as on a full disk, is only logged, and the call goes on.
 - **Claude Code itself** isn't in AXIS's sandbox, only the commands it runs, as in AMD's design. It has no key and no internet.
 - **A command in the sandbox** reads `/usr`, `/lib`, `/bin`, and `/etc`, writes the workspace, and opens no network socket, so it reaches neither the key sidecar nor the proxy. It can still open Unix sockets, which AXIS allows; the pod has none.
 - **The pod's network:** the pod reaches only DNS, the gateway, and its own namespace. Claude Code's and the proxy's DNS lookups leave the cluster through its DNS server.

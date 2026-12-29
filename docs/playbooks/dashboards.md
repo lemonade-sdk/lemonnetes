@@ -45,7 +45,7 @@ helm install kube-prometheus-stack kube-prometheus-stack-94.4.0.tgz --namespace 
 helm install perses perses-0.24.1.tgz --namespace monitoring -f deploy/monitoring/perses.yaml
 ```
 
-Then let Prometheus read the gateway's metrics, and add the dashboard. [lemonnetes.yaml](../../deploy/monitoring/lemonnetes.yaml) sets these values, with the `release` label that kube-prometheus-stack picks monitors by. The same line runs in either shell:
+Then let Prometheus read the gateway's metrics, and add the dashboard, with these values from [lemonnetes.yaml](../../deploy/monitoring/lemonnetes.yaml). The same line runs in either shell:
 
 ```yaml
 metrics:
@@ -96,7 +96,7 @@ Don't open Lemonade's own UI with its `api-key`: the key bypasses the gateway, a
 
 ## On Windows
 
-Use the PowerShell block above, then the same `l8s install`, as CI does in Windows PowerShell 5.1, on K3s in WSL2. There the GPU graphs stay empty, since Lemonnetes runs on the CPU, and the host graphs show the WSL2 virtual machine, not all of Windows. To list the Prometheus Operator's CRDs for [Remove it](#remove-it), use `kubectl get crd -o name | Select-String monitoring.coreos.com`.
+CI runs this playbook in Windows PowerShell 5.1, on K3s in WSL2. There the GPU graphs stay empty, since Lemonnetes runs on the CPU, and the host graphs show the WSL2 virtual machine, not all of Windows. To list the Prometheus Operator's CRDs for [Remove it](#remove-it), use `kubectl get crd -o name | Select-String monitoring.coreos.com`.
 
 ## What each graph shows
 
@@ -161,7 +161,7 @@ Already run Prometheus? Set `metrics.namespace` to its namespace, and `metrics.p
 
 The dashboard's ConfigMap, `<release>-dashboard`, goes in `metrics.namespace` too, so put your Perses there. Mount it in a provisioning folder, as [perses.yaml](../../deploy/monitoring/perses.yaml) does for a release named `lemonade`, or let the Perses chart's sidecar find it by its label, `perses.dev/resource: "true"`.
 
-The dashboard doesn't need [Collect its metrics](lemonade-on-kubernetes.md#collect-its-metrics), which hands Prometheus Lemonade's `api-key`. Remove its NetworkPolicy unless something else reads it.
+[Collect its metrics](lemonade-on-kubernetes.md#collect-its-metrics) is for installs without the gateway: if you followed it, remove its NetworkPolicy unless something else reads it.
 
 ## Remove it
 
