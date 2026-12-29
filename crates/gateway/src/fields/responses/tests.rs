@@ -256,3 +256,30 @@ fn a_namespace_is_refused_beside_extra_params_tools_which_replace_it() {
     let replaced = r#"{"model": "m", "input": "hi", "tools": [{"type": "function", "name": "shell"}], "extra_params": {"tools": [{"type": "function", "function": {"name": "shell"}}]}}"#;
     assert_eq!(check_refused(Responses, replaced), "");
 }
+
+#[test]
+fn only_a_call_naming_its_namespace_is_renamed_each_time_and_once() {
+    let body = format!(
+        r#"{{"model": "m", "tools": {CODEX_TOOLS}, "input": [
+            {{"type": "function_call", "call_id": "c1", "name": "run_code", "namespace": "mcp__l8s", "arguments": "{{}}"}},
+            {{"type": "function_call_output", "call_id": "c1", "output": "1"}},
+            {{"type": "function_call", "call_id": "c1", "name": "run_code", "namespace": "mcp__l8s", "arguments": "{{}}"}},
+            {{"type": "function_call_output", "call_id": "c1", "output": "2"}},
+            {{"type": "function_call", "call_id": "c2", "name": "mcp__l8s__run_code", "arguments": "{{}}"}}
+        ]}}"#
+    );
+    let sent = sent(Responses, &serde_json::from_str(&body).unwrap());
+    let flat = json!({"type": "function_call", "call_id": "c1", "name": "mcp__l8s__run_code", "arguments": "{}"});
+    assert_eq!(sent["input"][0], flat);
+    assert_eq!(sent["input"][2], flat);
+    assert_eq!(
+        sent["input"][1],
+        json!({"type": "function_call_output", "call_id": "c1", "output": "1"})
+    );
+    assert_eq!(
+        sent["input"][3],
+        json!({"type": "function_call_output", "call_id": "c1", "output": "2"})
+    );
+    let already = json!({"type": "function_call", "call_id": "c2", "name": "mcp__l8s__run_code", "arguments": "{}"});
+    assert_eq!(sent["input"][4], already);
+}

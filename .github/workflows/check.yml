@@ -3541,6 +3541,7 @@ jobs:
             diagnose: ""
             file: ""
             ps-check: ""
+            retries: ""
             values: .llm.model
             model: Gemma-3-4b-it-GGUF
             # The five sections the app's prompt asks for, in its words; the last, Technical Quality, also fails a report cut off
@@ -3570,8 +3571,9 @@ jobs:
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
             # That the team ran the calculator, not its product: the calculator takes only + - * /, and in some runs the
-            # model named another operator, which it refuses, and gave up. The status is the result message's, which
-            # AutoGen Studio sends before it records the run as complete.
+            # model named another operator, which it refuses, and gave up, so the run steps get one more try. The status
+            # is the result message's, which AutoGen Studio sends before it records the run as complete.
+            retries: 1
             check: >-
               jq -e '.messages[-1].status == "complete" and ([.messages[] | select(.data.type == "ToolCallExecutionEvent") | .data.content[]]
               | any(.name == "calculator"))' team.json
@@ -3610,6 +3612,7 @@ jobs:
       PS_CHECK: ${{ matrix.ps-check || matrix.check }}
       SUMMARY: ${{ matrix.summary }}
       DIAGNOSE: ${{ matrix.diagnose }}
+      RETRIES: ${{ matrix.retries }}
     steps: &blueprint-steps
       - *checkout
 
@@ -3663,6 +3666,11 @@ jobs:
           fi
           git ls-files --others --exclude-standard > "$RUNNER_TEMP/untracked"
           bash .github/scripts/blueprint-leg.sh "$name" bash 2>&1 | tee leg.log
+          # A leg whose check reads what the model did runs its run steps once more when the check fails, with a warning.
+          if [ "$RETRIES" = 1 ] && ! bash -euo pipefail -xc "$CHECK"; then
+            echo "::warning title=${PLAYBOOK##*/}::the model's answer failed the check above; running the playbook's run steps once more"
+            bash .github/scripts/blueprint-leg.sh "$name" bash run 2>&1 | tee leg.log
+          fi
           # Each command as it runs, so a failure's annotation shows which check failed.
           bash -euo pipefail -xc "$CHECK"
           echo "::notice title=${PLAYBOOK##*/}::$(bash -euo pipefail -c "$SUMMARY") in $SECONDS s"
@@ -3691,6 +3699,10 @@ jobs:
           pwsh -NoProfile -Command '"PowerShell $($PSVersionTable.PSVersion) on $($PSVersionTable.OS)"'
           ln -sf "$(command -v curl)" "$RUNNER_TEMP/bin/curl.exe"
           bash .github/scripts/blueprint-leg.sh "$name" powershell 2>&1 | tee leg.log
+          if [ "$RETRIES" = 1 ] && ! bash -euo pipefail -xc "$PS_CHECK"; then
+            echo "::warning title=${PLAYBOOK##*/} in PowerShell::the model's answer failed the check above; running the playbook's run steps once more"
+            bash .github/scripts/blueprint-leg.sh "$name" powershell run 2>&1 | tee leg.log
+          fi
           bash -euo pipefail -xc "$PS_CHECK"
           bash .github/scripts/blueprint-leg.sh "$name" powershell remove
 
@@ -3718,6 +3730,7 @@ jobs:
             # Keys the pull requests' legs use, which actionlint reads in this job's matrix too.
             before: ""
             ps-check: ""
+            retries: ""
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
             # The step the podcast stopped at, and the worker's error, which runs the pipeline.
