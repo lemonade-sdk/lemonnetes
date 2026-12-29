@@ -212,10 +212,11 @@ where
     };
     for object in list.items {
         let uid = object.uid();
+        // Not serde's message, which can quote the object's values.
         if let Err(error) = serde_json::to_value(object).and_then(serde_json::from_value::<K>) {
             tracing::event!(
                 tracing::Level::ERROR,
-                { l8s.kind = %K::kind(&()), l8s.object.uid = uid, error.r#type = %error },
+                { l8s.kind = %K::kind(&()), l8s.object.uid = uid, error.r#type = ?error.classify() },
                 "an object doesn't read as this version of l8s defines its kind, so control can't start: apply it again in this version's shape, or delete it"
             );
         }
