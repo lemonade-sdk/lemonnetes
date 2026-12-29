@@ -831,6 +831,13 @@ pub fn saved_key(settings: &Settings, user: Option<&str>) -> Result<Option<Strin
 /// How long apps wait for K3s's load balancer to publish the gateway's address.
 const LOAD_BALANCER_WAIT: std::time::Duration = std::time::Duration::from_mins(2);
 
+/// Whether `service` is a load balancer whose address isn't published yet; a `NodePort` or
+/// `ClusterIP` Service never gets one.
+fn awaits_ingress(service: &Service) -> bool {
+    service.spec.as_ref().and_then(|s| s.type_.as_deref()) == Some("LoadBalancer")
+        && ingress_addresses(service).is_empty()
+}
+
 /// The gateway's URL as apps reach it, and whether that's at localhost only through `l8s forward`.
 pub async fn app_url(settings: &Settings) -> Result<(String, bool), String> {
     if let Some(url) = &settings.gateway_url {
@@ -847,8 +854,8 @@ pub async fn app_url(settings: &Settings) -> Result<(String, bool), String> {
     let mut service = read().await?;
     // K3s's ServiceLB, on the K3s l8s set up, publishes the address a little after the install.
     let deadline = std::time::Instant::now() + LOAD_BALANCER_WAIT;
-    while ingress_addresses(&service).is_empty()
-        && settings.file.k3s.is_some()
+    while settings.file.k3s.is_some()
+        && awaits_ingress(&service)
         && std::time::Instant::now() < deadline
     {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -1184,6 +1191,30 @@ mod tests {
                 .is_err_and(|e| e.starts_with(&format!("listening on [::1]:{port}: "))),
             "{refused:?}"
         );
+    }
+
+    #[test]
+    fn only_a_load_balancer_waits_for_its_address() {
+        let service = |kind: &str, ingress: serde_json::Value| -> Service {
+            serde_json::from_value(serde_json::json!({
+                "spec": {"type": kind},
+                "status": {"loadBalancer": {"ingress": ingress}}
+            }))
+            .unwrap()
+        };
+        assert!(awaits_ingress(&service(
+            "LoadBalancer",
+            serde_json::json!([])
+        )));
+        assert!(!awaits_ingress(&service(
+            "LoadBalancer",
+            serde_json::json!([{"ip": "192.0.2.10"}])
+        )));
+        assert!(!awaits_ingress(&service("NodePort", serde_json::json!([]))));
+        assert!(!awaits_ingress(&service(
+            "ClusterIP",
+            serde_json::json!([])
+        )));
     }
 
     #[test]

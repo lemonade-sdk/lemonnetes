@@ -51,13 +51,15 @@ impl Gateway {
         let port = self.url.port_u16().unwrap_or(443);
         // An IPv6 address, as a URL holds it in brackets.
         let address = host.trim_matches(['[', ']']);
-        let tcp = tokio::net::TcpStream::connect((address, port))
-            .await
-            .map_err(|e| format!("connecting to {}: {e}", self.url))?;
         let name = ServerName::try_from(address.to_owned()).map_err(|e| e.to_string())?;
-        let tls = tokio_rustls::TlsConnector::from(Arc::new(tls_config(&self.ca)?))
-            .connect(name, tcp)
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(tls_config(&self.ca)?));
+        let connected = async {
+            let tcp = tokio::net::TcpStream::connect((address, port)).await?;
+            connector.connect(name, tcp).await
+        };
+        let tls = tokio::time::timeout(std::time::Duration::from_secs(10), connected)
             .await
+            .map_err(|_| format!("connecting to {}: no answer in 10 s", self.url))?
             .map_err(|e| format!("connecting to {}: {e}", self.url))?;
         let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
             .await
@@ -136,7 +138,7 @@ impl Events {
             else {
                 continue;
             };
-            if let Some(error) = event.get("error") {
+            if let Some(error) = event.get("error").filter(|error| !error.is_null()) {
                 let said = error.get("message").and_then(Value::as_str);
                 let said = said.map_or_else(|| error.to_string(), str::to_owned);
                 return (
@@ -205,6 +207,36 @@ mod tests {
     use super::*;
 
     #[tokio::test(flavor = "current_thread")]
+    async fn a_gateway_that_takes_the_connection_but_never_answers_tls_is_named_within_seconds() {
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Takes each connection and holds it open, saying nothing.
+        let silent = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((tcp, _)) = listener.accept().await {
+                held.push(tcp);
+            }
+        });
+        let gateway = Gateway {
+            url: format!("https://127.0.0.1:{port}/v1").parse().unwrap(),
+            ca: include_bytes!("../../tests/fixtures/gateway.pem").to_vec(),
+            key: "l8s-example".to_owned(),
+        };
+        let asked = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            gateway.send("/models", None),
+        )
+        .await;
+        silent.abort();
+        let Ok(Err(refused)) = asked else {
+            panic!("reached it, or still waiting after 30 s");
+        };
+        assert!(refused.contains("no answer in 10 s"), "{refused}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn a_gateway_at_an_ipv6_address_is_reached_there() {
         let Ok(listener) = tokio::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)).await
         else {
@@ -233,6 +265,13 @@ mod tests {
         let (mut printed, _) = events.take(&bytes[..split]);
         printed.push_str(&events.take(&bytes[split..]).0);
         assert_eq!(printed, "na\u{ef}ve \u{1f34b}");
+    }
+
+    #[test]
+    fn a_chunk_whose_error_is_null_is_part_of_the_answer() {
+        let mut events = Events::default();
+        let answer = "data: {\"error\":null,\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\n";
+        assert_eq!(events.take(answer.as_bytes()), ("4".to_owned(), None));
     }
 
     #[test]
