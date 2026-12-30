@@ -378,7 +378,8 @@ impl Gateway {
             loop {
                 let frame = tokio::select! {
                     frame = incoming.frame() => frame,
-                    () = frames.closed(), if !frames.is_closed() => {
+                    // At once for a stream whose reader left already, so the replica's connection closes.
+                    () = frames.closed(), if streamed || !frames.is_closed() => {
                         if streamed {
                             return;
                         }

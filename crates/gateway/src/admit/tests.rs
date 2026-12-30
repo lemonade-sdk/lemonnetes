@@ -936,6 +936,34 @@ async fn a_replica_s_stream_frees_its_slot_when_its_client_leaves() {
 }
 
 #[tokio::test]
+async fn a_replica_s_stream_whose_client_left_before_its_headers_still_ends() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let holder = tokio::spawn(gateway.clone().handle(post(PATH, KEY, STREAMED)));
+    let mut sent = engine.take().await;
+    // Its client leaves during the prefill, before the replica's headers.
+    holder.abort();
+    _ = holder.await;
+    sent.socket
+        .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n")
+        .await
+        .unwrap();
+    // The replica goes on generating; the gateway closes its connection, which cancels it.
+    let event = b"a\r\ndata: {}\n\n\r\n";
+    let cut = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if sent.socket.write_all(event).await.is_err() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(cut.is_ok(), "the gateway kept the replica's connection open");
+}
+
+#[tokio::test]
 async fn a_replica_s_stream_in_any_media_type_case_frees_its_slot_when_its_client_leaves() {
     let (mut world, engine) = World::alice();
     as_replica(&mut world, &engine, 1, &[PATH]);
