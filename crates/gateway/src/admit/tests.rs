@@ -962,10 +962,13 @@ async fn a_replica_s_stream_in_any_media_type_case_frees_its_slot_when_its_clien
 async fn a_replica_s_replacement_takes_no_more_requests_at_once_than_its_own_slots() {
     let (mut world, engine) = World::alice();
     as_replica(&mut world, &engine, 1, &[PATH]);
+    // Waiters of another session, which no engine holds, so they're served by whichever engine is ready.
+    let alice = objects(0).0;
+    put(&mut world.sessions, session(&alice, OTHER_KEY, "finance"));
     let gateway = world.gateway(config());
     let (first, streaming) = stream(&gateway, &engine, KEY).await;
-    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
-    let third = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, OTHER_KEY, CHAT)));
+    let third = tokio::spawn(gateway.clone().handle(post(PATH, OTHER_KEY, CHAT)));
     tokio::time::timeout(Duration::from_secs(5), async {
         while waiting(&gateway, "engine-finance") < 2 {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -990,8 +993,12 @@ async fn a_replica_s_replacement_takes_no_more_requests_at_once_than_its_own_slo
         .observe::<ModelDeployment>(&Ok(watcher::Event::Apply(new)));
     let sent = engine.take().await;
     waits_at(&gateway, "engine-finance-2").await;
-    ok(second, sent).await;
-    ok(third, engine.take().await).await;
+    // Whichever of the two came first, the other goes to the replacement once the first's answer ends.
+    sent.json(ANSWER).await;
+    engine.take().await.json(ANSWER).await;
+    for call in [second, third] {
+        assert_eq!(call.await.unwrap().unwrap().status(), StatusCode::OK);
+    }
     end(first, streaming).await;
 }
 

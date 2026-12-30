@@ -262,6 +262,8 @@ impl Gateway {
             // First, so its engine's replacement goes to whoever waited longest; but not for a
             // refusal of this key alone, as for its closed key, which says nothing of the engines.
             if let Ok(ready) = &read {
+                // Each engine's slots first, so a replacement replica serves no more than its own.
+                self.queue.size(ready);
                 ticket.serve(&ready.iter().map(|c| c.deployment.as_str()).collect::<Vec<_>>());
             }
             let ready = read.unwrap_or_default();
