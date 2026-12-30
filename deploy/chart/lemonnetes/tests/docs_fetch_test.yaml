@@ -143,6 +143,7 @@ tests:
             server:
               serviceName: lemonade-docs-fetch
               port: 8080
+              path: /mcp
             capabilities:
               internet: true
             approvedFor: []

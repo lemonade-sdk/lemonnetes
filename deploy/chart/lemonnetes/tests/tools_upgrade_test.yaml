@@ -1,0 +1,52 @@
+suite: a Tool's fixed fields on upgrade
+templates:
+  - tools.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  devices: null
+  gateway.enabled: true
+  gateway.image: l8s-gateway:test
+  gateway.apiServer.cidrs: [192.0.2.1/32]
+  gateway.apiServer.ports: [6443]
+  tools.enabled: true
+  tools.codeRunner.approvedFor: [legal, finance, finance]
+  clusterDNS.serviceIP: 10.96.0.10
+tests:
+  - it: refuses to change the code runner Tool's approvals in place, naming the delete that lets the upgrade create it again
+    kubernetesProvider:
+      scheme: &toolScheme
+        "l8s.lemonade-server.ai/v1alpha1/Tool":
+          gvr: {group: l8s.lemonade-server.ai, version: v1alpha1, resource: tools}
+          namespaced: true
+        "v1/Secret":
+          gvr: {version: v1, resource: secrets}
+          namespaced: true
+      objects:
+        - apiVersion: l8s.lemonade-server.ai/v1alpha1
+          kind: Tool
+          metadata: {name: code-runner, namespace: lemonade}
+          spec: &liveRunner
+            server: {serviceName: lemonade-code-runner, port: 8080.0, path: /mcp}
+            capabilities: {internet: false}
+            approvedFor: [finance]
+            isolation: PerCall
+    set:
+      tools.codeRunner.approvedFor: []
+    asserts:
+      - failedTemplate:
+          errorPattern: "kubectl delete tool code-runner -n lemonade"
+
+  - it: upgrades over the code runner Tool whose fixed fields stay as they are
+    kubernetesProvider:
+      scheme: *toolScheme
+      objects:
+        - apiVersion: l8s.lemonade-server.ai/v1alpha1
+          kind: Tool
+          metadata: {name: code-runner, namespace: lemonade}
+          spec:
+            <<: *liveRunner
+            approvedFor: [finance, legal]
+    asserts:
+      - notFailedTemplate: {}
