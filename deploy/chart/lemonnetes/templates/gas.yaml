@@ -53,12 +53,24 @@
 {{- $port := .Values.service.port }}
 {{- $gatewayHost := printf "%s.%s.svc" .Release.Name .Release.Namespace }}
 {{- $signerURL := printf "http://%s-gas-signer.%s.svc:13500" .Release.Name .Release.Namespace }}
-{{- range $agent := $gas.agents }}
+{{- if and $gas.pools $perAgent }}
+{{- fail "gas.pools takes gas.shape perSession: a warm pool's pod is a whole session" }}
+{{- end }}
+{{- $names := list }}
+{{- range concat ($gas.agents | default list) ($gas.pools | default list) }}
+{{- $names = append $names .name }}
+{{- end }}
+{{- if ne (len $names) (len (uniq $names)) }}
+{{- fail "gas.agents and gas.pools each need a name of their own" }}
+{{- end }}
+{{- /* A pool is a warm pool of session pods, each keyless until an operator's SandboxClaim hands it an agent. */}}
+{{- range $agent := concat ($gas.agents | default list) ($gas.pools | default list) }}
+{{- $pool := hasKey $agent "warm" }}
 {{- $name := printf "%s-gas-%s" $.Release.Name $agent.name }}
 {{- if gt (len $name) 52 }}
 {{- fail (printf "the GAS session %s would make names longer than Kubernetes allows; use a shorter agent name" $name) }}
 {{- end }}
-{{- if and $production (not $perAgent) (not (has $agent.host $gas.signer.hosts)) }}
+{{- if and $production (not $perAgent) (not (has ($agent.host | default "") $gas.signer.hosts)) }}
 {{- fail (printf "gas.agents %s: in GAS's production profile an agent's host must be one of gas.signer.hosts, whose signer signs its ledger" $agent.name) }}
 {{- end }}
 {{- if mod (int $agent.memoryMiB) 2 }}
@@ -208,6 +220,7 @@ data:
   mcp-token: {{ index $kept "mcp-token" | default (randAlphaNum 64 | sha256sum | b64enc) }}
   defenseclaw-token: {{ index $kept "defenseclaw-token" | default (randAlphaNum 64 | sha256sum | b64enc) }}
 {{- end }}
+{{- if not $pool }}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -221,7 +234,26 @@ spec:
   resources:
     requests:
       storage: {{ $gas.ledgerStorage }}
+{{- end }}
 ---
+{{- if $pool }}
+# Each warm pod's key comes at claim, from the gateway; its ledger lasts as long as the pod, which the claim's deletion
+# ends. agent-sandbox's own NetworkPolicy, which a template's sets, admits nothing, so only the chart's applies.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+spec:
+  networkPolicy:
+    ingress: []
+    egress: []
+  envVarsInjectionPolicy: Disallowed
+  volumeClaimTemplatesPolicy: Disallowed
+  podTemplate:
+{{- else }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -238,6 +270,7 @@ spec:
     matchLabels:
       {{- toYaml $labels | nindent 6 }}
   template:
+{{- end }}
     metadata:
       labels:
         {{- toYaml $labels | nindent 8 }}
@@ -254,7 +287,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       {{- end }}
-      {{- if $gas.signer.enabled }}
+      {{- if or $gas.signer.enabled $pool }}
       serviceAccountName: {{ $.Release.Name }}-gas-session
       {{- end }}
       automountServiceAccountToken: false
@@ -270,6 +303,39 @@ spec:
           type: RuntimeDefault
       initContainers:
         {{- include "l8s.gasDirs" (dict "root" $ "gas" $gas "pod" "gas") | nindent 8 }}
+        {{- if $pool }}
+        # Trades the pod's token for its claim's key, which it writes for the key sidecar; started first, so the
+        # sidecar finds a key, empty until a claim holds the pod.
+        - name: keyfetch
+          image: {{ $gas.image }}
+          restartPolicy: Always
+          command:
+            - python3
+            - /opt/l8s/keyfetch.py
+            - --url=https://{{ $gatewayHost }}:{{ $port }}/sandbox/key
+            - --ca=/etc/l8s-ca/ca.crt
+            - --token=/var/run/secrets/l8s-sandbox-key/token
+            - --key=/etc/l8s-key/key
+          startupProbe:
+            exec:
+              command: [test, -f, /etc/l8s-key/key]
+            periodSeconds: 1
+            failureThreshold: 30
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - {name: key, mountPath: /etc/l8s-key}
+            - {name: sandbox-key-token, mountPath: /var/run/secrets/l8s-sandbox-key, readOnly: true}
+            - {name: gateway-ca, mountPath: /etc/l8s-ca, readOnly: true}
+        {{- end }}
         - name: l8s-key
           image: {{ $gas.keySidecar.image }}
           restartPolicy: Always
@@ -480,11 +546,23 @@ spec:
         - name: tokens
           secret:
             secretName: {{ $tokens }}
+        {{- if $pool }}
+        # The key keyfetch writes and Envoy reads, which no other container mounts.
+        - {name: key, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+        - name: sandbox-key-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: l8s-sandbox-key
+                  expirationSeconds: 3600
+                  path: token
+        {{- else }}
         - name: key
           secret:
             secretName: {{ $agent.keySecret }}
             items:
               - {key: key, path: key}
+        {{- end }}
         - name: gateway-ca
           secret:
             secretName: {{ include "l8s.tlsSecret" $ }}
@@ -516,9 +594,13 @@ spec:
                   expirationSeconds: 3600
                   path: token
         {{- end }}
+        {{- if $pool }}
+        - {name: ledger, emptyDir: {}}
+        {{- else }}
         - name: ledger
           persistentVolumeClaim:
             claimName: {{ $name }}-ledger
+        {{- end }}
         - {name: run, emptyDir: {medium: Memory, sizeLimit: 16Mi}}
         - {name: state, emptyDir: {}}
         - {name: tmp, emptyDir: {}}
@@ -533,6 +615,23 @@ spec:
           emptyDir:
             sizeLimit: {{ printf "%dMi" (add (mul 2 (int $agent.memoryMiB)) 4096) }}
         {{- end }}
+{{- if $pool }}
+---
+# Warm pods, each started ahead with its microVM template built, so a claim waits only for its key and GAS's gateway.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+spec:
+  replicas: {{ $agent.warm }}
+  sandboxTemplateRef:
+    name: {{ $name }}
+  updateStrategy:
+    type: Recreate
+{{- end }}
 ---
 # A session pod reaches the gateway, its host's signer, its witness, and DNS, and, under perAgent, its sandbox pod's
 # tunnel; only that sandbox pod reaches it, at its tunnels.

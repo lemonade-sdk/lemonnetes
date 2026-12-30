@@ -841,6 +841,51 @@
             }
           }
         },
+        "pools": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "model",
+              "vcpus",
+              "memoryMiB",
+              "warm"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                "maxLength": 40
+              },
+              "host": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1
+              },
+              "vcpus": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 32
+              },
+              "warm": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 16
+              },
+              "memoryMiB": {
+                "type": "integer",
+                "minimum": 2048
+              }
+            }
+          }
+        },
         "keySidecar": {
           "type": "object",
           "additionalProperties": false,

@@ -140,7 +140,7 @@ jobs:
             helm template lemonade deploy/chart/lemonnetes -f "$every" | tee "$RUNNER_TEMP/every.yaml"
             echo ---
             # GAS per agent, whose tunnels' certificates differ each render.
-            helm template lemonade deploy/chart/lemonnetes -f "$every" --set gas.shape=perAgent
+            helm template lemonade deploy/chart/lemonnetes -f "$every" --set gas.shape=perAgent --set-json 'gas.pools=[]'
             echo ---
             helm template lemonade deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
           } > "$RUNNER_TEMP/chart.yaml"

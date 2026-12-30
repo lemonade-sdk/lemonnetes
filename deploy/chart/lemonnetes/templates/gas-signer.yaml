@@ -16,19 +16,6 @@ metadata:
     {{- toYaml $labels | nindent 4 }}
     {{- include "l8s.chartLabels" . | nindent 4 }}
 ---
-# GAS's session pods' own ServiceAccount, whose projected tokens, for the gas-signer audience, are what the signer
-# admits.
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: {{ .Release.Name }}-gas-session
-  labels:
-    app.kubernetes.io/name: l8s
-    app.kubernetes.io/instance: {{ .Release.Name }}
-    app.kubernetes.io/component: gas
-    {{- include "l8s.chartLabels" . | nindent 4 }}
-automountServiceAccountToken: false
----
 # TokenReviews, and nothing else.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

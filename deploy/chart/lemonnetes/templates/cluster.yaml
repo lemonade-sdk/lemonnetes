@@ -70,7 +70,12 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["sessions"]
   validations:
+    {{- if and .Values.gas.enabled .Values.gas.pools }}
+    # With GAS's warm pools, the gateway issues a warm agent sandbox's key too, as agent or background only.
+    - expression: "request.operation != 'CREATE' || 'l8s:operators' in request.userInfo.groups || (request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ .Release.Name }}-gateway' && has(object.metadata.annotations) && 'l8s.lemonade-server.ai/sandbox-pod-uid' in object.metadata.annotations && has(object.spec.class) && object.spec.class in ['agent', 'background'])"
+    {{- else }}
     - expression: "request.operation != 'CREATE' || 'l8s:operators' in request.userInfo.groups"
+    {{- end }}
       message: only l8s:operators create sessions
       reason: Forbidden
     - expression: "request.operation != 'CREATE' || (has(object.metadata.ownerReferences) && size(object.metadata.ownerReferences) == 1 && object.metadata.ownerReferences[0].kind == 'User' && object.metadata.ownerReferences[0].apiVersion.startsWith('l8s.lemonade-server.ai/'))"

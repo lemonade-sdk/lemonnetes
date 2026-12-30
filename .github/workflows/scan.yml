@@ -84,9 +84,9 @@ jobs:
                 helm template lemonade "$chart" -f "$chart/tests/all-values.yaml" --set slim=false || exit 1
               fi
               # GAS per agent, with its tunnels' image, in charts that have it.
-              if grep -q '^  shape: perSession' "$chart/values.yaml"; then
+              if grep -q '^  pools: ' "$chart/values.yaml"; then
                 echo ---
-                helm template lemonade "$chart" -f "$chart/tests/all-values.yaml" --set gas.shape=perAgent || exit 1
+                helm template lemonade "$chart" -f "$chart/tests/all-values.yaml" --set gas.shape=perAgent --set-json 'gas.pools=[]' || exit 1
               fi
             } |
               # The gateway's and the docs fetcher's images are empty in values.yaml until a release pins the ones it built.

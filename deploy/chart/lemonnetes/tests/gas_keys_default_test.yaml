@@ -1,0 +1,37 @@
+suite: Without GAS's warm pools, the gateway gets none of their rights
+templates:
+  - cluster.yaml
+  - gateway.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  devices: null
+  gateway.enabled: true
+  gateway.image: l8s-gateway:test
+tests:
+  - it: admits Sessions only from l8s:operators
+    template: cluster.yaml
+    documentIndex: 4
+    asserts:
+      - isKind: {of: ValidatingAdmissionPolicy}
+      - equal:
+          path: spec.validations[0].expression
+          value: "request.operation != 'CREATE' || 'l8s:operators' in request.userInfo.groups"
+
+  - it: keeps the gateway's own Role to control's rights, with no create on Sessions
+    template: gateway.yaml
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - notContains:
+          path: rules
+          content: {apiGroups: [l8s.lemonade-server.ai], resources: [sessions], verbs: [create]}
+
+  - it: sets no sandbox key account on the gateway
+    template: gateway.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_SANDBOX_KEY_ACCOUNT}
+          any: true

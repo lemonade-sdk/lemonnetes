@@ -1,0 +1,101 @@
+suite: GAS's warm pools, each pod keyless until a claim hands it an agent
+templates:
+  - gas.yaml
+  - gas-keys.yaml
+  - cluster.yaml
+  - gateway.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  devices: null
+  gateway.enabled: true
+  gateway.image: l8s-gateway:test
+  gas.enabled: true
+  gas.image: gas:test
+  gas.profile: dev
+  gas.pools:
+    - {name: small, model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048, warm: 2}
+tests:
+  - it: makes a template and a warm pool per pool, with no Deployment, ledger claim, or key Secret
+    template: gas.yaml
+    asserts:
+      - equal: {path: metadata.name, value: lemonade-gas-small}
+        documentSelector: {path: kind, value: SandboxTemplate}
+      - equal: {path: spec.replicas, value: 2}
+        documentSelector: {path: kind, value: SandboxWarmPool}
+      - equal: {path: spec.sandboxTemplateRef.name, value: lemonade-gas-small}
+        documentSelector: {path: kind, value: SandboxWarmPool}
+      - notExists: {path: spec}
+        documentSelector: {path: kind, value: Deployment, skipEmptyTemplates: true}
+      - notExists: {path: spec}
+        documentSelector: {path: kind, value: PersistentVolumeClaim, skipEmptyTemplates: true}
+
+  - it: admits nothing through agent-sandbox's own policy, so only the chart's applies
+    template: gas.yaml
+    documentSelector: {path: kind, value: SandboxTemplate}
+    asserts:
+      - equal: {path: spec.networkPolicy, value: {ingress: [], egress: []}}
+      - equal: {path: spec.envVarsInjectionPolicy, value: Disallowed}
+
+  - it: trades the pod's token for its claim's key ahead of the key sidecar, and mounts the key only in those two
+    template: gas.yaml
+    documentSelector: {path: kind, value: SandboxTemplate}
+    asserts:
+      - equal: {path: 'spec.podTemplate.spec.initContainers[?(@.name == "keyfetch")].restartPolicy', value: Always}
+      - equal: {path: spec.podTemplate.spec.serviceAccountName, value: lemonade-gas-session}
+      - contains:
+          path: spec.podTemplate.spec.volumes
+          content:
+            name: sandbox-key-token
+            projected:
+              sources:
+                - serviceAccountToken: {audience: l8s-sandbox-key, expirationSeconds: 3600, path: token}
+      - contains:
+          path: spec.podTemplate.spec.volumes
+          content: {name: key, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+      - notContains:
+          path: 'spec.podTemplate.spec.containers[?(@.name == "gateway")].volumeMounts'
+          content: {name: key}
+          any: true
+
+  - it: lets the gateway issue only a warm sandbox's agent or background key past the sessions policy
+    template: cluster.yaml
+    documentIndex: 4
+    asserts:
+      - isKind: {of: ValidatingAdmissionPolicy}
+      - matchRegex:
+          path: spec.validations[0].expression
+          pattern: "request.userInfo.username == 'system:serviceaccount:lemonade:lemonade-gateway' && has\\(object.metadata.annotations\\) && 'l8s.lemonade-server.ai/sandbox-pod-uid' in object.metadata.annotations && has\\(object.spec.class\\) && object.spec.class in \\['agent', 'background'\\]"
+
+  - it: gives the gateway the pods', claims', and Sessions' rights and TokenReviews, and its account setting
+    asserts:
+      - equal: {path: roleRef.name, value: "system:auth-delegator"}
+        template: gas-keys.yaml
+        documentSelector: {path: kind, value: ClusterRoleBinding}
+      - contains:
+          path: rules
+          content: {apiGroups: [l8s.lemonade-server.ai], resources: [sessions], verbs: [create]}
+        template: gas-keys.yaml
+        documentSelector: {path: kind, value: Role}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_SANDBOX_KEY_ACCOUNT, value: "system:serviceaccount:lemonade:lemonade-gas-session"}
+        template: gateway.yaml
+        documentSelector: {path: kind, value: Deployment}
+
+  - it: refuses a pool beside the per-agent shape, and a pool named as an agent is
+    set:
+      gas.shape: perAgent
+      gas.governance.host: host-1
+    template: gas.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "gas.pools takes gas.shape perSession: a warm pool's pod is a whole session"}
+
+  - it: refuses an agent and a pool of one name
+    set:
+      gas.agents:
+        - {name: small, host: host-1, keySecret: k, tags: [], model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
+    template: gas.yaml
+    asserts:
+      - failedTemplate: {errorMessage: "gas.agents and gas.pools each need a name of their own"}
