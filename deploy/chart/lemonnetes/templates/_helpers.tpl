@@ -1205,7 +1205,7 @@ Otherwise empty. */}}
 {{- $files := dict }}
 {{- range $engine := $lemonade.engines }}
 {{- with get $models $engine.model }}
-{{- if not (or (eq $lemonade.backend "cpu") (empty $lemonade.devices) (eq .recipe "kokoro") (eq (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString) "cpu")) }}
+{{- if not (or (eq $lemonade.backend "cpu") (and (empty $lemonade.devices) (not $lemonade.claim)) (eq .recipe "kokoro") (eq (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString) "cpu")) }}
 {{- $memory = add $memory $root.Values.engineMemoryMiB }}
 {{- else }}
 {{- $gpu := ternary (printf "give engine %s a GPU kind's hostKind, so kind %s's hosts don't serve it" $engine.name $lemonade.kind) "serve this one on a GPU" (and (not (empty $lemonade.kind)) (or (eq $lemonade.backend "cpu") (empty $lemonade.devices))) }}

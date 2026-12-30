@@ -157,3 +157,15 @@ tests:
             argocd.argoproj.io/hook: Sync
             argocd.argoproj.io/sync-wave: "1"
         documentSelector: {path: kind, value: ResourceClaimTemplate}
+
+  - it: has control size Lemonade's host memory for engines on the GPU, not on the CPU, as the claim holds their weights and KV caches
+    template: configmap.yaml
+    set:
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+    asserts:
+      # 512 for Lemonade, and engineMemoryMiB, 1,024, for each engine on the GPU.
+      - equal:
+          path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
+          value: "2560"
