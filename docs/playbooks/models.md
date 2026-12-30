@@ -201,7 +201,7 @@ Lemonade serves `flm` models from an AMD XDNA 2 NPU, such as a Strix Halo's, thr
 2. **A model:** declare an `flm` model in a values file, as [Declare models](#declare-models) shows, with its sizes. FastFlowLM maps the model into the pod's memory, so its engines count in [Lemonade's host memory](#lemonades-host-memory), not the GPU's. Don't set a memory limit below that: the model would fail at its first request.
 3. **Install:** `l8s install --npu --values npu.yaml`. Over an install that's there, run `l8s install --npu`, then `l8s install --values npu.yaml`.
 
-**To switch back,** `l8s install --cpu` runs every model on the CPU. For the GPU, run `l8s install`, which sets K3s's limit back, then `l8s install --values gpu.yaml`, with a file that sets `backend: auto` and `devices: {amd.com/gpu: 1, devic.es/npu: 0}`, since an install on the GPU keeps the release's devices.
+**To switch back,** first remove the `flm` models' engines, which run only on the NPU; the chart refuses one on a Lemonade with no device. Then `l8s install --cpu` runs every model on the CPU. For the GPU, run `l8s install`, which sets K3s's limit back, then `l8s install --values gpu.yaml`, with a file that sets `backend: auto` and `devices: {amd.com/gpu: 1, devic.es/npu: 0}`, since an install on the GPU keeps the release's devices.
 
 **On a cluster l8s didn't install,** install the plugin's chart 0.2.1 with [its values](../../crates/cli/src/host/npu-device-plugin.yaml) in `kube-system`, raise the locked memory the container runtime gives pods, and set the chart's `devices` and `backend` as `--npu` does.
 

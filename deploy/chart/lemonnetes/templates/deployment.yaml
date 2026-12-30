@@ -4,6 +4,15 @@
 {{- end }}
 {{- range $i, $lemonade := include "l8s.lemonades" . | fromJsonArray }}
 {{- with $ }}
+{{- if empty $lemonade.devices }}
+{{- range $model := include "l8s.models" . | fromJsonArray }}
+{{- range $engine := $lemonade.engines }}
+{{- if and (eq $model.recipe "flm") (eq $engine.model $model.name) }}
+{{- fail (printf "engine %s serves %s, an flm model, which runs only on the NPU, and its Lemonade has no device: give it the NPU, as l8s install --npu does, or remove the engine" $engine.name $model.name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- /* The gateway loads every engine at once, so on a device, their sizes together must fit the host's GPU memory. */}}
 {{- if and $lemonade.gpuMemoryMiB $lemonade.devices (ne $lemonade.backend "cpu") }}
 {{- $models := dict }}
