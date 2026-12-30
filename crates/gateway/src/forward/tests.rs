@@ -457,9 +457,9 @@ async fn a_messages_request_keyed_by_x_api_key_reaches_its_engine_as_it_came() {
         [
             "accept",
             "authorization",
+            "content-length",
             "content-type",
-            "host",
-            "transfer-encoding"
+            "host"
         ],
         "{head}"
     );
@@ -559,10 +559,10 @@ async fn the_other_engines_routes_reach_the_engine_and_answer_as_it_does() {
         assert!(text.starts_with(&format!("POST {path} HTTP/1.1")), "{text}");
         let typed = format!("content-type: {content_type}\r\n");
         assert!(text.to_lowercase().contains(&typed), "{text}");
-        let (_, chunked) = text.split_once("\r\n\r\n").unwrap();
-        let (size, rest) = chunked.split_once("\r\n").unwrap();
-        let size = usize::from_str_radix(size, 16).unwrap();
-        assert_eq!(&rest.as_bytes()[..size], sent, "{path}");
+        let length = format!("content-length: {}\r\n", sent.len());
+        assert!(text.to_lowercase().contains(&length), "{text}");
+        let (_, rest) = text.split_once("\r\n\r\n").unwrap();
+        assert_eq!(&rest.as_bytes()[..sent.len()], sent, "{path}");
         answer_bytes(taken, answer_type, Bytes::copy_from_slice(answer));
         let response = call.await.unwrap().unwrap();
         assert_eq!(response.status(), StatusCode::OK, "{path}");

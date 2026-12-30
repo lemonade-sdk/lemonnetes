@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use control::{Answer, Control, KeyHash, Name, TraceId};
-use http::header::{ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
+use http::header::{ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE};
 use http::{HeaderValue, Request, Response, StatusCode};
 use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, Limited};
@@ -172,6 +172,7 @@ impl Gateway {
         };
         drop(compact);
         let size = sent.capacity();
+        let length = sent.len();
         let sent = holding(Bytes::from(sent), budget, size);
         let mut upstream = Request::post(format!("http://{}{}", engine.endpoint, route.path()));
         if let Some(key) = self
@@ -184,6 +185,7 @@ impl Gateway {
         }
         let upstream = upstream
             .header(CONTENT_TYPE, sent_type)
+            .header(CONTENT_LENGTH, length)
             .header(ACCEPT, accept.unwrap_or(HeaderValue::from_static("*/*")))
             .body(sent)
             .map_err(|_| Refusal::not_ready().audited())?;

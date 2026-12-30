@@ -954,6 +954,20 @@ async fn a_replica_gets_its_model_s_own_name_and_no_lemonade_key() {
 }
 
 #[tokio::test]
+async fn a_replica_gets_its_body_with_its_length_not_in_chunks() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let call = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let sent = engine.take().await;
+    // Plasm's front, on Python's standard library, reads a body by its length alone.
+    let text = sent.text.to_ascii_lowercase();
+    assert!(text.contains("content-length: "), "{}", sent.text);
+    assert!(!text.contains("transfer-encoding"), "{}", sent.text);
+    ok(call, sent).await;
+}
+
+#[tokio::test]
 async fn a_route_a_replica_doesn_t_serve_is_refused_before_any_engine_sees_it() {
     let (mut world, engine) = World::alice();
     as_replica(&mut world, &engine, 1, &[PATH]);
