@@ -14,6 +14,7 @@ set:
   gas.signer.hosts: [host-1]
   gas.witness.url: https://witness.example
   gas.witness.publicKeySecret: gas-witness
+  gas.witness.to: [{ipBlock: {cidr: 192.0.2.10/32}}]
   gas.authoritySecret: gas-authority
   gas.microvm.kernelSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   gas.microvm.rootfsSha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -143,12 +144,12 @@ tests:
           path: spec.template.spec.containers[?(@.name == "gateway")].env
           content: {name: GAS_PROFILE, value: production}
 
-  - it: lets a session pod reach only the gateway, its host's signer, and DNS
+  - it: lets a session pod reach only the gateway, its host's signer, its witness, and DNS
     documentSelector: {path: kind, value: NetworkPolicy}
     asserts:
       - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
       - notExists: {path: spec.ingress}
-      - lengthEqual: {path: spec.egress, count: 3}
+      - lengthEqual: {path: spec.egress, count: 4}
 
   - it: runs GAS's services each as its own account, and a console to attach from
     documentSelector: {path: kind, value: Deployment}
@@ -248,3 +249,35 @@ tests:
     documentSelector: {path: kind, value: Deployment}
     asserts:
       - equal: {path: spec.template.spec.securityContext.supplementalGroups, value: [994]}
+
+  - it: lets the broker reach its witness, at the peers and the URL's port the values give
+    set:
+      gas.witness.url: https://witness.example:13470
+      gas.witness.to:
+        - ipBlock: {cidr: 192.0.2.10/32}
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to: [{ipBlock: {cidr: 192.0.2.10/32}}]
+            ports: [{protocol: TCP, port: 13470}]
+
+  - it: takes https's port for a witness URL that names none
+    set:
+      gas.witness.to:
+        - ipBlock: {cidr: 192.0.2.10/32}
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - contains:
+          path: spec.egress
+          content:
+            to: [{ipBlock: {cidr: 192.0.2.10/32}}]
+            ports: [{protocol: TCP, port: 443}]
+
+  - it: trusts the gateway's certificate from the Secret tls.existingSecret names
+    set:
+      tls.existingSecret: my-gateway-tls
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: 'spec.template.spec.volumes[?(@.name == "gateway-ca")].secret.secretName', value: my-gateway-tls}

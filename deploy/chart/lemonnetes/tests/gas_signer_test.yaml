@@ -17,6 +17,7 @@ set:
   gas.signer.hosts: [host-1, host-2]
   gas.witness.url: https://witness.example
   gas.witness.publicKeySecret: gas-witness
+  gas.witness.to: [{ipBlock: {cidr: 192.0.2.10/32}}]
   gas.authoritySecret: gas-authority
   gas.microvm.kernelSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   gas.microvm.rootfsSha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

@@ -25,6 +25,9 @@
 {{- if and $production (not $gas.authoritySecret) }}
 {{- fail "gas.profile production needs gas.authoritySecret, GAS's signed authority manifest and its anchors" }}
 {{- end }}
+{{- if and $production (not $gas.witness.to) }}
+{{- fail "gas.profile production needs gas.witness.to, where the broker reaches its witness, as NetworkPolicy peers" }}
+{{- end }}
 {{- range $name, $_ := $gas.extraEnv }}
 {{- if eq $name "LEDGER_ROLLBACK_OVERRIDE" }}
 {{- fail "gas.extraEnv.LEDGER_ROLLBACK_OVERRIDE would start the broker over a ledger its witness doesn't vouch for" }}
@@ -484,7 +487,7 @@ spec:
               - {key: key, path: key}
         - name: gateway-ca
           secret:
-            secretName: {{ $.Release.Name }}-gateway-tls
+            secretName: {{ include "l8s.tlsSecret" $ }}
             items:
               - {key: ca.crt, path: ca.crt}
         {{- if $production }}
@@ -531,8 +534,8 @@ spec:
             sizeLimit: {{ printf "%dMi" (add (mul 2 (int $agent.memoryMiB)) 4096) }}
         {{- end }}
 ---
-# A session pod reaches the gateway and DNS, and, under perAgent, its sandbox pod's tunnel; only that sandbox pod
-# reaches it, at its tunnels.
+# A session pod reaches the gateway, its host's signer, its witness, and DNS, and, under perAgent, its sandbox pod's
+# tunnel; only that sandbox pod reaches it, at its tunnels.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -564,6 +567,13 @@ spec:
               {{- toYaml $sandboxLabels | nindent 14 }}
       ports:
         - {protocol: TCP, port: 13601}
+    {{- end }}
+    {{- with $gas.witness.to }}
+    {{- $witness := urlParse $gas.witness.url }}
+    - to:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: {{ regexFind "[0-9]+$" (regexFind ":[0-9]+$" $witness.host) | default (ternary 80 443 (eq $witness.scheme "http")) }}}
     {{- end }}
     - to:
         - podSelector:

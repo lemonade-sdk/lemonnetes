@@ -773,6 +773,12 @@
             },
             "publicKeySecret": {
               "type": "string"
+            },
+            "to": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
             }
           }
         },

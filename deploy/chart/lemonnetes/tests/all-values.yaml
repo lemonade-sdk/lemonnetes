@@ -158,6 +158,7 @@ gas:
   witness:
     url: https://witness.example
     publicKeySecret: gas-witness
+    to: [{ipBlock: {cidr: 192.0.2.10/32}}]
   authoritySecret: gas-authority
   tokensSecret: gas-tokens
   agents:

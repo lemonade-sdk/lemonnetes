@@ -318,10 +318,12 @@ gas:
     # A session pod's signatures: a burst, then one per interval in seconds, near GAS's checkpoint cadence.
     interval: 10
     burst: 3
-  # GAS's witness, which cosigns each ledger's checkpoints, and a Secret whose key public.pem is its key.
+  # GAS's witness, which cosigns each ledger's checkpoints, and a Secret whose key public.pem is its key. to: where
+  # the witness is, as NetworkPolicy peers, such as its address's ipBlock, which the broker may reach at the URL's port.
   witness:
     url: ""
     publicKeySecret: ""
+    to: []
   # A Secret whose keys manifest.json and anchors.json are GAS's signed authority manifest and its anchors.
   authoritySecret: ""
   # Each agent: its name; the host it runs on; the Secret, from l8s key create --secret, holding its key; the
