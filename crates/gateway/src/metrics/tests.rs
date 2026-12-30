@@ -238,3 +238,39 @@ async fn an_engine_control_no_longer_serves_stops_reporting_its_slots() {
     let after = scraped(&gateway, None).await;
     assert!(!after.contains("l8s_gateway_engine_slots{"), "{after}");
 }
+
+#[test]
+fn an_engine_gone_with_its_leases_stops_reporting_them() {
+    let metrics = Metrics::default();
+    let scrape = |engines: &[EngineLoad]| {
+        metrics.encode(&Scrape {
+            engines,
+            engines_known: true,
+            users: Some(0),
+            sessions: Some(0),
+            control_current: true,
+            certificate_expires: None,
+            bodies_held: 0,
+            body_budget: 0,
+        })
+    };
+    let leased = EngineLoad {
+        name: "engine-gone",
+        tags: None,
+        slots: Some(PARALLEL),
+        running: 0,
+        waiting: 0,
+        leases: 1,
+        longest_wait: Duration::ZERO,
+    };
+    let before = scrape(&[leased]);
+    assert!(
+        before.contains(r#"l8s_gateway_engine_leases{engine="engine-gone"} 1"#),
+        "{before}"
+    );
+    let after = scrape(&[]);
+    assert!(
+        !after.contains(r#"l8s_gateway_engine_leases{engine="engine-gone"}"#),
+        "{after}"
+    );
+}

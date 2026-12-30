@@ -381,6 +381,8 @@ impl Metrics {
             }
         }
         self.report_slots(engines, engines_known);
+        // Leases end with their engine, so the family holds only this scrape's engines.
+        self.engine_leases.clear();
         for engine in engines {
             for (state, count) in [("running", engine.running), ("waiting", engine.waiting)] {
                 self.engine_requests
