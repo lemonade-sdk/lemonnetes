@@ -389,10 +389,13 @@ pub enum Kube {
     ChartKubernetes(PathBuf),
     /// Deletes each of the release's Tools in `namespace` whose fixed fields the upgrade's server
     /// dry run `rendered` would change, once every check before the upgrade has passed, so the
-    /// upgrade creates it again.
+    /// upgrade creates it again; unless `status`, Helm's status of `release`, says another
+    /// operation holds it.
     ReplaceTools {
         namespace: String,
-        rendered: Run,
+        release: String,
+        rendered: Box<Run>,
+        status: Box<Run>,
     },
     /// Every Deployment of Lemonade the release has: one, or with several hosts, one per host.
     Lemonades {
@@ -546,9 +549,11 @@ impl fmt::Display for Kube {
                 "stop unless the cluster runs a Kubernetes that the kubeVersion in {} takes",
                 chart.display()
             ),
-            Kube::ReplaceTools { namespace, rendered } => write!(
+            Kube::ReplaceTools {
+                namespace, rendered, ..
+            } => write!(
                 f,
-                "delete each of the Tools in {namespace} whose server, capabilities, approvedFor, isolation, or tools {rendered} renders changed, since a Tool never changes them in place; the upgrade creates them again"
+                "delete each of the Tools in {namespace} whose server, capabilities, approvedFor, isolation, or tools {rendered} renders changed, since a Tool never changes them in place, unless Helm holds the release for another operation; the upgrade creates them again"
             ),
             Kube::Crds { path, .. } => write!(
                 f,
@@ -1207,7 +1212,12 @@ impl Kube {
                     .await
                     .map_err(|e| format!("reading the cluster's version: {e}"))?,
             ),
-            Kube::ReplaceTools { namespace, rendered } => replace_tools(client, namespace, rendered).await,
+            Kube::ReplaceTools {
+                namespace,
+                release,
+                rendered,
+                status,
+            } => replace_tools(client, namespace, (release, status), rendered).await,
             Kube::Crds { path, chart, namespace } => apply_definitions(client, path, chart, namespace).await,
             Kube::Leftovers {
                 namespace,
@@ -1870,13 +1880,29 @@ async fn delete_changed_tools(client: Client, namespace: &str, manifests: &[Valu
 /// Deletes each of the release's Tools whose fixed fields the upgrade `dry_run` renders, its server
 /// dry run with the chart's refusal of such a change standing down, would change, which a Tool
 /// never does in place, so the upgrade creates it again.
-async fn replace_tools(client: Client, namespace: &str, dry_run: &Run) -> Result<(), String> {
+async fn replace_tools(
+    client: Client,
+    namespace: &str,
+    (release, status): (&str, &Run),
+    dry_run: &Run,
+) -> Result<(), String> {
     let has_tools = Api::<Tool>::namespaced(client.clone(), namespace)
         .list(&ListParams::default().limit(1))
         .await
         .is_ok_and(|listed| !listed.items.is_empty());
     if !has_tools {
         return Ok(());
+    }
+    let (program, args) = status.argv.split_first().ok_or("no helm")?;
+    let shown = Command::new(program)
+        .args(args)
+        .output()
+        .map_err(|e| format!("{program}: {e}"))?;
+    // A release Helm doesn't know yet holds nothing.
+    if shown.status.success() {
+        let read: Value = serde_json::from_slice(&shown.stdout).map_err(|e| format!("reading {status}: {e}"))?;
+        let state = read.pointer("/info/status").and_then(Value::as_str).unwrap_or_default();
+        held(state, release, &status.to_string())?;
     }
     let (program, args) = dry_run.argv.split_first().ok_or("no helm")?;
     let output = Command::new(program)
@@ -1891,6 +1917,17 @@ async fn replace_tools(client: Client, namespace: &str, dry_run: &Run) -> Result
     }
     let (manifests, _) = crate::cluster::fits::rendered(&output.stdout)?;
     delete_changed_tools(client, namespace, &manifests, "the upgrade").await
+}
+
+/// Refuses to delete a Tool while Helm holds `release` as `status` for another operation, which may
+/// still need it, saying how to `check` it.
+fn held(status: &str, release: &str, check: &str) -> Result<(), String> {
+    if status.starts_with("pending-") || status == "uninstalling" {
+        return Err(format!(
+            "Helm holds release {release} as {status}, so another install, upgrade, or rollback may still be running and need its Tools, and l8s deletes none: check with {check}, and run l8s again once it's done"
+        ));
+    }
+    Ok(())
 }
 
 /// The release's `history`, oldest first, as `helm history` lists it, or none if it can't.
@@ -1917,9 +1954,16 @@ fn rollback_failed(history: &[Value]) -> bool {
 /// rolls back to `revision`, the one serving before the upgrade, and says what it did.
 async fn roll_back_again(client: Client, settings: &Settings, revision: i64) -> Result<String, String> {
     let release = &settings.release;
-    if !rollback_failed(&history(settings)) {
+    let history = history(settings);
+    if !rollback_failed(&history) {
         return Ok(String::new());
     }
+    let status = history.last().and_then(|r| r["status"].as_str()).unwrap_or_default();
+    held(
+        status,
+        release,
+        &format!("helm status {release} -n {}", settings.namespace),
+    )?;
     let manifest = helm_output(
         settings,
         &["get", "manifest", release, "--revision", &revision.to_string()],
@@ -2141,6 +2185,21 @@ mod tests {
                 "approvedFor changes from [] to [finance]".to_owned()
             )]
         );
+    }
+
+    #[test]
+    fn no_tool_goes_while_helm_holds_the_release_for_another_operation() {
+        for status in ["pending-install", "pending-upgrade", "pending-rollback", "uninstalling"] {
+            let refused = held(status, "lemonade", "helm status lemonade -n lemonade").unwrap_err();
+            assert!(
+                refused.starts_with(&format!("Helm holds release lemonade as {status}"))
+                    && refused.contains("helm status lemonade -n lemonade"),
+                "{refused}"
+            );
+        }
+        for status in ["deployed", "failed", "superseded"] {
+            assert_eq!(held(status, "lemonade", "helm status lemonade -n lemonade"), Ok(()));
+        }
     }
 
     #[test]
