@@ -490,10 +490,10 @@ jobs:
         run: |
           rustup toolchain install
           mkdir -p "$RUNNER_TEMP/bin"
-          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz \
-            13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d "$RUNNER_TEMP/cargo-deny.tar.gz"
+          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz \
+            f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c "$RUNNER_TEMP/cargo-deny.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-deny.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 \
-            cargo-deny-0.22.1-x86_64-unknown-linux-musl/cargo-deny
+            cargo-deny-0.22.3-x86_64-unknown-linux-musl/cargo-deny
           bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz \
             3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4 "$RUNNER_TEMP/cargo-about.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-about.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 \
@@ -576,8 +576,8 @@ jobs:
           bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz \
             dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e "$RUNNER_TEMP/cargo-mutants.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-mutants.tar.gz" -C "$RUNNER_TEMP/bin" cargo-mutants
-          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-musl.tar.gz \
-            20e8811cceb5e48aadaec635b5f8429933d358ab701891f2eebb31a8e1c080a1 "$RUNNER_TEMP/cargo-nextest.tar.gz"
+          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.155/cargo-nextest-0.9.155-x86_64-unknown-linux-musl.tar.gz \
+            1fa5aff4abf87311a070010485aed1d71758181e6d520b9077558b0b2474ea64 "$RUNNER_TEMP/cargo-nextest.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-nextest.tar.gz" -C "$RUNNER_TEMP/bin" cargo-nextest
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
