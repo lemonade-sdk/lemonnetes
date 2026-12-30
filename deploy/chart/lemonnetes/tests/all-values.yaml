@@ -142,6 +142,11 @@ gas:
     harnessSizeMiB: 768
   signer:
     enabled: true
+    hosts: [node-a]
+    tpmResource: devic.es/tpmrm
+    keyHandle: "0x81010021"
+    interval: 10
+    burst: 3
   witness:
     url: https://witness.example
     publicKeySecret: gas-witness

@@ -1,0 +1,266 @@
+"""The host's GAS signer: alone holds the TPM, and signs GAS checkpoint digests for this host's GAS session pods.
+
+A caller shows its pod's projected ServiceAccount token, with the audience gas-signer, which a TokenReview checks:
+the ServiceAccount must be GAS's session pods', and the pod on this host. Each pod signs at most a few times a
+minute, as GAS's checkpoints come, and every signature is logged with the pod that asked.
+"""
+
+import argparse
+import json
+import os
+import pathlib
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+AUDIENCE = "gas-signer"
+SERVICE_ACCOUNT = pathlib.Path("/var/run/secrets/kubernetes.io/serviceaccount")
+POD_NAME = "authentication.kubernetes.io/pod-name"
+POD_UID = "authentication.kubernetes.io/pod-uid"
+NODE_NAME = "authentication.kubernetes.io/node-name"
+
+
+def admit(status: dict, allowed: str, node: str) -> tuple[str, str]:
+    """The pod a TokenReview's status names, as (name, uid), if it may sign here; else ValueError."""
+    if not status.get("authenticated"):
+        raise ValueError("the token isn't valid")
+    if AUDIENCE not in status.get("audiences", []):
+        raise ValueError(f"the token isn't for {AUDIENCE}")
+    user = status.get("user", {})
+    if user.get("username") != allowed:
+        raise ValueError(
+            f"{user.get('username')} isn't GAS's session pods' ServiceAccount"
+        )
+    extra = user.get("extra", {})
+    pod, uid, on = (extra.get(k, [None])[0] for k in (POD_NAME, POD_UID, NODE_NAME))
+    if not pod or not uid:
+        raise ValueError("the token isn't bound to a pod")
+    if on != node:
+        raise ValueError(f"pod {pod} runs on {on}, not this signer's host, {node}")
+    return pod, uid
+
+
+class Limit:
+    """At most `burst` signatures per pod at once, refilled one each `interval` seconds."""
+
+    def __init__(self, interval: float, burst: int) -> None:
+        self.interval, self.burst = interval, burst
+        self.spent: dict[str, tuple[float, float]] = {}
+        self.lock = threading.Lock()
+
+    def take(self, pod: str, now: float) -> bool:
+        with self.lock:
+            tokens, at = self.spent.get(pod, (float(self.burst), now))
+            tokens = min(float(self.burst), tokens + (now - at) / self.interval)
+            if tokens < 1:
+                self.spent[pod] = (tokens, now)
+                return False
+            self.spent[pod] = (tokens - 1, now)
+            return True
+
+
+def review(token: str) -> dict:
+    """The API server's TokenReview of `token`, for the gas-signer audience."""
+    body = {
+        "apiVersion": "authentication.k8s.io/v1",
+        "kind": "TokenReview",
+        "spec": {"token": token, "audiences": [AUDIENCE]},
+    }
+    host = os.environ["KUBERNETES_SERVICE_HOST"]
+    host = f"[{host}]" if ":" in host else host
+    request = urllib.request.Request(
+        f"https://{host}:{os.environ['KUBERNETES_SERVICE_PORT']}/apis/authentication.k8s.io/v1/tokenreviews",
+        data=json.dumps(body).encode(),
+        headers={
+            "content-type": "application/json",
+            "authorization": "Bearer "
+            + (SERVICE_ACCOUNT / "token").read_text().strip(),
+        },
+        method="POST",
+    )
+    context = ssl.create_default_context(cafile=str(SERVICE_ACCOUNT / "ca.crt"))
+    with urllib.request.urlopen(request, timeout=10, context=context) as answer:
+        return json.load(answer).get("status", {})
+
+
+def sign(digest: bytes, handle: str, auth: str) -> bytes:
+    """The TPM's ECDSA P-256 signature of `digest`, as r and s, 64 bytes."""
+    with tempfile.TemporaryDirectory() as work:
+        digest_file, out = pathlib.Path(work, "digest"), pathlib.Path(work, "sig")
+        digest_file.write_bytes(digest)
+        subprocess.run(
+            [
+                "/usr/bin/tpm2_sign",
+                "-c",
+                handle,
+                "-p",
+                f"file:{auth}",
+                "-g",
+                "sha256",
+                "-s",
+                "ecdsa",
+                "-d",
+                "-f",
+                "plain",
+                "-o",
+                str(out),
+                str(digest_file),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=15,
+        )
+        signature = out.read_bytes()
+    if len(signature) != 64:
+        raise ValueError(f"tpm2_sign wrote {len(signature)} bytes, not 64")
+    return signature
+
+
+def handler(args: argparse.Namespace, limit: Limit) -> type[BaseHTTPRequestHandler]:
+    public_key = args.public_key.read_bytes()
+
+    class Handler(BaseHTTPRequestHandler):
+        def answer(
+            self, status: int, body: bytes, kind: str = "application/json"
+        ) -> None:
+            self.send_response(status)
+            self.send_header("content-type", kind)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self) -> None:
+            if self.path != "/public-key":
+                return self.answer(404, json.dumps({"error": "not found"}).encode())
+            self.answer(200, public_key, "application/x-pem-file")
+
+        def do_POST(self) -> None:
+            if self.path != "/sign":
+                return self.answer(404, json.dumps({"error": "not found"}).encode())
+            token = (
+                self.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            )
+            try:
+                pod, uid = admit(review(token), args.allowed, args.node)
+            except (OSError, ValueError) as e:
+                print(
+                    json.dumps(
+                        {
+                            "time": time.time(),
+                            "pod": None,
+                            "digest": None,
+                            "result": f"refused: {e}",
+                        }
+                    ),
+                    flush=True,
+                )
+                return self.answer(403, json.dumps({"error": str(e)}).encode())
+            try:
+                length = int(self.headers.get("content-length", "0"))
+                digest = bytes.fromhex(
+                    json.loads(self.rfile.read(min(length, 1024)))["digest"]
+                )
+                if len(digest) != 32:
+                    raise ValueError("not a SHA-256 digest")
+            except (ValueError, KeyError) as e:
+                print(
+                    json.dumps(
+                        {
+                            "time": time.time(),
+                            "pod": pod,
+                            "digest": None,
+                            "result": f"refused: {e}",
+                        }
+                    ),
+                    flush=True,
+                )
+                return self.answer(400, json.dumps({"error": str(e)}).encode())
+            if not limit.take(uid, time.monotonic()):
+                print(
+                    json.dumps(
+                        {
+                            "time": time.time(),
+                            "pod": pod,
+                            "digest": digest.hex(),
+                            "result": "refused: over its rate",
+                        }
+                    ),
+                    flush=True,
+                )
+                return self.answer(
+                    429,
+                    json.dumps(
+                        {"error": "over this pod's rate of signatures"}
+                    ).encode(),
+                )
+            try:
+                signature = sign(digest, args.handle, args.auth)
+            except (OSError, ValueError, subprocess.SubprocessError) as e:
+                print(
+                    json.dumps(
+                        {
+                            "time": time.time(),
+                            "pod": pod,
+                            "digest": digest.hex(),
+                            "result": f"failed: {e}",
+                        }
+                    ),
+                    flush=True,
+                )
+                return self.answer(
+                    500, json.dumps({"error": "the TPM didn't sign"}).encode()
+                )
+            print(
+                json.dumps(
+                    {
+                        "time": time.time(),
+                        "pod": pod,
+                        "digest": digest.hex(),
+                        "result": "signed",
+                    }
+                ),
+                flush=True,
+            )
+            self.answer(200, json.dumps({"signature": signature.hex()}).encode())
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    return Handler
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--port", type=int, default=13500)
+    parser.add_argument("--handle", default="0x81010021")
+    parser.add_argument("--auth", required=True, help="the key's auth file")
+    parser.add_argument("--public-key", required=True, type=pathlib.Path)
+    parser.add_argument(
+        "--allowed",
+        required=True,
+        help="system:serviceaccount:NAMESPACE:NAME of GAS's session pods",
+    )
+    parser.add_argument(
+        "--node", default=os.environ.get("NODE_NAME", ""), help="this host's node name"
+    )
+    parser.add_argument(
+        "--interval", type=float, default=10.0, help="seconds per signature a pod earns"
+    )
+    parser.add_argument("--burst", type=int, default=3)
+    args = parser.parse_args()
+    if not args.node:
+        parser.error("set --node or NODE_NAME")
+    server = ThreadingHTTPServer(
+        ("", args.port), handler(args, Limit(args.interval, args.burst))
+    )
+    server.serve_forever()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

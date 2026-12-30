@@ -11,6 +11,7 @@ set:
   gas.enabled: true
   gas.image: gas:test
   gas.signer.enabled: true
+  gas.signer.hosts: [host-1]
   gas.witness.url: https://witness.example
   gas.witness.publicKeySecret: gas-witness
   gas.authoritySecret: gas-authority
@@ -91,7 +92,7 @@ tests:
           path: spec.template.spec.containers[?(@.name == "gateway")].env
           content: {name: AXIS_SELECTOR_UID, value: "65532"}
       - equal:
-          path: spec.template.spec.initContainers[0].securityContext.runAsUser
+          path: spec.template.spec.initContainers[?(@.name == "l8s-key")].securityContext.runAsUser
           value: 65532
       - contains:
           path: spec.template.spec.volumes
@@ -124,7 +125,7 @@ tests:
       tools.enabled: true
       tools.docsFetch.hosts: [kubernetes.io]
       gas.agents:
-        - {name: bob, keySecret: l8s-key-gas-bob, tags: [finance], model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
+        - {name: bob, host: host-1, keySecret: l8s-key-gas-bob, tags: [finance], model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
     documentSelector: {path: kind, value: ConfigMap}
     asserts:
       - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":true'}
@@ -142,12 +143,12 @@ tests:
           path: spec.template.spec.containers[?(@.name == "gateway")].env
           content: {name: GAS_PROFILE, value: production}
 
-  - it: lets a session pod reach only the gateway and DNS
+  - it: lets a session pod reach only the gateway, its host's signer, and DNS
     documentSelector: {path: kind, value: NetworkPolicy}
     asserts:
       - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
       - notExists: {path: spec.ingress}
-      - lengthEqual: {path: spec.egress, count: 2}
+      - lengthEqual: {path: spec.egress, count: 3}
 
   - it: runs GAS's services each as its own account, and a console to attach from
     documentSelector: {path: kind, value: Deployment}

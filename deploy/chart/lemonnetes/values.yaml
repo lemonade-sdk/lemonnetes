@@ -289,9 +289,20 @@ gas:
     kernelSha256: ""
     rootfsSha256: ""
     harnessSizeMiB: 768
-  # The per-host signer that alone holds the TPM; production refuses to render without it.
+  # The per-host signer that alone holds the TPM; production refuses to render without it. Each host listed signs
+  # its own sessions' ledgers with its TPM key, made on the host as GAS's install_ledger_key.sh makes it, whose
+  # auth and public key go in the Secret RELEASE-gas-ledger-key-HOST, keys auth and public.pem.
   signer:
     enabled: false
+    hosts: []
+    # Its image: GAS's, which carries tpm2-tools and the signer. Empty: gas.image.
+    image: ""
+    # The device plugin's resource for /dev/tpmrm0, never /dev/tpm0.
+    tpmResource: devic.es/tpmrm
+    keyHandle: "0x81010021"
+    # A session pod's signatures: a burst, then one per interval in seconds, near GAS's checkpoint cadence.
+    interval: 10
+    burst: 3
   # GAS's witness, which cosigns each ledger's checkpoints, and a Secret whose key public.pem is its key.
   witness:
     url: ""

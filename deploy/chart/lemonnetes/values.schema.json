@@ -690,6 +690,33 @@
           "properties": {
             "enabled": {
               "type": "boolean"
+            },
+            "hosts": {
+              "type": ["array", "null"],
+              "items": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$",
+                "maxLength": 40
+              }
+            },
+            "image": {
+              "type": "string"
+            },
+            "tpmResource": {
+              "type": "string",
+              "minLength": 1
+            },
+            "keyHandle": {
+              "type": "string",
+              "pattern": "^0x81[0-9a-fA-F]{6}$"
+            },
+            "interval": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "burst": {
+              "type": "integer",
+              "minimum": 1
             }
           }
         },

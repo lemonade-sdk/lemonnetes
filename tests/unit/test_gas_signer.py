@@ -1,0 +1,133 @@
+"""The GAS signer and the tpm2_sign GAS's session pods run in its place: what each takes and what each refuses."""
+
+import importlib.machinery
+import importlib.util
+import pathlib
+
+import pytest
+from conftest import ROOT
+
+GAS = ROOT / "deploy" / "gas"
+SPEC = importlib.util.spec_from_file_location("signer", GAS / "signer.py")
+signer = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(signer)
+STAND_IN = importlib.util.spec_from_loader(
+    "tpm2_sign",
+    importlib.machinery.SourceFileLoader("tpm2_sign", str(GAS / "tpm2_sign")),
+)
+tpm2_sign = importlib.util.module_from_spec(STAND_IN)
+STAND_IN.loader.exec_module(tpm2_sign)
+
+# What GAS's ledger signer runs (GAS: stack/shared/ledger_signer.js).
+GAS_ARGV = [
+    "-c", "0x81010021", "-p", "file:/etc/gas/ledger-key.auth", "-g", "sha256", "-s", "ecdsa", "-d", "-f", "plain",
+    "-o", "/tmp/sig.bin", "/tmp/digest.bin",
+]  # fmt: skip
+SESSIONS = "system:serviceaccount:lemonade:lemonade-gas-session"
+
+
+def review(**user: object) -> dict:
+    extra = {
+        signer.POD_NAME: ["lemonade-gas-alice-7d9f"],
+        signer.POD_UID: ["0b1c"],
+        signer.NODE_NAME: ["host-1"],
+    }
+    return {
+        "authenticated": True,
+        "audiences": [signer.AUDIENCE],
+        "user": {"username": SESSIONS, "extra": extra} | user,
+    }
+
+
+def test_the_stand_in_takes_what_gas_runs() -> None:
+    args = tpm2_sign.parse(GAS_ARGV)
+    assert (args.handle, args.hash, args.scheme, args.format) == (
+        "0x81010021",
+        "sha256",
+        "ecdsa",
+        "plain",
+    )
+    assert args.out == pathlib.Path("/tmp/sig.bin")
+    assert args.digest == pathlib.Path("/tmp/digest.bin")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda a: [x for x in a if x != "-d"],
+        lambda a: [("sha384" if x == "sha256" else x) for x in a],
+        lambda a: [("rsassa" if x == "ecdsa" else x) for x in a],
+        lambda a: [("tss" if x == "plain" else x) for x in a],
+        lambda a: a + ["--extra"],
+    ],
+    ids=[
+        "a message, not a digest",
+        "another hash",
+        "another scheme",
+        "another format",
+        "anything else",
+    ],
+)
+def test_the_stand_in_refuses_any_other_use(change) -> None:
+    with pytest.raises(SystemExit):
+        tpm2_sign.parse(change(GAS_ARGV))
+
+
+def test_the_stand_in_sends_only_a_sha256_digest(tmp_path: pathlib.Path) -> None:
+    (tmp_path / "d").write_bytes(b"\1" * 32)
+    assert tpm2_sign.read_digest(tmp_path / "d") == b"\1" * 32
+    (tmp_path / "m").write_bytes(b"a checkpoint's bytes, not its digest")
+    with pytest.raises(ValueError, match="not a SHA-256 digest"):
+        tpm2_sign.read_digest(tmp_path / "m")
+
+
+def test_the_stand_in_writes_only_a_p256_signature() -> None:
+    assert tpm2_sign.signature_of({"signature": "ab" * 64}) == b"\xab" * 64
+    with pytest.raises(ValueError, match="not an ECDSA P-256 signature"):
+        tpm2_sign.signature_of({"signature": "ab" * 70})
+
+
+def test_the_signer_admits_a_session_pod_on_its_host() -> None:
+    assert signer.admit(review(), SESSIONS, "host-1") == (
+        "lemonade-gas-alice-7d9f",
+        "0b1c",
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "why"),
+    [
+        (review() | {"authenticated": False}, "isn't valid"),
+        (
+            review() | {"audiences": ["https://kubernetes.default.svc"]},
+            "isn't for gas-signer",
+        ),
+        (
+            review(username="system:serviceaccount:lemonade:default"),
+            "isn't GAS's session pods'",
+        ),
+        (review(extra={}), "isn't bound to a pod"),
+    ],
+    ids=[
+        "an invalid token",
+        "another audience",
+        "another ServiceAccount",
+        "a token not bound to a pod",
+    ],
+)
+def test_the_signer_refuses_anyone_else(status: dict, why: str) -> None:
+    with pytest.raises(ValueError, match=why):
+        signer.admit(status, SESSIONS, "host-1")
+
+
+def test_the_signer_refuses_a_session_pod_on_another_host() -> None:
+    with pytest.raises(ValueError, match="not this signer's host"):
+        signer.admit(review(), SESSIONS, "host-2")
+
+
+def test_a_pod_signs_its_burst_then_one_per_interval() -> None:
+    limit = signer.Limit(interval=10, burst=3)
+    assert [limit.take("pod", 0) for _ in range(4)] == [True, True, True, False]
+    assert not limit.take("pod", 5)
+    assert limit.take("pod", 10)
+    assert limit.take("another pod", 10)

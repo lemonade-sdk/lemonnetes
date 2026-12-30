@@ -1,0 +1,164 @@
+{{- if and .Values.gas.enabled .Values.gas.signer.enabled }}
+{{- $signer := .Values.gas.signer }}
+{{- if not $signer.hosts }}
+{{- fail "gas.signer.hosts names the hosts whose TPM signs their sessions' ledgers: list at least one" }}
+{{- end }}
+{{- if not .Values.clusterResources }}
+{{- fail "gas.signer.enabled checks each caller's token with a TokenReview, which needs a ClusterRoleBinding: install with clusterResources=true" }}
+{{- end }}
+{{- $name := printf "%s-gas-signer" .Release.Name }}
+{{- $labels := dict "app.kubernetes.io/name" "l8s" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "gas-signer" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+---
+# GAS's session pods' own ServiceAccount, whose projected tokens, for the gas-signer audience, are what the signer
+# admits.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-gas-session
+  labels:
+    app.kubernetes.io/name: l8s
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: gas
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# TokenReviews, and nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Namespace }}-{{ $name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ .Release.Namespace }}
+---
+# Each GAS session pod reaches only its own host's signer.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  internalTrafficPolicy: Local
+  selector:
+    {{- toYaml $labels | nindent 4 }}
+  ports:
+    - {name: sign, port: 13500, targetPort: sign}
+{{- range $host := $signer.hosts }}
+---
+# The signer on {{ $host }}: the only pod there that holds the TPM, and the key's auth, made on the host and kept in
+# a Secret of its own.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-{{ $host }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- toYaml (merge (dict "l8s.lemonade-server.ai/host" $host) $labels) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml (merge (dict "l8s.lemonade-server.ai/host" $host) $labels) | nindent 8 }}
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: {{ $host }}
+      serviceAccountName: {{ $name }}
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 64015
+        runAsGroup: 64015
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: signer
+          image: {{ $signer.image | default $.Values.gas.image }}
+          command:
+            - python3
+            - /opt/l8s/signer.py
+            - --handle={{ $signer.keyHandle }}
+            - --auth=/etc/gas-ledger-key/auth
+            - --public-key=/etc/gas-ledger-key/public.pem
+            - --allowed=system:serviceaccount:{{ $.Release.Namespace }}:{{ $.Release.Name }}-gas-session
+            - --interval={{ $signer.interval }}
+            - --burst={{ $signer.burst }}
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          ports:
+            - {name: sign, containerPort: 13500}
+          securityContext:
+            {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+              {{ $signer.tpmResource }}: "1"
+            limits:
+              memory: 128Mi
+              {{ $signer.tpmResource }}: "1"
+          volumeMounts:
+            - {name: key, mountPath: /etc/gas-ledger-key, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: key
+          secret:
+            secretName: {{ $.Release.Name }}-gas-ledger-key-{{ $host }}
+            defaultMode: 0400
+            items:
+              - {key: auth, path: auth}
+              - {key: public.pem, path: public.pem}
+        - {name: tmp, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+{{- end }}
+---
+# Only GAS's session pods reach the signer; it reaches only the API server, for its TokenReviews.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: l8s
+              app.kubernetes.io/instance: {{ .Release.Name }}
+              app.kubernetes.io/component: gas
+      ports:
+        - {protocol: TCP, port: sign}
+  egress:
+    {{- include "l8s.apiServerEgress" . | nindent 4 }}
+{{- end }}

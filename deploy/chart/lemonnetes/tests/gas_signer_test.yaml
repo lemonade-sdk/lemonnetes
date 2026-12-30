@@ -1,0 +1,95 @@
+suite: GAS's per-host signer, which alone holds the TPM
+templates:
+  - gas-signer.yaml
+  - gas.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  devices: null
+  gateway.enabled: true
+  gateway.image: l8s-gateway:test
+  gateway.apiServer.cidrs: [192.0.2.1/32]
+  gateway.apiServer.ports: [6443]
+  gas.enabled: true
+  gas.image: gas:test
+  gas.signer.enabled: true
+  gas.signer.hosts: [host-1, host-2]
+  gas.witness.url: https://witness.example
+  gas.witness.publicKeySecret: gas-witness
+  gas.authoritySecret: gas-authority
+  gas.microvm.kernelSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  gas.microvm.rootfsSha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  gas.agents:
+    - name: alice
+      host: host-1
+      keySecret: l8s-key-gas-alice
+      tags: []
+      model: Qwen3-0.6B
+      vcpus: 2
+      memoryMiB: 2048
+tests:
+  - it: runs one signer per listed host, pinned there, with that host's key and its TPM
+    template: gas-signer.yaml
+    documentSelector: {path: kind, value: Deployment, matchMany: true}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.nodeSelector["kubernetes.io/hostname"]
+          pattern: '^host-[12]$'
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits["devic.es/tpmrm"]
+          value: "1"
+      - matchRegex:
+          path: spec.template.spec.volumes[0].secret.secretName
+          pattern: '^lemonade-gas-ledger-key-host-[12]$'
+
+  - it: admits only GAS's session pods' ServiceAccount, at the rate asked
+    template: gas-signer.yaml
+    documentSelector: {path: metadata.name, value: lemonade-gas-signer-host-1}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].command
+          content: --allowed=system:serviceaccount:lemonade:lemonade-gas-session
+      - contains:
+          path: spec.template.spec.containers[0].command
+          content: --interval=10
+
+  - it: sends each session pod to its own host's signer
+    template: gas-signer.yaml
+    documentSelector: {path: kind, value: Service}
+    asserts:
+      - equal: {path: spec.internalTrafficPolicy, value: Local}
+
+  - it: lets only TokenReviews through its ClusterRoleBinding
+    template: gas-signer.yaml
+    documentSelector: {path: kind, value: ClusterRoleBinding}
+    asserts:
+      - equal: {path: roleRef.name, value: "system:auth-delegator"}
+
+  - it: lets only GAS's session pods reach the signer
+    template: gas-signer.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].podSelector.matchLabels["app.kubernetes.io/component"]
+          value: gas
+
+  - it: gives a session pod a token for the signer alone, and the signer's address
+    template: gas.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: spec.template.spec.serviceAccountName, value: lemonade-gas-session}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: signer-token
+            projected:
+              sources:
+                - serviceAccountToken: {audience: gas-signer, expirationSeconds: 3600, path: token}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "broker")].env
+          content: {name: GAS_SIGNER_URL, value: "http://lemonade-gas-signer.lemonade.svc:13500"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "broker")].env
+          content: {name: LEDGER_TPM_PUBKEY_FILE, value: /var/lib/gas-ledger-key/public.pem}

@@ -13,6 +13,9 @@
 {{- if and $production (not $gas.signer.enabled) }}
 {{- fail "gas.profile production signs each ledger's checkpoints with the host's TPM: set gas.signer.enabled, or gas.profile dev" }}
 {{- end }}
+{{- if and $gas.signer.enabled (not $gas.signer.hosts) }}
+{{- fail "gas.signer.hosts names the hosts whose TPM signs their sessions' ledgers: list at least one" }}
+{{- end }}
 {{- if and $production (eq $gas.taintScreening "off") }}
 {{- fail "gas.taintScreening off needs gas.profile dev: GAS's production profile screens every tool result" }}
 {{- end }}
@@ -39,10 +42,14 @@
 {{- $internet := and (gt (len .Values.tools.docsFetch.hosts) 0) .Values.tools.enabled }}
 {{- $port := .Values.service.port }}
 {{- $gatewayHost := printf "%s.%s.svc" .Release.Name .Release.Namespace }}
+{{- $signerURL := printf "http://%s-gas-signer.%s.svc:13500" .Release.Name .Release.Namespace }}
 {{- range $agent := $gas.agents }}
 {{- $name := printf "%s-gas-%s" $.Release.Name $agent.name }}
 {{- if gt (len $name) 52 }}
 {{- fail (printf "the GAS session %s would make names longer than Kubernetes allows; use a shorter agent name" $name) }}
+{{- end }}
+{{- if and $production (not (has $agent.host $gas.signer.hosts)) }}
+{{- fail (printf "gas.agents %s: in GAS's production profile an agent's host must be one of gas.signer.hosts, whose signer signs its ledger" $agent.name) }}
 {{- end }}
 {{- if mod (int $agent.memoryMiB) 2 }}
 {{- fail (printf "gas.agents %s: memoryMiB must be even, as Firecracker takes it" $agent.name) }}
@@ -89,6 +96,8 @@ data:
       | toPrettyJson | nindent 4 }}
   # The gateway's /mcp, through the key sidecar, which adds the key.
   mcp-servers.json: {{ list (dict "name" "l8s" "url" "http://127.0.0.1:13305/mcp" "trusted" $trusted) | toJson | quote }}
+  # GAS's production profile wants the TPM key's auth file to exist; the host's signer holds the real one.
+  ledger-key.auth: "held by the host's signer"
   # The accounts that may start the session, the file GAS calls its desk users: the console container's.
   console-users: |
     gas-console
@@ -231,6 +240,9 @@ spec:
       nodeSelector:
         kubernetes.io/hostname: {{ . }}
       {{- end }}
+      {{- if $gas.signer.enabled }}
+      serviceAccountName: {{ $.Release.Name }}-gas-session
+      {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       # GAS's own accounts, one per container as its installer makes them, share this group for their sockets.
@@ -240,6 +252,23 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       initContainers:
+        {{- if $gas.signer.enabled }}
+        # The host key's public key, from this host's signer, which GAS checks each signature against.
+        - name: ledger-key
+          image: {{ $gas.image }}
+          command:
+            - python3
+            - -c
+            - import os, urllib.request; open("/var/lib/gas-ledger-key/public.pem", "wb").write(urllib.request.urlopen(os.environ["GAS_SIGNER_URL"] + "/public-key", timeout=30).read())
+          env:
+            - {name: GAS_SIGNER_URL, value: {{ $signerURL | quote }}}
+          securityContext:
+            runAsUser: 64010
+            runAsGroup: 64010
+            {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
+          volumeMounts:
+            - {name: ledger-key, mountPath: /var/lib/gas-ledger-key}
+        {{- end }}
         - name: l8s-key
           image: {{ $gas.keySidecar.image }}
           restartPolicy: Always
@@ -280,6 +309,11 @@ spec:
               "AXIS_POLICY_DIR" "/opt/gas/stack/platforms/halo"
               "AXIS_POLICY" "/opt/gas/stack/platforms/halo/axis-policy-readonly.yaml"
               "LEDGER_SNAPSHOT_DIR" "/var/lib/gas-broker/snapshots"
+              "LEDGER_TPM_HANDLE" $gas.signer.keyHandle
+              "LEDGER_TPM_AUTH_FILE" "/etc/gas/ledger-key.auth"
+              "LEDGER_TPM_PUBKEY_FILE" "/var/lib/gas-ledger-key/public.pem"
+              "GAS_SIGNER_URL" $signerURL
+              "GAS_SIGNER_TOKEN_FILE" "/var/run/secrets/gas-signer/token"
               "PATH" "/opt/gas/bin:/usr/bin:/bin" }}
             {{- if $production }}
             {{- $_ := merge $broker (dict "GAS_PROFILE" "production" "LEDGER_SIGNER" "tpm" "LEDGER_WITNESS_URL" $gas.witness.url "LEDGER_WITNESS_PUBKEY_FILE" "/etc/gas/witness/public.pem" "GAS_AUTHORITY_MANIFEST" "/etc/gas/authority/manifest.json" "GAS_AUTHORITY_ANCHORS" "/etc/gas/authority/anchors.json") }}
@@ -294,6 +328,11 @@ spec:
           volumeMounts:
             - {name: run, mountPath: /run/gas}
             - {name: ledger, mountPath: /var/lib/gas-broker}
+            {{- if $gas.signer.enabled }}
+            - {name: config, mountPath: /etc/gas/ledger-key.auth, subPath: ledger-key.auth, readOnly: true}
+            - {name: ledger-key, mountPath: /var/lib/gas-ledger-key, readOnly: true}
+            - {name: signer-token, mountPath: /var/run/secrets/gas-signer, readOnly: true}
+            {{- end }}
             - {name: tmp, mountPath: /tmp}
             {{- if $production }}
             - {name: witness, mountPath: /etc/gas/witness, readOnly: true}
@@ -460,6 +499,16 @@ spec:
               - {key: manifest.json, path: manifest.json}
               - {key: anchors.json, path: anchors.json}
         {{- end }}
+        {{- if $gas.signer.enabled }}
+        - {name: ledger-key, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+        - name: signer-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: gas-signer
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
         - name: ledger
           persistentVolumeClaim:
             claimName: {{ $name }}-ledger
@@ -492,6 +541,16 @@ spec:
               {{- include "l8s.gatewaySelectorLabels" $ | nindent 14 }}
       ports:
         - {protocol: TCP, port: https}
+    {{- if $gas.signer.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: l8s
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+              app.kubernetes.io/component: gas-signer
+      ports:
+        - {protocol: TCP, port: 13500}
+    {{- end }}
     - to:
         - namespaceSelector: {}
           podSelector:
