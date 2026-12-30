@@ -163,7 +163,7 @@ impl Gateway {
         let Dispatched { guard, engine, slot } = self
             .dispatched(&key, &model, &caller, held + kept, &mut opened, guard)
             .await?;
-        self.remember(opened.session.clone(), engine.deployment.clone());
+        let used = self.remember(opened.session.clone(), engine.deployment.clone());
         let named = format!("user.{}", engine.deployment);
         let sent = match form {
             Some(checked) => checked.body_for(&named),
@@ -248,7 +248,7 @@ impl Gateway {
             let end = move |ended: Ended| {
                 metrics.duration(route.as_str(), arrived.elapsed(), trace_id);
                 if let Some(counted) = ended.prompt_cache {
-                    metrics.prompt_cached(&deployment, sticky.lock().read_again(&session, counted));
+                    metrics.prompt_cached(&deployment, sticky.lock().read_again(&session, used, counted));
                 }
                 if let Some(first) = ended.first_output.filter(|_| succeeded) {
                     metrics.first_token(agent, first - arrived, trace_id);
@@ -301,7 +301,7 @@ impl Gateway {
                 })?
                 .to_bytes();
             if let Some(counted) = fields::prompt_cache(&answer) {
-                let read_again = self.sticky.lock().read_again(&opened.session, counted);
+                let read_again = self.sticky.lock().read_again(&opened.session, used, counted);
                 self.metrics.prompt_cached(&engine.deployment, read_again);
             }
             let answer = match fields::for_client(&answer, &requested, &namespaced) {

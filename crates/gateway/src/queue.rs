@@ -490,8 +490,11 @@ impl Ticket {
 
 impl Drop for Ticket {
     fn drop(&mut self) {
-        // Out of the queue first; a slot granted already goes back as `granted` drops, unlocked.
+        // Out of the queue first; a slot granted already goes back unlocked, with its lease.
         self.queue.0.lock().waiters.remove(&self.turn.number);
+        if let Ok(slot) = self.granted.try_recv() {
+            slot.forfeit();
+        }
     }
 }
 

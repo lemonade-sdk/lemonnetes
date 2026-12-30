@@ -458,3 +458,21 @@ async fn people_run_at_once_beyond_the_leases_and_leave_agents_theirs() {
     );
     assert_eq!(queue.leases(), BTreeMap::from([("a".to_owned(), 1)]));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_request_that_leaves_with_its_slot_untaken_leaves_no_lease() {
+    let queue = Queue::new(Limits {
+        slots: 2,
+        kept: 0,
+        waiting: 8,
+        aging: AGING,
+        lease: LEASE,
+    });
+    let _alice = ask(&queue, "alice", Agent, 1).try_slot().unwrap();
+    drop(ask(&queue, "bob", Agent, 1));
+    assert_eq!(
+        queue.leases(),
+        BTreeMap::from([("a".to_owned(), 1)]),
+        "bob's went with him"
+    );
+}

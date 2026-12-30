@@ -352,6 +352,33 @@ async fn a_request_refused_once_granted_a_slot_leaves_no_lease_behind() {
 }
 
 #[tokio::test]
+async fn a_request_whose_engine_went_once_granted_a_slot_leaves_no_lease_behind() {
+    let (mut world, engine) = World::alice();
+    let mut batch = session(&objects(0).0, OTHER_KEY, "finance");
+    batch.spec.class = Class::Background;
+    let mut agent = objects(0).1;
+    agent.spec.class = Class::Agent;
+    put(&mut world.sessions, batch);
+    put(&mut world.sessions, agent);
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        hold: Duration::from_millis(100),
+        ..config()
+    });
+    let (first, streaming) = stream(&gateway, &engine, OTHER_KEY).await;
+    let refused = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    waits_at(&gateway, ENGINES[0]).await;
+    // Gone before control's update reaches the waiting request.
+    world
+        .deployments
+        .apply_watcher_event(&watcher::Event::Delete(objects(0).3));
+    end(first, streaming).await;
+    let response = refused.await.unwrap().unwrap();
+    assert!(!response.status().is_success(), "{}", response.status());
+    assert!(gateway.queue.leases().is_empty(), "{:?}", gateway.queue.leases());
+}
+
+#[tokio::test]
 async fn a_waiting_request_goes_to_whichever_of_its_engines_frees_a_slot_first() {
     for frees in [0, 1] {
         let (world, engines) = World::hosts(2);
@@ -404,6 +431,21 @@ async fn a_waiting_session_keeps_its_cache_engine() {
     let (call, sent) = busy[home].take().unwrap();
     ok(call, sent).await;
     ok(waits, engines[home].take().await).await;
+}
+
+#[test]
+fn an_answer_that_ends_after_a_later_one_of_its_session_neither_counts_nor_moves_its_last_prompt() {
+    let mut sticky = Sticky::default();
+    let counted = |cached, prompt| PromptCache { cached, prompt };
+    let first = sticky.remember("a".to_owned(), "engine-a".to_owned(), 3);
+    let second = sticky.remember("a".to_owned(), "engine-a".to_owned(), 3);
+    assert!(!sticky.read_again("a", second, counted(0, 4000)), "nothing before it");
+    assert!(!sticky.read_again("a", first, counted(0, 2000)), "older: ignored");
+    let third = sticky.remember("a".to_owned(), "engine-a".to_owned(), 3);
+    assert!(
+        sticky.read_again("a", third, counted(1500, 4100)),
+        "against the second's 4,000"
+    );
 }
 
 #[test]

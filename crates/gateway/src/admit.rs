@@ -42,8 +42,9 @@ pub(crate) struct Sticky {
     uses: VecDeque<(String, u64)>,
     next: u64,
     sessions: HashMap<String, usize>,
-    /// By session, the prompt tokens of its last request whose answer said what the cache served.
-    prompts: HashMap<String, u64>,
+    /// By session, the use and prompt tokens of its latest request sent whose answer said what the
+    /// cache served.
+    prompts: HashMap<String, (u64, u64)>,
 }
 
 impl Sticky {
@@ -51,7 +52,8 @@ impl Sticky {
         self.engines.get(session).map(|(deployment, _)| deployment)
     }
 
-    fn remember(&mut self, session: String, deployment: String, limit: usize) {
+    /// Records `session`'s request sent to `deployment`, and returns its use.
+    fn remember(&mut self, session: String, deployment: String, limit: usize) -> u64 {
         let used = self.next;
         self.next += 1;
         *self.sessions.entry(deployment.clone()).or_default() += 1;
@@ -77,16 +79,22 @@ impl Sticky {
             self.uses
                 .retain(|(session, at)| engines.get(session).is_some_and(|(_, last)| last == at));
         }
+        used
     }
 
-    /// Whether the cache served under half of the prompt `session` last sent, so the engine read
-    /// it again; and keeps this one's for the next.
-    pub(crate) fn read_again(&mut self, session: &str, counted: PromptCache) -> bool {
+    /// Whether the cache served under half of the prompt `session` sent before its request `used`,
+    /// so the engine read it again; and keeps this one's for the next. An answer that ends after a
+    /// later request's counts neither.
+    pub(crate) fn read_again(&mut self, session: &str, used: u64, counted: PromptCache) -> bool {
         if !self.engines.contains_key(session) {
             return false;
         }
-        let last = self.prompts.insert(session.to_owned(), counted.prompt);
-        last.is_some_and(|last| counted.cached.saturating_mul(2) < last)
+        let last = self.prompts.get(session).copied();
+        if last.is_some_and(|(at, _)| at > used) {
+            return false;
+        }
+        self.prompts.insert(session.to_owned(), (used, counted.prompt));
+        last.is_some_and(|(_, last)| counted.cached.saturating_mul(2) < last)
     }
 
     fn leave(&mut self, deployment: &str) {
@@ -259,8 +267,8 @@ impl Gateway {
         }
     }
 
-    pub(crate) fn remember(&self, session: String, deployment: String) {
-        self.sticky.lock().remember(session, deployment, STICKY_SESSIONS);
+    pub(crate) fn remember(&self, session: String, deployment: String) -> u64 {
+        self.sticky.lock().remember(session, deployment, STICKY_SESSIONS)
     }
 
     pub(crate) async fn open_held(
@@ -432,7 +440,7 @@ impl Gateway {
                 Err(ErrorReply {
                     denial: Some(denial), ..
                 }) if denial.engine_unavailable() => {
-                    drop(slot);
+                    slot.forfeit();
                     opened.candidates = match self.reread(key, model, until).await {
                         Ok(ready) => ready,
                         Err(refusal) => return Err(guard.refuse(refusal)),
