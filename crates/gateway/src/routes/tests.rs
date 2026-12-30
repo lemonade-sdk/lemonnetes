@@ -10,6 +10,8 @@ use http::header::{
 };
 use http::{HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Empty, Full};
+use kube::runtime::reflector::ObjectRef;
+use kube::runtime::watcher;
 use serde_json::{Value, json};
 
 use crate::admit::ENGINE_WAITING;
@@ -750,7 +752,20 @@ async fn lemonades_health_route_answers_its_version_and_only_the_models_the_key_
         ("alice", "finance", &["l8s-a"]),
         ("bob", "legal", &["l8s-b"]),
     ];
-    let (world, engines) = World::labels(&["finance", "legal"], people, false);
+    let (mut world, engines) = World::labels(&["finance", "legal"], people, false);
+    // The other label's engine serves a model of its own.
+    let mut other = objects(0).2;
+    other.metadata = meta("qwen3-4b");
+    other.spec.name = "Qwen3-4B".to_owned();
+    other.spec.approved_for = vec!["legal".to_owned()];
+    put(&mut world.models, other);
+    let mut legal = world
+        .deployments
+        .as_reader()
+        .get(&ObjectRef::new("engine-legal").within(NAMESPACE))
+        .unwrap();
+    Arc::make_mut(&mut legal).spec.model = "qwen3-4b".to_owned();
+    put(&mut world.deployments, (*legal).clone());
     let gateway = world.gateway(config());
     // Lemonade's own answer names every label's engine; the gateway's names none of them.
     let lemonade = r#"{"status":"ok","version":"2026.52.0","model_loaded":"user.engine-legal","all_models_loaded":[{"model_name":"user.engine-legal","checkpoint":"secret","recipe_options":{"ctx_size":8192}},{"model_name":"user.engine-finance","checkpoint":"secret","type":"llm","recipe":"llamacpp","pid":7,"recipe_options":{"ctx_size":65536,"llamacpp_args":"secret"},"parallel":{"requests":4,"kv":"per_request","context_tokens":16384,"slots":"secret"}}],"max_models":{"llm":2}}"#;
@@ -772,6 +787,10 @@ async fn lemonades_health_route_answers_its_version_and_only_the_models_the_key_
         asked.json(lemonade).await;
         let (status, body) = call.await.unwrap();
         assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        assert!(
+            !body.contains("Qwen3-4B") && !body.contains("legal"),
+            "{path}: {body}"
+        );
         let body: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(
             body,
@@ -790,4 +809,68 @@ async fn lemonades_health_route_answers_its_version_and_only_the_models_the_key_
         .body(Empty::<Bytes>::new())
         .unwrap();
     assert_eq!(called(&gateway, unkeyed).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_key_closed_while_lemonade_answers_its_health_gets_the_refusal() {
+    let (mut world, engine) = World::alice();
+    let gateway = world.gateway(config());
+    let request = Request::get("/api/v1/health")
+        .header(AUTHORIZATION, format!("Bearer {KEY}"))
+        .body(Empty::<Bytes>::new())
+        .unwrap();
+    let call = tokio::spawn({
+        let gateway = gateway.clone();
+        async move { called(&gateway, request).await }
+    });
+    let asked = engine.take().await;
+    world
+        .sessions
+        .apply_watcher_event(&watcher::Event::Delete(objects(0).1));
+    asked
+        .json(r#"{"status":"ok","version":"2026.52.0","all_models_loaded":[]}"#)
+        .await;
+    let (status, body) = call.await.unwrap();
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert!(!body.contains("Qwen3-0.6B"), "{body}");
+}
+
+#[tokio::test]
+async fn a_lemonade_that_fails_its_health_is_asked_once_for_all_its_models() {
+    let (mut world, engine) = World::alice();
+    let mut second = objects(0).2;
+    second.metadata = meta("qwen3-4b");
+    second.spec.name = "Qwen3-4B".to_owned();
+    put(&mut world.models, second);
+    let mut on_it = objects(engine.port()).3;
+    on_it.metadata = meta("engine-finance-4b");
+    on_it.spec.model = "qwen3-4b".to_owned();
+    put(&mut world.deployments, on_it);
+    let both = ["engine-finance", "engine-finance-4b"].map(str::to_owned);
+    world
+        .control
+        .registrations([(engine.address(), Some(BTreeSet::from(both)))]);
+    let gateway = world.gateway(config());
+    let request = Request::get("/v1/health")
+        .header(AUTHORIZATION, format!("Bearer {KEY}"))
+        .body(Empty::<Bytes>::new())
+        .unwrap();
+    let call = tokio::spawn({
+        let gateway = gateway.clone();
+        async move { called(&gateway, request).await }
+    });
+    engine
+        .take()
+        .await
+        .answer(500, "application/json", "{}")
+        .await;
+    let again = tokio::time::timeout(Duration::from_secs(1), async {
+        let listener = tokio::net::TcpListener::from_std(engine.0.try_clone().unwrap()).unwrap();
+        listener.accept().await.is_ok()
+    });
+    assert!(
+        again.await.is_err(),
+        "the failed Lemonade was asked again for its other model"
+    );
+    assert_eq!(call.await.unwrap().0, StatusCode::SERVICE_UNAVAILABLE);
 }

@@ -424,6 +424,14 @@ impl Gateway {
             loaded.push(entry);
         }
         let version = version.ok_or_else(Refusal::not_ready)?;
+        // Read again, as an answer is held at its end: a key closed or narrowed while Lemonade
+        // answered is refused, and a model it may no longer use is left out.
+        let now = self.control.list_models(key, trace_id)?;
+        loaded.retain(|entry| {
+            now.models
+                .iter()
+                .any(|m| entry["model_name"] == m.name.as_str())
+        });
         let body = json!({"status": "ok", "version": version, "all_models_loaded": loaded});
         Ok(full(StatusCode::OK, "application/json", body.to_string()))
     }
