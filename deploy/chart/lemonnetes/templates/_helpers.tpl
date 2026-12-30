@@ -181,6 +181,17 @@ gpuSharing, none: the pods claim the GPU from its DeviceClass instead. */}}
 {{- if $.Values.hostKinds }}
 {{- fail "gpuSharing serves one host for now; with hostKinds, give each kind its devices instead" }}
 {{- end }}
+{{- $class := . }}
+{{- range $names := $.Values.resources | default dict }}
+{{- range $name, $quantity := $names | default dict }}
+{{- if not (or (has $name (list "cpu" "memory" "ephemeral-storage")) (hasPrefix "hugepages-" $name) (regexMatch "^[-+]?(0+([.]0*)?|[.]0+)([eE][-+]?[0-9]+|[A-Za-z]*)$" (toString $quantity))) }}
+{{- fail (printf "gpuSharing claims the GPU from DeviceClass %s, and resources requests %s from a device plugin too, which would hand the same GPU out twice: remove it from resources" $class $name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and (not $.Values.gateway.enabled) $.Values.models }}
+{{- fail "gpuSharing sizes the claim from the engines, which the chart sets only with the gateway; without it, Lemonade loads models as it's asked, so turn the gateway on" }}
+{{- end }}
 {{- if hasKey ($.Values.gpuSharing.requests | default dict) "memory" }}
 {{- fail "gpuSharing.requests sets memory, which the chart counts from the engines" }}
 {{- end }}

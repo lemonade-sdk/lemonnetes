@@ -15,7 +15,7 @@ Let Lemonade's pod and another team's pod share one AMD GPU, each claiming part 
 
 - Lemonnetes on one host, from `l8s install`, on K3s with Kubernetes 1.36 or later, where consumable capacity is on by default.
 - Docker, to build the driver's image, and a checkout of this repository.
-- Not with `hostKinds`, nor on Windows: the chart claims a GPU this way on one host for now.
+- The gateway on, since the claim's size comes from its engines; not with `hostKinds`, nor on Windows: the chart claims a GPU this way on one host for now.
 
 ## Build the driver's image
 
