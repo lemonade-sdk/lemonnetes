@@ -180,7 +180,7 @@ l8s chat --user bob --list
 
 The list is empty, since no engine serves `legal` yet.
 
-Give `legal` an engine. In a text editor, save this as `engines.yaml`, in the folder your terminal is in. Its two engines replace the default ones: Qwen3-4B-Instruct-2507-GGUF for `public`, and Qwen3-0.6B-GGUF for `legal`. `ctxSize` is how many tokens, pieces of words, one request may hold:
+Give `legal` an engine. In a text editor, save this as `engines.yaml`, in the folder your terminal is in. Its two engines replace the default ones: Qwen3-4B-Instruct-2507-GGUF for `public`, and Qwen3-0.6B-GGUF for `legal`. `ctxSize` is how many tokens, pieces of words, one request may hold. On the CPU, an engine without one gets 4,096, so agents such as Claude Code need an engine declared with 16,384 or more ([Size engines](models.md#size-engines)):
 
 ```yaml
 engines:

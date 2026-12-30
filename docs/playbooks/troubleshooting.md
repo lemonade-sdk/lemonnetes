@@ -95,11 +95,11 @@ Good to know:
 
 ### `helm rollback --wait` times out with "Service lemonade-lemonade has no ready endpoint"
 
-A chart before 0.2.0 made that revision, which leaves Lemonade stopped until a Job that runs after Helm's wait starts it. **Fix:** roll back without `--wait`, which ends with Lemonade serving.
+A chart before 0.1.0-alpha.1 made that revision, which leaves Lemonade stopped until a Job that runs after Helm's wait starts it. **Fix:** roll back without `--wait`, which ends with Lemonade serving.
 
 ### `helm install --wait` fails with "PVC is not Bound", or times out on the models' volume or a ModelDeployment
 
-With several hosts, Helm 3, or a chart before 0.2.0, an install's download runs only after Helm stops waiting. On K3s's and kind's default storage, a volume binds when a pod first uses it. **Fix:** install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
+With several hosts, Helm 3, or a chart before 0.1.0-alpha.1, an install's download runs only after Helm stops waiting. On K3s's and kind's default storage, a volume binds when a pod first uses it. **Fix:** install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
 
 ```bash
 helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values
