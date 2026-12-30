@@ -44,7 +44,7 @@ impl fmt::Display for Fits {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{}, then say what the download fetches, and stop unless the models' files fit the models' volume",
+            "delete each of the release's Tools whose server, capabilities, approvedFor, isolation, or tools the upgrade changes, as Helm renders it on the client, since a Tool never changes them in place; then {}, then say what the download fetches, and stop unless the models' files fit the models' volume",
             self.dry_run
         )?;
         if let Some(disk) = &self.disk {
@@ -782,6 +782,8 @@ impl Fits {
     /// Says what the download fetches, and refuses models past their volume or the disk under it,
     /// or a memory request past every Node's, saying what each needs and has.
     pub async fn check(&self, client: Client, settings: &Settings) -> Result<(), String> {
+        // Before the server's dry run, which a Tool whose fixed fields change fails.
+        crate::plan::replace_tools(client.clone(), &settings.namespace, &self.dry_run).await?;
         let (program, args) = self.dry_run.argv.split_first().ok_or("no helm")?;
         let output = Command::new(program)
             .args(args)

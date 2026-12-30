@@ -13,12 +13,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
-use control::crd::{ModelDeployment, Session, Tool};
+use control::crd::{ModelDeployment, Session, Tool, ToolSpec};
 use k8s_openapi::ByteString;
 use k8s_openapi::api::apps::v1::{DaemonSet, Deployment, StatefulSet};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
-use kube::api::{ApiResource, DynamicObject, ListParams, ObjectMeta, Patch, PatchParams};
+use kube::api::{ApiResource, DeleteParams, DynamicObject, ListParams, ObjectMeta, Patch, PatchParams};
 use kube::runtime::wait::await_condition;
 use kube::{Api, Client};
 use serde::de::DeserializeOwned;
@@ -1753,6 +1753,103 @@ async fn unreadable(client: &Client, namespace: &str) -> Result<Vec<String>, Str
     Ok(refusals(failing::<Session>(&sessions), failing::<Tool>(&tools)))
 }
 
+/// The fields of a Tool that never change in place, which change from `live` to `rendered`, each
+/// as "field changes from … to …".
+fn fixed_changes(live: &ToolSpec, rendered: &ToolSpec) -> Vec<String> {
+    let list = |items: Vec<&str>| format!("[{}]", items.join(", "));
+    let shown = |spec: &ToolSpec| {
+        [
+            (
+                "server",
+                format!("{}:{}{}", spec.server.service_name, spec.server.port, spec.server.path),
+            ),
+            ("capabilities.internet", spec.capabilities.internet.to_string()),
+            (
+                "approvedFor",
+                list(spec.approved_for.iter().map(String::as_str).collect()),
+            ),
+            ("isolation", format!("{:?}", spec.isolation)),
+            ("tools", list(spec.tools.iter().map(|t| t.name.as_str()).collect())),
+        ]
+    };
+    shown(live)
+        .into_iter()
+        .zip(shown(rendered))
+        .filter(|((_, was), (_, will))| was != will)
+        .map(|((field, was), (_, will))| format!("{field} changes from {was} to {will}"))
+        .collect()
+}
+
+/// Deletes each of the release's Tools whose fixed fields the upgrade `dry_run` renders, a server
+/// dry run, would change, which a Tool never does in place, so the upgrade creates it again.
+/// Helm renders it on the client for this, where the chart's own refusal of such a change, by its
+/// lookup, finds nothing.
+pub async fn replace_tools(client: Client, namespace: &str, dry_run: &Run) -> Result<(), String> {
+    let tools: Api<Tool> = Api::namespaced(client, namespace);
+    let live = match tools.list(&ListParams::default()).await {
+        Ok(listed) => listed.items,
+        // No such kind yet, as before a first install.
+        Err(kube::Error::Api(status)) if status.is_not_found() => return Ok(()),
+        Err(e) => return Err(format!("reading the Tools in {namespace}: {e}")),
+    };
+    if live.is_empty() {
+        return Ok(());
+    }
+    let mut client_side = dry_run.clone();
+    for arg in &mut client_side.argv {
+        if arg == "--dry-run=server" {
+            "--dry-run=client".clone_into(arg);
+        }
+    }
+    let (program, args) = client_side.argv.split_first().ok_or("no helm")?;
+    let output = Command::new(program)
+        .args(args)
+        .output()
+        .map_err(|e| format!("{program}: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "{client_side} failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let (manifests, _) = crate::cluster::fits::rendered(&output.stdout)?;
+    for manifest in manifests
+        .iter()
+        .filter(|m| m.get("kind").and_then(Value::as_str) == Some("Tool"))
+    {
+        let Some(name) = manifest.pointer("/metadata/name").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some(spec) = manifest
+            .get("spec")
+            .and_then(|spec| serde_json::from_value::<ToolSpec>(spec.clone()).ok())
+        else {
+            continue;
+        };
+        let Some(was) = live.iter().find(|t| t.metadata.name.as_deref() == Some(name)) else {
+            continue;
+        };
+        let changes = fixed_changes(&was.spec, &spec);
+        if changes.is_empty() {
+            continue;
+        }
+        let why = changes.join(", and ");
+        match tools.delete(name, &DeleteParams::default()).await {
+            Ok(_) => eprintln!(
+                "l8s: deleting Tool {name}, whose {why}, which a Tool never does in place; the upgrade creates it again"
+            ),
+            Err(kube::Error::Api(status)) if status.is_not_found() => {}
+            Err(kube::Error::Api(status)) if status.is_forbidden() => {
+                return Err(format!(
+                    "Tool {name}'s {why}, which a Tool never does in place, and you may not delete it: ask a cluster admin to run kubectl delete tool {name} -n {namespace}, then run l8s install again"
+                ));
+            }
+            Err(e) => return Err(format!("deleting Tool {name}: {e}")),
+        }
+    }
+    Ok(())
+}
+
 /// Every object of `resource` on the cluster, or, for someone who may list them only in
 /// `namespace`, the release's, those there.
 async fn listed(client: &Client, resource: ApiResource, namespace: &str) -> Result<Vec<DynamicObject>, String> {
@@ -1906,6 +2003,41 @@ mod tests {
             refusals(failing::<Session>(&sessions), 0),
             [
                 "1 Sessions were issued by an earlier version, and this one can't read them, so the gateway would refuse every request: delete them with kubectl delete sessions.l8s.lemonade-server.ai -A --all, then issue new keys after the upgrade with l8s key create"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_chart_tool_whose_fixed_fields_change_is_named_with_each_change() {
+        let spec = |approved: &[&str], port: i32, path: Option<&str>| -> ToolSpec {
+            let mut server = json!({"serviceName": "lemonade-code-runner", "port": port});
+            if let Some(path) = path {
+                server["path"] = json!(path);
+            }
+            serde_json::from_value(json!({
+                "server": server,
+                "capabilities": {"internet": false},
+                "approvedFor": approved,
+                "isolation": "PerCall",
+                "tools": [{"name": "run", "description": "Runs a program.", "inputSchema": {"type": "object"}}]
+            }))
+            .unwrap()
+        };
+        // The API server defaults the path the chart leaves out.
+        let live = spec(&["finance"], 8080, Some("/mcp"));
+        assert_eq!(
+            fixed_changes(&live, &spec(&["finance"], 8080, None)),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            fixed_changes(&live, &spec(&[], 8080, None)),
+            ["approvedFor changes from [finance] to []"]
+        );
+        assert_eq!(
+            fixed_changes(&live, &spec(&[], 9090, None)),
+            [
+                "server changes from lemonade-code-runner:8080/mcp to lemonade-code-runner:9090/mcp",
+                "approvedFor changes from [finance] to []"
             ]
         );
     }
