@@ -13,8 +13,7 @@ args = parser.parse_args()
 
 with open(args.requests, encoding="utf-8") as file:
     requests = [
-        (float(start), float(end), code)
-        for start, end, code in (line.split() for line in file if line.strip())
+        (float(start), float(end), code) for start, end, code in (line.split() for line in file if line.strip())
     ]
 with open(args.marks, encoding="utf-8") as file:
     marks = {name: float(at) for name, at in (line.split() for line in file)}
@@ -56,16 +55,12 @@ for start, end, code in switch:
 if run is not None:
     windows.append(run)
 if len(windows) > 2:
-    problems.append(
-        f"the switch failed requests in {len(windows)} separate runs, more than its two pauses"
-    )
+    problems.append(f"the switch failed requests in {len(windows)} separate runs, more than its two pauses")
 
 print("### Serving one host, then two, then one again")
 print(f"- Requests: {len(requests)}.")
 if "switch" in marks:
-    slowest = max(
-        (end - start for start, end, code in switch if code == "200"), default=0
-    )
+    slowest = max((end - start for start, end, code in switch if code == "200"), default=0)
     print(
         f"- The switch to several hosts took {marks['switched'] - marks['switch']:.0f} s, with {len(switch)} requests."
     )

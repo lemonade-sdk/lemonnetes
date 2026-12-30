@@ -283,9 +283,7 @@ l8s: kernel.yama.ptrace_scope is 0, so an engine could read another engine's mem
 
 ## AI tools
 
-Much of Lemonnetes's code is written with AI coding agents. A maintainer reviews and merges every change, and every change passes the [tests](#tests).
-
-You may use AI tools under the same rules, and under [Lemonade's AI content policy](https://github.com/lemonade-sdk/lemonade/blob/main/docs/dev/ai-content-policy.md), which Lemonnetes follows. Write your issues, discussions, pull request descriptions, comments, and Discord messages yourself. You're responsible for the code you submit: understand it, review the full diff yourself, remove unrelated or unnecessary changes, and test it locally where you can. Credit the tool with a `Co-Authored-By:` trailer.
+Much of Lemonnetes's code is written with AI coding agents, and you may use them too, under the [AI policy](GOVERNANCE.md#ai-use): credit the tool, read the full diff yourself, and show what you ran. A maintainer reviews and merges every change, and every change passes the [tests](#tests).
 
 ## Tests
 
@@ -304,7 +302,7 @@ A run that fails on its first attempt runs once more on its own, by [retry.yml](
 
 - **Comments:** Lemonade's [comment check](https://github.com/lemonade-sdk/lemonade/blob/main/tools/check_comment_slop.py) on changed lines.
 - **The model catalog:** [catalog.py](scripts/catalog.py) writes it unchanged from its recorded inputs, offline.
-- **Monitoring and agents:** promtool tests of the alerts', dashboard's, and recording rules' queries; Terraform's checks of the agents template; and Claude Code's permissions in the workspace image.
+- **Monitoring and agents:** promtool tests of the alerts', dashboard's, and recording rules' queries; Terraform's checks of the agents template; Claude Code's and Codex's permissions in the workspace image; and Codex's and Claude Code's answers through the gateway in the demo's run.
 - **Versions and platforms:** the Rust that rust-toolchain.toml pins, the oldest Helm `l8s` takes, and the CLI natively on Windows, on x64 and Arm, and on macOS on Arm. Also the crates' licenses, advisories, and notices.
 - **Fuzzing:** a minute of [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) on each of the gateway's [fuzz targets](../crates/gateway/fuzz/fuzz_targets), from the seeds its tests gave, uploading any input that fails.
 - **Mutants:** [cargo-mutants](https://mutants.rs) on the Rust the pull request changes, in a shard for each 20 of its mutants, up to 24, by [mutants.sh](scripts/mutants.sh), with [nextest](https://nexte.st); nightly, on a sixth of all of it in turn, in eight, so on all of it every six nights. It reports, without failing, each change to the code that no test notices, in the job's summary and as annotations, since some are reachable only from a cluster. [mutants.toml](../crates/.cargo/mutants.toml) leaves out test code and code no output reaches.
@@ -345,7 +343,7 @@ These jobs run steps as written, with the pull request's chart and CLI, checking
 - **[The demo playbook](../docs/playbooks/run-the-demo.md):** on kind, then the [agents playbook](../docs/playbooks/agents-with-coder.md)'s Give a person an agent and Uninstall.
 - **[The upgrade playbook](../docs/playbooks/upgrade.md#upgrade-in-place):** its in-place steps, in PowerShell, from the latest release.
 - **Several hosts:** the playbook's [Set up the hosts](../docs/playbooks/several-hosts.md#set-up-the-hosts), steps 1 to 4, on hosts in containers, one behind ufw.
-- **[The blueprints](../docs/playbooks/blueprints/README.md#the-blueprints):** on kind, with a small model, in bash, then in PowerShell 7 on Linux, checked with bob's key. Pull requests run MRI analysis, agentic RAG, AutoGen Studio, and chat; the other eight run nightly.
+- **[The blueprints](../docs/playbooks/blueprints/README.md#the-blueprints):** on kind, with a small model, in bash, then in PowerShell 7 on Linux, checked with bob's key. Pull requests run MRI analysis, agentic RAG, AutoGen Studio, and chat; seven others run nightly. PDF to podcast runs in neither, since its outline takes Qwen3-4B more than the engine's 600 s on a runner.
 
 ### The build, and its cache
 
@@ -372,7 +370,7 @@ Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) 
   - **In [release.yml](workflows/release.yml):** Helm, Xcode, cargo-deny, and Scoop's installer.
   - **In [check.yml](workflows/check.yml):** `HELM3_MINIMUM`, the oldest Helm the chart takes, with [the playbook's requirements](../docs/playbooks/lemonade-on-kubernetes.md#requirements); and `HELM_VERSION` with [helm.rs](../crates/cli/src/cluster/helm.rs)'s pinned archives, which l8s fetches.
   - **In the gateway's [Dockerfile](../crates/Dockerfile):** Rust's version, with each bump of rust-toolchain.toml; zig, cargo-zigbuild, cargo-auditable, cargo-chef, and cargo-about.
-  - **In the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile):** Helm, typos, Claude Code, and the Debian snapshot, which the [test workspace's](../tests/e2e/workspace/Dockerfile) matches.
+  - **In the agents workspace's [Dockerfile](../deploy/coder/claude-code/Dockerfile):** Helm, typos, Claude Code, Codex, and the Debian snapshot, which the [test workspace's](../tests/e2e/workspace/Dockerfile) matches.
   - **In the slim Lemonade image's [Dockerfile](../deploy/lemonade/Dockerfile):** `SNAPSHOT`, Debian's archive date, once Debian fixes a HIGH or CRITICAL vulnerability; the Mesa source RADV is built from; and [its sources.txt](../deploy/lemonade/sources.txt). Dependabot moves its `FROM` images.
   - **In each blueprint's image folder, under [deploy/blueprints](../deploy/blueprints):** the base images' tags; the Debian snapshot, once Debian fixes a HIGH or CRITICAL vulnerability; and the Python requirements and npm lockfiles, made as each Dockerfile's comment says. Dependabot moves the base images' digests.
   - **In [sources.txt](../deploy/docs-fetch/sources.txt):** the sources of the docs fetcher's copyleft code, with each change of its lxml or base image.

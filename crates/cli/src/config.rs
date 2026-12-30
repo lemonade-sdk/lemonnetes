@@ -71,14 +71,12 @@ pub enum K3sOrigin {
 impl File {
     pub fn read(path: &Path) -> Result<Self, String> {
         match fs::read(path) {
-            Ok(bytes) => {
-                serde_json::from_slice(&bytes).map_err(|e| {
-                    format!(
-                        "{}: {e}; if an earlier l8s wrote it, delete that setting, or the file, and run l8s again",
-                        path.display()
-                    )
-                })
-            }
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
+                format!(
+                    "{}: {e}; if an earlier l8s wrote it, delete that setting, or the file, and run l8s again",
+                    path.display()
+                )
+            }),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
@@ -181,24 +179,16 @@ impl Settings {
     /// Each setting from `flags`, which clap takes from the command line, then from `L8S_*`
     /// variables, else from `file`, else the default; an empty one counts as unset.
     pub fn resolve(flags: Flags, file: File, dirs: Dirs) -> Self {
-        let text = |given: Option<String>, saved: &Option<String>| {
-            given.filter(|v| !v.is_empty()).or_else(|| saved.clone())
-        };
+        let text =
+            |given: Option<String>, saved: &Option<String>| given.filter(|v| !v.is_empty()).or_else(|| saved.clone());
         let path = |given: Option<PathBuf>, saved: &Option<PathBuf>| {
-            given
-                .filter(|v| !v.as_os_str().is_empty())
-                .or_else(|| saved.clone())
+            given.filter(|v| !v.as_os_str().is_empty()).or_else(|| saved.clone())
         };
-        let as_groups: Vec<String> = flags
-            .as_groups
-            .into_iter()
-            .filter(|g| !g.is_empty())
-            .collect();
+        let as_groups: Vec<String> = flags.as_groups.into_iter().filter(|g| !g.is_empty()).collect();
         Self {
             kubeconfig: path(flags.kubeconfig, &file.kubeconfig),
             context: text(flags.context, &file.context),
-            namespace: text(flags.namespace, &file.namespace)
-                .unwrap_or_else(|| NAMESPACE.to_owned()),
+            namespace: text(flags.namespace, &file.namespace).unwrap_or_else(|| NAMESPACE.to_owned()),
             release: text(flags.release, &file.release).unwrap_or_else(|| RELEASE.to_owned()),
             chart: text(flags.chart, &file.chart),
             chart_version: text(flags.chart_version, &file.chart_version),
@@ -232,11 +222,7 @@ impl Settings {
         )?;
         Ok(Chart {
             reference: RELEASED_CHART.to_owned(),
-            version: Some(
-                self.chart_version
-                    .clone()
-                    .unwrap_or_else(|| release.to_owned()),
-            ),
+            version: Some(self.chart_version.clone().unwrap_or_else(|| release.to_owned())),
             named: false,
         })
     }
@@ -263,11 +249,7 @@ impl Settings {
         let client = Client::try_from(config).map_err(|e| e.to_string())?;
         // Anyone may read the version, so this fails only for a cluster that doesn't answer, or
         // answers nothing within 10 s.
-        let asked = tokio::time::timeout(
-            std::time::Duration::from_secs(10),
-            client.apiserver_version(),
-        )
-        .await;
+        let asked = tokio::time::timeout(std::time::Duration::from_secs(10), client.apiserver_version()).await;
         let why = match asked {
             Err(_) => Some("no answer in 10 s".to_owned()),
             Ok(Err(e)) if !matches!(e, kube::Error::Api(_)) => {
@@ -298,18 +280,14 @@ impl Settings {
         };
         let mut config = match &self.kubeconfig {
             Some(path) => {
-                let kubeconfig =
-                    Kubeconfig::read_from(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let kubeconfig = Kubeconfig::read_from(path).map_err(|e| format!("{}: {e}", path.display()))?;
                 Config::from_custom_kubeconfig(kubeconfig, &options)
                     .await
                     .map_err(|e| format!("{}: {e}", path.display()))?
             }
-            None if self.context.is_some() => Config::from_kubeconfig(&options)
-                .await
-                .map_err(|e| e.to_string())?,
+            None if self.context.is_some() => Config::from_kubeconfig(&options).await.map_err(|e| e.to_string())?,
             None => Config::infer().await.map_err(|_| {
-                "no cluster to reach: l8s install sets one up, or name one with --kubeconfig"
-                    .to_owned()
+                "no cluster to reach: l8s install sets one up, or name one with --kubeconfig".to_owned()
             })?,
         };
         // A proxy from HTTPS_PROXY can't reach this host's loopback, where l8s install's K3s answers.
@@ -411,11 +389,7 @@ impl Settings {
     /// names, else `~/.kube/config` under `home`, and `context`, else that kubeconfig's current one.
     /// Where `KUBECONFIG` names several files, the context alone pins the cluster, and where the
     /// kubeconfig names no current context, nothing does.
-    pub fn pinned(
-        &self,
-        kubeconfig_env: Option<&OsStr>,
-        home: Option<&Path>,
-    ) -> Result<Self, String> {
+    pub fn pinned(&self, kubeconfig_env: Option<&OsStr>, home: Option<&Path>) -> Result<Self, String> {
         let kubeconfig = self
             .kubeconfig
             .clone()
@@ -510,10 +484,7 @@ mod tests {
             )
             .keys()
         };
-        let (a, b) = (
-            keys("https://192.0.2.1:6443"),
-            keys("https://192.0.2.2:6443"),
-        );
+        let (a, b) = (keys("https://192.0.2.1:6443"), keys("https://192.0.2.2:6443"));
         fs::remove_dir_all(&dir).unwrap();
         assert_ne!(a, b);
     }
@@ -555,17 +526,15 @@ mod tests {
     async fn a_cluster_that_takes_the_request_but_never_answers_is_named_within_seconds() {
         // An API server, or a proxy before it, that finishes TLS, then never answers.
         let made = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
-        let tls = rustls::ServerConfig::builder_with_provider(
-            rustls::crypto::aws_lc_rs::default_provider().into(),
-        )
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![made.cert.der().clone()],
-            rustls_pki_types::PrivateKeyDer::Pkcs8(made.signing_key.serialize_der().into()),
-        )
-        .unwrap();
+        let tls = rustls::ServerConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![made.cert.der().clone()],
+                rustls_pki_types::PrivateKeyDer::Pkcs8(made.signing_key.serialize_der().into()),
+            )
+            .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let silent = tokio::spawn(async move {
@@ -596,17 +565,13 @@ mod tests {
             File::default(),
             dirs(),
         );
-        let reached =
-            tokio::time::timeout(std::time::Duration::from_secs(30), settings.client(false)).await;
+        let reached = tokio::time::timeout(std::time::Duration::from_secs(30), settings.client(false)).await;
         silent.abort();
         fs::remove_dir_all(&dir).unwrap();
         let Ok(Err(refused)) = reached else {
             panic!("reached it, or still waiting after 30 s");
         };
-        assert!(
-            refused.starts_with("can't reach the cluster at"),
-            "{refused}"
-        );
+        assert!(refused.starts_with("can't reach the cluster at"), "{refused}");
     }
 
     #[test]
@@ -614,18 +579,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("l8s-old-config-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.json");
-        fs::write(
-            &path,
-            r#"{"namespace": "lemonade", "helm": "/usr/local/bin/helm"}"#,
-        )
-        .unwrap();
+        fs::write(&path, r#"{"namespace": "lemonade", "helm": "/usr/local/bin/helm"}"#).unwrap();
         let refused = File::read(&path).unwrap_err();
         fs::remove_dir_all(&dir).unwrap();
         assert!(refused.contains("unknown field `helm`"), "{refused}");
         assert!(
-            refused.ends_with(
-                "; if an earlier l8s wrote it, delete that setting, or the file, and run l8s again"
-            ),
+            refused.ends_with("; if an earlier l8s wrote it, delete that setting, or the file, and run l8s again"),
             "{refused}"
         );
     }
@@ -708,10 +667,7 @@ mod tests {
             ..File::default()
         };
         let saved = Settings::resolve(Flags::default(), file.clone(), dirs());
-        assert_eq!(
-            (saved.namespace.as_str(), saved.release.as_str()),
-            ("ai", "team")
-        );
+        assert_eq!((saved.namespace.as_str(), saved.release.as_str()), ("ai", "team"));
         assert_eq!(saved.as_groups, [OPERATORS]);
         let given = Flags {
             namespace: Some("ai".to_owned()),
@@ -727,10 +683,7 @@ mod tests {
             (defaults.namespace.as_str(), defaults.release.as_str()),
             (NAMESPACE, RELEASE)
         );
-        assert_eq!(
-            defaults.helm,
-            crate::cluster::helm::helm_path(&defaults.dirs.cache)
-        );
+        assert_eq!(defaults.helm, crate::cluster::helm::helm_path(&defaults.dirs.cache));
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -758,11 +711,7 @@ mod tests {
         let kept = with(None, &[]).config(true).await.unwrap().auth_info;
         assert_eq!(kept.impersonate.as_deref(), Some("bob"));
         assert_eq!(kept.impersonate_groups, Some(vec![OPERATORS.to_owned()]));
-        let set = with(Some("alice"), &["ops"])
-            .config(true)
-            .await
-            .unwrap()
-            .auth_info;
+        let set = with(Some("alice"), &["ops"]).config(true).await.unwrap().auth_info;
         assert_eq!(set.impersonate.as_deref(), Some("alice"));
         assert_eq!(set.impersonate_groups, Some(vec!["ops".to_owned()]));
         fs::remove_dir_all(&dir).unwrap();

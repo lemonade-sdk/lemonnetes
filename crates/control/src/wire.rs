@@ -45,11 +45,7 @@ impl Name {
             && name
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || Self::PUNCTUATION.as_bytes().contains(&b));
-        if valid {
-            Ok(Self(name))
-        } else {
-            Err(WireError::Name)
-        }
+        if valid { Ok(Self(name)) } else { Err(WireError::Name) }
     }
 
     pub fn as_str(&self) -> &str {

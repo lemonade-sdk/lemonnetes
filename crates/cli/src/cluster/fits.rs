@@ -33,9 +33,11 @@ impl Fits {
     /// The check before `upgrade`, Helm's upgrade of the release; `disk` as for `Fits`.
     pub fn before(upgrade: &Run, disk: Option<PathBuf>) -> Self {
         let mut dry_run = upgrade.clone();
+        // The chart's refusal of a Tool whose fixed fields change stands down for l8s's dry run,
+        // since l8s deletes such a Tool before the upgrade.
         dry_run
             .argv
-            .extend(["--dry-run=server", "-o", "json"].map(str::to_owned));
+            .extend(["--set", "toolsReplacedByL8s=true", "--dry-run=server", "-o", "json"].map(str::to_owned));
         Self { dry_run, disk }
     }
 }
@@ -54,10 +56,7 @@ impl fmt::Display for Fits {
                 disk.display()
             )?;
         }
-        write!(
-            f,
-            ", and Lemonade's memory request fits a Node's allocatable memory"
-        )
+        write!(f, ", and Lemonade's memory request fits a Node's allocatable memory")
     }
 }
 
@@ -79,11 +78,7 @@ pub fn declared(values: &Value, catalog: &models::Catalog) -> Vec<Declared> {
         .filter_map(|model| match model {
             Value::String(name) => Some(Declared {
                 name: name.clone(),
-                mib: catalog
-                    .models
-                    .iter()
-                    .find(|m| &m.name == name)
-                    .map(|m| m.weights),
+                mib: catalog.models.iter().find(|m| &m.name == name).map(|m| m.weights),
             }),
             Value::Object(entry) => Some(Declared {
                 name: entry.get("name")?.as_str()?.to_owned(),
@@ -110,11 +105,7 @@ pub fn fetch_line(models: &[Declared], total: Taken) -> String {
     format!(
         "the download fetches the files of {}, {}{} in all, less any the models' volume holds already",
         each.join("; "),
-        if total.at_most.is_some() {
-            "up to "
-        } else {
-            ""
-        },
+        if total.at_most.is_some() { "up to " } else { "" },
         progress::bytes(total.bytes)
     )
 }
@@ -166,9 +157,7 @@ pub fn lemonade_requests(manifests: &[Value]) -> Vec<(String, f64, PodSpec)> {
                         // A quantity given as a number of bytes renders unquoted.
                         .and_then(|q| q.as_str().map_or_else(|| q.as_f64(), bytes))?;
                     Some(match engines {
-                        Some(engines)
-                            if c.get("name").and_then(Value::as_str) == Some("lemonade") =>
-                        {
+                        Some(engines) if c.get("name").and_then(Value::as_str) == Some("lemonade") => {
                             request.max(engines)
                         }
                         _ => request,
@@ -194,10 +183,7 @@ pub fn may_run_on(pod: &PodSpec, node: &Node) -> bool {
         .affinity
         .as_ref()
         .and_then(|a| a.node_affinity.as_ref())
-        .and_then(|a| {
-            a.required_during_scheduling_ignored_during_execution
-                .as_ref()
-        });
+        .and_then(|a| a.required_during_scheduling_ignored_during_execution.as_ref());
     selected
         && required.is_none_or(|required| {
             // A Node takes the pod if it meets every requirement of any one term; a term with none, no Node.
@@ -266,12 +252,7 @@ pub fn free_disk(path: &Path) -> Result<u64, String> {
         .output()
         .map_err(|e| format!("df: {e}"))?;
     let text = String::from_utf8_lossy(&output.stdout);
-    let words: Vec<&str> = text
-        .lines()
-        .nth(1)
-        .unwrap_or_default()
-        .split_whitespace()
-        .collect();
+    let words: Vec<&str> = text.lines().nth(1).unwrap_or_default().split_whitespace().collect();
     words
         .iter()
         .position(|w| w.strip_suffix('%').is_some_and(|n| n.parse::<u8>().is_ok()))
@@ -294,7 +275,8 @@ const TWICE: &str = "some of them share files that l8s can't size apart and coun
 /// what they take.
 const AUTO: &str = "default_model_source auto lets Lemonade fetch a model that names no source from Hugging Face or ModelScope, whose caches differ";
 /// Why a count of the files a volume keeps of models replaced in part is at most what they take.
-const FREED: &str = "the download deletes some of a replaced model's files before it fetches the rest, which l8s can't size apart";
+const FREED: &str =
+    "the download deletes some of a replaced model's files before it fetches the rest, which l8s can't size apart";
 /// Why a count of the files an upgrade adds to a volume already in use is at most what it adds.
 const HELD: &str = "the volume may hold some of their files already, from an earlier revision or a failed download";
 
@@ -387,11 +369,7 @@ pub fn disk_verdict(disk: &Path, free: u64, adding: Option<Taken>) -> Result<Str
         )),
         Some(adding) => Ok(format!(
             "the models this adds take {}{}, and the disk under {} has {shown_free} free",
-            if adding.at_most.is_some() {
-                "up to "
-            } else {
-                ""
-            },
+            if adding.at_most.is_some() { "up to " } else { "" },
             progress::bytes(adding.bytes),
             disk.display()
         )),
@@ -463,8 +441,7 @@ fn shown(bytes: f64) -> String {
 /// Helm's rendered objects, from its release, `json`, which `helm upgrade -o json` and `helm
 /// status -o json` print, hooks included, and the values it renders them with.
 pub fn rendered(json: &[u8]) -> Result<(Vec<Value>, Value), String> {
-    let release: Value =
-        serde_json::from_slice(json).map_err(|e| format!("reading Helm's release: {e}"))?;
+    let release: Value = serde_json::from_slice(json).map_err(|e| format!("reading Helm's release: {e}"))?;
     let texts = std::iter::once(release.get("manifest"))
         .chain(
             release
@@ -485,10 +462,7 @@ pub fn rendered(json: &[u8]) -> Result<(Vec<Value>, Value), String> {
                 .filter(|m| !m.is_null()),
         );
     }
-    let mut values = release
-        .get("config")
-        .cloned()
-        .unwrap_or_else(|| serde_json::json!({}));
+    let mut values = release.get("config").cloned().unwrap_or_else(|| serde_json::json!({}));
     // Helm's config holds only what was set; a list left unset is the chart's whole.
     if let Some(set) = values.as_object_mut()
         && !set.contains_key("models")
@@ -556,16 +530,10 @@ fn registrations(manifests: &[Value]) -> BTreeMap<String, Registration> {
             .and_then(|text| serde_json::from_str::<Value>(text).ok())
             .and_then(|settings| Some(settings.get("default_model_source")?.as_str()?.to_owned()));
         for (key, text) in data {
-            let Some(index) = key
-                .strip_prefix("model-")
-                .and_then(|k| k.strip_suffix(".json"))
-            else {
+            let Some(index) = key.strip_prefix("model-").and_then(|k| k.strip_suffix(".json")) else {
                 continue;
             };
-            let Some(model) = text
-                .as_str()
-                .and_then(|t| serde_json::from_str::<Value>(t).ok())
-            else {
+            let Some(model) = text.as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()) else {
                 continue;
             };
             let Some(name) = model.get("model_name").and_then(Value::as_str) else {
@@ -610,10 +578,7 @@ fn registrations(manifests: &[Value]) -> BTreeMap<String, Registration> {
                 .entry(name.strip_prefix("user.").unwrap_or(name).to_owned())
                 .or_insert(Registration {
                     source,
-                    recipe_and_checkpoints: (
-                        model.get("recipe").cloned().unwrap_or(Value::Null),
-                        checkpoints,
-                    ),
+                    recipe_and_checkpoints: (model.get("recipe").cloned().unwrap_or(Value::Null), checkpoints),
                     roles,
                     served: served.contains(name),
                 });
@@ -635,10 +600,7 @@ pub fn files(manifests: &[Value]) -> BTreeMap<String, BTreeSet<String>> {
 /// model `now` declares under the same name with another recipe or checkpoints, which Lemonade's
 /// delete removes, unless another of `before`'s models, or an engine, uses them, or the download
 /// moves them aside first.
-fn freed(
-    before: &BTreeMap<String, Registration>,
-    now: &BTreeMap<String, Registration>,
-) -> BTreeSet<String> {
+fn freed(before: &BTreeMap<String, Registration>, now: &BTreeMap<String, Registration>) -> BTreeSet<String> {
     let mut freed = BTreeSet::new();
     for (name, old) in before {
         let Some(new) = now.get(name) else {
@@ -650,9 +612,7 @@ fn freed(
         let files: Vec<(&String, &String, &String)> = old
             .roles
             .values()
-            .flat_map(|(repository, revision, pins)| {
-                pins.iter().map(move |pin| (repository, revision, pin))
-            })
+            .flat_map(|(repository, revision, pins)| pins.iter().map(move |pin| (repository, revision, pin)))
             .collect();
         // The download checks each role's new pins in its old snapshot: another pinned revision
         // moves the old repository aside whole, and a pinned path whose file differs, that file.
@@ -661,33 +621,28 @@ fn freed(
             let Some((_, pinned, pins)) = new.roles.get(role) else {
                 continue;
             };
-            let paths: BTreeSet<&str> = pins
-                .iter()
-                .filter_map(|pin| Some(pin.split_once("  ")?.1))
-                .collect();
+            let paths: BTreeSet<&str> = pins.iter().filter_map(|pin| Some(pin.split_once("  ")?.1)).collect();
             moved.extend(files.iter().copied().filter(|(again, at, pin)| {
                 *again == repository
                     && (!pinned.is_empty() && pinned != revision
                         || *at == revision
                             && !pins.contains(pin)
-                            && pin
-                                .split_once("  ")
-                                .is_some_and(|(_, path)| paths.contains(path)))
+                            && pin.split_once("  ").is_some_and(|(_, path)| paths.contains(path)))
             }));
         }
-        freed.extend(files.iter().filter(|file| !moved.contains(file)).map(
-            |(repository, revision, pin)| {
-                format!("{}\n{repository}\n{pin}\n{revision}", old.source)
-            },
-        ));
+        freed.extend(
+            files
+                .iter()
+                .filter(|file| !moved.contains(file))
+                .map(|(repository, revision, pin)| format!("{}\n{repository}\n{pin}\n{revision}", old.source)),
+        );
     }
     // Those of models the download doesn't delete this time, which Lemonade keeps.
     let used: BTreeSet<String> = before
         .iter()
         .filter(|(name, old)| {
-            now.get(*name).is_none_or(|new| {
-                old.served || old.recipe_and_checkpoints == new.recipe_and_checkpoints
-            })
+            now.get(*name)
+                .is_none_or(|new| old.served || old.recipe_and_checkpoints == new.recipe_and_checkpoints)
         })
         .flat_map(|(_, registration)| registration.files())
         .collect();
@@ -782,16 +737,15 @@ pub fn adding_and_kept(
     let kept = self::declared(values, catalog);
     // Under auto, one run may fetch a model that names no source from the other registry than
     // another run did, so its files on one side vouch for none on the other.
-    let named =
-        |models: &BTreeMap<String, BTreeSet<String>>| -> BTreeMap<String, BTreeSet<String>> {
-            models
-                .iter()
-                .map(|(name, files)| {
-                    let named = files.iter().filter(|file| !file.starts_with("auto\n"));
-                    (name.clone(), named.cloned().collect())
-                })
-                .collect()
-        };
+    let named = |models: &BTreeMap<String, BTreeSet<String>>| -> BTreeMap<String, BTreeSet<String>> {
+        models
+            .iter()
+            .map(|(name, files)| {
+                let named = files.iter().filter(|file| !file.starts_with("auto\n"));
+                (name.clone(), named.cloned().collect())
+            })
+            .collect()
+    };
     let added = adding(&now, declared, &named(&before), &kept);
     // A model the download deletes some of the files of, but not all, keeps the rest at a size
     // l8s can't tell.
@@ -808,26 +762,19 @@ pub fn adding_and_kept(
         file.split_once('\n')
             .map(|(source, rest)| (source == "auto", rest.to_owned()))
     };
-    let shared = left
-        .values()
-        .flatten()
-        .filter_map(keyed)
-        .any(|(auto, rest)| {
-            now.values()
-                .flatten()
-                .filter_map(keyed)
-                .any(|(theirs, again)| (auto || theirs) && rest == again)
-        });
+    let shared = left.values().flatten().filter_map(keyed).any(|(auto, rest)| {
+        now.values()
+            .flatten()
+            .filter_map(keyed)
+            .any(|(theirs, again)| (auto || theirs) && rest == again)
+    });
     (
         Taken {
             at_most: added.at_most.or(Some(HELD)),
             ..added
         },
         Taken {
-            at_most: remains
-                .at_most
-                .or(partly.then_some(FREED))
-                .or(shared.then_some(AUTO)),
+            at_most: remains.at_most.or(partly.then_some(FREED)).or(shared.then_some(AUTO)),
             ..remains
         },
     )
@@ -854,24 +801,14 @@ impl Fits {
         let declared = declared(&values, &catalog);
         let total = adding(&files(&manifests), &declared, &BTreeMap::new(), &[]);
         eprintln!("l8s: {}", fetch_line(&declared, total));
-        self.check_disk(
-            client.clone(),
-            settings,
-            &manifests,
-            &declared,
-            &catalog,
-            total,
-        )
-        .await?;
+        self.check_disk(client.clone(), settings, &manifests, &declared, &catalog, total)
+            .await?;
         let nodes = Api::<Node>::all(client)
             .list(&ListParams::default())
             .await
             .map(|listed| listed.items)
             .map_err(|e| e.to_string());
-        for line in memory_verdict(
-            &lemonade_requests(&manifests),
-            nodes.as_deref().map_err(Clone::clone),
-        )? {
+        for line in memory_verdict(&lemonade_requests(&manifests), nodes.as_deref().map_err(Clone::clone))? {
             eprintln!("l8s: {line}");
         }
         Ok(())
@@ -890,16 +827,14 @@ impl Fits {
         catalog: &models::Catalog,
         total: Taken,
     ) -> Result<(), String> {
-        let claims: Api<PersistentVolumeClaim> =
-            Api::namespaced(client.clone(), &settings.namespace);
+        let claims: Api<PersistentVolumeClaim> = Api::namespaced(client.clone(), &settings.namespace);
         let existing = claims
             .get_opt(&format!("{}-models", settings.release))
             .await
             .map_err(|e| format!("reading the models' volume: {e}"))?;
         let rendered = manifests.iter().find(|m| {
             m.get("kind").and_then(Value::as_str) == Some("PersistentVolumeClaim")
-                && m.pointer("/metadata/name").and_then(Value::as_str)
-                    == Some(&format!("{}-models", settings.release))
+                && m.pointer("/metadata/name").and_then(Value::as_str) == Some(&format!("{}-models", settings.release))
         });
         let volume = existing
             .as_ref()
@@ -909,12 +844,7 @@ impl Fits {
         let class = existing
             .as_ref()
             .and_then(|c| c.spec.as_ref()?.storage_class_name.clone())
-            .or_else(|| {
-                rendered?
-                    .pointer("/spec/storageClassName")?
-                    .as_str()
-                    .map(str::to_owned)
-            });
+            .or_else(|| rendered?.pointer("/spec/storageClassName")?.as_str().map(str::to_owned));
         let provisioner = provisioner(client, class.as_deref()).await;
         // What the upgrade adds to the volume, and what the volume keeps of the last deployed
         // revision's meanwhile, its files this upgrade doesn't declare, where l8s can read them.
@@ -945,9 +875,7 @@ impl Fits {
             eprintln!("l8s: {note}");
         }
         let Some(disk) = local_disk(self.disk.as_deref(), provisioner.as_deref()) else {
-            eprintln!(
-                "l8s: the cluster doesn't report the free disk under the models' volume, so l8s can't check it"
-            );
+            eprintln!("l8s: the cluster doesn't report the free disk under the models' volume, so l8s can't check it");
             return Ok(());
         };
         eprintln!("l8s: {}", disk_verdict(disk, free_disk(disk)?, adding)?);
@@ -976,14 +904,7 @@ fn deployed_release(settings: &Settings) -> Result<Option<(Vec<Value>, Value, St
     let revision = revision.to_string();
     let release = helm_output(
         settings,
-        &[
-            "status",
-            &settings.release,
-            "--revision",
-            &revision,
-            "-o",
-            "json",
-        ],
+        &["status", &settings.release, "--revision", &revision, "-o", "json"],
     )?;
     // The chart's files hold its catalog; helm status leaves the chart out.
     let catalog = helm_output(
@@ -1066,6 +987,16 @@ mod tests {
     }
 
     #[test]
+    fn the_dry_run_renders_on_the_server_with_the_chart_s_tool_refusal_standing_down() {
+        let upgrade = Run::new(["helm", "upgrade", "lemonade", "chart"]);
+        let argv = Fits::before(&upgrade, None).dry_run.argv;
+        assert_eq!(
+            argv[4..],
+            ["--set", "toolsReplacedByL8s=true", "--dry-run=server", "-o", "json"]
+        );
+    }
+
+    #[test]
     fn the_download_names_each_model_its_size_and_the_total() {
         let catalog = catalog();
         let values = serde_json::json!({"models": [
@@ -1135,14 +1066,7 @@ mod tests {
             let values = serde_json::json!({"models": ["Qwen3-0.6B-GGUF", again]});
             let set = format!("models={}", values["models"]);
             let manifests = rendered(&chart(), &["--set-json", &set, "--set-json", settings]);
-            adding(
-                &files(&manifests),
-                &declared(&values, &catalog),
-                &BTreeMap::new(),
-                &[],
-            )
-            .bytes
-                >> 20
+            adding(&files(&manifests), &declared(&values, &catalog), &BTreeMap::new(), &[]).bytes >> 20
         };
         // Lemonade keeps each source's files in a cache directory of its own,
         assert_eq!(total(again(Some("modelscope")), "settings={}"), 730);
@@ -1173,20 +1097,12 @@ mod tests {
             )
         };
         let total = |(manifests, values): &(Vec<Value>, Value)| {
-            adding(
-                &files(manifests),
-                &declared(values, &catalog),
-                &BTreeMap::new(),
-                &[],
-            )
+            adding(&files(manifests), &declared(values, &catalog), &BTreeMap::new(), &[])
         };
         // Lemonade fetches Qwen3-0.6B-GGUF from Hugging Face, sharing Again's file, or from
         // ModelScope, as it decides once it runs.
         assert_eq!(
-            total(&release(
-                serde_json::json!(["Qwen3-0.6B-GGUF", again]),
-                auto
-            )),
+            total(&release(serde_json::json!(["Qwen3-0.6B-GGUF", again]), auto)),
             Taken {
                 bytes: 730 << 20,
                 at_most: Some(AUTO)
@@ -1204,14 +1120,7 @@ mod tests {
         let added = |settings: &str| {
             let (deployed, before) = release(serde_json::json!(["Qwen3-0.6B-GGUF"]), settings);
             let (now, values) = release(serde_json::json!(["Qwen3-0.6B-GGUF"]), settings);
-            adding_and_kept(
-                &now,
-                &declared(&values, &catalog),
-                &deployed,
-                &before,
-                &catalog,
-            )
-            .0
+            adding_and_kept(&now, &declared(&values, &catalog), &deployed, &before, &catalog).0
         };
         assert_eq!(added(auto).bytes, 365 << 20);
         assert_eq!(added("settings={}").bytes, 0);
@@ -1222,20 +1131,9 @@ mod tests {
         renamed.as_object_mut().unwrap().remove("source");
         let (deployed, before) = release(serde_json::json!(["Qwen3-0.6B-GGUF"]), auto);
         let now = release(serde_json::json!([renamed]), auto);
-        let (_, kept) = adding_and_kept(
-            &now.0,
-            &declared(&now.1, &catalog),
-            &deployed,
-            &before,
-            &catalog,
-        );
+        let (_, kept) = adding_and_kept(&now.0, &declared(&now.1, &catalog), &deployed, &before, &catalog);
         assert_eq!(
-            volume_verdict(
-                total(&now),
-                kept,
-                500.0 * 1024f64.powi(2),
-                Some("ebs.csi.aws.com")
-            ),
+            volume_verdict(total(&now), kept, 500.0 * 1024f64.powi(2), Some("ebs.csi.aws.com")),
             Ok(Some(format!(
                 "the models take up to 365.0 MiB, and the volume keeps 365.0 MiB of the last deployed revision's files while the download runs, more than the models' volume, 500.0 MiB, which ebs.csi.aws.com holds it to; {AUTO}, so l8s doesn't refuse them. If the download runs out of room: upgrade first without the models this replaces, so the next upgrade deletes their files before it downloads, or give the volume more"
             )))
@@ -1261,10 +1159,7 @@ mod tests {
             let values = serde_json::json!({ "models": [model] });
             let set = format!("models={}", values["models"]);
             let auto = r#"settings={"default_model_source": "auto"}"#;
-            (
-                rendered(&chart(), &["--set-json", &set, "--set-json", auto]),
-                values,
-            )
+            (rendered(&chart(), &["--set-json", &set, "--set-json", auto]), values)
         };
         // The download keeps the dropped Hugging Face model for one more upgrade, and Lemonade may
         // take the new one's files from Hugging Face too, one copy for both.
@@ -1274,15 +1169,7 @@ mod tests {
         let (_, kept) = adding_and_kept(&now, &declared, &deployed, &before, &catalog);
         let total = adding(&files(&now), &declared, &BTreeMap::new(), &[]);
         assert_eq!(kept.at_most, Some(AUTO));
-        assert!(
-            volume_verdict(
-                total,
-                kept,
-                500.0 * 1024f64.powi(2),
-                Some("ebs.csi.aws.com")
-            )
-            .is_ok()
-        );
+        assert!(volume_verdict(total, kept, 500.0 * 1024f64.powi(2), Some("ebs.csi.aws.com")).is_ok());
     }
 
     /// `chart`'s objects as Helm renders them for a CPU install of a catalog model, with `set`.
@@ -1320,11 +1207,7 @@ mod tests {
                 .unwrap()
         };
         let output = child.wait_with_output().unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         serde_saphyr::from_multiple::<Value>(&String::from_utf8(output.stdout).unwrap())
             .unwrap()
             .into_iter()
@@ -1344,19 +1227,11 @@ mod tests {
         // What control resizes Lemonade's container to for the model's engine, from its ConfigMap,
         // and its pod's other container's 32 MiB: not the 512 MiB Lemonade starts at.
         assert_eq!(*requested, (7698.0 + 32.0) * 1024.0 * 1024.0);
-        assert_eq!(
-            volume_request(&manifests, "lemonade"),
-            Some(100.0 * 1024f64.powi(3))
-        );
+        assert_eq!(volume_request(&manifests, "lemonade"), Some(100.0 * 1024f64.powi(3)));
         assert_eq!(volume_request(&manifests, "other"), None);
         let set = rendered(
             &chart(),
-            &[
-                "--set",
-                "resources.requests.memory=3Gi",
-                "--set",
-                "storage.size=20Gi",
-            ],
+            &["--set", "resources.requests.memory=3Gi", "--set", "storage.size=20Gi"],
         );
         let sized = |manifests: &[Value]| {
             lemonade_requests(manifests)
@@ -1367,23 +1242,14 @@ mod tests {
         assert_eq!(
             sized(&set),
             // Lemonade's own 3 GiB, and its pod's other container's 32 MiB.
-            vec![(
-                "lemonade".to_owned(),
-                3.0 * 1024f64.powi(3) + 32.0 * 1024f64.powi(2)
-            )]
+            vec![("lemonade".to_owned(), 3.0 * 1024f64.powi(3) + 32.0 * 1024f64.powi(2))]
         );
-        assert_eq!(
-            volume_request(&set, "lemonade"),
-            Some(20.0 * 1024f64.powi(3))
-        );
+        assert_eq!(volume_request(&set, "lemonade"), Some(20.0 * 1024f64.powi(3)));
         // A memory limit alone, which Kubernetes takes as the request too.
         let limited = rendered(&chart(), &["--set", "resources.limits.memory=4Gi"]);
         assert_eq!(
             sized(&limited),
-            vec![(
-                "lemonade".to_owned(),
-                4.0 * 1024f64.powi(3) + 32.0 * 1024f64.powi(2)
-            )]
+            vec![("lemonade".to_owned(), 4.0 * 1024f64.powi(3) + 32.0 * 1024f64.powi(2))]
         );
     }
 
@@ -1393,20 +1259,11 @@ mod tests {
         const MIB: f64 = 1024.0 * 1024.0;
         let playbook = include_str!("../../../../docs/playbooks/lemonade-on-kubernetes.md");
         let quickstart = include_str!("../../../../docs/playbooks/quickstart.md");
-        let parallel = format!(
-            "engineParallel={}",
-            crate::cmd::install::CPU_ENGINE_PARALLEL
-        );
+        let parallel = format!("engineParallel={}", crate::cmd::install::CPU_ENGINE_PARALLEL);
         // Each counts the whole install, Lemonade's pod and the gateway's, or Lemonade's container
         // alone, which control resizes.
         for (doc, section, before, after, whole) in [
-            (
-                quickstart,
-                None,
-                "and the install asks it for ",
-                " MiB.",
-                true,
-            ),
+            (quickstart, None, "and the install asks it for ", " MiB.", true),
             (
                 playbook,
                 Some("## Give each person a key"),
@@ -1477,10 +1334,7 @@ mod tests {
         // Helm renders a number unquoted, as the chart's schema lets a memory request be.
         let bytes = rendered(
             &chart(),
-            &[
-                "--set-json",
-                r#"resources={"requests": {"memory": 8589934592}}"#,
-            ],
+            &["--set-json", r#"resources={"requests": {"memory": 8589934592}}"#],
         );
         let requests = lemonade_requests(&bytes);
         let [(name, requested, pod)] = requests.as_slice() else {
@@ -1491,10 +1345,7 @@ mod tests {
         // Still pinned where the chart pins it.
         assert!(pod.affinity.is_some(), "{pod:?}");
         // A volume's size in bytes, a string in values, which the PVC's template renders unquoted.
-        let sized = rendered(
-            &chart(),
-            &["--set-json", r#"storage={"size": "1073741824"}"#],
-        );
+        let sized = rendered(&chart(), &["--set-json", r#"storage={"size": "1073741824"}"#]);
         assert_eq!(volume_request(&sized, "lemonade"), Some(1024f64.powi(3)));
     }
 
@@ -1560,15 +1411,8 @@ mod tests {
             let values = serde_json::json!({ "models": entries });
             (rendered(&chart(), &["--set-json", &set]), values)
         };
-        let replaced = |(manifests, values): &(Vec<Value>, Value),
-                        (deployed, before): &(Vec<Value>, Value)| {
-            let (added, kept) = adding_and_kept(
-                manifests,
-                &declared(values, &catalog),
-                deployed,
-                before,
-                &catalog,
-            );
+        let replaced = |(manifests, values): &(Vec<Value>, Value), (deployed, before): &(Vec<Value>, Value)| {
+            let (added, kept) = adding_and_kept(manifests, &declared(values, &catalog), deployed, before, &catalog);
             assert_eq!((added.at_most, kept.at_most), (Some(HELD), None));
             (added, kept)
         };
@@ -1590,12 +1434,7 @@ mod tests {
         );
         assert_eq!((grown.0.bytes, grown.1.bytes), (4096 << 20, 1024 << 20));
         // What the volume check weighs: all the upgrade's files, as against an empty volume.
-        let total = adding(
-            &files(&now.0),
-            &declared(&now.1, &catalog),
-            &BTreeMap::new(),
-            &[],
-        );
+        let total = adding(&files(&now.0), &declared(&now.1, &catalog), &BTreeMap::new(), &[]);
         let volume = 2.5 * 1024f64.powi(3);
         assert_eq!(
             volume_verdict(total, kept, volume, Some("ebs.csi.aws.com")),
@@ -1612,11 +1451,7 @@ mod tests {
     /// Mine-GGUF, 9 GiB, rendered with the gateway or not, and its values: each role's
     /// checkpoint, `repository:variant`, with its one file pinned to `sha` at `revision`.
     #[cfg(unix)]
-    fn mine(
-        roles: &[(&str, &str, &str, char)],
-        revision: &str,
-        gateway: bool,
-    ) -> (Vec<Value>, Value) {
+    fn mine(roles: &[(&str, &str, &str, char)], revision: &str, gateway: bool) -> (Vec<Value>, Value) {
         let checkpoints: serde_json::Map<String, Value> = roles
             .iter()
             .map(|(role, checkpoint, file, sha)| {
@@ -1628,10 +1463,7 @@ mod tests {
         let entries = serde_json::json!([{"name": "Mine-GGUF", "recipe": "llamacpp",
             "weightsMiB": 9216, "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57,
             "kvCacheMiBPerSlot": 0, "checkpoints": checkpoints}]);
-        let (set, gateway) = (
-            format!("models={entries}"),
-            format!("gateway.enabled={gateway}"),
-        );
+        let (set, gateway) = (format!("models={entries}"), format!("gateway.enabled={gateway}"));
         (
             rendered(&chart(), &["--set-json", &set, "--set", &gateway]),
             serde_json::json!({ "models": entries }),
@@ -1640,10 +1472,7 @@ mod tests {
 
     /// What the volume keeps of `deployed`'s files while the download upgrades it to `now`.
     #[cfg(unix)]
-    fn kept(
-        (deployed, before): &(Vec<Value>, Value),
-        (now, values): &(Vec<Value>, Value),
-    ) -> Taken {
+    fn kept((deployed, before): &(Vec<Value>, Value), (now, values): &(Vec<Value>, Value)) -> Taken {
         let catalog = catalog();
         adding_and_kept(now, &declared(values, &catalog), deployed, before, &catalog).1
     }
@@ -1653,8 +1482,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_replaced_model_s_file_is_deleted_before_its_replacement_downloads_unless_an_engine_uses_it()
-     {
+    fn a_replaced_model_s_file_is_deleted_before_its_replacement_downloads_unless_an_engine_uses_it() {
         let a = "a".repeat(40);
         let (q4, q8) = (
             [("main", Q4, "mine-Q4_0.gguf", 'c')],
@@ -1708,23 +1536,14 @@ mod tests {
                     .unwrap()
                     .push(serde_json::json!("Qwen3-0.6B-GGUF"));
                 let set = format!("models={}", values["models"]);
-                manifests = rendered(
-                    &chart(),
-                    &["--set-json", &set, "--set", "gateway.enabled=false"],
-                );
+                manifests = rendered(&chart(), &["--set-json", &set, "--set", "gateway.enabled=false"]);
             }
             (manifests, values)
         };
         // Mine-GGUF's file goes before its replacement downloads, while Qwen3-0.6B-GGUF, which
         // the upgrade drops, stays for one more upgrade.
         let ((deployed, before), (now, values)) = (release(Q4, true), release(Q8, false));
-        let (_, kept) = adding_and_kept(
-            &now,
-            &declared(&values, &catalog),
-            &deployed,
-            &before,
-            &catalog,
-        );
+        let (_, kept) = adding_and_kept(&now, &declared(&values, &catalog), &deployed, &before, &catalog);
         assert_eq!(kept.bytes, 365 << 20);
     }
 
@@ -1744,18 +1563,11 @@ mod tests {
         }
         // or where it pins the same path to other contents, here under the variant's alias.
         let alias = [("main", "org/mine-GGUF:Q4_0", "mine-Q4_0.gguf", 'd')];
-        assert_eq!(
-            kept(&mine(&q4, &a, false), &mine(&alias, &a, false)).bytes,
-            9 << 30
-        );
+        assert_eq!(kept(&mine(&q4, &a, false), &mine(&alias, &a, false)).bytes, 9 << 30);
         // A projector repinned in place stays, while the main file goes: what stays, l8s can't size.
         let projector = "org/mine-GGUF:mmproj.gguf";
         let partly = kept(
-            &mine(
-                &[q4[0], ("mmproj", projector, "mmproj.gguf", 'e')],
-                &a,
-                false,
-            ),
+            &mine(&[q4[0], ("mmproj", projector, "mmproj.gguf", 'e')], &a, false),
             &mine(
                 &[
                     ("main", Q8, "mine-Q8_0.gguf", 'c'),
@@ -1782,17 +1594,8 @@ mod tests {
         // Qwen3-4B, removed by the last deployed revision, stays on the volume for one more
         // upgrade, as download.yaml deletes what's undeclared a revision late.
         let (deployed, before) = release(serde_json::json!(["Qwen3-0.6B-GGUF"]));
-        let (manifests, values) = release(serde_json::json!([
-            "Qwen3-0.6B-GGUF",
-            "Qwen3-4B-Instruct-2507-GGUF"
-        ]));
-        let (added, _) = adding_and_kept(
-            &manifests,
-            &declared(&values, &catalog),
-            &deployed,
-            &before,
-            &catalog,
-        );
+        let (manifests, values) = release(serde_json::json!(["Qwen3-0.6B-GGUF", "Qwen3-4B-Instruct-2507-GGUF"]));
+        let (added, _) = adding_and_kept(&manifests, &declared(&values, &catalog), &deployed, &before, &catalog);
         assert_eq!(
             disk_verdict(Path::new(K3S_STORAGE), 1 << 30, Some(added)),
             Ok("the models this adds take up to 2.3 GiB, and the disk under /var/lib/rancher/k3s/storage has 1.0 GiB free; the volume may hold some of their files already, from an earlier revision or a failed download, so l8s doesn't refuse them".to_owned())
@@ -1802,10 +1605,7 @@ mod tests {
     #[test]
     fn the_disk_under_k3s_s_storage_counts_only_for_a_local_path_volume() {
         let disk = Path::new(K3S_STORAGE);
-        assert_eq!(
-            local_disk(Some(disk), Some("rancher.io/local-path")),
-            Some(disk)
-        );
+        assert_eq!(local_disk(Some(disk), Some("rancher.io/local-path")), Some(disk));
         // storage.className can put the volume elsewhere, on the same K3s.
         assert_eq!(local_disk(Some(disk), Some("driver.longhorn.io")), None);
         assert_eq!(local_disk(Some(disk), Some("rbd.csi.ceph.com")), None);
@@ -1823,32 +1623,22 @@ mod tests {
         let older = dir.join("lemonnetes");
         let copied = {
             let _fork = FORK.lock().unwrap();
-            Command::new("cp")
-                .arg("-R")
-                .arg(chart())
-                .arg(&older)
-                .status()
-                .unwrap()
+            Command::new("cp").arg("-R").arg(chart()).arg(&older).status().unwrap()
         };
         assert!(copied.success());
         let text = fs::read_to_string(older.join("catalog.yaml")).unwrap();
-        let text = text
-            .replacen("weightsMiB: 2382", "weightsMiB: 9999", 1)
-            .replacen(
-                "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
-                &"0".repeat(64),
-                1,
-            );
+        let text = text.replacen("weightsMiB: 2382", "weightsMiB: 9999", 1).replacen(
+            "3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597",
+            &"0".repeat(64),
+            1,
+        );
         fs::write(older.join("catalog.yaml"), &text).unwrap();
         let set = |name: &str| format!(r#"models=["{name}"]"#);
         let deployed = rendered(&older, &["--set-json", &set("Qwen3-4B-Instruct-2507-GGUF")]);
         let manifests = rendered(&chart(), &["--set-json", &set("Qwen3-0.6B-GGUF")]);
         fs::remove_dir_all(&dir).unwrap();
         let values = serde_json::json!({"models": ["Qwen3-4B-Instruct-2507-GGUF"]});
-        let now = declared(
-            &serde_json::json!({"models": ["Qwen3-0.6B-GGUF"]}),
-            &catalog,
-        );
+        let now = declared(&serde_json::json!({"models": ["Qwen3-0.6B-GGUF"]}), &catalog);
         let (_, kept) = adding_and_kept(
             &manifests,
             &now,
@@ -1867,12 +1657,7 @@ mod tests {
             "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 1,
             "checkpoints": {"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {
                 "Qwen3-0.6B-Q4_0.gguf": "33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb"}}}});
-        let held = |entries: Value| {
-            files(&rendered(
-                &chart(),
-                &["--set-json", &format!("models={entries}")],
-            ))
-        };
+        let held = |entries: Value| files(&rendered(&chart(), &["--set-json", &format!("models={entries}")]));
         let sizes = [
             Declared {
                 name: "Qwen3-0.6B-GGUF".to_owned(),
@@ -1908,7 +1693,8 @@ mod tests {
         // As Gemma-4-26B-A4B-it-MTP-GGUF is Gemma-4-26B-A4B-it-GGUF's main and mmproj, and a draft.
         let checkpoint = |file: &str, sha: char| serde_json::json!({"checkpoint": format!("org/m-GGUF:{file}"), "files": {file: sha.to_string().repeat(64)}});
         let model = |name: &str, mib: u64, draft: bool| {
-            let mut checkpoints = serde_json::json!({"main": checkpoint("m.gguf", 'a'), "mmproj": checkpoint("mmproj.gguf", 'b')});
+            let mut checkpoints =
+                serde_json::json!({"main": checkpoint("m.gguf", 'a'), "mmproj": checkpoint("mmproj.gguf", 'b')});
             if draft {
                 checkpoints["draft"] = checkpoint("draft.gguf", 'c');
             }
@@ -1916,12 +1702,7 @@ mod tests {
                 "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 1, "computeMiB": 10,
                 "checkpoints": checkpoints})
         };
-        let held = |entries: Value| {
-            files(&rendered(
-                &chart(),
-                &["--set-json", &format!("models={entries}")],
-            ))
-        };
+        let held = |entries: Value| files(&rendered(&chart(), &["--set-json", &format!("models={entries}")]));
         let sizes = [
             Declared {
                 name: "M-GGUF".to_owned(),
@@ -1969,10 +1750,7 @@ mod tests {
             model("M-Q4-GGUF", 1000, "m-Q4.gguf", 'a'),
             model("M-Q8-GGUF", 1200, "m-Q8.gguf", 'c')
         ]);
-        let both = files(&rendered(
-            &chart(),
-            &["--set-json", &format!("models={both}")],
-        ));
+        let both = files(&rendered(&chart(), &["--set-json", &format!("models={both}")]));
         let sizes = [
             Declared {
                 name: "M-Q4-GGUF".to_owned(),
@@ -2009,29 +1787,16 @@ mod tests {
         // On a GPU, where the catalog serves Gemma-4-26B-A4B-it.
         let release = |entries: Value| {
             let set = format!("models={entries}");
-            let gpu = [
-                "--set",
-                "backend=auto",
-                "--set-json",
-                r#"devices={"amd.com/gpu":1}"#,
-            ];
-            let gpu = gpu.into_iter().chain([
-                "--set",
-                "gpuMemoryMiB=64000",
-                "--set-json",
-                "deviceGroups=[992]",
-            ]);
-            let manifests = rendered(
-                &chart(),
-                &gpu.chain(["--set-json", set.as_str()]).collect::<Vec<_>>(),
-            );
+            let gpu = ["--set", "backend=auto", "--set-json", r#"devices={"amd.com/gpu":1}"#];
+            let gpu = gpu
+                .into_iter()
+                .chain(["--set", "gpuMemoryMiB=64000", "--set-json", "deviceGroups=[992]"]);
+            let manifests = rendered(&chart(), &gpu.chain(["--set-json", set.as_str()]).collect::<Vec<_>>());
             let values = serde_json::json!({ "models": entries });
             (manifests, values)
         };
-        let switched = |(now, values): &(Vec<Value>, Value),
-                        (before, deployed): &(Vec<Value>, Value)| {
-            let (added, kept) =
-                adding_and_kept(now, &declared(values, &catalog), before, deployed, &catalog);
+        let switched = |(now, values): &(Vec<Value>, Value), (before, deployed): &(Vec<Value>, Value)| {
+            let (added, kept) = adding_and_kept(now, &declared(values, &catalog), before, deployed, &catalog);
             assert_eq!((added.at_most, kept.at_most), (Some(HELD), None));
             (added.bytes >> 20, kept.bytes >> 20)
         };
@@ -2059,10 +1824,7 @@ mod tests {
                 "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 0,
                 "checkpoints": {"main": {"checkpoint": "org/mine-GGUF:mine.gguf", "revision": revision,
                     "files": {"mine.gguf": "c".repeat(64)}}}}]);
-            files(&rendered(
-                &chart(),
-                &["--set-json", &format!("models={entry}")],
-            ))
+            files(&rendered(&chart(), &["--set-json", &format!("models={entry}")]))
         };
         let sizes = [Declared {
             name: "Mine-GGUF".to_owned(),
@@ -2103,18 +1865,10 @@ mod tests {
                 serde_json::json!({ "models": entries }),
             )
         };
-        let added =
-            |(now, values): &(BTreeMap<String, BTreeSet<String>>, Value),
-             (deployed, before): &(BTreeMap<String, BTreeSet<String>>, Value)| {
-                adding(
-                    now,
-                    &declared(values, &catalog),
-                    deployed,
-                    &declared(before, &catalog),
-                )
-                .bytes
-                    >> 20
-            };
+        let added = |(now, values): &(BTreeMap<String, BTreeSet<String>>, Value),
+                     (deployed, before): &(BTreeMap<String, BTreeSet<String>>, Value)| {
+            adding(now, &declared(values, &catalog), deployed, &declared(before, &catalog)).bytes >> 20
+        };
         let entries = serde_json::json!([
             "Qwen3-4B-Instruct-2507-GGUF",
             "Whisper-Tiny",
@@ -2130,12 +1884,7 @@ mod tests {
             fs::create_dir_all(&dir).unwrap();
             let copied = {
                 let _fork = FORK.lock().unwrap();
-                Command::new("cp")
-                    .arg("-R")
-                    .arg(chart())
-                    .arg(&to)
-                    .status()
-                    .unwrap()
+                Command::new("cp").arg("-R").arg(chart()).arg(&to).status().unwrap()
             };
             assert!(copied.success());
             edit(&to);
@@ -2189,10 +1938,8 @@ mod tests {
 
     #[test]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG, and Helm"]
-    fn a_deployed_revision_gives_its_chart_s_catalog_and_one_never_deployed_leaves_the_volume_unknown()
-     {
-        let kubeconfig = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+    fn a_deployed_revision_gives_its_chart_s_catalog_and_one_never_deployed_leaves_the_volume_unknown() {
+        let kubeconfig = std::env::var("L8S_KUBECONFIG").expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
         let dir = std::env::temp_dir().join(format!("l8s-fits-never-{}", std::process::id()));
         // A chart whose one object the API server refuses, so Helm records a failed install.
         fs::create_dir_all(dir.join("chart/templates")).unwrap();
@@ -2218,11 +1965,7 @@ mod tests {
         let never = deployed_release(&settings);
         // Then a revision that deploys, of a chart with a catalog.
         fs::remove_file(dir.join("chart/templates/refused.yaml")).unwrap();
-        fs::write(
-            dir.join("chart/catalog.yaml"),
-            "models:\n  - name: Older-GGUF\n",
-        )
-        .unwrap();
+        fs::write(dir.join("chart/catalog.yaml"), "models:\n  - name: Older-GGUF\n").unwrap();
         // Declared by the chart's defaults alone, which Helm's release config leaves out.
         fs::write(dir.join("chart/values.yaml"), "models: [Older-GGUF]\n").unwrap();
         let upgraded = helm_output(&settings, &["upgrade", &settings.release, &chart]);
@@ -2259,8 +2002,18 @@ mod tests {
             Err("the models this adds take 60.0 GiB, and the disk under /var/lib/rancher/k3s/storage has 10.0 GiB free: free some there, or declare fewer models".to_owned())
         );
         assert_eq!(
-            disk_verdict(disk, 10 << 30, Some(Taken { bytes: 2 << 30, at_most: None })),
-            Ok("the models this adds take 2.0 GiB, and the disk under /var/lib/rancher/k3s/storage has 10.0 GiB free".to_owned())
+            disk_verdict(
+                disk,
+                10 << 30,
+                Some(Taken {
+                    bytes: 2 << 30,
+                    at_most: None
+                })
+            ),
+            Ok(
+                "the models this adds take 2.0 GiB, and the disk under /var/lib/rancher/k3s/storage has 10.0 GiB free"
+                    .to_owned()
+            )
         );
         assert!(disk_verdict(disk, 1 << 30, None).is_ok());
     }
@@ -2270,20 +2023,13 @@ mod tests {
         let gib = |n: f64| n * 1024f64.powi(3);
         let request = [("lemonade".to_owned(), gib(8.0), PodSpec::default())];
         // Rancher Desktop's WSL at half of 16 GB.
-        let wsl = [node(
-            "host-1",
-            "6.6.87.2-microsoft-standard-WSL2",
-            "7962012Ki",
-        )];
+        let wsl = [node("host-1", "6.6.87.2-microsoft-standard-WSL2", "7962012Ki")];
         let refused = memory_verdict(&request, Ok(&wsl)).unwrap_err();
         assert!(
             refused.starts_with("lemonade's pod requests 8.0 GiB of memory, more than the allocatable memory of any Node it may run on, 7.6 GiB: "),
             "{refused}"
         );
-        assert!(
-            refused.contains("put memory=10GB, or more, under [wsl2]"),
-            "{refused}"
-        );
+        assert!(refused.contains("put memory=10GB, or more, under [wsl2]"), "{refused}");
         let big = [node("host-1", "7.0.0-42-generic", "128Gi")];
         assert_eq!(
             memory_verdict(&request, Ok(&big)),
@@ -2296,22 +2042,19 @@ mod tests {
         let forbidden = memory_verdict(&request, Err("nodes is forbidden".to_owned())).unwrap();
         assert_eq!(
             forbidden,
-            vec!["l8s can't list Nodes, so it doesn't check Lemonade's memory request against them: nodes is forbidden".to_owned()]
+            vec![
+                "l8s can't list Nodes, so it doesn't check Lemonade's memory request against them: nodes is forbidden"
+                    .to_owned()
+            ]
         );
-        assert!(
-            memory_verdict(&[], Ok(&big)).unwrap()[0]
-                .starts_with("Lemonade's pod requests no memory")
-        );
+        assert!(memory_verdict(&[], Ok(&big)).unwrap()[0].starts_with("Lemonade's pod requests no memory"));
     }
 
     #[cfg(unix)]
     #[test]
     fn memory_counts_only_the_nodes_lemonade_s_pod_may_run_on() {
         // The chart pins Lemonade to node, host-1, by name, and here to Nodes labeled zone=a.
-        let requests = lemonade_requests(&rendered(
-            &chart(),
-            &["--set-json", r#"nodeSelector={"zone": "a"}"#],
-        ));
+        let requests = lemonade_requests(&rendered(&chart(), &["--set-json", r#"nodeSelector={"zone": "a"}"#]));
         let zoned = |name: &str, allocatable: &str| {
             let mut zoned = node(name, "7.0.0-42-generic", allocatable);
             zoned.metadata.labels = Some([("zone".to_owned(), "a".to_owned())].into());
@@ -2328,8 +2071,7 @@ mod tests {
         assert_eq!(
             memory_verdict(&requests, Ok(&[elsewhere, big.clone()])),
             Ok(vec![
-                "lemonade's pod requests 7.5 GiB of memory; it may run on no Node l8s lists"
-                    .to_owned()
+                "lemonade's pod requests 7.5 GiB of memory; it may run on no Node l8s lists".to_owned()
             ])
         );
         let roomy = zoned("host-1", "16Gi");
@@ -2337,24 +2079,15 @@ mod tests {
 
         // The scheduler's operators, on labels and the Node's name.
         let pod = |term: Value| -> PodSpec {
-            serde_json::from_value(
-                serde_json::json!({"containers": [], "affinity": {"nodeAffinity": {
-                "requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [term]}}}}),
-            )
+            serde_json::from_value(serde_json::json!({"containers": [], "affinity": {"nodeAffinity": {
+                "requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [term]}}}}))
             .unwrap()
         };
         let mut labeled = node("host-3", "7.0.0-42-generic", "8Gi");
-        labeled.metadata.labels = Some(
-            [
-                ("gpus".to_owned(), "2".to_owned()),
-                ("zone".to_owned(), "a".to_owned()),
-            ]
-            .into(),
-        );
+        labeled.metadata.labels =
+            Some([("gpus".to_owned(), "2".to_owned()), ("zone".to_owned(), "a".to_owned())].into());
         let expression = |key: &str, operator: &str, values: &[&str]| {
-            pod(
-                serde_json::json!({"matchExpressions": [{"key": key, "operator": operator, "values": values}]}),
-            )
+            pod(serde_json::json!({"matchExpressions": [{"key": key, "operator": operator, "values": values}]}))
         };
         for (term, runs) in [
             (expression("zone", "In", &["a", "b"]), true),

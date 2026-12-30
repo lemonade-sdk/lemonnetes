@@ -167,10 +167,7 @@ async fn room_counts_the_slots_and_places_a_class_may_take() {
     assert_eq!(queue.loads(), BTreeMap::from([("a".to_owned(), (1, 1))]));
     let room = |class| queue.room(["a", "b"].into_iter(), class);
     assert_eq!(room(Agent), HashMap::from([("a", (0, 3)), ("b", (1, 5))]));
-    assert_eq!(
-        room(Interactive),
-        HashMap::from([("a", (1, 5)), ("b", (2, 6))])
-    );
+    assert_eq!(room(Interactive), HashMap::from([("a", (1, 5)), ("b", (2, 6))]));
 }
 
 #[tokio::test(start_paused = true)]
@@ -194,9 +191,7 @@ async fn an_aged_agent_runs_though_people_keep_every_slot_busy() {
     tokio::time::advance(AGING * 2).await;
     let mut person = join(&queue, Interactive, &["a"]);
     drop(people.pop());
-    let agents = agent
-        .try_slot()
-        .expect("it came first, and is as urgent now");
+    let agents = agent.try_slot().expect("it came first, and is as urgent now");
     assert!(person.try_slot().is_none());
     // One agent and one person run; the person's slot is the kept one.
     let mut second = join(&queue, Agent, &["a"]);
@@ -212,9 +207,7 @@ async fn an_aged_agent_runs_though_people_keep_every_slot_busy() {
 async fn a_change_to_the_cluster_that_brings_a_request_no_engine_costs_it_no_pass_of_the_queue() {
     let queue = queue(1, 0, 2000);
     let _slot = join(&queue, Interactive, &["a"]).try_slot().unwrap();
-    let waiting: Vec<_> = (0..2000)
-        .map(|_| join(&queue, Interactive, &["a"]))
-        .collect();
+    let waiting: Vec<_> = (0..2000).map(|_| join(&queue, Interactive, &["a"])).collect();
     let started = std::time::Instant::now();
     for ticket in &waiting {
         ticket.serve(&["a"]);
@@ -298,10 +291,7 @@ async fn an_engine_that_went_serves_no_one_waiting_whoever_hears_of_it_first() {
     let agent = join(&queue, Agent, &["a", "b"]);
     agent.serve(&["b"]);
     drop(on_a);
-    assert!(
-        person.try_slot().is_none(),
-        "a went, so its slot serves no one"
-    );
+    assert!(person.try_slot().is_none(), "a went, so its slot serves no one");
 }
 
 #[tokio::test(start_paused = true)]

@@ -10,15 +10,7 @@ use crate::{Body, Gateway};
 
 /// The labels of Lemonade's metrics the relay keeps. It drops every other, such as `checkpoint`,
 /// whose repository path can name a person, and any a later Lemonade adds.
-pub const LEMONADE_LABELS: [&str; 7] = [
-    "model_name",
-    "device",
-    "recipe",
-    "type",
-    "version",
-    "le",
-    "quantile",
-];
+pub const LEMONADE_LABELS: [&str; 7] = ["model_name", "device", "recipe", "type", "version", "le", "quantile"];
 
 /// One family of relayed metrics: its first `# HELP` and `# TYPE` lines, and its samples.
 #[derive(Default)]
@@ -114,9 +106,7 @@ fn relabeled<'a>(line: &'a str, service: &str) -> Option<(&'a str, String, &'a s
     // A value, then at most a timestamp, as Prometheus parses them; one it can't fails the scrape.
     let mut read = rest.split_ascii_whitespace();
     let parsed = rest.starts_with([' ', '\t'])
-        && read
-            .next()
-            .is_some_and(|value| value.parse::<f64>().is_ok())
+        && read.next().is_some_and(|value| value.parse::<f64>().is_ok())
         && read.next().is_none_or(|at| at.parse::<i64>().is_ok())
         && read.next().is_none();
     if !parsed {
@@ -135,14 +125,11 @@ impl Gateway {
     /// out; if none does, the scrape fails.
     pub(crate) async fn lemonade_metrics(&self) -> Response<Body> {
         let services = self.control.engine_services().unwrap_or_default();
-        let scraped =
-            futures::future::join_all(services.iter().map(|(service, endpoint)| async move {
-                let body = self.ask(endpoint.as_ref()?, "/metrics").await?;
-                String::from_utf8(body.into())
-                    .ok()
-                    .map(|text| (service.as_str(), text))
-            }))
-            .await;
+        let scraped = futures::future::join_all(services.iter().map(|(service, endpoint)| async move {
+            let body = self.ask(endpoint.as_ref()?, "/metrics").await?;
+            String::from_utf8(body.into()).ok().map(|text| (service.as_str(), text))
+        }))
+        .await;
         let answered: Vec<(&str, bool)> = services
             .keys()
             .zip(&scraped)

@@ -1,0 +1,1 @@
+{"id":"resp_1","object":"re]ponse","modeAl":"x","output":[{"type":"function_call","id":"fc_UUUUUUUUUU.chunk","created":1,"model":"/var/lib/lemochatcmpl-1","object":"chat.completion.chunk","created":1,"mmdel":"/var/lib/lemonade/.cache/huggingface2","call_id":"c1","name":"mcp__l8s__run_code","arguments":"{}"}]}

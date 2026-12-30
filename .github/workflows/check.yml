@@ -198,6 +198,10 @@ jobs:
           docker run --rm -v "$PWD/deploy/monitoring/tests:/tests:ro" -v "$RUNNER_TEMP/rules:/rules:ro" -w /tests --entrypoint /bin/promtool \
             "$prometheus" test rules scopes.promtool.yaml
 
+      - name: The download Job's push container and the registry-record Job, as rendered, keep and delete zot's repositories across upgrades, a failed start, and rollbacks
+        run: |
+          bash .github/scripts/registry-gc.sh
+
       - name: The blueprints' key sidecar's Envoy configuration loads, and its pods take a change to it
         run: |
           # The pod template names the configuration's hash, so applying a changed one rolls the sidecar's pods.
@@ -689,6 +693,13 @@ jobs:
           fi
           echo "upgrade-from=$latest" >> "$GITHUB_OUTPUT"
 
+      - name: No TODO markers, which a release would publish
+        run: |
+          if git grep -n 'TODO[(]'; then
+            echo "::error::Resolve each TODO marker before merging"
+            exit 1
+          fi
+
   e2e-cpu:
     name: End-to-end on K3s, after an upgrade (${{ matrix.shard }})
     needs: build
@@ -802,7 +813,7 @@ jobs:
           metadata:
             name: $expired
             ownerReferences: [{apiVersion: l8s.lemonade-server.ai/v1alpha1, kind: User, name: audit-probe, uid: $uid}]
-          spec: {label: [], expiresAt: "2026-01-01T00:00:00Z"}
+          spec: {label: [], expirationTime: "2026-01-01T00:00:00Z"}
           EOF
           kubectl -n lemonade wait --for=delete "session/$expired" --timeout=2m
           kubectl -n lemonade get secret lemonade-api-key -o name
@@ -900,7 +911,7 @@ jobs:
           echo "From a pod no policy holds, the workspace's DNS probe gets: $(paste -sd ' ' <<< "$control")"
           grep -qx sent <<< "$control" && grep -qx ' *12 34' <<< "$control"
 
-      - name: The demo again, with Claude Code's own image, while alice's key closes, which gives her workspace a new key
+      - name: The demo again, with the agents' own image, Codex and Claude Code each answering, while alice's key closes, which gives her workspace a new key
         if: matrix.shard == 'apps'
         timeout-minutes: 25
         run: |
@@ -1087,6 +1098,69 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh "dashboards"
           bash .github/scripts/dashboards.sh
+
+      - name: Codex in alice's agentic workspace runs a program with the code runner, through the gateway's /mcp
+        if: matrix.shard == 'apps'
+        timeout-minutes: 25
+        env:
+          # Qwen3-0.6B called the tool in 2 of 5 tries with Codex's prompt, and Qwen3-4B in 5 of 5.
+          CODEX_MODEL: Qwen3-4B-Instruct-2507-GGUF
+        run: |
+          source .github/scripts/annotate-failures.sh "Codex and the code runner"
+          # The shared tools playbook's step 1 again, over the e2e action's install of agent-sandbox, as a person who
+          # installed it before would run it.
+          sandbox=$RUNNER_TEMP/sandbox-again
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/shared-tools.md "## Turn tools on" "$sandbox" --language bash --containing 'sandbox-with-extensions.yaml' --count 2
+          (cd "$RUNNER_TEMP" && bash -euo pipefail "$sandbox/1.sh" && bash -euo pipefail "$sandbox/2.sh")
+          kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
+          models=$(yq -o json -I0 '.models + [strenv(CODEX_MODEL)]' deploy/coder/demo.yaml)
+          # At 32768, the engine's KV cache took the 16 GB runner past what the kubelet would give Lemonade; Codex's
+          # instructions, the prompt, and the tool call take about 2,700 tokens.
+          engines=$(yq -o json -I0 '.engines + [{"name": "codex", "model": strenv(CODEX_MODEL), "tags": ["finance"], "ctxSize": 12288}]' deploy/coder/demo.yaml)
+          # The e2e values turn tools on for finance keys, so alice's workspace key, and the engine, are at finance.
+          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --timeout 30m --reset-then-reuse-values --set tools.enabled=true \
+            --set-json "models=$models" --set-json "engines=$engines"
+          for deploy in $(kubectl -n lemonade get deploy -o name); do
+            kubectl -n lemonade rollout status "$deploy" --timeout=15m
+          done
+          # A fresh download of the 4B model, then its load on the runner's CPU.
+          kubectl -n lemonade wait --for=condition=Ready modeldeployments --all --timeout=20m
+          export CODER_CONFIG_DIR=$PWD/.demo/coder-config CODER_USE_KEYRING=false PATH=$PWD/.demo/bin:$PATH
+          export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
+          secret=l8s-key-$(coder users show alice -o json | jq -b -e -r .id)
+          kubectl -n agents get secret "$secret" -o jsonpath='{.data.key}' | base64 -d | l8s key close
+          l8s key create --user alice --label finance --expires 7d --secret "agents/$secret"
+          # In ask mode, Codex's exec cancels an MCP call, which needs a person's approval.
+          coder restart demo --yes --always-prompt --parameter "git_name=Alice Example" --parameter git_email=alice@example.com \
+            --parameter permissions=agentic
+          for _ in $(seq 60); do
+            [ "$(coder list -o json | jq -b -r '.[] | select(.name == "demo") | .latest_build.resources[].agents[]?.status')" = connected ] && break
+            sleep 5
+          done
+          coder ssh demo -- codex exec --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check -m "$CODEX_MODEL" \
+            "'Run the Python code \`print(6 * 7)\` with the code runner tool, and reply with its output.'" < /dev/null > "$RUNNER_TEMP/codex.json"
+          jq -c 'select(.type == "item.completed") | .item' "$RUNNER_TEMP/codex.json" | cut -c 1-500
+          jq -se 'any(.[]; .type == "item.completed" and .item.type == "mcp_tool_call" and .item.server == "l8s"
+            and .item.status == "completed" and (.item.result | tostring | test("42")))' "$RUNNER_TEMP/codex.json" > /dev/null ||
+            { echo "::error::Codex didn't run print(6 * 7) with the code runner through the gateway's /mcp"; exit 1; }
+
+      - name: l8s install --values makes the code runner public by creating its Tool again, which never changes in place
+        if: matrix.shard == 'apps'
+        timeout-minutes: 20
+        run: |
+          source .github/scripts/annotate-failures.sh "the code runner's Tool"
+          uid=$(kubectl -n lemonade get tool code-runner -o jsonpath='{.metadata.uid}')
+          printf 'tools:\n  codeRunner:\n    approvedFor: []\n' > "$RUNNER_TEMP/public-runner.yaml"
+          L8S_CHART=deploy/chart/lemonnetes l8s install --no-k3s --values "$RUNNER_TEMP/public-runner.yaml" 2>&1 | tee "$RUNNER_TEMP/public-runner.log"
+          grep -qF 'l8s: deleting Tool code-runner, whose approvedFor changes from [finance] to []' "$RUNNER_TEMP/public-runner.log"
+          [ "$(kubectl -n lemonade get tool code-runner -o jsonpath='{.spec.approvedFor}')" = '[]' ]
+          [ "$(kubectl -n lemonade get tool code-runner -o jsonpath='{.metadata.uid}')" != "$uid" ]
+
+      - name: The code runner's pods, the engines, and the namespace's events, when a step before failed
+        if: failure() && matrix.shard == 'apps'
+        run: |
+          kubectl -n lemonade describe pods -l app.kubernetes.io/component=code-runner; kubectl -n lemonade describe modeldeployments
+          kubectl -n lemonade get events --sort-by=.lastTimestamp | tail -60
 
       - name: Roll back to the base chart
         if: matrix.shard == 'upgrade' && steps.base.outputs.chart
@@ -2247,9 +2321,12 @@ jobs:
           made='New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\l8s" | Out-Null'
           # shellcheck disable=SC2016 # PowerShell's $env: variables.
           move='Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force'
+          delete='kubectl delete sessions.l8s.lemonade-server.ai,tools.l8s.lemonade-server.ai -A --all'
           upgrade='.\l8s.exe install --values upgrade.yaml --allow-removal'
-          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$made"$'\n'"$move"$'\n'"$upgrade" ] ||
-            { echo "::error::Upgrade in place no longer runs '$download', '$made', '$move', then '$upgrade' in PowerShell; update this job with it"; exit 1; }
+          rekey='.\l8s.exe key create --user alice'
+          unset='Remove-Item Env:L8S_KEY -ErrorAction SilentlyContinue'
+          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$made"$'\n'"$move"$'\n'"$delete"$'\n'"$upgrade"$'\n'"$rekey"$'\n'"$unset" ] ||
+            { echo "::error::Upgrade in place no longer runs '$download', '$made', '$move', '$delete', '$upgrade', '$rekey', then '$unset' in PowerShell; update this job with it"; exit 1; }
           # The base release's CLI, checked against its SHA256SUMS, in the folder the README downloaded it to.
           work=$RUNNER_TEMP/upgrade && mkdir -p "$work"
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
@@ -2284,11 +2361,14 @@ jobs:
               "Copy-Item '$build' l8s.exe" \
               "$made" \
               "$move" \
+              "$delete" \
               "$upgrade" \
+              "$rekey" \
+              "$unset" \
               '.\l8s.exe key list' \
               '.\l8s.exe env | Invoke-Expression' \
               "Set-Content hello.json '{\"model\": \"Qwen3-4B-Instruct-2507-GGUF\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}]}'" \
-              'curl.exe --ssl-revoke-best-effort --fail-with-body --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@hello.json"' |
+              "curl.exe --ssl-revoke-best-effort --fail-with-body --cacert \$env:L8S_CA \"\$env:OPENAI_BASE_URL/chat/completions\" --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' -H \"Content-Type: application/json\" --data-binary \"@hello.json\"" |
               while IFS= read -r line; do
                 printf '%s\n' "$line"
                 printf "if (\$LASTEXITCODE) { Write-Output ('::error title=Upgrade step failed::%s exited with ' + \$LASTEXITCODE); exit \$LASTEXITCODE }\n" "${line//\'/\'\'}"
@@ -2637,9 +2717,9 @@ jobs:
           while [ ! -e "$RUNNER_TEMP/stop" ]; do
             start=$(date +%s.%N)
             code=$(curl -s -o /dev/null -w "%{http_code}" -m 150 --cacert "$RUNNER_TEMP/gateway-ca.crt" \
-              -H "Authorization: Bearer $(cat "$RUNNER_TEMP/key")" -H "Content-Type: application/json" \
+              -H @- -H "Content-Type: application/json" \
               -d '{"model": "Qwen3-0.6B", "messages": [{"role": "user", "content": "Say yes."}], "max_tokens": 2}' \
-              "$(cat "$RUNNER_TEMP/url")/chat/completions")
+              "$(cat "$RUNNER_TEMP/url")/chat/completions" <<< "Authorization: Bearer $(cat "$RUNNER_TEMP/key")")
             echo "$start $(date +%s.%N) $code" >> "$RUNNER_TEMP/requests.log"
             sleep 0.5
           done
@@ -2659,7 +2739,7 @@ jobs:
           [ "$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-host-kind}')" = cpu ]
           # The server stays trusted for finance, whose engine it served alone, and serves it still.
           [ "$(kubectl get node k3d-l8s-server-0 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-tag-finance}')" = true ]
-          [ "$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.metadata.name} {.spec.node}{"\n"}{end}' | awk '$1 ~ /^lemonade-finance-/ { print $2 }')" = k3d-l8s-server-0 ]
+          [ "$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' | awk '$1 ~ /^lemonade-finance-/ { print $2 }')" = k3d-l8s-server-0 ]
           if kubectl -n lemonade get deploy lemonade >/dev/null 2>&1; then echo "::error::the one-host Lemonade is still there"; exit 1; fi
           sleep 30
 
@@ -2722,11 +2802,11 @@ jobs:
           [ "$(label k3d-l8s-server-0 l8s-host-kind)" = cpu ]
           # However it switched, the server stays trusted for finance, whose engine it served alone, beside agent-1.
           [ "$(label k3d-l8s-server-0 l8s-tag-finance)" = true ]
-          finance=$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.metadata.name} {.spec.node}{"\n"}{end}' | awk '$1 ~ /^lemonade-finance-/ { print $2 }' | sort | paste -sd' ')
+          finance=$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.metadata.name} {.spec.nodeName}{"\n"}{end}' | awk '$1 ~ /^lemonade-finance-/ { print $2 }' | sort | paste -sd' ')
           echo "The finance engine runs on: $finance"
           [ "$finance" = "$host k3d-l8s-server-0" ]
           [ -z "$(label k3d-l8s-agent-0 l8s-tag-finance)" ] && [ -z "$(label k3d-l8s-agent-0 l8s-host-kind)" ]
-          nodes=$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}' | sort -u | paste -sd' ')
+          nodes=$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort -u | paste -sd' ')
           echo "The public engine runs on: $nodes"
           [ "$nodes" = "$host k3d-l8s-server-0" ]
           if kubectl -n lemonade get deploy lemonade >/dev/null 2>&1; then echo "::error::the one-host Lemonade is still there"; exit 1; fi
@@ -2737,7 +2817,7 @@ jobs:
           [ -z "$(label k3d-l8s-agent-0 l8s-host-kind)" ]
           # Nor does it run anything of the release's: no Lemonade, and no engine.
           [ -z "$(kubectl -n lemonade get deploy lemonade-k3d-l8s-agent-0 --ignore-not-found -o name)" ]
-          if grep -qx k3d-l8s-agent-0 < <(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}'); then
+          if grep -qx k3d-l8s-agent-0 < <(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}'); then
             echo "::error::an engine runs on agent-0, which no cluster admin admitted"
             exit 1
           fi
@@ -2754,7 +2834,7 @@ jobs:
           echo "shrink $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
           l8s node remove k3d-l8s-agent-1
           echo "shrunk $(date +%s.%N)" >> "$RUNNER_TEMP/marks"
-          [ "$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.node}{"\n"}{end}' | sort -u)" = k3d-l8s-server-0 ]
+          [ "$(kubectl -n lemonade get modeldeployments -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort -u)" = k3d-l8s-server-0 ]
           [ -z "$(kubectl get node k3d-l8s-agent-1 -o jsonpath='{.metadata.labels.node-restriction\.kubernetes\.io/l8s-tag-finance}')" ]
           [ -z "$(kubectl -n kube-system get configmap l8s-admitted-hosts -o jsonpath='{.data.k3d-l8s-agent-1}')" ]
           sleep 30
@@ -3615,6 +3695,7 @@ jobs:
             diagnose: ""
             file: ""
             ps-check: ""
+            retries: ""
             values: .llm.model
             model: Gemma-3-4b-it-GGUF
             # The five sections the app's prompt asks for, in its words; the last, Technical Quality, also fails a report cut off
@@ -3644,11 +3725,17 @@ jobs:
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
             # That the team ran the calculator, not its product: the calculator takes only + - * /, and in some runs the
-            # model named another operator, which it refuses, and gave up.
+            # model named another operator, which it refuses, and gave up, so the run steps get one more try. The status
+            # is the result message's, by its type, which AutoGen Studio sends before it records the run as complete.
+            retries: 1
             check: >-
-              jq -e '.run.status == "complete" and ([.messages[] | select(.data.type == "ToolCallExecutionEvent") | .data.content[]]
-              | any(.name == "calculator"))' team.json
-            summary: jq -r '"\([.messages[] | select(.type == "message")] | length) messages, status \(.run.status)"' team.json
+              jq -e 'any(.messages[]; .type == "result" and .status == "complete") and ([.messages[] | select(.data.type == "ToolCallExecutionEvent")
+              | .data.content[]] | any(.name == "calculator"))' team.json
+            summary: jq -r '"\([.messages[] | select(.type == "message")] | length) messages, status \([.messages[] | select(.type == "result") | .status] | first)"' team.json
+            # The messages' types and statuses, and the tool calls' results, which the check reads.
+            diagnose: >-
+              jq -c '[.messages[] | {type, status, data_type: .data.type}], [.messages[] | select(.data.type == "ToolCallExecutionEvent") | .data.content]'
+              team.json
           - playbook: chat
             model: Qwen3-0.6B-GGUF
             # alice's key is at finance, so an engine serves that tag.
@@ -3683,6 +3770,7 @@ jobs:
       PS_CHECK: ${{ matrix.ps-check || matrix.check }}
       SUMMARY: ${{ matrix.summary }}
       DIAGNOSE: ${{ matrix.diagnose }}
+      RETRIES: ${{ matrix.retries }}
     steps: &blueprint-steps
       - *checkout
 
@@ -3736,6 +3824,11 @@ jobs:
           fi
           git ls-files --others --exclude-standard > "$RUNNER_TEMP/untracked"
           bash .github/scripts/blueprint-leg.sh "$name" bash 2>&1 | tee leg.log
+          # A leg whose check reads what the model did runs its run steps once more when the check fails, with a warning.
+          if [ "$RETRIES" = 1 ] && ! bash -euo pipefail -xc "$CHECK"; then
+            echo "::warning title=${PLAYBOOK##*/}::the model's answer failed the check above; running the playbook's run steps once more"
+            bash .github/scripts/blueprint-leg.sh "$name" bash run 2>&1 | tee leg.log
+          fi
           # Each command as it runs, so a failure's annotation shows which check failed.
           bash -euo pipefail -xc "$CHECK"
           echo "::notice title=${PLAYBOOK##*/}::$(bash -euo pipefail -c "$SUMMARY") in $SECONDS s"
@@ -3764,6 +3857,10 @@ jobs:
           pwsh -NoProfile -Command '"PowerShell $($PSVersionTable.PSVersion) on $($PSVersionTable.OS)"'
           ln -sf "$(command -v curl)" "$RUNNER_TEMP/bin/curl.exe"
           bash .github/scripts/blueprint-leg.sh "$name" powershell 2>&1 | tee leg.log
+          if [ "$RETRIES" = 1 ] && ! bash -euo pipefail -xc "$PS_CHECK"; then
+            echo "::warning title=${PLAYBOOK##*/} in PowerShell::the model's answer failed the check above; running the playbook's run steps once more"
+            bash .github/scripts/blueprint-leg.sh "$name" powershell run 2>&1 | tee leg.log
+          fi
           bash -euo pipefail -xc "$PS_CHECK"
           bash .github/scripts/blueprint-leg.sh "$name" powershell remove
 
@@ -3784,37 +3881,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Its podcast took 17 minutes on a 32-core host.
-          - playbook: pdf-to-podcast
-            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > status.json; ConvertTo-Json -Depth 100 -InputObject $transcript > transcript.json'
-            file: chart/values.yaml
-            # Keys the pull requests' legs use, which actionlint reads in this job's matrix too.
-            before: ""
-            ps-check: ""
-            values: .llm.model
-            model: Qwen3-4B-Instruct-2507-GGUF
-            # The step the podcast stopped at, and the worker's error, which runs the pipeline.
-            diagnose: >-
-              cat status.json;
-              kubectl -n bp-podcast logs deploy/aimsb-pdf-to-podcast-pp-celery-worker --tail 100
-            # Its speech model needs an engine of its own, and its longest request was 5,727 tokens. At engineParallel 4,
-            # the two engines needed 18,148 MiB, past a runner's 16 GB, so Kubernetes would refuse Lemonade's resize.
-            install: |
-              models: [Qwen3-4B-Instruct-2507-GGUF, kokoro-v1]
-              engineParallel: 1
-              engines:
-                - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 16384}
-                - {name: speech, model: kokoro-v1, tags: []}
-            # Its playbook adds this to the shared step's l8s connect, for the models' download, and closes it after.
-            connect: --internet
-            check: >-
-              jq -e '.status == "completed"' status.json &&
-              jq -e '.steps[] | select(.step_name == "final_json") | .response | fromjson | .dialogue | length > 3 and all(.[]; .text | length > 0)' transcript.json &&
-              grep -q "MPEG ADTS, layer III" < <(file podcast.mp3)
-            summary: jq -r '.steps[] | select(.step_name == "final_json") | .response | fromjson | "\(.dialogue | length) lines of dialogue"' transcript.json
+          # No pdf-to-podcast: Qwen3-4B's podcast outline needs more than the 600 s engine timeout on a 4-vCPU runner; returns once a faster CPU-sized model writes the outline.
           # Its leg took 20.2 minutes on a runner.
           - playbook: agentic-testing
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > testing.json'
+            # Keys the pull requests' legs use, which actionlint reads in this job's matrix too.
+            before: ""
+            ps-check: ""
+            retries: ""
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
             # Its playbook adds this to the shared step's l8s connect, for the browser.
@@ -3927,7 +4001,7 @@ jobs:
     steps: *blueprint-steps
 
   claude-code:
-    name: Claude Code's permissions in the agents' workspace image
+    name: Claude Code's and Codex's permissions in the agents' workspace image
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:

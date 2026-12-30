@@ -24,20 +24,12 @@ use crate::{Body, BoxError, Config};
 const COMPLETIONS: &str = "/v1/chat/completions";
 
 /// A chat request of `body` under `key`, on a task of its own.
-fn send<B>(
-    gateway: &Arc<Gateway>,
-    key: &str,
-    body: B,
-) -> JoinHandle<Result<Response<Body>, Infallible>>
+fn send<B>(gateway: &Arc<Gateway>, key: &str, body: B) -> JoinHandle<Result<Response<Body>, Infallible>>
 where
     B: http_body::Body<Data = Bytes> + Send + 'static,
     B::Error: Into<BoxError>,
 {
-    tokio::spawn(
-        gateway
-            .clone()
-            .handle(post(COMPLETIONS, key, "").map(|_| body)),
-    )
+    tokio::spawn(gateway.clone().handle(post(COMPLETIONS, key, "").map(|_| body)))
 }
 
 /// Fills `engine`'s slots with chat requests under `key` that it takes and never answers.
@@ -51,12 +43,7 @@ async fn fill(gateway: &Arc<Gateway>, engine: &Engine, key: &str) -> Vec<Sent> {
 }
 
 /// The status of a chat request under `key` that `engine` takes and answers.
-async fn served(
-    gateway: &Arc<Gateway>,
-    engine: &Engine,
-    key: &str,
-    body: impl Into<Bytes>,
-) -> StatusCode {
+async fn served(gateway: &Arc<Gateway>, engine: &Engine, key: &str, body: impl Into<Bytes>) -> StatusCode {
     let answer = r#"{"model": "x", "choices": [{"message": {"content": "42"}}]}"#;
     let ((status, _), ()) = tokio::join!(called(gateway, post(COMPLETIONS, key, body)), async {
         engine.take().await.json(answer).await;
@@ -78,15 +65,10 @@ async fn a_body_waits_for_room_in_the_byte_budget_before_it_is_read_and_is_count
         ..config()
     });
     let held = || async {
-        let metrics = Request::get("/metrics")
-            .body(Empty::<Bytes>::new())
-            .unwrap();
+        let metrics = Request::get("/metrics").body(Empty::<Bytes>::new()).unwrap();
         let body = gateway.metrics(&metrics, None).await.into_body();
         let text = String::from_utf8(body.collect().await.unwrap().to_bytes().to_vec()).unwrap();
-        assert!(
-            text.lines()
-                .any(|l| l == "l8s_gateway_body_budget_bytes 128")
-        );
+        assert!(text.lines().any(|l| l == "l8s_gateway_body_budget_bytes 128"));
         text.lines()
             .find_map(|l| l.strip_prefix("l8s_gateway_bodies_held_bytes "))
             .map(str::to_owned)
@@ -115,8 +97,7 @@ async fn a_body_waits_for_room_in_the_byte_budget_before_it_is_read_and_is_count
 #[tokio::test]
 async fn a_persons_stalled_bodies_hold_at_most_a_quarter_across_their_keys() {
     let alice: &[&str] = &["l8s-a1", "l8s-a2", "l8s-a3", "l8s-a4"];
-    let people: &[(&str, &str, &[&str])] =
-        &[("alice", "finance", alice), ("bob", "legal", &["l8s-b"])];
+    let people: &[(&str, &str, &[&str])] = &[("alice", "finance", alice), ("bob", "legal", &["l8s-b"])];
     let (world, engines) = World::labels(&["finance", "legal"], people, false);
     let gateway = world.gateway(Config {
         body_budget: 128 << 20,
@@ -138,18 +119,13 @@ async fn a_persons_stalled_bodies_hold_at_most_a_quarter_across_their_keys() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn padded_bodies_waiting_behind_a_full_engine_hold_only_what_goes_on_and_leave_other_labels_alone()
- {
+async fn padded_bodies_waiting_behind_a_full_engine_hold_only_what_goes_on_and_leave_other_labels_alone() {
     let keys: &[&str] = &["l8s-c1", "l8s-c2", "l8s-c3", "l8s-c4"];
     // A short chat request padded with spaces to 16 MiB: it reads as 32 MiB, but sends only its own bytes.
-    let mut padded =
-        br#"{"model":"Qwen3-0.6B","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}"#
-            .to_vec();
+    let mut padded = br#"{"model":"Qwen3-0.6B","max_tokens":1,"messages":[{"role":"user","content":"hi"}]}"#.to_vec();
     padded.resize(16 << 20, b' ');
     let padded = Bytes::from(padded);
-    let sent = fields::check(Route::ChatCompletions, &padded)
-        .unwrap()
-        .body_for("");
+    let sent = fields::check(Route::ChatCompletions, &padded).unwrap().body_for("");
     assert!(sent.capacity() > sent.len());
     // From one person's four keys, whose share lets one read at a time; and from four people.
     let one: Vec<(&str, &str, &[&str])> = vec![("carol", "finance", keys)];
@@ -159,10 +135,7 @@ async fn padded_bodies_waiting_behind_a_full_engine_hold_only_what_goes_on_and_l
         .map(|(name, key)| (name, "finance", std::slice::from_ref(key)))
         .collect();
     for (mut people, waiters) in [(one, 1), (four, keys.len())] {
-        people.extend([
-            ("dave", "finance", &["l8s-d"][..]),
-            ("bob", "legal", &["l8s-b"]),
-        ]);
+        people.extend([("dave", "finance", &["l8s-d"][..]), ("bob", "legal", &["l8s-b"])]);
         let (world, engines) = World::labels(&["finance", "legal"], &people, false);
         let gateway = world.gateway(Config {
             body_budget: 128 << 20,
@@ -197,17 +170,12 @@ async fn padded_bodies_waiting_behind_a_full_engine_hold_only_what_goes_on_and_l
 
 #[tokio::test]
 async fn requests_waiting_at_one_label_hold_at_most_a_quarter_and_the_next_is_told_to_retry() {
-    let people: Vec<(String, [String; 1])> = (0..6)
-        .map(|n| (format!("person-{n}"), [format!("l8s-p{n}")]))
-        .collect();
+    let people: Vec<(String, [String; 1])> = (0..6).map(|n| (format!("person-{n}"), [format!("l8s-p{n}")])).collect();
     let keys: Vec<[&str; 1]> = people.iter().map(|(_, [key])| [key.as_str()]).collect();
     let mut cleared: Vec<(&str, &str, &[&str])> = (people.iter().zip(&keys))
         .map(|((name, _), key)| (name.as_str(), "finance", &key[..]))
         .collect();
-    cleared.extend([
-        ("dave", "finance", &["l8s-d"][..]),
-        ("bob", "legal", &["l8s-b"]),
-    ]);
+    cleared.extend([("dave", "finance", &["l8s-d"][..]), ("bob", "legal", &["l8s-b"])]);
     let (world, engines) = World::labels(&["finance", "legal"], &cleared, false);
     // Each person's real 200 KiB prompt: six would hold more than the whole budget.
     let budget: u32 = 1 << 20;
@@ -242,9 +210,7 @@ async fn requests_waiting_at_one_label_hold_at_most_a_quarter_and_the_next_is_to
 #[tokio::test]
 async fn an_upload_past_the_largest_body_is_refused_before_its_parts_are_read() {
     let gateway = World::alice().0.gateway(config());
-    let mut past =
-        b"--b0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\r\n"
-            .to_vec();
+    let mut past = b"--b0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\n\r\n".to_vec();
     past.resize(MAX_BODY + 1, b'a');
     let past = Bytes::from(past);
     // Said up front, refused unread; sent without a length, refused once it passes the bound.
@@ -272,8 +238,7 @@ fn every_refusal_after_a_wait_for_a_body_or_the_budget_writes_one_audit_line_and
  {
     logged(|log| async move {
         tokio::time::pause();
-        let people: &[(&str, &str, &[&str])] =
-            &[("alice", "finance", &[KEY]), ("bob", "finance", &["l8s-b"])];
+        let people: &[(&str, &str, &[&str])] = &[("alice", "finance", &[KEY]), ("bob", "finance", &["l8s-b"])];
         let (world, engines) = World::labels(&["finance"], people, false);
         let gateway = world.gateway(Config {
             body_budget: 128,
@@ -302,12 +267,8 @@ fn every_refusal_after_a_wait_for_a_body_or_the_budget_writes_one_audit_line_and
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_person_reads_at_most_16_bodies_at_once_across_their_keys_and_holds_a_share_only_while_one_is_read()
- {
-    let people: &[(&str, &str, &[&str])] = &[
-        ("alice", "finance", &[KEY, OTHER_KEY]),
-        ("bob", "finance", &["l8s-b"]),
-    ];
+async fn a_person_reads_at_most_16_bodies_at_once_across_their_keys_and_holds_a_share_only_while_one_is_read() {
+    let people: &[(&str, &str, &[&str])] = &[("alice", "finance", &[KEY, OTHER_KEY]), ("bob", "finance", &["l8s-b"])];
     let (world, _engines) = World::labels(&["finance"], people, false);
     let gateway = world.gateway(config());
     let stalled = |key| post(COMPLETIONS, key, "").map(|_| Stalled::new(10));
@@ -316,18 +277,11 @@ async fn a_person_reads_at_most_16_bodies_at_once_across_their_keys_and_holds_a_
         .map(|key| tokio::spawn(gateway.clone().handle(stalled(key))))
         .collect();
     tokio::task::yield_now().await;
-    assert_eq!(
-        gateway.user_shares.lock().len(),
-        2,
-        "alice's reads hold hers"
-    );
+    assert_eq!(gateway.user_shares.lock().len(), 2, "alice's reads hold hers");
     let past = gateway.clone().handle(stalled(KEY)).await.unwrap();
     assert_eq!(refusal_code(past).await, "user_bodies_busy");
     for read in reading {
-        assert_eq!(
-            refusal_code(read.await.unwrap().unwrap()).await,
-            "body_timeout"
-        );
+        assert_eq!(refusal_code(read.await.unwrap().unwrap()).await, "body_timeout");
     }
     let again = tokio::spawn(gateway.clone().handle(stalled("l8s-b")));
     tokio::task::yield_now().await;
@@ -367,17 +321,11 @@ async fn a_labels_waiting_requests_hold_their_own_share_whatever_another_label_h
     let waited = refusal(called(&gateway, post(COMPLETIONS, "l8s-b", CHAT)).await);
     assert_eq!(waited["error"]["code"], "engine_busy");
     assert!(
-        waited["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("stayed full"),
+        waited["error"]["message"].as_str().unwrap().contains("stayed full"),
         "it waited for a slot, in its own label's share: {waited}"
     );
     // Once nothing waits at finance, its share goes as the next request waits.
-    assert_eq!(
-        refusal_code(alice.await.unwrap().unwrap()).await,
-        "engine_busy"
-    );
+    assert_eq!(refusal_code(alice.await.unwrap().unwrap()).await, "engine_busy");
     called(&gateway, post(COMPLETIONS, "l8s-b", CHAT)).await;
     assert_eq!(gateway.waiting_shares.lock().len(), 1);
 }

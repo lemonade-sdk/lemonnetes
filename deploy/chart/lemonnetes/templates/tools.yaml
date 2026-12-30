@@ -18,7 +18,7 @@ kind: ConfigMap
 metadata:
   name: {{ $agentgateway }}
   labels:
-    {{- include "l8s.agentgatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "agentgateway") | nindent 4 }}
 {{- if not .Values.tools.agentgateway.existingSecret }}
 ---
 # The key agentgateway seals its session IDs with, 32 bytes in hex; without it, it writes one beside its
@@ -28,7 +28,7 @@ kind: Secret
 metadata:
   name: {{ $sessionKey }}
   labels:
-    {{- include "l8s.agentgatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "agentgateway") | nindent 4 }}
 type: Opaque
 data:
   key: {{ index ((lookup "v1" "Secret" .Release.Namespace $sessionKey).data | default dict) "key" | default (randAlphaNum 64 | sha256sum | b64enc) }}
@@ -39,16 +39,16 @@ kind: Deployment
 metadata:
   name: {{ $agentgateway }}
   labels:
-    {{- include "l8s.agentgatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "agentgateway") | nindent 4 }}
 spec:
   replicas: 1
   selector:
     matchLabels:
-      {{- include "l8s.agentgatewaySelectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "agentgateway") | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "l8s.agentgatewaySelectorLabels" . | nindent 8 }}
+        {{- include "l8s.podLabels" (list . "agentgateway") | nindent 8 }}
     spec:
       {{- if .Values.hostKinds }}
       # On the server: it carries every label's tool arguments and results, which a workstation's root could read.
@@ -107,11 +107,11 @@ kind: Service
 metadata:
   name: {{ $agentgateway }}
   labels:
-    {{- include "l8s.agentgatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "agentgateway") | nindent 4 }}
 spec:
   type: ClusterIP
   selector:
-    {{- include "l8s.agentgatewaySelectorLabels" . | nindent 4 }}
+    {{- include "l8s.selectorLabels" (list . "agentgateway") | nindent 4 }}
   ports:
     - name: mcp
       port: {{ include "l8s.agentgatewayPort" . }}
@@ -124,11 +124,11 @@ kind: NetworkPolicy
 metadata:
   name: {{ $agentgateway }}
   labels:
-    {{- include "l8s.agentgatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "agentgateway") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "l8s.agentgatewaySelectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "agentgateway") | nindent 6 }}
   policyTypes:
     - Ingress
     - Egress
@@ -136,7 +136,7 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              {{- include "l8s.gatewaySelectorLabels" . | nindent 14 }}
+              {{- include "l8s.selectorLabels" (list . "gateway") | nindent 14 }}
       ports:
         - port: mcp
   egress:
@@ -151,23 +151,23 @@ kind: ServiceAccount
 metadata:
   name: {{ $runner }}
   labels:
-    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "code-runner") | nindent 4 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ $runner }}
   labels:
-    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "code-runner") | nindent 4 }}
 spec:
   replicas: 1
   selector:
     matchLabels:
-      {{- include "l8s.codeRunnerSelectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "code-runner") | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "l8s.codeRunnerSelectorLabels" . | nindent 8 }}
+        {{- include "l8s.podLabels" (list . "code-runner") | nindent 8 }}
         l8s.lemonade-server.ai/tool-server: "true"
     spec:
       serviceAccountName: {{ $runner }}
@@ -221,11 +221,11 @@ kind: Service
 metadata:
   name: {{ $runner }}
   labels:
-    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "code-runner") | nindent 4 }}
 spec:
   type: ClusterIP
   selector:
-    {{- include "l8s.codeRunnerSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.selectorLabels" (list . "code-runner") | nindent 4 }}
   ports:
     - name: mcp
       port: 8080
@@ -238,11 +238,11 @@ kind: NetworkPolicy
 metadata:
   name: {{ $runner }}
   labels:
-    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "code-runner") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "l8s.codeRunnerSelectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "code-runner") | nindent 6 }}
   policyTypes:
     - Ingress
     - Egress
@@ -250,28 +250,23 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              {{- include "l8s.agentgatewaySelectorLabels" . | nindent 14 }}
+              {{- include "l8s.selectorLabels" (list . "agentgateway") | nindent 14 }}
       ports:
         - port: mcp
   egress:
     {{- include "l8s.clusterDNS" . | nindent 4 }}
     {{- include "l8s.apiServerEgress" . | nindent 4 }}
 ---
+{{- $fixed := (dict "server" (dict "serviceName" $runner "port" 8080 "path" "/mcp") "capabilities" (dict "internet" false) "approvedFor" (.Values.tools.codeRunner.approvedFor | default list | uniq | sortAlpha) "isolation" "PerCall") }}
+{{- include "l8s.toolFixed" (list . "code-runner" $fixed) }}
 apiVersion: l8s.lemonade-server.ai/v1alpha1
 kind: Tool
 metadata:
   name: code-runner
   labels:
-    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "code-runner") | nindent 4 }}
 spec:
-  server:
-    service:
-      name: {{ $runner }}
-    port: 8080
-  capabilities:
-    internet: false
-  approvedFor: {{ .Values.tools.codeRunner.approvedFor | default list | uniq | sortAlpha | toJson }}
-  isolation: perCall
+  {{- toYaml $fixed | nindent 2 }}
   tools:
     - name: run
       description: {{ printf "Runs a Python 3 program (language python) or a POSIX shell script (language shell) in a new sandbox with no network, no credentials, and no files from earlier calls, and returns its exit code, stdout, and stderr, each cut to its first 64 KiB. It runs for at most %v s. It can't read the caller's files, so send what the program needs in its code. Python has its standard library and only what else the sandbox's image holds; with no network, nothing more can be installed." .Values.tools.codeRunner.runSeconds | quote }}

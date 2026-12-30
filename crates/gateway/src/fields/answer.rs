@@ -6,7 +6,7 @@ use serde::de::IgnoredAny;
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-use crate::fields::{object, top_level};
+use crate::fields::{Namespaced, object, top_level};
 
 /// An answer's fields that say how much of its prompt the engine's cache served or how long its
 /// parts took: llama-server's `timings`, which holds `cache_n`, the `prompt_progress` it sends
@@ -79,9 +79,9 @@ struct Item {
 
 /// Sets each `model` to `model` and drops the prompt cache's counts and timings, which would let
 /// one key test whether another at its label sent a prompt; `None` if that changes nothing.
-pub fn for_client(answer: &[u8], model: &str) -> Result<Option<String>, Unreadable> {
+pub fn for_client(answer: &[u8], model: &str, namespaced: &Namespaced) -> Result<Option<String>, Unreadable> {
     let fields = top_level(answer).map_err(|_| Unreadable)?;
-    rebuilt(&fields, &Value::String(model.to_owned()).to_string(), true)
+    rebuilt(&fields, &Value::String(model.to_owned()).to_string(), namespaced, true)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -90,6 +90,7 @@ pub struct Unreadable;
 fn rebuilt<'a>(
     fields: &[(String, &'a RawValue)],
     name: &str,
+    namespaced: &Namespaced,
     carrying: bool,
 ) -> Result<Option<String>, Unreadable> {
     let inner = |value: &'a RawValue| {
@@ -113,9 +114,30 @@ fn rebuilt<'a>(
             }
             "message" | "response" if carrying => {
                 if let Some(carried) = inner(value)?
-                    && let Some(given) = rebuilt(&carried, name, false)?
+                    && let Some(given) = rebuilt(&carried, name, namespaced, false)?
                 {
                     set.push((key.as_str(), Some(given)));
+                }
+            }
+            "item" if !namespaced.is_empty() => {
+                if let Some(call) = named_back(value, namespaced)? {
+                    set.push(("item", Some(call)));
+                }
+            }
+            "output" if !namespaced.is_empty() => {
+                if let Ok(items) = serde_json::from_str::<Vec<&RawValue>>(value.get()) {
+                    let named: Vec<Option<String>> = items
+                        .iter()
+                        .map(|item| named_back(item, namespaced))
+                        .collect::<Result<_, _>>()?;
+                    if named.iter().any(Option::is_some) {
+                        let items: Vec<String> = named
+                            .into_iter()
+                            .zip(&items)
+                            .map(|(named, item)| named.unwrap_or_else(|| item.get().to_owned()))
+                            .collect();
+                        set.push(("output", Some(format!("[{}]", items.join(",")))));
+                    }
                 }
             }
             field if CACHE_FIELDS.contains(&field) => set.push((field, None)),
@@ -123,6 +145,31 @@ fn rebuilt<'a>(
         }
     }
     Ok((!set.is_empty()).then(|| object(fields, &set)))
+}
+
+/// A function call of a namespace's function, named back as the client named it: its own name,
+/// and its namespace.
+fn named_back(item: &RawValue, namespaced: &Namespaced) -> Result<Option<String>, Unreadable> {
+    if !item.get().starts_with('{') {
+        return Ok(None);
+    }
+    // An object that doesn't read, as with a field twice, may hold a call under its flat name.
+    let fields = top_level(item.get().as_bytes()).map_err(|_| Unreadable)?;
+    let text = |name: &str| {
+        let raw = fields.iter().find(|(k, _)| k == name)?.1;
+        serde_json::from_str::<String>(raw.get()).ok()
+    };
+    if text("type").as_deref() != Some("function_call") {
+        return Ok(None);
+    }
+    let Some((namespace, name)) = text("name").and_then(|flat| namespaced.of(&flat)) else {
+        return Ok(None);
+    };
+    let text = |value: &str| Some(Value::String(value.to_owned()).to_string());
+    Ok(Some(object(
+        &fields,
+        &[("name", text(name)), ("namespace", text(namespace))],
+    )))
 }
 
 /// `usage` without its counts of cached tokens. The Messages API leaves cached tokens out of
@@ -139,12 +186,7 @@ fn uncached(usage: &[(String, &RawValue)]) -> String {
         let created = count("cache_creation_input_tokens").unwrap_or(0);
         set.push((
             "input_tokens",
-            Some(
-                input
-                    .saturating_add(read)
-                    .saturating_add(created)
-                    .to_string(),
-            ),
+            Some(input.saturating_add(read).saturating_add(created).to_string()),
         ));
     }
     object(usage, &set)
@@ -163,14 +205,8 @@ pub fn carries_output(event: &[u8]) -> bool {
         .filter_map(|choice| choice.delta.as_ref())
         .any(|delta| {
             delta.content.as_ref().is_some_and(|text| !text.is_empty())
-                || delta
-                    .reasoning_content
-                    .as_ref()
-                    .is_some_and(|text| !text.is_empty())
-                || delta
-                    .tool_calls
-                    .as_ref()
-                    .is_some_and(|calls| !calls.is_empty())
+                || delta.reasoning_content.as_ref().is_some_and(|text| !text.is_empty())
+                || delta.tool_calls.as_ref().is_some_and(|calls| !calls.is_empty())
         });
     let item = event.item.and_then(|item| item.kind);
     let block = event.content_block.and_then(|block| block.kind);

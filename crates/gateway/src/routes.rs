@@ -7,9 +7,7 @@ use std::sync::Arc;
 use bytes::Bytes;
 use control::crd::Class;
 use control::{KeyHash, TraceId};
-use http::header::{
-    ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE,
-};
+use http::header::{ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
@@ -33,12 +31,7 @@ const MODEL_PATH: &str = "/v1/models/";
 /// the status, so they don't run a whole generation again.
 pub(crate) const SHOULD_RETRY: &str = "x-should-retry";
 
-fn served(
-    method: &Method,
-    path: &str,
-    anthropic: bool,
-    trace_id: TraceId,
-) -> Result<Served, Box<Response<Body>>> {
+fn served(method: &Method, path: &str, anthropic: bool, trace_id: TraceId) -> Result<Served, Box<Response<Body>>> {
     let found = Route::ALL
         .into_iter()
         .find(|route| route.path() == path)
@@ -54,9 +47,7 @@ fn served(
     match found {
         Some(served @ Served::Models) if method == Method::GET => Ok(served),
         Some(served @ Served::Engine(_)) if method == Method::POST => Ok(served),
-        Some(served @ Served::Tools) if [Method::POST, Method::DELETE].contains(method) => {
-            Ok(served)
-        }
+        Some(served @ Served::Tools) if [Method::POST, Method::DELETE].contains(method) => Ok(served),
         Some(served) => {
             let mut refusal = refused(
                 &Refusal::new(
@@ -73,9 +64,7 @@ fn served(
                 // GET would open MCP's stream for a server's own messages, which no tool sends yet.
                 Served::Tools => "POST, DELETE",
             };
-            refusal
-                .headers_mut()
-                .insert(ALLOW, HeaderValue::from_static(allowed));
+            refusal.headers_mut().insert(ALLOW, HeaderValue::from_static(allowed));
             Err(Box::new(refusal))
         }
         None => {
@@ -104,11 +93,7 @@ fn key(headers: &HeaderMap) -> Option<KeyHash> {
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split_once(' '))
         .and_then(|(scheme, token)| scheme.eq_ignore_ascii_case("bearer").then_some(token))
-        .or_else(|| {
-            headers
-                .get("x-api-key")
-                .and_then(|value| value.to_str().ok())
-        })
+        .or_else(|| headers.get("x-api-key").and_then(|value| value.to_str().ok()))
         .map(str::trim)
         .filter(|key| !key.is_empty())
         .map(KeyHash::of)
@@ -129,35 +114,18 @@ fn class(headers: &HeaderMap, best: Class) -> Result<Class, Refusal> {
         .map_err(|e| e.to_string())
         .and_then(str::parse::<Class>)
         .map(|asked| asked.max(best))
-        .map_err(|e| {
-            Refusal::new(
-                StatusCode::BAD_REQUEST,
-                "invalid_class",
-                format!("l8s-class: {e}"),
-            )
-        })
+        .map_err(|e| Refusal::new(StatusCode::BAD_REQUEST, "invalid_class", format!("l8s-class: {e}")))
 }
 
-pub(crate) fn full(
-    status: StatusCode,
-    content_type: &'static str,
-    body: impl Into<Bytes>,
-) -> Response<Body> {
-    let mut response = Response::new(
-        Full::new(body.into())
-            .map_err(|never| match never {})
-            .boxed(),
-    );
+pub(crate) fn full(status: StatusCode, content_type: &'static str, body: impl Into<Bytes>) -> Response<Body> {
+    let mut response = Response::new(Full::new(body.into()).map_err(|never| match never {}).boxed());
     *response.status_mut() = status;
     let headers = response.headers_mut();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
     // RFC 9111 §3.5 keeps a shared cache off answers to `Authorization` only, not `x-api-key`.
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     if status == StatusCode::UNAUTHORIZED {
-        headers.insert(
-            WWW_AUTHENTICATE,
-            HeaderValue::from_static(r#"Bearer realm="l8s""#),
-        );
+        headers.insert(WWW_AUTHENTICATE, HeaderValue::from_static(r#"Bearer realm="l8s""#));
     }
     response
 }
@@ -195,9 +163,7 @@ fn refused(refusal: &Refusal, anthropic: bool, trace_id: TraceId) -> Response<Bo
     };
     let mut response = full(refusal.status, "application/json", body.to_string());
     if let Some(seconds) = refusal.retry_after() {
-        response
-            .headers_mut()
-            .insert(RETRY_AFTER, HeaderValue::from(seconds));
+        response.headers_mut().insert(RETRY_AFTER, HeaderValue::from(seconds));
     }
     if matches!(
         refusal.code,
@@ -243,10 +209,7 @@ pub fn label_value(label: &control::policy::Label) -> String {
 pub const REQUEST_ID: &str = "x-request-id";
 
 impl Gateway {
-    pub async fn handle<B>(
-        self: Arc<Self>,
-        request: Request<B>,
-    ) -> Result<Response<Body>, Infallible>
+    pub async fn handle<B>(self: Arc<Self>, request: Request<B>) -> Result<Response<Body>, Infallible>
     where
         B: http_body::Body<Data = Bytes>,
         B::Error: Into<BoxError>,
@@ -263,11 +226,7 @@ impl Gateway {
         Ok(response)
     }
 
-    async fn answer<B>(
-        self: Arc<Self>,
-        request: Request<B>,
-        trace_id: TraceId,
-    ) -> Result<Response<Body>, Infallible>
+    async fn answer<B>(self: Arc<Self>, request: Request<B>, trace_id: TraceId) -> Result<Response<Body>, Infallible>
     where
         B: http_body::Body<Data = Bytes>,
         B::Error: Into<BoxError>,
@@ -336,8 +295,7 @@ impl Gateway {
                         tags: &tags,
                         class,
                     };
-                    self.forward(route, key, trace_id, caller, arrived, request)
-                        .await
+                    self.forward(route, key, trace_id, caller, arrived, request).await
                 }
                 Err(refusal) => Err(refusal),
             },
@@ -346,26 +304,22 @@ impl Gateway {
                 let outcome = match response.extensions().get::<Refusal>() {
                     Some(refusal) => {
                         if !refusal.audited {
-                            self.control
-                                .refused_before_open(&key, trace_id, refusal.code);
+                            self.control.refused_before_open(&key, trace_id, refusal.code);
                         }
                         refusal.code
                     }
                     None if response.status().is_success() => "ok",
                     None => "tools_error",
                 };
-                self.metrics
-                    .request(name, &tags, outcome, response.status());
+                self.metrics.request(name, &tags, outcome, response.status());
                 Ok(response)
             }
         };
         let response = answered.unwrap_or_else(|refusal| {
             if !refusal.audited {
-                self.control
-                    .refused_before_open(&key, trace_id, refusal.code);
+                self.control.refused_before_open(&key, trace_id, refusal.code);
             }
-            self.metrics
-                .request(name, &tags, refusal.code, refusal.status);
+            self.metrics.request(name, &tags, refusal.code, refusal.status);
             refused(&refusal, anthropic, trace_id)
         });
         // Once the session is known, every answer carries its label, refusals included.
@@ -373,12 +327,7 @@ impl Gateway {
     }
 
     /// A model `key` may not use is refused the same as one that doesn't exist.
-    fn models(
-        &self,
-        key: &KeyHash,
-        trace_id: TraceId,
-        one: Option<&str>,
-    ) -> Result<Response<Body>, Refusal> {
+    fn models(&self, key: &KeyHash, trace_id: TraceId, one: Option<&str>) -> Result<Response<Body>, Refusal> {
         let list = self.control.list_models(key, trace_id)?;
         let mut data = list
             .models

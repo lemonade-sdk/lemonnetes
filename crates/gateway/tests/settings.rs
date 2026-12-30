@@ -28,10 +28,7 @@ fn started_with(changed: (&str, &str)) -> String {
 #[test]
 fn an_empty_or_malformed_setting_stops_the_gateway_naming_it() {
     for (changed, why) in [
-        (
-            ("L8S_SLOT_WAIT_SECONDS", ""),
-            "L8S_SLOT_WAIT_SECONDS is unset",
-        ),
+        (("L8S_SLOT_WAIT_SECONDS", ""), "L8S_SLOT_WAIT_SECONDS is unset"),
         (("L8S_ENGINE_PARALLEL", ""), "L8S_ENGINE_PARALLEL is unset"),
         (("L8S_POD_NAME", ""), "L8S_POD_NAME is unset"),
         (

@@ -24,9 +24,7 @@ def restore() -> str:
     return function
 
 
-def test_a_file_moved_aside_before_its_repository_is_put_back_into_it(
-    tmp_path, restore
-):
+def test_a_file_moved_aside_before_its_repository_is_put_back_into_it(tmp_path, restore):
     repository = tmp_path / "hub" / "models--org--repo"
     snapshot = repository / "snapshots" / "a"
     snapshot.mkdir(parents=True)
@@ -39,9 +37,7 @@ def test_a_file_moved_aside_before_its_repository_is_put_back_into_it(
     (snapshot / "weights.gguf").rename(aside / "0")
     repository.rename(aside / "1")
     (repository / "snapshots" / "b").mkdir(parents=True)
-    (tmp_path / "aside.txt").write_text(
-        f"{snapshot}/weights.gguf|{aside}/0\n{repository}|{aside}/1\n"
-    )
+    (tmp_path / "aside.txt").write_text(f"{snapshot}/weights.gguf|{aside}/0\n{repository}|{aside}/1\n")
     subprocess.run(
         ["sh", "-c", f"set -u\naside={aside}\n{restore}restore"],
         check=True,

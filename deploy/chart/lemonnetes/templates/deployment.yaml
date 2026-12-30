@@ -96,7 +96,7 @@ kind: Deployment
 metadata:
   name: {{ $lemonade.name }}
   labels:
-    {{- include "l8s.labels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "lemonade") | nindent 4 }}
     {{- with $lemonade.host }}
     l8s.lemonade-server.ai/host: {{ . }}
     {{- end }}
@@ -112,14 +112,14 @@ spec:
   # Kubernetes can't change a Deployment's selector, so an upgrade needs these labels unchanged.
   selector:
     matchLabels:
-      {{- include "l8s.selectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "lemonade") | nindent 6 }}
       {{- with $lemonade.host }}
       l8s.lemonade-server.ai/host: {{ . }}
       {{- end }}
   template:
     metadata:
       labels:
-        {{- include "l8s.selectorLabels" . | nindent 8 }}
+        {{- include "l8s.podLabels" (list . "lemonade") | nindent 8 }}
         {{- with $lemonade.host }}
         l8s.lemonade-server.ai/host: {{ . }}
         {{- end }}
@@ -310,6 +310,16 @@ spec:
             - name: LEMONADE_CACHE_DIR
               value: /var/lib/lemonade/builds/{{ . }}
             {{- end }}
+            {{- if include "l8s.servesVllm" (list . $lemonade.engines) }}
+            {{- /* This pod has no internet, so vLLM reads the files the download Job fetched rather than retry the Hub, and
+            writes its and Triton's caches to /tmp, as the models' volume is read-only here. */}}
+            - name: HF_HUB_OFFLINE
+              value: "1"
+            - name: TRITON_HOME
+              value: /tmp/triton
+            - name: VLLM_CACHE_ROOT
+              value: /tmp/vllm-cache
+            {{- end }}
             - name: LEMONADE_ADMIN_API_KEY
               valueFrom:
                 secretKeyRef:
@@ -489,7 +499,7 @@ kind: ResourceClaimTemplate
 metadata:
   name: {{ . }}
   labels:
-    {{- include "l8s.labels" $ | nindent 4 }}
+    {{- include "l8s.labels" (list $ "lemonade") | nindent 4 }}
   annotations:
     {{- /* Argo CD makes it before Lemonade's Deployment, wave 3, whose pod claims from it. */}}
     argocd.argoproj.io/sync-wave: "2"

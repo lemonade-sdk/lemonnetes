@@ -97,9 +97,7 @@ pub fn rancher_desktop_steps(settings: &Settings) -> [Step; 2] {
         "--wait".to_owned(),
         format!(
             "--wait-timeout={}s",
-            RANCHER_DESKTOP_START
-                .saturating_sub(Duration::from_secs(30))
-                .as_secs()
+            RANCHER_DESKTOP_START.saturating_sub(Duration::from_secs(30)).as_secs()
         ),
     ]);
     start.deadline = Some((

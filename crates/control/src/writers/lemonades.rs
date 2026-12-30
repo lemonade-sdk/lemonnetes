@@ -4,10 +4,10 @@
 //! need, and an annotation with the memory the kubelet has given the pod so far, which its
 //! registrar waits for before it registers a new engine.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::pin::pin;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::{StreamExt, stream};
 use k8s_openapi::api::core::v1::{ConfigMap, Pod};
@@ -55,20 +55,14 @@ pub(crate) async fn tend(client: Client, control: Control) {
         tokio::time::sleep(RETRY).await;
         Some(((), ()))
     });
-    let mut changes = pin!(stream::select(
-        stream::select(pod_changes, config_map_changes),
-        ticks,
-    ));
+    let mut changes = pin!(stream::select(stream::select(pod_changes, config_map_changes), ticks,));
+    // By pod name, the memory request the kubelet last deferred, in MiB, and when control took it back.
+    let mut deferred: BTreeMap<String, (u64, Instant)> = BTreeMap::new();
     while changes.next().await.is_some() {
-        control.lemonade_pods(
-            pod_store
-                .state()
-                .iter()
-                .filter_map(|pod| endpoint(pod))
-                .collect(),
-        );
+        control.lemonade_pods(pod_store.state().iter().filter_map(|pod| endpoint(pod)).collect());
+        deferred.retain(|name, _| pod_store.state().iter().any(|pod| &pod.name_any() == name));
         for pod in pod_store.state() {
-            step(&pods, &pod, &config_map_store, &namespace, &control).await;
+            step(&pods, &pod, &config_map_store, &namespace, &control, &mut deferred).await;
         }
     }
 }
@@ -154,20 +148,17 @@ async fn step(
     config_maps: &Store<ConfigMap>,
     namespace: &str,
     control: &Control,
+    deferred: &mut BTreeMap<String, (u64, Instant)>,
 ) {
     if pod.metadata.deletion_timestamp.is_some() {
         return;
     }
-    let Some(config_map) =
-        defaults_of(pod).and_then(|name| config_maps.get(&ObjectRef::new(name).within(namespace)))
+    let Some(config_map) = defaults_of(pod).and_then(|name| config_maps.get(&ObjectRef::new(name).within(namespace)))
     else {
         return;
     };
     let name = pod.name_any();
-    let wanted_mib: Option<u64> = config_map
-        .annotations()
-        .get(MEMORY)
-        .and_then(|mib| mib.parse().ok());
+    let wanted_mib: Option<u64> = config_map.annotations().get(MEMORY).and_then(|mib| mib.parse().ok());
     let mut told = serde_json::Map::new();
     let version = config_map.resource_version();
     if let Some(version) = version
@@ -218,13 +209,22 @@ async fn step(
         }
     }
     if let Some(wanted_mib) = wanted_mib {
-        resize(pods, pod, wanted_mib, draining, control).await;
+        resize(pods, pod, wanted_mib, allocated_mib, draining, control, deferred).await;
     }
 }
 
 /// Resizes `pod`'s memory request to `wanted_mib`, unless it has that, or holds more while
-/// `draining`.
-async fn resize(pods: &Api<Pod>, pod: &Pod, wanted_mib: u64, draining: bool, control: &Control) {
+/// `draining`; asks for its `allocated_mib` again if the kubelet defers it, as a pending resize
+/// holds the node's memory from new pods, and for `wanted_mib` again at the next pass.
+async fn resize(
+    pods: &Api<Pod>,
+    pod: &Pod,
+    wanted_mib: u64,
+    allocated_mib: Option<u64>,
+    draining: bool,
+    control: &Control,
+    deferred: &mut BTreeMap<String, (u64, Instant)>,
+) {
     let Some(spec) = &pod.spec else {
         return;
     };
@@ -242,29 +242,45 @@ async fn resize(pods: &Api<Pod>, pod: &Pod, wanted_mib: u64, draining: bool, con
         .find(|c| c.name == "lemonade")
         .and_then(|c| c.resources.as_ref()?.requests.as_ref()?.get("memory"))
         .and_then(|q| mib(&q.0));
-    if requested == Some(wanted_mib) {
-        control.resize_refused(address, None);
-        return;
+    let why = deferral(pod);
+    match next_resize(
+        requested,
+        wanted_mib,
+        allocated_mib,
+        why.is_some(),
+        deferred.get(&name),
+        draining,
+        Instant::now(),
+    ) {
+        NextResize::Done => {
+            control.resize_refused(address, None);
+            control.resize_deferred(address, None);
+            deferred.remove(&name);
+            return;
+        }
+        NextResize::Wait => return,
+        NextResize::TakeBack(allocated_mib) => {
+            control.resize_refused(address, None);
+            if control.live() && patch_memory(pods, &name, allocated_mib).await.is_ok() {
+                if deferred.get(&name).map(|(mib, _)| *mib) != Some(wanted_mib) {
+                    tracing::warn!(
+                        k8s.pod.name = name,
+                        k8s.node.name = node,
+                        memory = format!("{wanted_mib}Mi"),
+                        "the kubelet deferred Lemonade's memory request, which holds the node's memory from new pods while it waits, so control asked for its current memory again; control asks again every 30 s"
+                    );
+                }
+                control.resize_deferred(address, why);
+                deferred.insert(name, (wanted_mib, Instant::now()));
+            }
+            return;
+        }
+        NextResize::Ask if !control.live() => return,
+        NextResize::Ask => {}
     }
-    if draining && requested > Some(wanted_mib) || !control.live() {
-        return;
-    }
+    control.resize_deferred(address, None);
     let wanted = format!("{wanted_mib}Mi");
-    let resized = json!({"spec": {"containers": [
-        {"name": "lemonade", "resources": {"requests": {"memory": wanted}}},
-    ]}});
-    match pods
-        .patch_subresource(
-            "resize",
-            &name,
-            &PatchParams {
-                field_manager: Some(FIELD_MANAGER.to_owned()),
-                ..PatchParams::default()
-            },
-            &Patch::Strategic(resized),
-        )
-        .await
-    {
+    match patch_memory(pods, &name, wanted_mib).await {
         Ok(_) => {
             control.resize_refused(address, None);
             tracing::info!(
@@ -291,6 +307,75 @@ async fn resize(pods: &Api<Pod>, pod: &Pod, wanted_mib: u64, draining: bool, con
     }
 }
 
+/// What control does next about a Lemonade pod's memory request.
+#[derive(Debug, PartialEq, Eq)]
+enum NextResize {
+    /// It's the engines', and the kubelet hasn't deferred it: forget any deferral.
+    Done,
+    /// Leave it: a draining pod keeps more, or control took back this request less than `RETRY` ago.
+    Wait,
+    /// The kubelet deferred the engines' request: ask for the memory the pod has, in MiB, again.
+    TakeBack(u64),
+    /// Ask for the engines' memory.
+    Ask,
+}
+
+/// The next step for a pod whose memory request is `requested`, whose engines need `wanted`, which
+/// the kubelet has given `allocated`, all in MiB, with its resize `deferred` now, and `last` the
+/// request the kubelet last deferred and when control took it back, at `now`. A deferred request is
+/// asked for again at most every `RETRY`, as each take-back changes the pod, which starts a pass.
+fn next_resize(
+    requested: Option<u64>,
+    wanted: u64,
+    allocated: Option<u64>,
+    deferred: bool,
+    last: Option<&(u64, Instant)>,
+    draining: bool,
+    now: Instant,
+) -> NextResize {
+    if requested == Some(wanted) {
+        return match (deferred, allocated) {
+            (false, _) => NextResize::Done,
+            (true, Some(allocated)) => NextResize::TakeBack(allocated),
+            (true, None) => NextResize::Wait,
+        };
+    }
+    let lately = last.is_some_and(|(mib, at)| *mib == wanted && now.duration_since(*at) < RETRY);
+    if draining && requested > Some(wanted) || lately {
+        NextResize::Wait
+    } else {
+        NextResize::Ask
+    }
+}
+
+/// Sets the memory request of `name`'s `lemonade` container to `mib`, in place.
+async fn patch_memory(pods: &Api<Pod>, name: &str, mib: u64) -> Result<Pod, kube::Error> {
+    let resized = json!({"spec": {"containers": [
+        {"name": "lemonade", "resources": {"requests": {"memory": format!("{mib}Mi")}}},
+    ]}});
+    pods.patch_subresource(
+        "resize",
+        name,
+        &PatchParams {
+            field_manager: Some(FIELD_MANAGER.to_owned()),
+            ..PatchParams::default()
+        },
+        &Patch::Strategic(resized),
+    )
+    .await
+}
+
+/// The kubelet's message, if it has deferred `pod`'s resize, as for memory other pods use.
+fn deferral(pod: &Pod) -> Option<String> {
+    pod.status
+        .as_ref()?
+        .conditions
+        .as_ref()?
+        .iter()
+        .find(|c| c.type_ == "PodResizePending" && c.reason.as_deref() == Some("Deferred"))
+        .map(|c| c.message.clone().unwrap_or_default())
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
@@ -300,7 +385,84 @@ mod tests {
 
     use k8s_openapi::api::core::v1::Pod;
 
-    use super::{defaults_of, listed, mib};
+    use super::{NextResize, defaults_of, deferral, listed, mib, next_resize};
+
+    #[test]
+    fn a_deferred_resize_is_taken_back_to_the_memory_the_pod_has() {
+        // As the kubelet deferred 5319Mi on an 8 GiB node, which had given the pod 3098Mi.
+        assert_eq!(
+            next_resize(
+                Some(5319),
+                5319,
+                Some(3098),
+                true,
+                None,
+                false,
+                std::time::Instant::now()
+            ),
+            NextResize::TakeBack(3098)
+        );
+        assert_eq!(
+            next_resize(Some(5319), 5319, None, true, None, false, std::time::Instant::now()),
+            NextResize::Wait
+        );
+        assert_eq!(
+            next_resize(
+                Some(5319),
+                5319,
+                Some(5319),
+                false,
+                None,
+                false,
+                std::time::Instant::now()
+            ),
+            NextResize::Done
+        );
+    }
+
+    #[test]
+    fn control_asks_again_for_deferred_memory_at_most_every_30_s_whatever_starts_its_pass() {
+        let at = std::time::Instant::now();
+        let last = (5319, at);
+        let after = |seconds| at + std::time::Duration::from_secs(seconds);
+        // The take-back's own patch changes the pod, whose watch starts a pass at once.
+        assert_eq!(
+            next_resize(Some(3098), 5319, Some(3098), false, Some(&last), false, after(1)),
+            NextResize::Wait
+        );
+        assert_eq!(
+            next_resize(Some(3098), 5319, Some(3098), false, Some(&last), false, after(29)),
+            NextResize::Wait
+        );
+        assert_eq!(
+            next_resize(Some(3098), 5319, Some(3098), false, Some(&last), false, after(30)),
+            NextResize::Ask
+        );
+        assert_eq!(
+            next_resize(Some(3098), 4200, Some(3098), false, Some(&last), false, after(1)),
+            NextResize::Ask,
+            "other engines' memory is asked for at once"
+        );
+    }
+
+    #[test]
+    fn a_resize_counts_as_deferred_only_when_the_kubelet_says_so() {
+        let pod = |reason: &str| -> Pod {
+            serde_json::from_value(json!({"status": {"conditions": [{
+                "type": "PodResizePending", "status": "True", "reason": reason,
+                "message": "Node didn't have enough resource: memory, requested: 15164506112, used: 3032481792, capacity: 16760324096",
+            }]}}))
+            .unwrap()
+        };
+        assert_eq!(
+            deferral(&pod("Deferred")).as_deref(),
+            Some(
+                "Node didn't have enough resource: memory, requested: 15164506112, used: 3032481792, capacity: 16760324096"
+            )
+        );
+        assert_eq!(deferral(&pod("Infeasible")), None);
+        assert_eq!(deferral(&Pod::default()), None);
+    }
 
     #[test]
     fn the_engines_a_config_map_lists_are_its_engines_txt_s_first_words_without_user() {
@@ -319,10 +481,7 @@ mod tests {
 
     #[test]
     fn a_pod_s_config_map_is_found_by_its_defaults_volume_whatever_the_chart_names_it() {
-        for name in [
-            "lemonade-host-a-defaults",
-            "lemonade-host-a-defaults-isolated",
-        ] {
+        for name in ["lemonade-host-a-defaults", "lemonade-host-a-defaults-isolated"] {
             let pod: Pod = serde_json::from_value(json!({"spec": {"containers": [], "volumes": [
                 {"name": "registry-ca", "configMap": {"name": "l8s-registry-ca"}},
                 {"name": "defaults", "configMap": {"name": name}},

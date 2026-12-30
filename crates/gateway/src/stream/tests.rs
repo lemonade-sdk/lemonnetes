@@ -55,15 +55,11 @@ async fn an_answer_that_ends_without_saying_so_ahead_is_whole_at_its_end() {
 }
 
 #[tokio::test]
-async fn an_answer_is_whole_only_if_its_last_event_ends_it_and_cut_unless_one_ends_it_or_reports_an_error()
- {
-    let start =
-        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"content\":[]}}\n\n";
-    let anthropic_stop =
-        format!("{start}|event: message_st|op\ndata: {{\"type\":\"message_stop\"}}\n\n");
-    let anthropic_error = format!(
-        "{start}|event: error\ndata: {{\"type\":\"error\",\"error\":{{\"type\":\"api_error\"}}}}\n\n"
-    );
+async fn an_answer_is_whole_only_if_its_last_event_ends_it_and_cut_unless_one_ends_it_or_reports_an_error() {
+    let start = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"content\":[]}}\n\n";
+    let anthropic_stop = format!("{start}|event: message_st|op\ndata: {{\"type\":\"message_stop\"}}\n\n");
+    let anthropic_error =
+        format!("{start}|event: error\ndata: {{\"type\":\"error\",\"error\":{{\"type\":\"api_error\"}}}}\n\n");
     // "failed": not whole, but its client isn't cut off, as the answer says why itself.
     for (sent, outcome) in [
         ("data: {}\n\n|data: [DO|NE]\n\n", "whole"),
@@ -72,10 +68,7 @@ async fn an_answer_is_whole_only_if_its_last_event_ends_it_and_cut_unless_one_en
         ("data: {}\n\n", "cut"),
         ("data: {\"error\":{\"message\":\"failed\"}}\n\n", "failed"),
         (anthropic_error.as_str(), "failed"),
-        (
-            "data: {\"error\":{\"message\":\"failed\"}}\n\ndata: {}\n\n",
-            "cut",
-        ),
+        ("data: {\"error\":{\"message\":\"failed\"}}\n\ndata: {}\n\n", "cut"),
         ("data: [DONE]\n\ndata: {}\n\n", "cut"),
         ("data: [DONE]\n\ndata: {}\n", "whole"),
         ("data: {}\n\ndata: [DONE]\n", "cut"),
@@ -134,16 +127,13 @@ fn a_carriage_return_ends_a_streamed_line_as_a_line_feed_does() {
     let usage = "data: {\"model\":\"user.engine-finance\",\"usage\":{\"prompt_tokens\":3}}";
     let out = "data: {\"model\":\"Qwen3-0.6B\",\"usage\":{\"prompt_tokens\":3}}";
     for (chunks, out) in [
-        (
-            format!("{usage}\rdata: [DONE]\r\r"),
-            format!("{out}\rdata: [DONE]\r\r"),
-        ),
+        (format!("{usage}\rdata: [DONE]\r\r"), format!("{out}\rdata: [DONE]\r\r")),
         (
             format!("{usage}\r|\ndata: [DONE]\r|\n\r|\n"),
             format!("{out}\r\ndata: [DONE]\r\n\r\n"),
         ),
     ] {
-        let mut events = Events::new("Qwen3-0.6B".to_owned());
+        let mut events = Events::new("Qwen3-0.6B".to_owned(), Namespaced::default());
         let mut passed = Vec::new();
         for chunk in chunks.split('|') {
             passed.extend(events.read(chunk.as_bytes()).unwrap());
@@ -226,8 +216,7 @@ async fn a_pumped_answer_whose_client_leaves_ends_at_once_as_not_whole() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_messages_stream_gets_pings_while_its_engine_is_silent_between_events_and_none_inside_one()
- {
+async fn a_messages_stream_gets_pings_while_its_engine_is_silent_between_events_and_none_inside_one() {
     // What the engine sends after a silence, what after another of 2.5 s, and what the client
     // gets: pings, and the engine's frames.
     for (silent, first, rest, given) in [
@@ -293,8 +282,7 @@ async fn the_first_token_clock_starts_at_the_first_generated_output_on_every_api
         ),
     ] {
         let frames = stream::iter(
-            [early, ": ping\n\n"]
-                .map(|text| Ok::<_, Infallible>(Frame::data(Bytes::from_static(text.as_bytes())))),
+            [early, ": ping\n\n"].map(|text| Ok::<_, Infallible>(Frame::data(Bytes::from_static(text.as_bytes())))),
         )
         .chain(stream::once(async move {
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -307,8 +295,11 @@ async fn the_first_token_clock_starts_at_the_first_generated_output_on_every_api
             seen.lock().unwrap().push(ended.first_output);
             Ok(())
         });
-        let mut body = Passed::new(StreamBody::new(Box::pin(frames)), IDLE, None, Some(end))
-            .events("Qwen3-0.6B".to_owned(), true);
+        let mut body = Passed::new(StreamBody::new(Box::pin(frames)), IDLE, None, Some(end)).events(
+            "Qwen3-0.6B".to_owned(),
+            Namespaced::default(),
+            true,
+        );
         let mut pings = 0;
         while let Some(frame) = body.frame().await {
             pings += usize::from(frame.unwrap().into_data().unwrap().as_ref() == PING);
@@ -338,16 +329,11 @@ async fn a_messages_stream_ends_as_not_whole_after_its_silence_bound_despite_pin
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_engine_silent_for_the_idle_timeout_ends_its_answer_as_not_whole_whether_events_or_passed()
- {
+async fn an_engine_silent_for_the_idle_timeout_ends_its_answer_as_not_whole_whether_events_or_passed() {
     for (text, events) in [(": ping\n\n", true), ("RIFF", false)] {
         let first = Ok::<_, Infallible>(Frame::data(Bytes::from_static(text.as_bytes())));
         let frames = StreamBody::new(stream::iter([first]).chain(stream::pending()));
-        let (mut body, ends) = if events {
-            tracked(frames)
-        } else {
-            passed(frames, false)
-        };
+        let (mut body, ends) = if events { tracked(frames) } else { passed(frames, false) };
         assert!(matches!(body.frame().await, Some(Ok(_))), "{text:?}");
         let started = Instant::now();
         assert!(matches!(body.frame().await, Some(Err(_))), "{text:?}");
@@ -392,11 +378,7 @@ fn passed<B>(inner: B, refuse: bool) -> (Passed<B>, Arc<StdMutex<Vec<bool>>>) {
     let seen = Arc::clone(&ends);
     let end: End = Box::new(move |ended| {
         seen.lock().unwrap().push(ended.whole);
-        if refuse {
-            Err("refused".into())
-        } else {
-            Ok(())
-        }
+        if refuse { Err("refused".into()) } else { Ok(()) }
     });
     (Passed::new(inner, IDLE, None, Some(end)), ends)
 }
