@@ -9,7 +9,7 @@ Let Lemonade's pod and another team's pod share one AMD GPU, each claiming part 
 
 - **AMD's DRA driver** publishes each GPU for several claims at once, with its memory as a capacity: 65579952Ki on a Strix Halo, its GTT. It counts memory; it doesn't cap it. A pod that uses more than it claimed can run another out of memory.
 - **The chart** claims the GPU from the driver's DeviceClass, `gpu.amd.com`, when you set `gpuSharing.deviceClassName`. Lemonade's pod claims its engines' weights, KV caches, and `engineOverheadMiB`, the same total the chart checks against `gpuMemoryMiB`, rounded up to the driver's 256Mi step. A claim that doesn't fit what's left stays Pending.
-- **Isolation:** pods of different labels may share a GPU only where amdgpu runs one process at a time and clears its local memory between them. So with `gpuSharing`, Lemonade's pod checks for amdgpu's `enforce_isolation` and its cleaner shader on every GPU, as it does for several labels ([why](../design.md#the-back-end-and-gpu-local-memory-cleared)), and refuses to start without them. `l8s install` sets them.
+- **Isolation:** pods of different labels may share a GPU only where amdgpu runs one process at a time and clears its local memory between them. So with `gpuSharing`, Lemonade's pod and the download Job check for amdgpu's `enforce_isolation` and its cleaner shader on every GPU, as Lemonade's pod does for several labels ([why](../design.md#the-back-end-and-gpu-local-memory-cleared)), and refuse to start without them. `l8s install` sets them.
 
 ## Requirements
 

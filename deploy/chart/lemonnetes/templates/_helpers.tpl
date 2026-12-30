@@ -221,6 +221,27 @@ gpuSharing, none: the pods claim the GPU from its DeviceClass instead. */}}
 {{- toJson $devices }}
 {{- end }}
 
+{{- /* The start check that refuses a GPU amdgpu doesn't isolate: one process at a time, with its local memory cleared between them. */}}
+{{- define "l8s.isolationCheck" -}}
+drm=/sys/class/drm
+for card in "$drm"/card*; do
+  driver=$(readlink "$card/device/driver" 2>/dev/null) || continue
+  [ "${driver##*/}" = amdgpu ] || continue
+  if [ ! -e "$card/device/enforce_isolation" ] || [ ! -e "$card/device/run_cleaner_shader" ]; then
+    echo "l8s: $card's amdgpu offers no enforce_isolation, or no cleaner shader, so engines of different labels here could read each other's GPU local memory: update the kernel and the GPU's firmware, or serve one label's engines on this host"
+    exit 1
+  fi
+  values=$(cat "$card/device/enforce_isolation") || values=
+  if [ -z "$values" ] || printf '%s\n' $values | grep -qvx 1; then
+    echo "l8s: amdgpu's enforce_isolation isn't 1 on every partition of every GPU on the host, so engines of different labels here could read each other's GPU local memory. On the host, set it now:"
+    echo "  for d in /sys/class/drm/card*/device; do [ -e \"\$d/run_cleaner_shader\" ] && [ -e \"\$d/enforce_isolation\" ] || continue; v=\$(sed s/[0-3]/1/g \"\$d/enforce_isolation\"); echo \"\$v\" | sudo tee \"\$d/enforce_isolation\"; done"
+    echo "and from each boot, as l8s join, and l8s install on a host it sets up, do:"
+    echo "  echo 'ACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", TEST==\"enforce_isolation\", TEST==\"run_cleaner_shader\", PROGRAM==\"/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation\", ATTR{enforce_isolation}=\"%c\"' | sudo tee /etc/udev/rules.d/90-gpu-isolation.rules"
+    exit 1
+  fi
+done
+{{- end }}
+
 {{- /* The DeviceClass the GPU is claimed from, with gpuSharing; empty otherwise. */}}
 {{- define "l8s.gpuClass" -}}
 {{- (.Values.gpuSharing).deviceClassName | default "" }}

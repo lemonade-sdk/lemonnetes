@@ -2830,7 +2830,7 @@ mod tests {
             line.replace('"', "\\\"")
         );
         assert!(
-            include_str!("../../../../deploy/chart/lemonnetes/templates/deployment.yaml").contains(&check),
+            include_str!("../../../../deploy/chart/lemonnetes/templates/_helpers.tpl").contains(&check),
             "{check}"
         );
     }
