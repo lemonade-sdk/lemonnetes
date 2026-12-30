@@ -10,6 +10,7 @@ Bring a v0.1.0 install up to this release. Here's what changed, and what to do:
 - **Slim image:** Lemonade's pods run Lemonnetes's slim image, except with a vLLM engine ([why](../design.md#lemonades-image)). To keep Lemonade's own, add `slim: false` to your upgrade's values.
 - **`top_k`:** the chart and Kubernetes refuse a `top_k` above 2147483647 in a model's `sampling` or `thinkingSampling`, so lower it in `upgrade.yaml`.
 - **Restarts:** the upgrade restarts every pod once, Lemonade's included, for the `app.kubernetes.io/part-of` and `managed-by` labels Kubernetes recommends on every object.
+- **Kubernetes:** the chart takes 1.36 or later, where v0.1.0 took 1.35. On 1.35, upgrade Kubernetes before anything below, since `l8s install` stops there only after you've deleted the Sessions and Tools.
 - **Helm:** running Helm yourself takes 3.17.0 or later; `l8s` fetches its own.
 - **Saved keys:** `l8s key create` saves the key for `l8s env` and prints its path. A script that reads the key from its output adds `--print`.
 - **K3s:** `l8s install` sets up again only a K3s it installed. Over another, install with `--no-k3s`, and remove `"k3s": "adopted"` from l8s's `config.json`, which l8s no longer reads.
