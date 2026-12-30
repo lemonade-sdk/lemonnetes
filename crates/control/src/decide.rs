@@ -142,7 +142,7 @@ enum Unready {
     EndpointOnOtherNode { service: String },
     EndpointWithoutPort { service: String },
     NotRegistered { endpoint: String },
-    WaitingForMemory { endpoint: String },
+    WaitingForMemory { endpoint: String, deferred: Option<String> },
     ResizeRefused { endpoint: String, why: String },
     Unlisted { endpoint: String },
 }
@@ -269,14 +269,19 @@ impl Control {
         // Lemonade's registrar registers a new engine only once its pod has the memory, which a
         // refused resize never gives it.
         let refused = lemonades.refused.get(host).cloned();
+        let deferred = lemonades.deferred.get(host).cloned();
         let registered = lemonades
             .registered
             .get(&endpoint)
             .is_some_and(|names| names.contains(&engine.name));
         if !registered {
-            return Err(match refused {
-                Some(why) => Unready::ResizeRefused { endpoint, why },
-                None => Unready::NotRegistered { endpoint },
+            return Err(match (refused, deferred) {
+                (Some(why), _) => Unready::ResizeRefused { endpoint, why },
+                (None, Some(why)) => Unready::WaitingForMemory {
+                    endpoint,
+                    deferred: Some(why),
+                },
+                (None, None) => Unready::NotRegistered { endpoint },
             });
         }
         // Lemonade keeps a removed engine's registration, so one added back, as by a rollback, is
@@ -300,7 +305,7 @@ impl Control {
         if held && !loaded {
             return Err(match refused {
                 Some(why) => Unready::ResizeRefused { endpoint, why },
-                None => Unready::WaitingForMemory { endpoint },
+                None => Unready::WaitingForMemory { endpoint, deferred },
             });
         }
         Ok(endpoint)
@@ -443,11 +448,24 @@ impl Control {
                 "EndpointWithoutPort",
                 format!("Service {service}'s ready endpoints have no address, or no port named http"),
             ),
-            Err(Unready::WaitingForMemory { endpoint }) => (
+            Err(Unready::WaitingForMemory {
+                endpoint,
+                deferred: None,
+            }) => (
                 false,
                 "WaitingForMemory",
                 format!(
                     "the Lemonade at {endpoint} is waiting for its new memory, or for a removed engine's answers to finish"
+                ),
+            ),
+            Err(Unready::WaitingForMemory {
+                endpoint,
+                deferred: Some(why),
+            }) => (
+                false,
+                "WaitingForMemory",
+                format!(
+                    "the kubelet deferred the memory the Lemonade at {endpoint} needs for its engines, so control asked for its current memory again rather than hold {node}'s memory from other pods, and starts none it hasn't loaded; it asks again within 10 minutes, or when its engines change: free memory on {node}, or serve fewer engines there. The kubelet said: {why}"
                 ),
             ),
             Err(Unready::ResizeRefused { endpoint, why }) => (

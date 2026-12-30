@@ -1187,6 +1187,58 @@ async fn an_engine_whose_pod_kubernetes_wont_resize_says_why_until_a_resize_is_d
 }
 
 #[tokio::test]
+async fn an_engine_whose_pod_resize_the_kubelet_defers_waits_for_memory_saying_why_until_it_clears() {
+    let world = World::new();
+    let listed = BTreeSet::from([DEPLOYMENT.to_owned(), OTHER_DEPLOYMENT.to_owned()]);
+    world
+        .control
+        .loads([(ENDPOINT.to_owned(), Some(BTreeSet::from([OTHER_DEPLOYMENT.to_owned()])))]);
+    world.control.memory_short(ENDPOINT_ADDRESS, true, &listed);
+    let engine = deployment(DEPLOYMENT, NODE, &["finance"]);
+
+    // As the kubelet deferred a 16 GB CI runner's resize, whose request held the node from every new pod.
+    let deferral =
+        "Node didn't have enough resource: memory, requested: 15164506112, used: 3032481792, capacity: 16760324096";
+    world
+        .control
+        .resize_deferred(ENDPOINT_ADDRESS, Some(deferral.to_owned()));
+    assert_eq!(
+        world.control.conditions(&engine)[1],
+        (
+            "Ready",
+            false,
+            "WaitingForMemory",
+            format!(
+                "the kubelet deferred the memory the Lemonade at {ENDPOINT} needs for its engines, so control asked for its current memory again rather than hold {NODE}'s memory from other pods, and starts none it hasn't loaded; it asks again within 10 minutes, or when its engines change: free memory on {NODE}, or serve fewer engines there. The kubelet said: {deferral}"
+            )
+        )
+    );
+    assert_eq!(
+        engines_for(&world),
+        (vec![OTHER_DEPLOYMENT.to_owned()], vec![DEPLOYMENT.to_owned()]),
+        "the engine already loaded still takes work"
+    );
+    // The registrar registers an engine only once the pod has the memory, so one not yet registered says the same.
+    world.register(&[OTHER_DEPLOYMENT]);
+    assert_eq!(world.control.conditions(&engine)[1].2, "WaitingForMemory");
+
+    world.control.resize_deferred(ENDPOINT_ADDRESS, None);
+    assert_eq!(world.control.conditions(&engine)[1].2, "NotRegistered");
+    world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
+    world.control.memory_short(ENDPOINT_ADDRESS, false, &listed);
+    assert_eq!(world.control.conditions(&engine)[1].2, "EngineReady");
+
+    // A pod gone forgets its deferral.
+    world
+        .control
+        .resize_deferred(ENDPOINT_ADDRESS, Some(deferral.to_owned()));
+    world.control.memory_short(ENDPOINT_ADDRESS, true, &listed);
+    assert_eq!(world.control.conditions(&engine)[1].2, "WaitingForMemory");
+    world.control.lemonade_pods(BTreeSet::new());
+    assert_eq!(world.control.conditions(&engine)[1].2, "EngineReady");
+}
+
+#[tokio::test]
 async fn a_models_own_registration_loaded_by_a_direct_request_holds_back_no_engine() {
     let world = World::new();
     world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);

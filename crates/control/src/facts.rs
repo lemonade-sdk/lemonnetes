@@ -96,6 +96,9 @@ pub(crate) struct Lemonades {
     pub(crate) memory: BTreeMap<String, (bool, BTreeSet<String>)>,
     /// By pod address, the API server's refusal of the resize of its memory request.
     pub(crate) refused: BTreeMap<String, String>,
+    /// By pod address, the kubelet's deferral of the resize of its memory request, which control
+    /// took back.
+    pub(crate) deferred: BTreeMap<String, String>,
     /// The endpoint of every Lemonade pod, a stopping one's included.
     pub(crate) pods: BTreeSet<String>,
 }
@@ -430,6 +433,7 @@ impl Control {
         self.read_lemonades(|lemonades| {
             lemonades.memory.retain(|address, _| hosts.contains(address));
             lemonades.refused.retain(|address, _| hosts.contains(address));
+            lemonades.deferred.retain(|address, _| hosts.contains(address));
             lemonades.pods = endpoints;
         });
     }
@@ -469,6 +473,20 @@ impl Control {
             }
             None => {
                 lemonades.refused.remove(address);
+            }
+        });
+    }
+
+    /// Records the kubelet's deferral of the resize of the memory request of the Lemonade pod at
+    /// `address`, in its own words, which control took back, or `None` once it asks again. A
+    /// deferral keeps each engine the pod hasn't loaded from work, saying why.
+    pub fn resize_deferred(&self, address: &str, deferral: Option<String>) {
+        self.read_lemonades(|lemonades| match deferral {
+            Some(why) => {
+                lemonades.deferred.insert(address.to_owned(), why);
+            }
+            None => {
+                lemonades.deferred.remove(address);
             }
         });
     }

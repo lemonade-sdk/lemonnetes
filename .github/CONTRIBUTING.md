@@ -341,7 +341,7 @@ These jobs run steps as written, with the pull request's chart and CLI, checking
 - **[The demo playbook](../docs/playbooks/run-the-demo.md):** on kind, then the [agents playbook](../docs/playbooks/agents-with-coder.md)'s Give a person an agent and Uninstall.
 - **[The upgrade playbook](../docs/playbooks/upgrade.md#upgrade-in-place):** its in-place steps, in PowerShell, from the latest release.
 - **Several hosts:** the playbook's [Set up the hosts](../docs/playbooks/several-hosts.md#set-up-the-hosts), steps 1 to 4, on hosts in containers, one behind ufw.
-- **[The blueprints](../docs/playbooks/blueprints/README.md#the-blueprints):** on kind, with a small model, in bash, then in PowerShell 7 on Linux, checked with bob's key. Pull requests run MRI analysis, agentic RAG, AutoGen Studio, and chat; the other eight run nightly.
+- **[The blueprints](../docs/playbooks/blueprints/README.md#the-blueprints):** on kind, with a small model, in bash, then in PowerShell 7 on Linux, checked with bob's key. Pull requests run MRI analysis, agentic RAG, AutoGen Studio, and chat; seven others run nightly. PDF to podcast runs in neither, since its outline takes Qwen3-4B more than the engine's 600 s on a runner.
 
 ### The build, and its cache
 
