@@ -26,7 +26,7 @@ env:
   # The oldest Helm the chart takes, for people who run helm themselves: pulls by digest came in 3.17.0.
   HELM3_MINIMUM: v3.17.0
   MODEL: Qwen3-0.6B-GGUF
-  RUFF_VERSION: 0.17.6
+  RUFF_VERSION: 0.17.8
   # git and cargo give up on a stalled transfer, and cargo retries more than its default 3 times.
   GIT_HTTP_LOW_SPEED_LIMIT: "1024"
   GIT_HTTP_LOW_SPEED_TIME: "20"
