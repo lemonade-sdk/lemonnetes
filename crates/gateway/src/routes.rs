@@ -400,6 +400,11 @@ impl Gateway {
             if let Some(parallel) = entry.parallel.as_mut() {
                 parallel.requests = requests;
             }
+            // Its whole window, for a client that reads no other, is the one a request has.
+            let window = entry.window();
+            if let Some(options) = entry.recipe_options.as_mut() {
+                options.ctx_size = window;
+            }
             let mut entry = json!(entry);
             if let Some(fields) = entry.as_object_mut() {
                 fields.insert("model_name".to_owned(), json!(model.name));

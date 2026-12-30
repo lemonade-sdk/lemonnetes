@@ -723,7 +723,7 @@ async fn lemonades_health_route_answers_its_version_and_only_the_models_the_key_
                 "id": "Qwen3-0.6B",
                 "type": "llm",
                 "recipe": "llamacpp",
-                "recipe_options": {"ctx_size": 65536},
+                "recipe_options": {"ctx_size": 16384},
                 "parallel": {"requests": 4, "kv": "per_request", "context_tokens": 16384},
             }]}),
             "{path}"
@@ -937,12 +937,15 @@ async fn health_gives_each_model_the_fewest_parallel_requests_of_its_engines_wit
     ];
     let (status, body) = health_with(&gateway, lemonades(&probes, || {})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let parallel = &body["all_models_loaded"][0]["parallel"];
+    let entry = &body["all_models_loaded"][0];
+    let parallel = &entry["parallel"];
     assert_eq!(
         (&parallel["context_tokens"], &parallel["requests"]),
         (&json!(4096), &json!(1)),
         "{body}"
     );
+    // A client that reads only the engine's window gets the one a request has, too.
+    assert_eq!(entry["recipe_options"]["ctx_size"], 4096, "{body}");
 }
 
 #[tokio::test]
