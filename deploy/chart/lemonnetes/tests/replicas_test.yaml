@@ -156,6 +156,17 @@ tests:
           value:
             path: /health
             port: http
+      # A server that stays up once its engine dies, as Plasm's front does, is restarted, after its load.
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet
+          value:
+            path: /health
+            port: http
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value:
+            path: /health
+            port: http
       - equal:
           path: spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds
           value: 60

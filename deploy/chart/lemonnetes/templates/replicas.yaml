@@ -124,6 +124,21 @@ spec:
               port: http
             periodSeconds: 5
             timeoutSeconds: 3
+          {{- /* Up to 30 minutes for the model to load from a cold disk; then a server whose engine died, which
+          Plasm's front reports as 503 and outlives, is restarted. */}}
+          startupProbe:
+            httpGet:
+              path: {{ .replica.healthPath | default "/health" }}
+              port: http
+            periodSeconds: 10
+            failureThreshold: 180
+          livenessProbe:
+            httpGet:
+              path: {{ .replica.healthPath | default "/health" }}
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 10
+            failureThreshold: 3
           {{- /* The endpoint turns unready at once, so control places no new request, while the open answers end. */}}
           lifecycle:
             preStop:

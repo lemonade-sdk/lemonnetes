@@ -124,7 +124,7 @@ curl --cacert "$L8S_CA" https://localhost:13308/v1/chat/completions -H "Authoriz
 - **A context fixed at build,** 16,384 positions, of which a request, prompt and answer together, gets 16,380; a longer one gets Plasm's 400.
 - **A stream stops when its client leaves:** the gateway closes its connection, Plasm cancels it, and its slot goes to the next request. An answer that isn't streamed can't be cancelled: it runs to `max_tokens`, and the gateway holds its slot until then, so the next request waits in the gateway, not inside Plasm.
 - **Its errors:** a context too long for the build answers 400 with `error.code` `context_length_exceeded`; any other request Plasm refuses, 400 with `error.code` 400, its message saying which.
-- **Health:** `/health` answers 503 while the model loads and once the engine process has died, so the pod is unready then.
+- **Health:** `/health` answers 503 while the model loads and once the engine process has died. The pod is unready then, and Kubernetes restarts a container whose engine died after 30 s, or that hasn't loaded in 30 minutes.
 - **A failed start:** Plasm's README reports that some engine starts fail on gfx1151 with exit status 3, which we haven't measured; Kubernetes starts the container again.
 - **A rollout waits:** each change stops the pod, after `drainSeconds` for its open answers, then loads the model again; requests wait up to `gateway.holdSeconds` meanwhile.
 - **Linux, x86-64, one host, the whole GPU,** so one Plasm engine, and so one label, per Strix Halo.
