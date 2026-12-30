@@ -1859,8 +1859,10 @@ pub async fn replace_tools(client: Client, namespace: &str, dry_run: &Run) -> Re
 }
 
 /// The revision to roll back to when Helm's own rollback, after a failed upgrade, couldn't finish,
-/// from the release's `history`, oldest first: the newest that deployed, as Helm picks, unless the
-/// newest revision deployed, as when Helm's rollback did.
+/// from the release's `history`, oldest first: the newest that deployed and whose install, upgrade,
+/// or rollback didn't fail, unless the newest revision deployed, as when Helm's rollback did. Helm
+/// marks a failed upgrade, and a rollback that failed, superseded once it tries again, so their
+/// descriptions tell them apart.
 fn rollback_target(history: &[Value]) -> Option<i64> {
     if history.last()?["status"] == "deployed" {
         return None;
@@ -1868,7 +1870,8 @@ fn rollback_target(history: &[Value]) -> Option<i64> {
     history
         .iter()
         .rev()
-        .find(|r| r["status"] == "deployed" || r["status"] == "superseded")?["revision"]
+        .filter(|r| r["status"] == "deployed" || r["status"] == "superseded")
+        .find(|r| !r["description"].as_str().is_some_and(|d| d.contains(" failed: ")))?["revision"]
         .as_i64()
 }
 
@@ -2077,6 +2080,18 @@ mod tests {
         );
         assert_eq!(rollback_target(&history(&["deployed", "failed"])), Some(1));
         assert_eq!(rollback_target(&history(&["failed"])), None);
+        // Helm marks the failed upgrade, and its failed rollback, superseded once it tries again.
+        let described: Vec<Value> = [
+            ("deployed", "Install complete"),
+            ("superseded", "Upgrade \"lemonade\" failed: User \"zz-fault\" is invalid"),
+            ("superseded", "Rollback \"lemonade\" failed: Tool \"code-runner\" is invalid"),
+            ("failed", "Rollback \"lemonade\" failed: User \"zz-fault\" is invalid"),
+        ]
+        .iter()
+        .zip(1..)
+        .map(|((status, description), revision)| json!({"revision": revision, "status": status, "description": description}))
+        .collect();
+        assert_eq!(rollback_target(&described), Some(1));
     }
 
     #[test]
