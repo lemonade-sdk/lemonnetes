@@ -793,27 +793,29 @@ async fn a_lemonade_that_fails_its_health_is_asked_once_for_all_its_models() {
     assert_eq!(call.await.unwrap().0, StatusCode::SERVICE_UNAVAILABLE);
 }
 
-/// Answers each of `engines`' health probes, which come one at a time, as its Lemonade would: the
-/// engine named beside it, loaded with that window per request, or a failure for none. Runs
-/// `meanwhile` once the last probe has come, before it's answered.
-async fn lemonades(engines: &[(&Engine, &str, Option<u64>)], meanwhile: impl FnOnce()) {
+/// A Lemonade's health answer, at `version`, with `name` loaded at `window` tokens a request and
+/// `requests` at once.
+fn loaded(version: &str, name: &str, window: u64, requests: u64) -> Value {
+    let entry = json!({"model_name": name, "type": "llm", "recipe": "llamacpp", "recipe_options": {"ctx_size": window * requests}, "parallel": {"requests": requests, "context_tokens": window}});
+    json!({"status": "ok", "version": version, "all_models_loaded": [entry]})
+}
+
+/// Answers each of `engines`' health probes with the answer beside it, or a failure for none.
+/// Runs `meanwhile` once the last probe has come, before it's answered.
+async fn lemonades(engines: &[(&Engine, Option<Value>)], meanwhile: impl FnOnce()) {
     let (taken, meanwhile) = (
         std::sync::atomic::AtomicUsize::new(0),
         std::sync::Mutex::new(Some(meanwhile)),
     );
-    let answers = engines.iter().map(|(engine, name, window)| {
+    let answers = engines.iter().map(|(engine, health)| {
         let (taken, meanwhile) = (&taken, &meanwhile);
         async move {
             let asked = engine.take().await;
             if taken.fetch_add(1, Ordering::SeqCst) + 1 == engines.len() {
                 meanwhile.lock().unwrap().take().unwrap()();
             }
-            match window {
-                Some(window) => {
-                    let entry = json!({"model_name": name, "type": "llm", "recipe": "llamacpp", "recipe_options": {"ctx_size": window * 4}, "parallel": {"requests": 4, "context_tokens": window}});
-                    let health = json!({"status": "ok", "version": "2026.52.0", "all_models_loaded": [entry]});
-                    asked.json(&health.to_string()).await;
-                }
+            match health {
+                Some(health) => asked.json(&health.to_string()).await,
                 None => asked.answer(500, "application/json", "{}").await,
             }
         }
@@ -841,8 +843,8 @@ async fn health_gives_each_model_the_smallest_window_of_the_engines_that_still_s
     let (mut world, engines) = World::hosts(2);
     let gateway = world.gateway(config());
     let both = [
-        (&engines[0], "engine-finance", Some(16384)),
-        (&engines[1], "engine-finance-1", Some(4096)),
+        (&engines[0], Some(loaded("2026.52.0", "engine-finance", 16384, 4))),
+        (&engines[1], Some(loaded("2026.52.0", "engine-finance-1", 4096, 4))),
     ];
     let (status, body) = health_with(&gateway, lemonades(&both, || {})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -883,8 +885,8 @@ async fn health_lists_no_model_whose_engines_lemonade_didnt_confirm_loaded() {
     put(&mut world.deployments, second);
     let gateway = world.gateway(config());
     let probes = [
-        (&engines[0], "engine-finance", Some(16384)),
-        (&engines[1], "engine-finance-1", None),
+        (&engines[0], Some(loaded("2026.52.0", "engine-finance", 16384, 4))),
+        (&engines[1], None),
     ];
     let (status, body) = health_with(&gateway, lemonades(&probes, || {})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -910,4 +912,91 @@ async fn a_key_closed_while_every_lemonade_fails_its_health_gets_the_refusal_not
     })
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+}
+
+#[tokio::test]
+async fn health_lists_no_model_one_of_whose_engines_lemonade_didnt_confirm_loaded() {
+    let (world, engines) = World::hosts(2);
+    let gateway = world.gateway(config());
+    let probes = [
+        (&engines[0], Some(loaded("2026.52.0", "engine-finance", 16384, 4))),
+        (&engines[1], None),
+    ];
+    let (status, body) = health_with(&gateway, lemonades(&probes, || {})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["all_models_loaded"], json!([]), "{body}");
+}
+
+#[tokio::test]
+async fn health_gives_each_model_the_fewest_parallel_requests_of_its_engines_with_the_smallest_window() {
+    let (world, engines) = World::hosts(2);
+    let gateway = world.gateway(config());
+    let probes = [
+        (&engines[0], Some(loaded("2026.52.0", "engine-finance", 4096, 8))),
+        (&engines[1], Some(loaded("2026.52.0", "engine-finance-1", 8192, 1))),
+    ];
+    let (status, body) = health_with(&gateway, lemonades(&probes, || {})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let parallel = &body["all_models_loaded"][0]["parallel"];
+    assert_eq!(
+        (&parallel["context_tokens"], &parallel["requests"]),
+        (&json!(4096), &json!(1)),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn health_answers_the_oldest_version_of_the_lemonades_still_serving_the_key() {
+    let (mut world, engines) = World::hosts(2);
+    let gateway = world.gateway(config());
+    let probes = [
+        (&engines[0], Some(loaded("2026.52.0", "engine-finance", 16384, 4))),
+        (&engines[1], Some(loaded("2026.44.1", "engine-finance-1", 16384, 4))),
+    ];
+    for _ in 0..4 {
+        let (status, body) = health_with(&gateway, lemonades(&probes, || {})).await;
+        assert_eq!(
+            (status, &body["version"]),
+            (StatusCode::OK, &json!("2026.44.1")),
+            "{body}"
+        );
+    }
+    // engine-finance-1 goes while its Lemonade answers: its version no longer counts.
+    let reader = world.deployments.as_reader();
+    let second = reader
+        .get(&ObjectRef::new("engine-finance-1").within(NAMESPACE))
+        .unwrap();
+    let gone = watcher::Event::Delete(second.as_ref().clone());
+    let removed = || world.deployments.apply_watcher_event(&gone);
+    let (status, body) = health_with(&gateway, lemonades(&probes, removed)).await;
+    assert_eq!(
+        (status, &body["version"]),
+        (StatusCode::OK, &json!("2026.52.0")),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn health_asks_every_lemonade_at_once() {
+    let (world, engines) = World::hosts(2);
+    let gateway = world.gateway(config());
+    let request = Request::get("/api/v1/health")
+        .header(AUTHORIZATION, format!("Bearer {KEY}"))
+        .body(Empty::<Bytes>::new())
+        .unwrap();
+    let call = tokio::spawn({
+        let gateway = gateway.clone();
+        async move { called(&gateway, request).await }
+    });
+    let both = tokio::time::timeout(
+        Duration::from_secs(2),
+        futures::future::join(engines[0].take(), engines[1].take()),
+    );
+    let (first, second) = both
+        .await
+        .expect("the second Lemonade was asked only after the first answered");
+    for (asked, name) in [(first, "engine-finance"), (second, "engine-finance-1")] {
+        asked.json(&loaded("2026.52.0", name, 16384, 4).to_string()).await;
+    }
+    assert_eq!(call.await.unwrap().0, StatusCode::OK);
 }

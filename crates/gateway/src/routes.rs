@@ -1,8 +1,7 @@
 //! The routes the gateway serves, and how a request reaches its engine: the key decides, control
 //! places the request, and the answer comes back carrying its label.
 
-use std::collections::HashMap;
-use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap};
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -337,11 +336,11 @@ impl Gateway {
         Ok(labeled(response, &label))
     }
 
-    /// Lemonade's health answer, cut to what its clients read: its status and version, as `key`'s
-    /// engines' Lemonade reports it, and as loaded, the models `key` may use whose engines Lemonade
-    /// confirmed loaded, by the names it uses, each with the smallest window and parallel requests
-    /// of those engines, which a request gets wherever it lands. Nothing of another label's models,
-    /// or of their engines' checkpoints or arguments.
+    /// Lemonade's health answer, cut to what its clients read: its status, the oldest version of
+    /// the Lemonades still serving `key`, and as loaded, the models `key` may use whose every engine
+    /// Lemonade confirmed loaded, by the names it uses, each with the smallest window and fewest
+    /// parallel requests of those engines, which a request gets wherever it lands. Nothing of
+    /// another label's models, or of their engines' checkpoints or arguments.
     async fn health(&self, key: &KeyHash, trace_id: TraceId) -> Result<Response<Body>, Refusal> {
         let engines = |model: &str| {
             let model = Name::new(model).ok();
@@ -349,36 +348,58 @@ impl Gateway {
                 .and_then(|model| self.control.ready_now(key, &model).ok())
                 .unwrap_or_default()
         };
-        let mut asked: HashMap<String, Option<LemonadeHealth>> = HashMap::new();
-        for model in &self.control.list_models(key, trace_id)?.models {
-            for engine in engines(&model.name) {
-                if let Entry::Vacant(unasked) = asked.entry(engine.endpoint) {
-                    let health = self.ask(unasked.key(), "/api/v1/health").await;
-                    unasked.insert(health.and_then(|answer| serde_json::from_slice(&answer).ok()));
-                }
-            }
-        }
+        let endpoints: BTreeSet<String> = (self.control.list_models(key, trace_id)?.models.iter())
+            .flat_map(|model| engines(&model.name))
+            .map(|engine| engine.endpoint)
+            .collect();
+        // At once, so one stalled Lemonade holds the answer for its own timeout, not each one's.
+        let answers = endpoints.into_iter().map(|endpoint| async move {
+            let health = self.ask(&endpoint, "/api/v1/health").await;
+            (
+                endpoint,
+                health.and_then(|answer| serde_json::from_slice::<LemonadeHealth>(&answer).ok()),
+            )
+        });
+        let asked: HashMap<String, LemonadeHealth> = futures::future::join_all(answers)
+            .await
+            .into_iter()
+            .filter_map(|(endpoint, health)| Some((endpoint, health?)))
+            .collect();
         // Read again once Lemonade answered, as an answer held to its end is: a key closed or
         // narrowed meanwhile is refused, and only the engines that still serve a model count.
         let now = self.control.list_models(key, trace_id)?;
-        let version = asked.values().flatten().find_map(|health| health.version.clone());
-        let version = version.ok_or_else(Refusal::not_ready)?;
+        let mut versions = Vec::new();
         let mut loaded = Vec::new();
         for model in &now.models {
+            let engines = engines(&model.name);
+            versions.extend(
+                engines
+                    .iter()
+                    .filter_map(|engine| asked.get(&engine.endpoint)?.version.clone()),
+            );
             // Lemonade names a model it loaded with or without its `user.` prefix.
-            let smallest = engines(&model.name)
+            let entries: Option<Vec<&Loaded>> = engines
                 .iter()
-                .filter_map(|engine| {
-                    let health = asked.get(&engine.endpoint)?.as_ref()?;
+                .map(|engine| {
                     let named =
                         |e: &&Loaded| e.model_name.strip_prefix("user.").unwrap_or(&e.model_name) == engine.deployment;
-                    health.all_models_loaded.iter().find(named)
+                    asked.get(&engine.endpoint)?.all_models_loaded.iter().find(named)
                 })
-                .min_by_key(|entry| entry.window().unwrap_or(u64::MAX))
-                .cloned();
-            let Some(entry) = smallest else {
+                .collect();
+            let Some(entries) = entries.filter(|entries| !entries.is_empty()) else {
                 continue;
             };
+            let requests = entries.iter().filter_map(|e| e.parallel.as_ref()?.requests).min();
+            let Some(mut entry) = entries
+                .into_iter()
+                .min_by_key(|e| e.window().unwrap_or(u64::MAX))
+                .cloned()
+            else {
+                continue;
+            };
+            if let Some(parallel) = entry.parallel.as_mut() {
+                parallel.requests = requests;
+            }
             let mut entry = json!(entry);
             if let Some(fields) = entry.as_object_mut() {
                 fields.insert("model_name".to_owned(), json!(model.name));
@@ -386,6 +407,12 @@ impl Gateway {
             }
             loaded.push(entry);
         }
+        let release =
+            |version: &String| -> Vec<u64> { version.split('.').map(|part| part.parse().unwrap_or(0)).collect() };
+        let version = versions
+            .iter()
+            .min_by_key(|version| release(version))
+            .ok_or_else(Refusal::not_ready)?;
         let body = json!({"status": "ok", "version": version, "all_models_loaded": loaded});
         Ok(full(StatusCode::OK, "application/json", body.to_string()))
     }
