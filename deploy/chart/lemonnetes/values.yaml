@@ -283,6 +283,9 @@ gas:
   taintScreening: whenInternet
   # The device plugin's resource for /dev/kvm, one per session pod, as the shared generic device plugin names it.
   kvmResource: devic.es/kvm
+  # The host groups that own /dev/kvm, by ID, such as the kvm group's, for GAS's helper, which isn't root; [] where
+  # /dev/kvm is open to all.
+  kvmGroups: []
   # perSession: each agent's GAS, helper and microVM included, in one pod on the agent's host. perAgent: each
   # agent's GAS gateway, broker, and ledger in a pod on the governance host, and its helper and microVM in a pod on
   # the agent's host, joined by mutual-TLS tunnels, one per GAS socket between them, each pinned to the other pod.

@@ -43,6 +43,13 @@ tests:
           path: spec.template.spec.volumes[0].secret.secretName
           pattern: '^lemonade-gas-ledger-key-host-[12]$'
 
+  - it: reads only the host key's auth, through a group of its own, as no other account can
+    template: gas-signer.yaml
+    documentSelector: {path: metadata.name, value: lemonade-gas-signer-host-1}
+    asserts:
+      - equal: {path: spec.template.spec.securityContext.fsGroup, value: 64015}
+      - equal: {path: 'spec.template.spec.volumes[0].secret.items', value: [{key: auth, path: auth}]}
+
   - it: admits only GAS's session pods' ServiceAccount, at the rate asked
     template: gas-signer.yaml
     documentSelector: {path: metadata.name, value: lemonade-gas-signer-host-1}
@@ -88,8 +95,11 @@ tests:
               sources:
                 - serviceAccountToken: {audience: gas-signer, expirationSeconds: 3600, path: token}
       - contains:
-          path: spec.template.spec.containers[?(@.name == "broker")].env
+          path: spec.template.spec.initContainers[?(@.name == "broker")].env
           content: {name: GAS_SIGNER_URL, value: "http://lemonade-gas-signer.lemonade.svc:13500"}
       - contains:
-          path: spec.template.spec.containers[?(@.name == "broker")].env
-          content: {name: LEDGER_TPM_PUBKEY_FILE, value: /var/lib/gas-ledger-key/public.pem}
+          path: spec.template.spec.initContainers[?(@.name == "broker")].env
+          content: {name: LEDGER_TPM_PUBKEY_FILE, value: /etc/gas/ledger-key.pub.pem}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: ledger-key, secret: {secretName: lemonade-gas-ledger-key-host-1, items: [{key: public.pem, path: public.pem}]}}

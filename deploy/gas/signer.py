@@ -33,9 +33,7 @@ def admit(status: dict, allowed: str, node: str) -> tuple[str, str]:
         raise ValueError(f"the token isn't for {AUDIENCE}")
     user = status.get("user", {})
     if user.get("username") != allowed:
-        raise ValueError(
-            f"{user.get('username')} isn't GAS's session pods' ServiceAccount"
-        )
+        raise ValueError(f"{user.get('username')} isn't GAS's session pods' ServiceAccount")
     extra = user.get("extra", {})
     pod, uid, on = (extra.get(k, [None])[0] for k in (POD_NAME, POD_UID, NODE_NAME))
     if not pod or not uid:
@@ -78,8 +76,7 @@ def review(token: str) -> dict:
         data=json.dumps(body).encode(),
         headers={
             "content-type": "application/json",
-            "authorization": "Bearer "
-            + (SERVICE_ACCOUNT / "token").read_text().strip(),
+            "authorization": "Bearer " + (SERVICE_ACCOUNT / "token").read_text().strip(),
         },
         method="POST",
     )
@@ -122,29 +119,18 @@ def sign(digest: bytes, handle: str, auth: str) -> bytes:
 
 
 def handler(args: argparse.Namespace, limit: Limit) -> type[BaseHTTPRequestHandler]:
-    public_key = args.public_key.read_bytes()
-
     class Handler(BaseHTTPRequestHandler):
-        def answer(
-            self, status: int, body: bytes, kind: str = "application/json"
-        ) -> None:
+        def answer(self, status: int, body: bytes) -> None:
             self.send_response(status)
-            self.send_header("content-type", kind)
+            self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
 
-        def do_GET(self) -> None:
-            if self.path != "/public-key":
-                return self.answer(404, json.dumps({"error": "not found"}).encode())
-            self.answer(200, public_key, "application/x-pem-file")
-
         def do_POST(self) -> None:
             if self.path != "/sign":
                 return self.answer(404, json.dumps({"error": "not found"}).encode())
-            token = (
-                self.headers.get("authorization", "").removeprefix("Bearer ").strip()
-            )
+            token = self.headers.get("authorization", "").removeprefix("Bearer ").strip()
             try:
                 pod, uid = admit(review(token), args.allowed, args.node)
             except (OSError, ValueError) as e:
@@ -162,9 +148,7 @@ def handler(args: argparse.Namespace, limit: Limit) -> type[BaseHTTPRequestHandl
                 return self.answer(403, json.dumps({"error": str(e)}).encode())
             try:
                 length = int(self.headers.get("content-length", "0"))
-                digest = bytes.fromhex(
-                    json.loads(self.rfile.read(min(length, 1024)))["digest"]
-                )
+                digest = bytes.fromhex(json.loads(self.rfile.read(min(length, 1024)))["digest"])
                 if len(digest) != 32:
                     raise ValueError("not a SHA-256 digest")
             except (ValueError, KeyError) as e:
@@ -194,9 +178,7 @@ def handler(args: argparse.Namespace, limit: Limit) -> type[BaseHTTPRequestHandl
                 )
                 return self.answer(
                     429,
-                    json.dumps(
-                        {"error": "over this pod's rate of signatures"}
-                    ).encode(),
+                    json.dumps({"error": "over this pod's rate of signatures"}).encode(),
                 )
             try:
                 signature = sign(digest, args.handle, args.auth)
@@ -212,9 +194,7 @@ def handler(args: argparse.Namespace, limit: Limit) -> type[BaseHTTPRequestHandl
                     ),
                     flush=True,
                 )
-                return self.answer(
-                    500, json.dumps({"error": "the TPM didn't sign"}).encode()
-                )
+                return self.answer(500, json.dumps({"error": "the TPM didn't sign"}).encode())
             print(
                 json.dumps(
                     {
@@ -239,25 +219,18 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=13500)
     parser.add_argument("--handle", default="0x81010021")
     parser.add_argument("--auth", required=True, help="the key's auth file")
-    parser.add_argument("--public-key", required=True, type=pathlib.Path)
     parser.add_argument(
         "--allowed",
         required=True,
         help="system:serviceaccount:NAMESPACE:NAME of GAS's session pods",
     )
-    parser.add_argument(
-        "--node", default=os.environ.get("NODE_NAME", ""), help="this host's node name"
-    )
-    parser.add_argument(
-        "--interval", type=float, default=10.0, help="seconds per signature a pod earns"
-    )
+    parser.add_argument("--node", default=os.environ.get("NODE_NAME", ""), help="this host's node name")
+    parser.add_argument("--interval", type=float, default=10.0, help="seconds per signature a pod earns")
     parser.add_argument("--burst", type=int, default=3)
     args = parser.parse_args()
     if not args.node:
         parser.error("set --node or NODE_NAME")
-    server = ThreadingHTTPServer(
-        ("", args.port), handler(args, Limit(args.interval, args.burst))
-    )
+    server = ThreadingHTTPServer(("", args.port), handler(args, Limit(args.interval, args.burst)))
     server.serve_forever()
     return 0
 

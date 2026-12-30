@@ -95,11 +95,15 @@ spec:
       enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
-        fsGroup: 64000
+        {{- with $gas.kvmGroups }}
+        supplementalGroups: {{ toJson . }}
+        {{- end }}
         seccompProfile:
           type: RuntimeDefault
-      containers:
+      initContainers:
+        {{- include "l8s.gasDirs" (dict "root" $ "gas" $gas "pod" "sandbox") | nindent 8 }}
         {{- include "l8s.gasHelper" (dict "root" $ "gas" $gas "agent" $agent) | nindent 8 }}
+      containers:
         {{- include "l8s.gasTunnels" (dict "root" $ "gas" $gas "name" $name "side" "sandbox") | nindent 8 }}
       volumes:
         - name: config
@@ -108,7 +112,7 @@ spec:
         - name: tunnel
           secret:
             secretName: {{ $name }}-tunnel-sandbox
-            defaultMode: 0440
+            defaultMode: 0444
         - {name: run, emptyDir: {medium: Memory, sizeLimit: 16Mi}}
         - {name: tmp, emptyDir: {}}
         # The microVM's disks and the snapshot template, which holds a copy of the VM's memory.

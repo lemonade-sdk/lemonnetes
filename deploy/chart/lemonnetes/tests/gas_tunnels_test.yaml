@@ -52,41 +52,45 @@ tests:
     asserts:
       - equal: {path: spec.template.spec.nodeSelector, value: {kubernetes.io/hostname: host-9}}
       - equal: {path: 'spec.template.spec.tolerations[0].key', value: l8s.lemonade-server.ai/governance}
-      - notExists: {path: 'spec.template.spec.containers[?(@.name == "sandbox")]'}
+      - notExists: {path: 'spec.template.spec.initContainers[?(@.name == "sandbox")]'}
       - notExists: {path: 'spec.template.spec.volumes[?(@.name == "sandbox")]'}
       - equal: {path: 'spec.template.spec.volumes[?(@.name == "tunnel")].secret.secretName', value: lemonade-gas-alice-tunnel-governance}
 
-  - it: points GAS's gateway at the control tunnel and the helper at the broker and channel tunnels
-    template: gas.yaml
+  - it: puts each tunnel's local end where GAS's own service would make or open its socket
     asserts:
-      - matchRegex:
-          path: 'data["sandbox-helper.json"]'
-          pattern: '"socket": "/run/gas/broker-helper.sock"'
-        documentSelector: {path: kind, value: ConfigMap}
-      - matchRegex:
-          path: 'data["sandbox-helper.json"]'
-          pattern: '"harness_http_unix": "/run/gas/channel-http.sock"'
-        documentSelector: {path: kind, value: ConfigMap}
       - contains:
           path: 'spec.template.spec.containers[?(@.name == "gateway")].env'
-          content: {name: SANDBOX_SOCKET, value: /run/gas/sandbox-helper.sock}
+          content: {name: SANDBOX_SOCKET, value: /run/gas/sandbox/helper.sock}
+        template: gas.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - equal:
+          path: 'spec.template.spec.containers[?(@.name == "tunnel-control")].volumeMounts[0]'
+          value: {name: run, mountPath: /run/gas/sandbox, subPath: sandbox}
+        template: gas.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - equal:
+          path: 'spec.template.spec.containers[?(@.name == "tunnel-broker")].volumeMounts[0]'
+          value: {name: run, mountPath: /run/gas/broker, subPath: broker}
+        template: gas-tunnels.yaml
         documentSelector: {path: kind, value: Deployment}
 
-  - it: runs each tunnel end that meets GAS's sockets as the uid GAS checks for, in GAS's socket group
+  - it: runs each sandbox-side tunnel end as the account GAS's helper checks for, in the socket's own group
     template: gas-tunnels.yaml
     documentSelector: {path: kind, value: Deployment}
     asserts:
       - equal: {path: 'spec.template.spec.containers[?(@.name == "tunnel-control")].securityContext.runAsUser', value: 64013}
       - equal: {path: 'spec.template.spec.containers[?(@.name == "tunnel-broker")].securityContext.runAsUser', value: 64010}
       - equal: {path: 'spec.template.spec.containers[?(@.name == "tunnel-channel")].securityContext.runAsUser', value: 64013}
-      - equal: {path: 'spec.template.spec.containers[?(@.name == "tunnel-broker")].securityContext.runAsGroup', value: 64000}
-      - equal: {path: spec.template.spec.securityContext.fsGroup, value: 64000}
+      - equal: {path: 'spec.template.spec.containers[?(@.name == "tunnel-control")].securityContext.runAsGroup', value: 64020}
+      - equal: {path: 'spec.template.spec.containers[?(@.name == "tunnel-broker")].securityContext.runAsGroup', value: 64022}
+      - equal: {path: 'spec.template.spec.containers[?(@.name == "tunnel-channel")].securityContext.runAsGroup', value: 64025}
+      - notExists: {path: spec.template.spec.securityContext.fsGroup}
 
   - it: pins each sandbox-side tunnel to the governance pod's name, and the governance side to the sandbox's
     asserts:
       - matchRegex:
           path: 'spec.template.spec.containers[?(@.name == "tunnel-broker")].args[0]'
-          pattern: '^umask 0007 && exec ghostunnel client --listen unix:/run/gas/broker-helper.sock --target lemonade-gas-alice-governance.lemonade.svc:13602 --verify-dns lemonade-gas-alice-governance.lemonade.svc '
+          pattern: '^umask 0007 && exec ghostunnel client --listen unix:/run/gas/broker/helper.sock --target lemonade-gas-alice-governance.lemonade.svc:13602 --verify-dns lemonade-gas-alice-governance.lemonade.svc '
         template: gas-tunnels.yaml
         documentSelector: {path: kind, value: Deployment}
       - matchRegex:
@@ -101,7 +105,7 @@ tests:
         documentSelector: {path: kind, value: Deployment}
       - matchRegex:
           path: 'spec.template.spec.containers[?(@.name == "tunnel-control")].args[0]'
-          pattern: 'client --listen unix:/run/gas/sandbox-helper.sock --target lemonade-gas-alice-sandbox.lemonade.svc:13601 --verify-dns lemonade-gas-alice-sandbox.lemonade.svc '
+          pattern: 'client --listen unix:/run/gas/sandbox/helper.sock --target lemonade-gas-alice-sandbox.lemonade.svc:13601 --verify-dns lemonade-gas-alice-sandbox.lemonade.svc '
         template: gas.yaml
         documentSelector: {path: kind, value: Deployment}
 
@@ -110,7 +114,7 @@ tests:
     documentSelector: {path: kind, value: Deployment}
     asserts:
       - equal: {path: spec.template.spec.nodeSelector, value: {kubernetes.io/hostname: host-1}}
-      - equal: {path: 'spec.template.spec.containers[?(@.name == "sandbox")].resources.limits["devic.es/kvm"]', value: "1"}
+      - equal: {path: 'spec.template.spec.initContainers[?(@.name == "sandbox")].resources.limits["devic.es/kvm"]', value: "1"}
       - equal: {path: 'spec.template.spec.volumes[?(@.name == "tunnel")].secret.secretName', value: lemonade-gas-alice-tunnel-sandbox}
       - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
 
@@ -148,3 +152,22 @@ tests:
     documentSelector: {path: kind, value: NetworkPolicy}
     asserts:
       - notExists: {path: spec.ingress}
+
+  - it: lets the sandbox pod's helper open /dev/kvm through the host's groups that own it, and not the governance pod
+    set:
+      gas.kvmGroups: [994]
+    asserts:
+      - equal: {path: spec.template.spec.securityContext.supplementalGroups, value: [994]}
+        template: gas-tunnels.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - notExists: {path: spec.template.spec.securityContext.supplementalGroups}
+        template: gas.yaml
+        documentSelector: {path: kind, value: Deployment}
+
+  - it: keeps a tunnel's answering direction open after GAS's client ends its writing, as a Unix socket would
+    template: gas-tunnels.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - matchRegex:
+          path: 'spec.template.spec.containers[?(@.name == "tunnel-control")].args[0]'
+          pattern: '--close-timeout 10m$'

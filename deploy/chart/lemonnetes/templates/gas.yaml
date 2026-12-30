@@ -46,10 +46,6 @@
 {{- if and $perAgent $production (not (has $gas.governance.host $gas.signer.hosts)) }}
 {{- fail "gas.shape perAgent with GAS's production profile: gas.governance.host must be one of gas.signer.hosts, whose signer signs the ledgers" }}
 {{- end }}
-{{- /* Under perAgent, sockets that cross between the pods are each a tunnel's local end, in /run/gas itself. */}}
-{{- $controlSock := ternary "/run/gas/sandbox-helper.sock" "/run/gas/sandbox/helper.sock" $perAgent }}
-{{- $brokerHelperSock := ternary "/run/gas/broker-helper.sock" "/run/gas/broker/helper.sock" $perAgent }}
-{{- $channelSock := ternary "/run/gas/channel-http.sock" "/run/gas/channel/http.sock" $perAgent }}
 {{- $internet := and (gt (len .Values.tools.docsFetch.hosts) 0) .Values.tools.enabled }}
 {{- $port := .Values.service.port }}
 {{- $gatewayHost := printf "%s.%s.svc" .Release.Name .Release.Namespace }}
@@ -82,15 +78,15 @@ data:
   sandbox-helper.json: |
     {{- dict
       "control_socket" "/run/gas/sandbox/helper.sock"
-      "control_socket_group" 64000
+      "control_socket_group" 64020
       "allowed_uids" (list 64013)
-      "broker" (dict "socket" $brokerHelperSock "uid" 64010)
+      "broker" (dict "socket" "/run/gas/broker/helper.sock" "uid" 64010)
       "state_dir" "/var/lib/gas-sandbox/vms"
       "export_root" "/var/lib/gas-sandbox/exports"
       "max_sessions" 1
       "require_enforcement" true
       "profile" "high_assurance"
-      "harness_http_unix" $channelSock
+      "harness_http_unix" "/run/gas/channel/http.sock"
       "backend" (dict
         "kind" "firecracker"
         "firecracker_bin" "/opt/gas/microvm/firecracker"
@@ -107,8 +103,6 @@ data:
       | toPrettyJson | nindent 4 }}
   # The gateway's /mcp, through the key sidecar, which adds the key.
   mcp-servers.json: {{ list (dict "name" "l8s" "url" "http://127.0.0.1:13305/mcp" "trusted" $trusted) | toJson | quote }}
-  # GAS's production profile wants the TPM key's auth file to exist; the host's signer holds the real one.
-  ledger-key.auth: "held by the host's signer"
   # The accounts that may start the session, the file GAS calls its desk users: the console container's.
   console-users: |
     gas-console
@@ -262,30 +256,17 @@ spec:
       {{- end }}
       automountServiceAccountToken: false
       enableServiceLinks: false
-      # GAS's own accounts, one per container as its installer makes them, share this group for their sockets.
       securityContext:
         runAsNonRoot: true
-        fsGroup: 64000
+        {{- if not $perAgent }}
+        {{- with $gas.kvmGroups }}
+        supplementalGroups: {{ toJson . }}
+        {{- end }}
+        {{- end }}
         seccompProfile:
           type: RuntimeDefault
       initContainers:
-        {{- if $gas.signer.enabled }}
-        # The host key's public key, from this host's signer, which GAS checks each signature against.
-        - name: ledger-key
-          image: {{ $gas.image }}
-          command:
-            - python3
-            - -c
-            - import os, urllib.request; open("/var/lib/gas-ledger-key/public.pem", "wb").write(urllib.request.urlopen(os.environ["GAS_SIGNER_URL"] + "/public-key", timeout=30).read())
-          env:
-            - {name: GAS_SIGNER_URL, value: {{ $signerURL | quote }}}
-          securityContext:
-            runAsUser: 64010
-            runAsGroup: 64010
-            {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
-          volumeMounts:
-            - {name: ledger-key, mountPath: /var/lib/gas-ledger-key}
-        {{- end }}
+        {{- include "l8s.gasDirs" (dict "root" $ "gas" $gas "pod" "gas") | nindent 8 }}
         - name: l8s-key
           image: {{ $gas.keySidecar.image }}
           restartPolicy: Always
@@ -305,9 +286,15 @@ spec:
             - {name: config, mountPath: /etc/envoy/key-sds.yaml, subPath: key-sds.yaml, readOnly: true}
             - {name: key, mountPath: /etc/l8s-key, readOnly: true}
             - {name: gateway-ca, mountPath: /etc/l8s-ca, readOnly: true}
-      containers:
+        # GAS's broker and helper start first, as GAS's units do, so its gateway finds their sockets.
         - name: broker
           image: {{ $gas.image }}
+          restartPolicy: Always
+          startupProbe:
+            exec:
+              command: [test, -S, /run/gas/broker/gateway.sock]
+            periodSeconds: 1
+            failureThreshold: 120
           command: ["/opt/gas/bin/node", "/opt/gas/stack/broker/brokerd.mjs"]
           workingDir: /var/lib/gas-broker
           env:
@@ -318,22 +305,20 @@ spec:
               "BROKER_HELPER_SOCKET" "/run/gas/broker/helper.sock"
               "BROKER_PROXY_SOCKET" "/run/gas/broker/proxy.sock"
               "BROKER_APPROVER_SOCKET" "/run/gas/broker/approver.sock"
-              "BROKER_GATEWAY_GID" "64000"
-              "BROKER_HELPER_GID" "64000"
-              "BROKER_PROXY_GID" "64000"
-              "BROKER_APPROVER_GID" "64000"
+              "BROKER_GATEWAY_GID" "64021"
+              "BROKER_HELPER_GID" "64022"
+              "BROKER_PROXY_GID" "64023"
+              "BROKER_APPROVER_GID" "64024"
               "GATEWAY_UID" "64013"
               "AXIS_POLICY_DIR" "/opt/gas/stack/platforms/halo"
               "AXIS_POLICY" "/opt/gas/stack/platforms/halo/axis-policy-readonly.yaml"
               "LEDGER_SNAPSHOT_DIR" "/var/lib/gas-broker/snapshots"
-              "LEDGER_TPM_HANDLE" $gas.signer.keyHandle
-              "LEDGER_TPM_AUTH_FILE" "/etc/gas/ledger-key.auth"
-              "LEDGER_TPM_PUBKEY_FILE" "/var/lib/gas-ledger-key/public.pem"
-              "GAS_SIGNER_URL" $signerURL
-              "GAS_SIGNER_TOKEN_FILE" "/var/run/secrets/gas-signer/token"
               "PATH" "/opt/gas/bin:/usr/bin:/bin" }}
+            {{- if $gas.signer.enabled }}
+            {{- $_ := merge $broker (dict "LEDGER_TPM_HANDLE" $gas.signer.keyHandle "LEDGER_TPM_AUTH_FILE" "/etc/gas/ledger-key.auth" "LEDGER_TPM_PUBKEY_FILE" "/etc/gas/ledger-key.pub.pem" "GAS_SIGNER_URL" $signerURL "GAS_SIGNER_TOKEN_FILE" "/var/run/secrets/gas-signer/token") }}
+            {{- end }}
             {{- if $production }}
-            {{- $_ := merge $broker (dict "GAS_PROFILE" "production" "LEDGER_SIGNER" "tpm" "LEDGER_WITNESS_URL" $gas.witness.url "LEDGER_WITNESS_PUBKEY_FILE" "/etc/gas/witness/public.pem" "GAS_AUTHORITY_MANIFEST" "/etc/gas/authority/manifest.json" "GAS_AUTHORITY_ANCHORS" "/etc/gas/authority/anchors.json") }}
+            {{- $_ := merge $broker (dict "GAS_PROFILE" "production" "LEDGER_SIGNER" "tpm" "LEDGER_WITNESS_URL" $gas.witness.url "LEDGER_WITNESS_PUBKEY_FILE" "/etc/gas/witness.pub.pem" "GAS_AUTHORITY_MANIFEST" "/etc/gas/authority/manifest.json" "GAS_AUTHORITY_ANCHORS" "/etc/gas/authority/anchors.json") }}
             {{- end }}
             {{- range $k, $v := merge (dict) $broker $gas.extraEnv }}
             - {name: {{ $k }}, value: {{ $v | toString | quote }}}
@@ -343,22 +328,25 @@ spec:
             runAsGroup: 64010
             {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
           volumeMounts:
-            - {name: run, mountPath: /run/gas}
-            - {name: ledger, mountPath: /var/lib/gas-broker}
+            - {name: run, mountPath: /run/gas/broker, subPath: broker}
+            - {name: ledger, mountPath: /var/lib/gas-broker, subPath: ledger}
             {{- if $gas.signer.enabled }}
-            - {name: config, mountPath: /etc/gas/ledger-key.auth, subPath: ledger-key.auth, readOnly: true}
-            - {name: ledger-key, mountPath: /var/lib/gas-ledger-key, readOnly: true}
+            # GAS's production profile wants the TPM key's auth file to exist; the host's signer holds the real one.
+            - {name: run, mountPath: /etc/gas/ledger-key.auth, subPath: broker-secrets/ledger-key.auth}
+            - {name: ledger-key, mountPath: /etc/gas/ledger-key.pub.pem, subPath: public.pem, readOnly: true}
             - {name: signer-token, mountPath: /var/run/secrets/gas-signer, readOnly: true}
             {{- end }}
             - {name: tmp, mountPath: /tmp}
             {{- if $production }}
-            - {name: witness, mountPath: /etc/gas/witness, readOnly: true}
+            - {name: witness, mountPath: /etc/gas/witness.pub.pem, subPath: public.pem, readOnly: true}
             - {name: authority, mountPath: /etc/gas/authority, readOnly: true}
             {{- end }}
+        {{- if not $perAgent }}
+        {{- include "l8s.gasHelper" (dict "root" $ "gas" $gas "agent" $agent) | nindent 8 }}
+        {{- end }}
+      containers:
         {{- if $perAgent }}
         {{- include "l8s.gasTunnels" (dict "root" $ "gas" $gas "name" $name "side" "governance") | nindent 8 }}
-        {{- else }}
-        {{- include "l8s.gasHelper" (dict "root" $ "gas" $gas "agent" $agent) | nindent 8 }}
         {{- end }}
         - name: policy
           image: {{ $gas.image }}
@@ -398,7 +386,7 @@ spec:
               "GAS_LAYOUT" "system"
               "AXIS_USER" "gas-console"
               "GATEWAY_SESSION_DOOR" "/run/gas/session/door.sock"
-              "GATEWAY_SESSION_DOOR_GID" "64000"
+              "GATEWAY_SESSION_DOOR_GID" "64026"
               "GAS_PEERCRED_BIN" "/opt/gas/bin/gas-peercred"
               "GATEWAY_DESK_USERS_FILE" "/etc/gas/console-users"
               "AUDIT_DB" "/var/lib/gas/audit.db"
@@ -406,14 +394,14 @@ spec:
               "GATEWAY_BIND" "127.0.0.1"
               "GATEWAY_PORT" "13400"
               "GATEWAY_MCP_TOKEN_FILE" "/etc/gas/mcp-token"
-              "SANDBOX_SOCKET" $controlSock
+              "SANDBOX_SOCKET" "/run/gas/sandbox/helper.sock"
               "SANDBOX_TREE_BIN" "/opt/gas/bin/sandbox-helper"
               "SANDBOX_PROFILE" "high_assurance"
               "HARNESS_IN_VM" "1"
               "GATEWAY_CHANNEL" "1"
               "AXIS_CHANNEL_DIR" "/run/gas/channel/private"
               "AXIS_CHANNEL_HTTP_SOCK" "/run/gas/channel/http.sock"
-              "GATEWAY_CHANNEL_GID" "64000"
+              "GATEWAY_CHANNEL_GID" "64025"
               "AXIS_CHANNEL_BIN" "/opt/gas/bin/axis-channel"
               "AXIS_CHANNEL_PRELOAD" "/opt/gas/bin/libaxis_channel.so"
               "HARNESS_TTY" "1"
@@ -431,11 +419,12 @@ spec:
               "AXIS_SELECTOR_MODEL" $agent.model
               "GAS_MCP_SERVERS" "/etc/gas/mcp-servers.json"
               "GAS_INGRESS" (ternary "off" "on" (eq $gas.taintScreening "off"))
+              "DEFENSECLAW_CONSULT" (ternary "off" "enforce" (eq $gas.taintScreening "off"))
               "AXIS_SESSION" $name
               "WORKDIR" "/tmp"
               "PATH" "/opt/gas/bin:/usr/bin:/bin" }}
             {{- if $production }}
-            {{- $_ := merge $gateway (dict "GAS_PROFILE" "production" "DEFENSECLAW_CONSULT" "enforce" "GAS_AUTHORITY_MANIFEST" "/etc/gas/authority/manifest.json" "GAS_AUTHORITY_ANCHORS" "/etc/gas/authority/anchors.json") }}
+            {{- $_ := merge $gateway (dict "GAS_PROFILE" "production" "GAS_AUTHORITY_MANIFEST" "/etc/gas/authority/manifest.json" "GAS_AUTHORITY_ANCHORS" "/etc/gas/authority/anchors.json") }}
             {{- end }}
             {{- range $k, $v := merge (dict) $gateway $gas.extraEnv }}
             - {name: {{ $k }}, value: {{ $v | toString | quote }}}
@@ -449,13 +438,16 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           volumeMounts:
-            - {name: run, mountPath: /run/gas}
-            - {name: state, mountPath: /var/lib/gas}
+            {{- range list "broker" "sandbox" "session" "channel" }}
+            - {name: run, mountPath: /run/gas/{{ . }}, subPath: {{ . }}}
+            {{- end }}
+            - {name: state, mountPath: /var/lib/gas, subPath: gateway}
             - {name: tmp, mountPath: /tmp}
             - {name: config, mountPath: /etc/gas/mcp-servers.json, subPath: mcp-servers.json, readOnly: true}
             - {name: config, mountPath: /etc/gas/console-users, subPath: console-users, readOnly: true}
-            - {name: tokens, mountPath: /etc/gas/mcp-token, subPath: mcp-token, readOnly: true}
-            - {name: tokens, mountPath: /etc/gas/defenseclaw-token, subPath: defenseclaw-token, readOnly: true}
+            # The tokens, as copies only GAS's gateway's account reads, as GAS checks.
+            - {name: state, mountPath: /etc/gas/mcp-token, subPath: secrets/mcp-token}
+            - {name: state, mountPath: /etc/gas/defenseclaw-token, subPath: secrets/defenseclaw-token}
             {{- if $production }}
             - {name: authority, mountPath: /etc/gas/authority, readOnly: true}
             {{- end }}
@@ -476,7 +468,7 @@ spec:
             limits:
               memory: 128Mi
           volumeMounts:
-            - {name: run, mountPath: /run/gas}
+            - {name: run, mountPath: /run/gas/session, subPath: session}
             - {name: tmp, mountPath: /tmp}
       volumes:
         - name: config
@@ -499,8 +491,6 @@ spec:
         - name: witness
           secret:
             secretName: {{ $gas.witness.publicKeySecret }}
-            items:
-              - {key: public.pem, path: public.pem}
         - name: authority
           secret:
             secretName: {{ $gas.authoritySecret }}
@@ -509,7 +499,12 @@ spec:
               - {key: anchors.json, path: anchors.json}
         {{- end }}
         {{- if $gas.signer.enabled }}
-        - {name: ledger-key, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+        # Only the host key's public key, which GAS checks each signature against; the host's signer holds its auth.
+        - name: ledger-key
+          secret:
+            secretName: {{ printf "%s-gas-ledger-key-%s" $.Release.Name (ternary $gas.governance.host $agent.host $perAgent) }}
+            items:
+              - {key: public.pem, path: public.pem}
         - name: signer-token
           projected:
             sources:
@@ -528,7 +523,7 @@ spec:
         - name: tunnel
           secret:
             secretName: {{ $name }}-tunnel-governance
-            defaultMode: 0440
+            defaultMode: 0444
         {{- else }}
         # The microVMs' disks and the snapshot template, which holds a copy of the VM's memory.
         - name: sandbox

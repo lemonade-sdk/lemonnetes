@@ -670,6 +670,13 @@
           "type": "string",
           "minLength": 1
         },
+        "kvmGroups": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
         "shape": {
           "type": "string",
           "enum": [

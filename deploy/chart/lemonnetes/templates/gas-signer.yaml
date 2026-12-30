@@ -92,6 +92,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 64015
         runAsGroup: 64015
+        fsGroup: 64015
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -102,7 +103,6 @@ spec:
             - /opt/l8s/signer.py
             - --handle={{ $signer.keyHandle }}
             - --auth=/etc/gas-ledger-key/auth
-            - --public-key=/etc/gas-ledger-key/public.pem
             - --allowed=system:serviceaccount:{{ $.Release.Namespace }}:{{ $.Release.Name }}-gas-session
             - --interval={{ $signer.interval }}
             - --burst={{ $signer.burst }}
@@ -133,7 +133,6 @@ spec:
             defaultMode: 0400
             items:
               - {key: auth, path: auth}
-              - {key: public.pem, path: public.pem}
         - {name: tmp, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
 {{- end }}
 ---

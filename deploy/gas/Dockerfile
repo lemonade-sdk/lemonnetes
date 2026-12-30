@@ -70,10 +70,20 @@ COPY --from=build /opt/gas /opt/gas
 # The tpm2_sign GAS runs in a session pod, ahead of tpm2-tools' on the PATH the chart sets, and the host's signer.
 COPY --chmod=0755 tpm2_sign /opt/gas/bin/tpm2_sign
 COPY --chmod=0644 signer.py /opt/l8s/signer.py
-# GAS's accounts, one per container as its installer makes them, and the group their sockets share.
-RUN groupadd --gid 64000 gas-sockets \
+# GAS's accounts, one per container, and its socket groups, each holding a socket's server and its one client, as
+# its installer makes them. Their IDs are above the hosts' own accounts', so login accounts, which GAS refuses to trust
+# with its sockets, start above them.
+RUN sed -i -e 's/^UID_MIN\s.*/UID_MIN\t\t\t 65000/' -e 's/^UID_MAX\s.*/UID_MAX\t\t\t 65533/' /etc/login.defs \
   && for a in gas-broker:64010 gas-sandbox:64011 gas-policy:64012 gas:64013 gas-console:64014 gas-signer:64015; do \
-       useradd --system --uid "${a#*:}" --user-group --groups gas-sockets --no-create-home --shell /usr/sbin/nologin "${a%%:*}"; \
+       groupadd --system --gid "${a#*:}" "${a%%:*}" \
+       && useradd --system --uid "${a#*:}" --gid "${a#*:}" --no-create-home --shell /usr/sbin/nologin "${a%%:*}"; \
+     done \
+  && for g in gas-helper-socket:64020:gas-sandbox,gas gas-broker-gateway:64021:gas-broker,gas \
+       gas-broker-helper:64022:gas-broker,gas-sandbox gas-broker-proxy:64023:gas-broker gas-broker-approver:64024:gas-broker \
+       gas-channel-socket:64025:gas,gas-sandbox gas-session:64026:gas,gas-console gas-audit:64027:gas-console; do \
+       name=${g%%:*} rest=${g#*:} \
+       && groupadd --system --gid "${rest%%:*}" "$name" \
+       && gpasswd -M "${rest#*:}" "$name"; \
      done \
   && install -d -o gas-policy -g gas-policy -m 0700 /var/lib/gas-policy /var/lib/gas-policy/home
 USER 64013:64013

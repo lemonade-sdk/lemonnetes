@@ -136,6 +136,7 @@ gas:
   profile: production
   taintScreening: whenInternet
   kvmResource: devic.es/kvm
+  kvmGroups: [994]
   shape: perSession
   governance:
     host: node-a
