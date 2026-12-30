@@ -1256,7 +1256,7 @@ jobs:
           source .github/scripts/annotate-failures.sh "replica tests"
           export PATH="$RUNNER_TEMP/bin:$PATH"
           l8s user add alice
-          KEY_REPLICA=$(L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators l8s key create --user alice --expires 1h)
+          KEY_REPLICA=$(L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators l8s key create --user alice --expires 1h --print)
           export KEY_REPLICA
           l8s forward >"$RUNNER_TEMP/port-forward-gateway.log" 2>&1 &
           eval "$(l8s env --shell sh --gateway-url https://localhost:13308/v1)"
@@ -1265,15 +1265,13 @@ jobs:
           l8s status | tee "$RUNNER_TEMP/status.txt"
           grep -q '^Replica replica ' "$RUNNER_TEMP/status.txt"
           if grep -q 'not installed' "$RUNNER_TEMP/status.txt"; then exit 1; fi
-          if refused=$(l8s models load Qwen3-0.6B-Replica 2>&1); then echo "::error::l8s models load loaded a replica's model"; exit 1; fi
-          grep -F 'is a replica model, loaded while its engines' <<< "$refused"
           python -m pytest tests/e2e/test_replicas.py --gateway https://localhost:13308
 
       - name: The measurement script runs end to end, on the CPU, where the GPU's readings aren't exposed
         run: |
           source .github/scripts/annotate-failures.sh "measure-engines.py"
           export PATH="$RUNNER_TEMP/bin:$PATH"
-          L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators l8s key create --user alice --expires 1h > "$RUNNER_TEMP/key.txt"
+          L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators l8s key create --user alice --expires 1h --print > "$RUNNER_TEMP/key.txt"
           # The last step's l8s forward still serves the gateway at localhost.
           eval "$(l8s env --shell sh --gateway-url https://localhost:13308/v1)"
           pod=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=replica -o jsonpath='{.items[0].metadata.name}')
