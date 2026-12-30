@@ -21,8 +21,17 @@ use tokio::time::Instant;
 
 use crate::refusal::Refusal;
 
-/// How long a sandbox's key works; its pod asks again before then.
-const LIFETIME: SignedDuration = SignedDuration::from_hours(1);
+/// How long a sandbox's key works, by the gateway's clock; its pod asks again before then. The sessions policy
+/// admits at most an hour past the API server's clock, so this leaves `CLOCK_SKEW_MARGIN` for the two to differ.
+const LIFETIME: SignedDuration = SignedDuration::from_secs(POLICY_LIFETIME.as_secs() - CLOCK_SKEW_MARGIN.as_secs());
+const POLICY_LIFETIME: SignedDuration = SignedDuration::from_hours(1);
+const CLOCK_SKEW_MARGIN: SignedDuration = SignedDuration::from_mins(5);
+/// `TokenReview`s the route asks of the API server, for every caller together: a burst, then a few a second, so
+/// callers with tokens that aren't any pod's can't load it.
+const REVIEW_BURST: f64 = 20.0;
+const REVIEWS_PER_SECOND: f64 = 2.0;
+/// The longest token reviewed; a projected `ServiceAccount` token is about 1 KiB.
+const MAX_TOKEN: usize = 8 << 10;
 /// Each pod may ask `BURST` times at once, then once per `EVERY`.
 const BURST: f64 = 2.0;
 const EVERY: f64 = 30.0;
@@ -38,6 +47,36 @@ pub struct SandboxKeys {
     sessions: Api<Session>,
     /// By pod UID: what it may still ask, and when it last asked.
     asked: Mutex<HashMap<String, (f64, Instant)>>,
+    review_budget: Reviews,
+}
+
+/// The `TokenReview`s left to ask, and when the last was asked.
+#[derive(Default)]
+struct Reviews(Mutex<Option<(f64, Instant)>>);
+
+impl Reviews {
+    /// Whether a review may be asked at `now`.
+    fn may_review(&self, now: Instant) -> bool {
+        let mut held = self.0.lock();
+        let (left, last) = held.get_or_insert((REVIEW_BURST, now));
+        *left = (*left + now.duration_since(*last).as_secs_f64() * REVIEWS_PER_SECOND).min(REVIEW_BURST);
+        *last = now;
+        if *left < 1.0 {
+            return false;
+        }
+        *left -= 1.0;
+        true
+    }
+}
+
+/// Whether `token` has a JWT's shape, three base64url parts, as a projected `ServiceAccount` token does.
+fn token_shaped(token: &str) -> bool {
+    let parts: Vec<&str> = token.split('.').collect();
+    token.len() <= MAX_TOKEN
+        && parts.len() == 3
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
 }
 
 impl SandboxKeys {
@@ -56,6 +95,7 @@ impl SandboxKeys {
             users: Api::namespaced(client.clone(), namespace),
             sessions: Api::namespaced(client, namespace),
             asked: Mutex::default(),
+            review_budget: Reviews::default(),
         }
     }
 
@@ -74,6 +114,21 @@ impl SandboxKeys {
 
     /// The key `token`'s pod may have, or why it may not.
     pub async fn exchange(&self, token: &str) -> Result<Issued, Refusal> {
+        // Checked before the API server is asked, and not audited, so callers without a pod's token cost little.
+        if !token_shaped(token) {
+            return Err(Refusal::new(
+                StatusCode::UNAUTHORIZED,
+                "sandbox_token_refused",
+                "send the pod's projected ServiceAccount token as Authorization: Bearer <token>",
+            ));
+        }
+        if !self.review_budget.may_review(Instant::now()) {
+            return Err(Refusal::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "sandbox_key_rate",
+                "the gateway reviews a few sandbox tokens a second; ask again shortly",
+            ));
+        }
         let review = TokenReview {
             spec: TokenReviewSpec {
                 token: token.to_owned(),
@@ -193,4 +248,32 @@ fn unavailable(error: &kube::Error, doing: &str) -> Refusal {
         "sandbox_key_unavailable",
         format!("{doing} failed; ask again later"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_ends_before_the_sessions_policy_s_hour_by_any_clock_skew_kept_for() {
+        assert!(LIFETIME + CLOCK_SKEW_MARGIN <= POLICY_LIFETIME);
+    }
+
+    #[test]
+    fn only_a_token_shaped_as_a_service_account_s_is_reviewed() {
+        let jwt = format!("{}.{}.{}", "a".repeat(36), "b".repeat(400), "c".repeat(342));
+        assert!(token_shaped(&jwt));
+        for not in ["", "l8s-0123", "a.b", "a..c", &"a.b.".repeat(3000)] {
+            assert!(!token_shaped(not), "{not:.20}");
+        }
+    }
+
+    #[test]
+    fn reviews_are_bounded_for_every_caller_together() {
+        let keys = Reviews::default();
+        let now = Instant::now();
+        let taken = (0..100).filter(|_| keys.may_review(now)).count();
+        assert_eq!(taken, 20);
+        assert!(keys.may_review(now + std::time::Duration::from_secs(1)));
+    }
 }

@@ -36,7 +36,7 @@ Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s
 | 403 on `/mcp` | `origin_not_allowed` | The request carried an `Origin` header, as a page in a browser sends, and no browser's client is served. Call `/mcp` from an app |
 | 403, 404 on `/mcp` | `session_of_another_key`, `session_not_found` | An MCP session belongs to the key that began it, and ends after 30 minutes unused, or at a gateway restart. Begin another |
 | 502, 504 on `/mcp` | `tools_unreachable`, `tools_timeout` | agentgateway didn't answer, or not within 10 minutes. `kubectl -n lemonade logs deploy/lemonade-agentgateway` shows why |
-| 403, 409 on `/sandbox/key` | `sandbox_token_refused`, `sandbox_claim_refused`, `sandbox_key_refused`, `not_claimed` | A warm agent sandbox's key ([GAS](agents-with-gas.md)): the pod's token isn't its own, for `l8s-sandbox-key`, its claim asks for a class or tag its User isn't cleared for, or no claim holds the pod yet. The message says which |
+| 401, 403, 409 on `/sandbox/key` | `sandbox_token_refused`, `sandbox_claim_refused`, `sandbox_key_refused`, `not_claimed` | A warm agent sandbox's key ([GAS](agents-with-gas.md)): the pod's token isn't its own, for `l8s-sandbox-key`, its claim asks for a class or tag its User isn't cleared for, or no claim holds the pod yet. The message says which |
 | 429, 503 on `/sandbox/key` | `sandbox_key_rate`, `sandbox_key_unavailable` | The pod asked more than twice a minute, or the API server didn't answer. Ask again later |
 | 500 | `internal_error`, `unknown_request`, `request_not_unstarted`, `request_not_started` | A gateway bug. Retry, then report it with `l8s logs gateway` |
 
