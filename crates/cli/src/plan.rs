@@ -871,7 +871,16 @@ impl Plan {
             eprintln!("l8s: [{}] {step}", step.tag());
             match step {
                 Step::Helm(run) | Step::HelmUpgrade(run) if step.upgrades(&settings.release) => {
-                    helm_upgrade(run, settings, client.clone()).await?;
+                    if let Err(failed) = helm_upgrade(run, settings, client.clone()).await {
+                        // An upgrade with --rollback-on-failure, whose rollback Helm may not have finished.
+                        let again = match (step, &client) {
+                            (Step::HelmUpgrade(_), Some(client)) => roll_back_again(client.clone(), settings)
+                                .await
+                                .unwrap_or_else(|e| format!("\n{e}")),
+                            _ => String::new(),
+                        };
+                        return Err(format!("{failed}{again}"));
+                    }
                 }
                 // K3s's install script, which root reads checked, and which can run for minutes.
                 Step::Run(run) if run.root && run.stdin_sha256.is_some() => {
@@ -1780,10 +1789,25 @@ fn fixed_changes(live: &ToolSpec, rendered: &ToolSpec) -> Vec<String> {
         .collect()
 }
 
-/// Deletes each of the release's Tools whose fixed fields the upgrade `dry_run` renders, its server
-/// dry run with the chart's refusal of such a change standing down, would change, which a Tool
-/// never does in place, so the upgrade creates it again.
-pub async fn replace_tools(client: Client, namespace: &str, dry_run: &Run) -> Result<(), String> {
+/// Each of `manifests`' Tools that would change a fixed field of the `live` Tool of its name, with
+/// how.
+fn changed_tools(manifests: &[Value], live: &[Tool]) -> Vec<(String, String)> {
+    manifests
+        .iter()
+        .filter(|m| m.get("kind").and_then(Value::as_str) == Some("Tool"))
+        .filter_map(|manifest| {
+            let name = manifest.pointer("/metadata/name").and_then(Value::as_str)?;
+            let spec = serde_json::from_value::<ToolSpec>(manifest.get("spec")?.clone()).ok()?;
+            let was = live.iter().find(|t| t.metadata.name.as_deref() == Some(name))?;
+            let changes = fixed_changes(&was.spec, &spec);
+            (!changes.is_empty()).then(|| (name.to_owned(), changes.join(", and ")))
+        })
+        .collect()
+}
+
+/// Deletes each of the Tools in `namespace` that `manifests`, what `then` applies, would change in
+/// a fixed field, which a Tool never does in place, so `then` creates it again.
+async fn delete_changed_tools(client: Client, namespace: &str, manifests: &[Value], then: &str) -> Result<(), String> {
     let tools: Api<Tool> = Api::namespaced(client, namespace);
     let live = match tools.list(&ListParams::default()).await {
         Ok(listed) => listed.items,
@@ -1791,7 +1815,32 @@ pub async fn replace_tools(client: Client, namespace: &str, dry_run: &Run) -> Re
         Err(kube::Error::Api(status)) if status.is_not_found() => return Ok(()),
         Err(e) => return Err(format!("reading the Tools in {namespace}: {e}")),
     };
-    if live.is_empty() {
+    for (name, why) in changed_tools(manifests, &live) {
+        match tools.delete(&name, &DeleteParams::default()).await {
+            Ok(_) => eprintln!(
+                "l8s: deleting Tool {name}, whose {why}, which a Tool never does in place; {then} creates it again"
+            ),
+            Err(kube::Error::Api(status)) if status.is_not_found() => {}
+            Err(kube::Error::Api(status)) if status.is_forbidden() => {
+                return Err(format!(
+                    "Tool {name}'s {why}, which a Tool never does in place, and you may not delete it: ask a cluster admin to run kubectl delete tool {name} -n {namespace}, then run l8s install again"
+                ));
+            }
+            Err(e) => return Err(format!("deleting Tool {name}: {e}")),
+        }
+    }
+    Ok(())
+}
+
+/// Deletes each of the release's Tools whose fixed fields the upgrade `dry_run` renders, its server
+/// dry run with the chart's refusal of such a change standing down, would change, which a Tool
+/// never does in place, so the upgrade creates it again.
+pub async fn replace_tools(client: Client, namespace: &str, dry_run: &Run) -> Result<(), String> {
+    let has_tools = Api::<Tool>::namespaced(client.clone(), namespace)
+        .list(&ListParams::default().limit(1))
+        .await
+        .is_ok_and(|listed| !listed.items.is_empty());
+    if !has_tools {
         return Ok(());
     }
     let (program, args) = dry_run.argv.split_first().ok_or("no helm")?;
@@ -1806,41 +1855,50 @@ pub async fn replace_tools(client: Client, namespace: &str, dry_run: &Run) -> Re
         ));
     }
     let (manifests, _) = crate::cluster::fits::rendered(&output.stdout)?;
-    for manifest in manifests
-        .iter()
-        .filter(|m| m.get("kind").and_then(Value::as_str) == Some("Tool"))
-    {
-        let Some(name) = manifest.pointer("/metadata/name").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(spec) = manifest
-            .get("spec")
-            .and_then(|spec| serde_json::from_value::<ToolSpec>(spec.clone()).ok())
-        else {
-            continue;
-        };
-        let Some(was) = live.iter().find(|t| t.metadata.name.as_deref() == Some(name)) else {
-            continue;
-        };
-        let changes = fixed_changes(&was.spec, &spec);
-        if changes.is_empty() {
-            continue;
-        }
-        let why = changes.join(", and ");
-        match tools.delete(name, &DeleteParams::default()).await {
-            Ok(_) => eprintln!(
-                "l8s: deleting Tool {name}, whose {why}, which a Tool never does in place; the upgrade creates it again"
-            ),
-            Err(kube::Error::Api(status)) if status.is_not_found() => {}
-            Err(kube::Error::Api(status)) if status.is_forbidden() => {
-                return Err(format!(
-                    "Tool {name}'s {why}, which a Tool never does in place, and you may not delete it: ask a cluster admin to run kubectl delete tool {name} -n {namespace}, then run l8s install again"
-                ));
-            }
-            Err(e) => return Err(format!("deleting Tool {name}: {e}")),
-        }
+    delete_changed_tools(client, namespace, &manifests, "the upgrade").await
+}
+
+/// The revision to roll back to when Helm's own rollback, after a failed upgrade, couldn't finish,
+/// from the release's `history`, oldest first: the newest that deployed, as Helm picks, unless the
+/// newest revision deployed, as when Helm's rollback did.
+fn rollback_target(history: &[Value]) -> Option<i64> {
+    if history.last()?["status"] == "deployed" {
+        return None;
     }
-    Ok(())
+    history
+        .iter()
+        .rev()
+        .find(|r| r["status"] == "deployed" || r["status"] == "superseded")?["revision"]
+        .as_i64()
+}
+
+/// After an upgrade that failed and whose rollback Helm couldn't finish, as when the upgrade
+/// recreated a Tool with fixed fields the rollback can't change in place: deletes each such Tool,
+/// rolls back to the last revision that served, and says what it did.
+async fn roll_back_again(client: Client, settings: &Settings) -> Result<String, String> {
+    let release = &settings.release;
+    let history: Vec<Value> = helm_output(settings, &["history", release, "-o", "json"])
+        .ok()
+        .and_then(|history| serde_json::from_str(&history).ok())
+        .unwrap_or_default();
+    let Some(revision) = rollback_target(&history) else {
+        return Ok(String::new());
+    };
+    let manifest = helm_output(
+        settings,
+        &["get", "manifest", release, "--revision", &revision.to_string()],
+    )?;
+    let manifests: Vec<Value> =
+        serde_saphyr::from_multiple(&manifest).map_err(|e| format!("reading revision {revision}'s manifest: {e}"))?;
+    delete_changed_tools(client, &settings.namespace, &manifests, "the rollback").await?;
+    helm_output(
+        settings,
+        &["rollback", release, &revision.to_string(), "--timeout", "30m"],
+    )
+    .map_err(|e| format!("rolling back to revision {revision} after Helm's own rollback failed: {e}"))?;
+    Ok(format!(
+        "\nHelm's rollback couldn't finish, so l8s rolled {release} back to revision {revision}, the last that served"
+    ))
 }
 
 /// Every object of `resource` on the cluster, or, for someone who may list them only in
@@ -1997,6 +2055,50 @@ mod tests {
             [
                 "1 Sessions were issued by an earlier version, and this one can't read them, so the gateway would refuse every request: delete them with kubectl delete sessions.l8s.lemonade-server.ai -A --all, then issue new keys after the upgrade with l8s key create"
             ]
+        );
+    }
+
+    #[test]
+    fn a_rollback_helm_couldn_t_finish_goes_to_the_last_revision_that_served() {
+        let history = |statuses: &[&str]| -> Vec<Value> {
+            statuses
+                .iter()
+                .zip(1..)
+                .map(|(status, revision)| json!({"revision": revision, "status": status}))
+                .collect()
+        };
+        // Helm's own rollback finished, or nothing was changed: nothing for l8s to do.
+        assert_eq!(rollback_target(&history(&["superseded", "failed", "deployed"])), None);
+        assert_eq!(rollback_target(&history(&["superseded", "deployed"])), None);
+        // The upgrade, revision 3, failed, and so did Helm's rollback, revision 4.
+        assert_eq!(
+            rollback_target(&history(&["superseded", "deployed", "failed", "failed"])),
+            Some(2)
+        );
+        assert_eq!(rollback_target(&history(&["deployed", "failed"])), Some(1));
+        assert_eq!(rollback_target(&history(&["failed"])), None);
+    }
+
+    #[test]
+    fn the_tools_a_rollback_would_change_in_place_are_named_from_its_revision_s_manifest() {
+        let live: Tool = serde_json::from_value(json!({
+            "apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": "Tool",
+            "metadata": {"name": "code-runner", "namespace": "lemonade"},
+            "spec": {
+                "server": {"serviceName": "lemonade-code-runner", "port": 8080, "path": "/mcp"},
+                "capabilities": {"internet": false}, "approvedFor": [], "isolation": "PerCall",
+                "tools": [{"name": "run", "description": "Runs a program.", "inputSchema": {"type": "object"}}]
+            }
+        }))
+        .unwrap();
+        let manifest = "apiVersion: v1\nkind: Service\nmetadata: {name: lemonade-code-runner}\n---\napiVersion: l8s.lemonade-server.ai/v1alpha1\nkind: Tool\nmetadata: {name: code-runner}\nspec:\n  server: {serviceName: lemonade-code-runner, port: 8080, path: /mcp}\n  capabilities: {internet: false}\n  approvedFor: [finance]\n  isolation: PerCall\n  tools: [{name: run, description: Runs a program., inputSchema: {type: object}}]\n";
+        let manifests: Vec<Value> = serde_saphyr::from_multiple(manifest).unwrap();
+        assert_eq!(
+            changed_tools(&manifests, &[live]),
+            [(
+                "code-runner".to_owned(),
+                "approvedFor changes from [] to [finance]".to_owned()
+            )]
         );
     }
 
