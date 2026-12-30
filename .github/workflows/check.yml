@@ -1597,7 +1597,7 @@ jobs:
           L8S_LEMONADE_IMAGE=l8s-lemonade:ci "$RUNNER_TEMP/venv/bin/python" -m pytest -q -p no:cacheprovider -rs tests/unit/test_engine_pins.py
 
   plasm-image:
-    # Operators build it themselves, so no job waits for it, and its cache stays out of the build job's.
+    # Operators build it themselves; its cache stays out of the build job's.
     name: Plasm's image, which operators build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -4078,7 +4078,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, e2e-replicas, readme, build, scan-images, engine-pins, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants-plan, mutants]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, e2e-replicas, plasm-image, readme, build, scan-images, engine-pins, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants-plan, mutants]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
