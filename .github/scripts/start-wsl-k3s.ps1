@@ -1,7 +1,8 @@
 param(
     [int]$Seconds = 240,
     [int]$Attempts = 2,
-    [string]$Distro = 'l8s'
+    [string]$Distro = 'l8s',
+    [string]$Memory = '12GB'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -10,9 +11,8 @@ trap { Write-Output "::error title=K3s in WSL2 didn't start::$($_.InvocationInfo
 $dir = Join-Path $env:RUNNER_TEMP 'wsl'
 New-Item -ItemType Directory -Force $dir | Out-Null
 
-# Lemonade's pod asks for 10,273 MiB with the engine the download tests add, which waits until the node fits it,
-# beside K3s and the release's other pods. WSL reads this as its VM starts.
-Set-Content -Encoding ascii (Join-Path $env:USERPROFILE '.wslconfig') @('[wsl2]', 'memory=12GB')
+# WSL reads this as its VM starts. Whatever the VM takes, the runner's 16 GB no longer has for Windows.
+Set-Content -Encoding ascii (Join-Path $env:USERPROFILE '.wslconfig') @('[wsl2]', "memory=$Memory")
 
 $rootfs = Join-Path $dir 'rootfs.tar.gz'
 # Invoke-WebRequest retries only an HTTP error status, not a connection that fails or stalls, which curl retries.

@@ -1663,9 +1663,12 @@ jobs:
         env:
           UBUNTU_WSL_URL: https://cloud-images.ubuntu.com/wsl/releases/24.04/20240423/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz
           UBUNTU_WSL_SHA256: 8251e27ffff381a4af5f41dcb94d867de3e0d9774a9241908ab34555d99315ea
+          MEMORY: ${{ startsWith(matrix.shard, 'apps') && '10GB' || '12GB' }}
         run: |
           source .github/scripts/annotate-failures.sh "K3s in a WSL2 distro"
-          pwsh -NoProfile -NonInteractive -File .github/scripts/start-wsl-k3s.ps1
+          # Lemonade's pod asks for 10,273 MiB with the engine the download tests add, so those shards' VM takes 12 GB. The
+          # apps' shards take the Quickstart's 10 GB: at 12, the dashboards shard's VM stopped as its engines loaded.
+          pwsh -NoProfile -NonInteractive -File .github/scripts/start-wsl-k3s.ps1 -Memory "$MEMORY"
 
       - *download-build
 
