@@ -34,9 +34,13 @@ tests:
     template: gas-signer.yaml
     documentSelector: {path: kind, value: Deployment, matchMany: true}
     asserts:
+      - notExists: {path: spec.template.spec.nodeSelector}
       - matchRegex:
-          path: spec.template.spec.nodeSelector["kubernetes.io/hostname"]
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields[0].values[0]
           pattern: '^host-[12]$'
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields[0].key
+          value: metadata.name
       - equal:
           path: spec.template.spec.containers[0].resources.limits["devic.es/tpmrm"]
           value: "1"
@@ -84,7 +88,7 @@ tests:
 
   - it: gives a session pod a token for the signer alone, and the signer's address
     template: gas.yaml
-    documentSelector: {path: kind, value: Deployment}
+    documentSelector: {path: kind, value: StatefulSet}
     asserts:
       - equal: {path: spec.template.spec.serviceAccountName, value: lemonade-gas-session}
       - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}

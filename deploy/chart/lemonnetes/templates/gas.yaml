@@ -65,7 +65,7 @@
 {{- end }}
 {{- /* A pool is a warm pool of session pods, each keyless until an operator's SandboxClaim hands it an agent. */}}
 {{- range $agent := concat ($gas.agents | default list) ($gas.pools | default list) }}
-{{- $pool := hasKey $agent "warm" }}
+{{- $pool := not (hasKey $agent "keySecret") }}
 {{- $name := printf "%s-gas-%s" $.Release.Name $agent.name }}
 {{- if gt (len $name) 52 }}
 {{- fail (printf "the GAS session %s would make names longer than Kubernetes allows; use a shorter agent name" $name) }}
@@ -220,21 +220,6 @@ data:
   mcp-token: {{ index $kept "mcp-token" | default (randAlphaNum 64 | sha256sum | b64enc) }}
   defenseclaw-token: {{ index $kept "defenseclaw-token" | default (randAlphaNum 64 | sha256sum | b64enc) }}
 {{- end }}
-{{- if not $pool }}
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata:
-  name: {{ $name }}-ledger
-  labels:
-    {{- toYaml $labels | nindent 4 }}
-    {{- include "l8s.chartLabels" $ | nindent 4 }}
-spec:
-  accessModes: [ReadWriteOnce]
-  resources:
-    requests:
-      storage: {{ $gas.ledgerStorage }}
-{{- end }}
 ---
 {{- if $pool }}
 # Each warm pod's key comes at claim, from the gateway; its ledger lasts as long as the pod, which the claim's deletion
@@ -254,8 +239,10 @@ spec:
   volumeClaimTemplatesPolicy: Disallowed
   podTemplate:
 {{- else }}
+# A StatefulSet, so at most one pod ever writes the ledger: a second, as a Deployment may start while the first still
+# runs on an unreachable node, would fork it, which GAS's production profile refuses to start over.
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: {{ $name }}
   labels:
@@ -263,12 +250,19 @@ metadata:
     {{- include "l8s.chartLabels" $ | nindent 4 }}
 spec:
   replicas: 1
-  # One writer per ledger, and one microVM per session.
-  strategy:
-    type: Recreate
   selector:
     matchLabels:
       {{- toYaml $labels | nindent 6 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: ledger
+        labels:
+          {{- toYaml $labels | nindent 10 }}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ $gas.ledgerStorage }}
   template:
 {{- end }}
     metadata:
@@ -278,9 +272,9 @@ spec:
         l8s.lemonade-server.ai/gas-config: {{ dict "a" $agent "g" $gas "t" $trusted | toJson | sha256sum }}
     spec:
       {{- with ternary $gas.governance.host $agent.host $perAgent }}
-      nodeSelector:
-        kubernetes.io/hostname: {{ . }}
+      {{- include "l8s.gasPin" . | nindent 6 }}
       {{- end }}
+      {{- include "l8s.gasPriorityClass" $ | nindent 6 }}
       {{- if $perAgent }}
       {{- with $gas.governance.tolerations }}
       tolerations:
@@ -603,10 +597,6 @@ spec:
         {{- end }}
         {{- if $pool }}
         - {name: ledger, emptyDir: {}}
-        {{- else }}
-        - name: ledger
-          persistentVolumeClaim:
-            claimName: {{ $name }}-ledger
         {{- end }}
         - {name: run, emptyDir: {medium: Memory, sizeLimit: 16Mi}}
         - {name: state, emptyDir: {}}
@@ -633,7 +623,10 @@ metadata:
     {{- toYaml $labels | nindent 4 }}
     {{- include "l8s.chartLabels" $ | nindent 4 }}
 spec:
+  {{- /* Unset, the pool's size is an autoscaler's: SandboxWarmPool has the scale subresource. */}}
+  {{- if hasKey $agent "warm" }}
   replicas: {{ $agent.warm }}
+  {{- end }}
   sandboxTemplateRef:
     name: {{ $name }}
   updateStrategy:

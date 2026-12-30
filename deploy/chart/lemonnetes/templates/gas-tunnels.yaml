@@ -88,9 +88,9 @@ spec:
         l8s.lemonade-server.ai/gas-config: {{ dict "a" $agent "g" $gas | toJson | sha256sum }}
     spec:
       {{- with $agent.host }}
-      nodeSelector:
-        kubernetes.io/hostname: {{ . }}
+      {{- include "l8s.gasPin" . | nindent 6 }}
       {{- end }}
+      {{- include "l8s.gasPriorityClass" $ | nindent 6 }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:

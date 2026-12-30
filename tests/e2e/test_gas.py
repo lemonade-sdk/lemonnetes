@@ -10,8 +10,8 @@ import time
 import pytest
 from cluster import kubectl
 
-# alice's agent's session: its Deployment's, or with GAS_SESSION, the warm pod a claim holds, and its pods' label.
-SESSION = os.environ.get("GAS_SESSION", "deploy/lemonade-gas-alice")
+# alice's agent's session: its StatefulSet's, or with GAS_SESSION, the warm pod a claim holds, and its pods' label.
+SESSION = os.environ.get("GAS_SESSION", "statefulset/lemonade-gas-alice")
 PODS = os.environ.get("GAS_PODS", "l8s.lemonade-server.ai/gas-agent=alice")
 # A model call on GAS's channel, as the harness in the microVM makes one, with the session's token.
 MESSAGE = """
@@ -29,8 +29,7 @@ def token() -> str:
     """alice's GAS session's token, from starting it at GAS's session door as the console's account, as gas claude
     starts it: the session the pod has, or one with new work beside a ledger's earlier work."""
     kubectl(
-        "wait",
-        "--for=condition=Available" if SESSION.startswith("deploy/") else "--for=condition=Ready",
+        *(["wait", "--for=condition=Ready"] if SESSION.startswith("pod/") else ["rollout", "status"]),
         SESSION,
         "--timeout=10m",
     )
@@ -81,8 +80,7 @@ def ledger(event: str) -> list[dict]:
 
 def test_gas_s_pods_start_their_services_in_order_with_no_restart() -> None:
     kubectl(
-        "wait",
-        "--for=condition=Available" if SESSION.startswith("deploy/") else "--for=condition=Ready",
+        *(["wait", "--for=condition=Ready"] if SESSION.startswith("pod/") else ["rollout", "status"]),
         SESSION,
         "--timeout=10m",
     )

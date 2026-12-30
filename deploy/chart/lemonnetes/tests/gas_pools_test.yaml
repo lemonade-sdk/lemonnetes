@@ -27,7 +27,7 @@ tests:
       - equal: {path: spec.sandboxTemplateRef.name, value: lemonade-gas-small}
         documentSelector: {path: kind, value: SandboxWarmPool}
       - notExists: {path: spec}
-        documentSelector: {path: kind, value: Deployment, skipEmptyTemplates: true}
+        documentSelector: {path: kind, value: StatefulSet, skipEmptyTemplates: true}
       - notExists: {path: spec}
         documentSelector: {path: kind, value: PersistentVolumeClaim, skipEmptyTemplates: true}
 
@@ -118,3 +118,12 @@ tests:
       - contains:
           path: spec.podTemplate.spec.volumes
           content: {name: podinfo, downwardAPI: {items: [{path: labels, fieldRef: {fieldPath: metadata.labels}}]}}
+
+  - it: lets an autoscaler own a pool's size when warm is unset
+    set:
+      gas.pools:
+        - {name: small, model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
+    template: gas.yaml
+    documentSelector: {path: kind, value: SandboxWarmPool}
+    asserts:
+      - notExists: {path: spec.replicas}

@@ -71,8 +71,8 @@ spec:
       labels:
         {{- toYaml (merge (dict "l8s.lemonade-server.ai/host" $host) $labels) | nindent 8 }}
     spec:
-      nodeSelector:
-        kubernetes.io/hostname: {{ $host }}
+      {{- include "l8s.gasPin" $host | nindent 6 }}
+      {{- include "l8s.gasPriorityClass" $ | nindent 6 }}
       serviceAccountName: {{ $name }}
       enableServiceLinks: false
       securityContext:

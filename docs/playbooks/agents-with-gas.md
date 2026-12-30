@@ -96,6 +96,8 @@ gas:
     - {name: small, model: Qwen3-0.6B-GGUF, vcpus: 1, memoryMiB: 2048, warm: 1}
 ```
 
+Leave `warm` unset to have an autoscaler size the pool instead: SandboxWarmPool has the scale subresource, so an HPA or KEDA can set its replicas, which the chart then leaves alone.
+
 A claim names the agent's User, its label's tags (comma-separated, empty for public), and its class, which must be `agent`. Its label marks the pod as claimed:
 
 ```yaml
@@ -117,6 +119,8 @@ spec:
 ```
 
 Apply it with `kubectl apply -f`. Within seconds, the pod's key sidecar holds a key of alice's, for an hour, and asks for a new one ten minutes before it ends; `l8s logs gateway` shows an `l8s.sandbox_key` line naming the pod, User, label, class, and the key's ID. A label or class alice isn't cleared for gets none. Change the claim's annotations, or delete the claim, and the key stops within seconds; deleting the claim also deletes the pod and its ledger, and the pool starts another.
+
+GAS's pods run at the PriorityClass value `gas.priority`, 50000 by default, below the `priority` of the gateway, Lemonade, and its engines, 100000: when both wait for room, the engines are placed first, and neither preempts the other. An agent of `gas.agents` runs as a StatefulSet, so at most one pod writes its ledger, which a PersistentVolumeClaim keeps across restarts. Moving the agent to another host signs its ledger with that host's TPM key, which GAS's witness refuses (`unknown_key`) until IT enrolls that key for the ledger with `witness-admin enroll`.
 
 ## Not yet
 

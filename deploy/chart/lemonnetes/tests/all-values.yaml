@@ -135,6 +135,7 @@ gas:
   image: example.com/l8s-gas:dev
   profile: production
   taintScreening: whenInternet
+  priority: 50000
   kvmResource: devic.es/kvm
   kvmGroups: [994]
   shape: perSession

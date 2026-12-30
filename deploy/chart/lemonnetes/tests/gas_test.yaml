@@ -34,16 +34,17 @@ tests:
       - hasDocuments:
           count: 0
 
-  - it: makes a ConfigMap, a Secret, a ledger, a Deployment, and a NetworkPolicy per agent
+  - it: makes a ConfigMap, a Secret, a StatefulSet, and a NetworkPolicy per agent
     asserts:
       - hasDocuments:
-          count: 5
+          count: 4
 
-  - it: keeps each session's ledger on its own claim
-    documentSelector: {path: kind, value: PersistentVolumeClaim}
+  - it: keeps each session's ledger on its own claim, and runs at most one pod writing it
+    documentSelector: {path: kind, value: StatefulSet}
     asserts:
-      - equal: {path: metadata.name, value: lemonade-gas-alice-ledger}
-      - equal: {path: 'spec.accessModes', value: [ReadWriteOnce]}
+      - equal: {path: spec.replicas, value: 1}
+      - equal: {path: 'spec.volumeClaimTemplates[0].metadata.name', value: ledger}
+      - equal: {path: 'spec.volumeClaimTemplates[0].spec.accessModes', value: [ReadWriteOnce]}
 
   - it: sizes the microVM as the agent says, one session per helper, with the pod as the VMM's jail
     documentSelector: {path: kind, value: ConfigMap}
@@ -55,7 +56,7 @@ tests:
       - matchRegex: {path: 'data["sandbox-helper.json"]', pattern: '"profile": "high_assurance"'}
 
   - it: charges the pod for the microVM's memory and asks for /dev/kvm
-    documentSelector: {path: kind, value: Deployment}
+    documentSelector: {path: kind, value: StatefulSet}
     asserts:
       - equal:
           path: spec.template.spec.initContainers[?(@.name == "sandbox")].resources.requests.memory
@@ -63,12 +64,13 @@ tests:
       - equal:
           path: spec.template.spec.initContainers[?(@.name == "sandbox")].resources.limits["devic.es/kvm"]
           value: "1"
+      - notExists: {path: spec.template.spec.nodeSelector}
       - equal:
-          path: spec.template.spec.nodeSelector["kubernetes.io/hostname"]
-          value: host-1
+          path: spec.template.spec.affinity
+          value: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchFields: [{key: metadata.name, operator: In, values: [host-1]}]}]}}}
 
   - it: pins GAS's production profile, its screening, and the TPM signer
-    documentSelector: {path: kind, value: Deployment}
+    documentSelector: {path: kind, value: StatefulSet}
     asserts:
       - contains:
           path: spec.template.spec.containers[?(@.name == "gateway")].env
@@ -84,7 +86,7 @@ tests:
           content: {name: LEDGER_SIGNER, value: tpm}
 
   - it: sends model calls and the turn classifier through the key sidecar, which alone holds the key
-    documentSelector: {path: kind, value: Deployment}
+    documentSelector: {path: kind, value: StatefulSet}
     asserts:
       - contains:
           path: spec.template.spec.containers[?(@.name == "gateway")].env
@@ -135,7 +137,7 @@ tests:
     set:
       gas.profile: dev
       gas.taintScreening: "off"
-    documentSelector: {path: kind, value: Deployment}
+    documentSelector: {path: kind, value: StatefulSet}
     asserts:
       - contains:
           path: spec.template.spec.containers[?(@.name == "gateway")].env
@@ -152,7 +154,7 @@ tests:
       - lengthEqual: {path: spec.egress, count: 4}
 
   - it: runs GAS's services each as its own account, and a console to attach from
-    documentSelector: {path: kind, value: Deployment}
+    documentSelector: {path: kind, value: StatefulSet}
     asserts:
       - lengthEqual: {path: spec.template.spec.containers, count: 3}
       - equal: {path: 'spec.template.spec.containers[2].name', value: console}
@@ -164,7 +166,7 @@ tests:
           content: {name: GATEWAY_DESK_USERS_FILE, value: /etc/gas/console-users}
 
   - it: starts GAS's broker and helper ahead of its gateway, each once its socket is there, as GAS's units do
-    documentSelector: {path: kind, value: Deployment}
+    documentSelector: {path: kind, value: StatefulSet}
     asserts:
       - equal: {path: 'spec.template.spec.initContainers[?(@.name == "broker")].restartPolicy', value: Always}
       - equal:
@@ -179,26 +181,26 @@ tests:
       - contains:
           path: spec.template.spec.initContainers[?(@.name == "broker")].env
           content: {name: BROKER_GATEWAY_GID, value: "64021"}
-        documentSelector: {path: kind, value: Deployment}
+        documentSelector: {path: kind, value: StatefulSet}
       - contains:
           path: spec.template.spec.initContainers[?(@.name == "broker")].env
           content: {name: BROKER_HELPER_GID, value: "64022"}
-        documentSelector: {path: kind, value: Deployment}
+        documentSelector: {path: kind, value: StatefulSet}
       - contains:
           path: spec.template.spec.containers[?(@.name == "gateway")].env
           content: {name: GATEWAY_SESSION_DOOR_GID, value: "64026"}
-        documentSelector: {path: kind, value: Deployment}
+        documentSelector: {path: kind, value: StatefulSet}
       - contains:
           path: spec.template.spec.containers[?(@.name == "gateway")].env
           content: {name: GATEWAY_CHANNEL_GID, value: "64025"}
-        documentSelector: {path: kind, value: Deployment}
+        documentSelector: {path: kind, value: StatefulSet}
       - notExists: {path: spec.template.spec.securityContext.fsGroup}
-        documentSelector: {path: kind, value: Deployment}
+        documentSelector: {path: kind, value: StatefulSet}
       - matchRegex: {path: 'data["sandbox-helper.json"]', pattern: '"control_socket_group": 64020'}
         documentSelector: {path: kind, value: ConfigMap}
 
   - it: makes each of GAS's directories its own service's, closed to the others, and mounts only those it uses
-    documentSelector: {path: kind, value: Deployment}
+    documentSelector: {path: kind, value: StatefulSet}
     asserts:
       - equal: {path: 'spec.template.spec.initContainers[?(@.name == "dirs-broker")].securityContext.runAsUser', value: 64010}
       - matchRegex:
@@ -214,7 +216,7 @@ tests:
           value: {name: run, mountPath: /run/gas/session, subPath: session}
 
   - it: gives GAS's gateway copies of its tokens that only its account reads, as GAS checks
-    documentSelector: {path: kind, value: Deployment}
+    documentSelector: {path: kind, value: StatefulSet}
     asserts:
       - contains:
           path: spec.template.spec.containers[?(@.name == "gateway")].volumeMounts
@@ -226,7 +228,7 @@ tests:
   - it: has DefenseClaw read tool results whenever GAS screens them, in the dev profile too
     set:
       gas.profile: dev
-    documentSelector: {path: kind, value: Deployment}
+    documentSelector: {path: kind, value: StatefulSet}
     asserts:
       - contains:
           path: spec.template.spec.containers[?(@.name == "gateway")].env
@@ -236,7 +238,7 @@ tests:
     set:
       gas.profile: dev
       gas.signer.enabled: false
-    documentSelector: {path: kind, value: Deployment}
+    documentSelector: {path: kind, value: StatefulSet}
     asserts:
       - notContains:
           path: spec.template.spec.initContainers[?(@.name == "broker")].env
@@ -246,7 +248,7 @@ tests:
   - it: lets the helper open /dev/kvm through the host's groups that own it
     set:
       gas.kvmGroups: [994]
-    documentSelector: {path: kind, value: Deployment}
+    documentSelector: {path: kind, value: StatefulSet}
     asserts:
       - equal: {path: spec.template.spec.securityContext.supplementalGroups, value: [994]}
 
@@ -278,6 +280,11 @@ tests:
   - it: trusts the gateway's certificate from the Secret tls.existingSecret names
     set:
       tls.existingSecret: my-gateway-tls
-    documentSelector: {path: kind, value: Deployment}
+    documentSelector: {path: kind, value: StatefulSet}
     asserts:
       - equal: {path: 'spec.template.spec.volumes[?(@.name == "gateway-ca")].secret.secretName', value: my-gateway-tls}
+
+  - it: places GAS's pods below the engines in the scheduling queue, preempting nothing
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - equal: {path: spec.template.spec.priorityClassName, value: l8s-lemonade-lemonade-gas-50000}

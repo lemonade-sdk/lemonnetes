@@ -3,6 +3,24 @@ from the agent's governance pod to its sandbox pod through ghostunnel, mutual TL
 name. Each end makes or opens its socket where GAS's own service would, as the account and socket group GAS's checks
 expect: the helper checks that its control socket's caller is the gateway's account and its broker's is the
 broker's. Arguments: root, gas, name, and side, governance or sandbox. */}}
+{{- /* Pinned to a host by its Node's name: a kubelet may set its own kubernetes.io/hostname label to another
+host's. Argument: the host. */}}
+{{- define "l8s.gasPin" -}}
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchFields:
+            - {key: metadata.name, operator: In, values: [{{ . | quote }}]}
+{{- end }}
+
+{{- /* GAS's PriorityClass, if gas.priority sets one. Argument: the chart's root. */}}
+{{- define "l8s.gasPriorityClass" -}}
+{{- if .Values.gas.priority }}
+priorityClassName: {{ printf "%s-gas-%d" (include "l8s.clusterName" .) (int .Values.gas.priority) }}
+{{- end }}
+{{- end }}
+
 {{- define "l8s.gasTunnels" -}}
 {{- $root := .root }}
 {{- $ns := $root.Release.Namespace }}

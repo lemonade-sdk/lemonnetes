@@ -49,9 +49,9 @@ tests:
 
   - it: runs the governance pod on the governance host, tolerating its taint, without the helper
     template: gas.yaml
-    documentSelector: {path: kind, value: Deployment}
+    documentSelector: {path: kind, value: StatefulSet}
     asserts:
-      - equal: {path: spec.template.spec.nodeSelector, value: {kubernetes.io/hostname: host-9}}
+      - equal: {path: spec.template.spec.affinity, value: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchFields: [{key: metadata.name, operator: In, values: [host-9]}]}]}}}}
       - equal: {path: 'spec.template.spec.tolerations[0].key', value: l8s.lemonade-server.ai/governance}
       - notExists: {path: 'spec.template.spec.initContainers[?(@.name == "sandbox")]'}
       - notExists: {path: 'spec.template.spec.volumes[?(@.name == "sandbox")]'}
@@ -63,12 +63,12 @@ tests:
           path: 'spec.template.spec.containers[?(@.name == "gateway")].env'
           content: {name: SANDBOX_SOCKET, value: /run/gas/sandbox/helper.sock}
         template: gas.yaml
-        documentSelector: {path: kind, value: Deployment}
+        documentSelector: {path: kind, value: StatefulSet}
       - equal:
           path: 'spec.template.spec.containers[?(@.name == "tunnel-control")].volumeMounts[0]'
           value: {name: run, mountPath: /run/gas/sandbox, subPath: sandbox}
         template: gas.yaml
-        documentSelector: {path: kind, value: Deployment}
+        documentSelector: {path: kind, value: StatefulSet}
       - equal:
           path: 'spec.template.spec.containers[?(@.name == "tunnel-broker")].volumeMounts[0]'
           value: {name: run, mountPath: /run/gas/broker, subPath: broker}
@@ -103,18 +103,18 @@ tests:
           path: 'spec.template.spec.containers[?(@.name == "tunnel-broker")].args[0]'
           pattern: 'server --listen 0.0.0.0:13602 --target unix:/run/gas/broker/helper.sock --allow-dns lemonade-gas-alice-sandbox.lemonade.svc '
         template: gas.yaml
-        documentSelector: {path: kind, value: Deployment}
+        documentSelector: {path: kind, value: StatefulSet}
       - matchRegex:
           path: 'spec.template.spec.containers[?(@.name == "tunnel-control")].args[0]'
           pattern: 'client --listen unix:/run/gas/sandbox/helper.sock --target lemonade-gas-alice-sandbox.lemonade.svc:13601 --verify-dns lemonade-gas-alice-sandbox.lemonade.svc '
         template: gas.yaml
-        documentSelector: {path: kind, value: Deployment}
+        documentSelector: {path: kind, value: StatefulSet}
 
   - it: runs the helper on the agent's host with /dev/kvm, its tunnels' certificate mounted
     template: gas-tunnels.yaml
     documentSelector: {path: kind, value: Deployment}
     asserts:
-      - equal: {path: spec.template.spec.nodeSelector, value: {kubernetes.io/hostname: host-1}}
+      - equal: {path: spec.template.spec.affinity, value: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchFields: [{key: metadata.name, operator: In, values: [host-1]}]}]}}}}
       - equal: {path: 'spec.template.spec.initContainers[?(@.name == "sandbox")].resources.limits["devic.es/kvm"]', value: "1"}
       - equal: {path: 'spec.template.spec.volumes[?(@.name == "tunnel")].secret.secretName', value: lemonade-gas-alice-tunnel-sandbox}
       - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
@@ -163,7 +163,7 @@ tests:
         documentSelector: {path: kind, value: Deployment}
       - notExists: {path: spec.template.spec.securityContext.supplementalGroups}
         template: gas.yaml
-        documentSelector: {path: kind, value: Deployment}
+        documentSelector: {path: kind, value: StatefulSet}
 
   - it: keeps a tunnel's answering direction open after GAS's client ends its writing, as a Unix socket would
     template: gas-tunnels.yaml

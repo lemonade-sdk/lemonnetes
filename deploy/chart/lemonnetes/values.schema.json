@@ -666,6 +666,11 @@
             "off"
           ]
         },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
         "kvmResource": {
           "type": "string",
           "minLength": 1
@@ -853,8 +858,7 @@
               "name",
               "model",
               "vcpus",
-              "memoryMiB",
-              "warm"
+              "memoryMiB"
             ],
             "properties": {
               "name": {

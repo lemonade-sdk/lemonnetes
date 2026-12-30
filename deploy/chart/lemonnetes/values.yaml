@@ -281,6 +281,9 @@ gas:
   # agent's label reaches has internet access; always: /mcp's results always taint a session, which may then
   # call only trusted servers, so a session gets one /mcp call; off: GAS screens nothing, dev profile only.
   taintScreening: whenInternet
+  # The PriorityClass value of GAS's pods, below priority's, the engines', so when both wait for room the engines are
+  # placed first; like theirs, it never preempts a pod. 0: none.
+  priority: 50000
   # The device plugin's resource for /dev/kvm, one per session pod, as the shared generic device plugin names it.
   kvmResource: devic.es/kvm
   # The host groups that own /dev/kvm, by ID, such as the kvm group's, for GAS's helper, which isn't root; [] where
@@ -346,6 +349,7 @@ gas:
   #   vcpus: 2
   #   memoryMiB: 2048
   #   warm: 1
+  # Leave warm unset to let an autoscaler size the pool: SandboxWarmPool has the scale subresource, for an HPA or KEDA.
   # The key sidecar's Envoy, as the blueprints run it.
   keySidecar:
     image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded

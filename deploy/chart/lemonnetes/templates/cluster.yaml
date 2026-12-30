@@ -113,6 +113,23 @@ preemptionPolicy: Never
 globalDefault: false
 description: Lemonnetes's gateway, Lemonade, and tools, in {{ .Release.Namespace }}
 {{- end }}
+{{- if and .Values.gas.enabled .Values.gas.priority }}
+{{- if and .Values.priority (ge (int .Values.gas.priority) (int .Values.priority)) }}
+{{- fail (printf "gas.priority, %d, must be below priority, %d, so GAS's pods are scheduled after Lemonade's engines" (int .Values.gas.priority) (int .Values.priority)) }}
+{{- end }}
+---
+# GAS's pods go after the engines when both wait for room, and never preempt any pod.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ printf "%s-gas-%d" (include "l8s.clusterName" .) (int .Values.gas.priority) }}
+  labels:
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
+value: {{ .Values.gas.priority }}
+preemptionPolicy: Never
+globalDefault: false
+description: GAS's pods in {{ .Release.Namespace }}, after Lemonnetes's gateway, Lemonade, and tools
+{{- end }}
 {{- if .Values.tools.enabled }}
 {{- $sandboxes := include "l8s.sandboxNamespace" . }}
 {{- $sandbox := .Values.tools.codeRunner.sandbox }}

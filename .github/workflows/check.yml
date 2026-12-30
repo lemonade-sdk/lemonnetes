@@ -4011,7 +4011,7 @@ jobs:
           # The helper isn't root, so it opens /dev/kvm through the group that owns it on the runner.
           helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values -f tests/e2e/gas/values.yaml \
             --set-json "gas.kvmGroups=[$(stat -c %g /dev/kvm)]"
-          kubectl -n lemonade rollout status deploy/lemonade-gas-alice --timeout=10m
+          kubectl -n lemonade rollout status statefulset/lemonade-gas-alice --timeout=10m
 
       - name: GAS's session, its microVM, its ledger, and its model calls through the gateway
         timeout-minutes: 10
@@ -4026,7 +4026,7 @@ jobs:
           helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set gas.shape=perAgent \
             --set gas.governance.host=l8s-control-plane
           kubectl -n lemonade rollout status deploy/lemonade-gas-alice-sandbox --timeout=10m
-          kubectl -n lemonade rollout status deploy/lemonade-gas-alice --timeout=10m
+          kubectl -n lemonade rollout status statefulset/lemonade-gas-alice --timeout=10m
           python -m pytest tests/e2e/test_gas.py --backend cpu --model Qwen3-0.6B-GGUF
 
       - name: The sessions policy, with GAS's warm pools, admits from the gateway only a warm sandbox's agent key
