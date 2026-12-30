@@ -228,7 +228,7 @@ A namespace admin without cluster-wide rights follows [Install as a namespace ad
 - **One gateway per namespace,** since control, the policy inside it, reads every engine there, so a second release there refuses to install.
 - **Address:** the gateway's Service is a [LoadBalancer](other-distributions.md#a-loadbalancer). Its certificate names the gateway's Service names, `localhost`, 127.0.0.1, `tls.ipAddresses`, and `tls.dnsNames`, or with neither set, the node's InternalIP and ExternalIP, where K3s's ServiceLB serves it. A certificate of your own must name `localhost` for `l8s forward`. When they change, apps must trust the new CA or certificate.
 - **Certificate:** from cert-manager if it's installed, otherwise from the chart; `tls.source: cert-manager` or `chart` fixes the choice. `tls.existingSecret` takes your own `kubernetes.io/tls` Secret with `ca.crt`.
-  - **The chart's own** is self-signed and lasts 825 days. The `lemonade-gateway-tls` Secret keeps it across upgrades and uninstalls. A rollback reapplies the old one.
+  - **The chart's own** is signed by a CA the chart makes for it alone, and lasts 825 days. The `lemonade-gateway-tls` Secret keeps it across upgrades and uninstalls. A rollback reapplies the old one.
   - **cert-manager's** is signed by the install's own CA and renewed by cert-manager, so apps notice only a new CA.
   - **Expiry:** `l8s status` shows when it expires, and for the chart's own, when an upgrade starts replacing it.
 - **Priority:** the gateway, Lemonade, and the tools share the chart's PriorityClass, which keeps them on a node short of memory and never preempts other pods.

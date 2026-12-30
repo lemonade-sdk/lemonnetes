@@ -178,7 +178,7 @@ Any existing proxy would need a plugin of Lemonnetes's own to read Users and Ses
 The gateway serves HTTPS on port 13308, behind a `LoadBalancer` Service by default. What a client that trusts its certificate also trusts depends on the source:
 
 - **cert-manager installed:** an install's own CA, whose `nameConstraints` come from the same list as the certificate's names and addresses, so it vouches only for those, subdomains included.
-- **No cert-manager:** a self-signed certificate for 825 days, the longest Apple's platforms accept, so trusting it trusts only it ([renewing it](playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)).
+- **No cert-manager:** a CA the chart makes signs one certificate for 825 days, the longest Apple's platforms accept, and its key is discarded, so trusting the CA trusts only that certificate ([renewing it](playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)). Apps trust a CA rather than the certificate itself, since on Windows, Python apps that verify through the system's store, such as pip and GAIA, take a CA file only if it holds a CA. **Stated risk:** the CA has no name constraints, which Helm can't add, so its key, held only while Helm renders the chart, would sign any name.
 - **`tls.existingSecret`:** the operator's certificate and CA, unconstrained.
 
 Clients must still check that the certificate names the address they connect to ([which names](playbooks/lemonade-on-kubernetes.md#good-to-know)). In a namespace `l8s connect` set up, a MutatingAdmissionPolicy points each new container's TLS variables, such as `SSL_CERT_FILE`, at the gateway's CA and Mozilla's public CAs. Its pods then trust the CA for every name, which widens trust only with `tls.existingSecret`.
