@@ -3219,6 +3219,12 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh "Open WebUI and the code runner"
           export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
+          # The playbook's l8s watch, which with no terminal prints a line as each request ends.
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/run-the-demo.md "## What you'll see" "$RUNNER_TEMP/watch" --language bash --containing 'l8s watch' --count 1
+          PATH=$PWD:$PATH bash -euo pipefail "$RUNNER_TEMP/watch/1.sh" > "$RUNNER_TEMP/watch.log" 2> "$RUNNER_TEMP/watch.err" &
+          watch=$!
+          trap 'kill "$watch" 2>/dev/null || true' EXIT
+          timeout 120 bash -c "until grep -q 'l8s: following the gateway' '$RUNNER_TEMP/watch.err'; do sleep 1; done" || { cat "$RUNNER_TEMP/watch.err"; exit 1; }
           curl -sf --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:8080/health
           token=$(curl -sf -H 'Content-Type: application/json' -d '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}' \
             http://localhost:8080/api/v1/auths/signup | jq -e -r .token)
@@ -3247,6 +3253,15 @@ jobs:
           ran=$(sed -n 's/^data: *//p' "$RUNNER_TEMP/mcp.out" | grep . || cat "$RUNNER_TEMP/mcp.out")
           echo "The code runner's answer: $ran"
           jq -e 'select(.id == 2) | .result.structuredContent | .exitCode == 0 and .stdout == "42\n"' <<< "$ran"
+          # Open WebUI's chat, as alice, its key's person, at interactive, through an engine to its host, and the code runner's call.
+          chat="  alice  .*interactive  Qwen3-0.6B -> [^@ ]+@[^ ]+  completed"
+          timeout 60 bash -c "until grep -qE '$chat' '$RUNNER_TEMP/watch.log' && grep -q '  alice  .*tool code-runner' '$RUNNER_TEMP/watch.log'; do sleep 1; done" ||
+            { echo "::error::l8s watch didn't show Open WebUI's request and the code runner's call"; cat "$RUNNER_TEMP/watch.log" "$RUNNER_TEMP/watch.err"; exit 1; }
+          cat "$RUNNER_TEMP/watch.log"
+          line=$(grep -m 1 -E "$chat" "$RUNNER_TEMP/watch.log")
+          route=$(sed -E 's/.* -> ([^ ]+)  completed.*/\1/' <<< "$line")
+          kubectl -n lemonade get modeldeployment "${route%@*}" -o name
+          kubectl get node "${route#*@}" -o name
 
       - name: The agents playbook's Give a person an agent and Uninstall as written, with bob's key working until it's closed, and the internet out of the workspace's reach
         timeout-minutes: 15
