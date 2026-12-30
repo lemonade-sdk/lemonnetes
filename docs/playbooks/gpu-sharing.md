@@ -44,10 +44,10 @@ The last line prints `true` for each GPU.
 
 ## Claim the GPU
 
-Upgrade Lemonnetes with this checkout's chart, keeping its values, so its pod and the download Job claim the GPU from the driver in place of `devices`:
+Upgrade Lemonnetes, keeping its values, so its pod and the download Job claim the GPU from the driver in place of `devices`:
 
 ```bash
-helm upgrade lemonade deploy/chart/lemonnetes -n lemonade --reuse-values --set devices=null --set gpuSharing.deviceClassName=gpu.amd.com
+helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --set devices=null --set gpuSharing.deviceClassName=gpu.amd.com
 kubectl -n lemonade get resourceclaims
 ```
 
