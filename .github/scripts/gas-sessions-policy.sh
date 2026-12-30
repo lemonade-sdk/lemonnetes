@@ -11,7 +11,7 @@ user=${3:?usage: gas-sessions-policy.sh NAMESPACE RELEASE USER}
 gateway=system:serviceaccount:$namespace:$release-gateway
 other=system:serviceaccount:$namespace:gas-policy-check
 uid=$(kubectl -n "$namespace" get user "$user" -o jsonpath='{.metadata.uid}')
-in() { date -u -d "+$1" +%Y-%m-%dT%H:%M:%SZ; }
+after() { date -u -d "+$1" +%Y-%m-%dT%H:%M:%SZ; }
 
 # A Session, as the gateway issues one, with what each case changes.
 session() {
@@ -47,11 +47,11 @@ check() {
   echo "$got, $([ "$got" = "$want" ] && echo "as it should be" || echo "not $want"): $what"
   [ "$got" = "$want" ] || failed=1
 }
-session agent "$(in '59 minutes')" "$both" | check admitted "$gateway" "the gateway's agent Session naming its pod and claim, for 59 minutes"
-session agent "$(in '59 minutes')" "$both" | check refused "$other" "another account's, with the gateway's rights"
-session agent "$(in '59 minutes')" 'l8s.lemonade-server.ai/sandbox-claim-uid: c' | check refused "$gateway" "one naming no pod"
-session agent "$(in '59 minutes')" 'l8s.lemonade-server.ai/sandbox-pod-uid: p' | check refused "$gateway" "one naming no claim"
-session background "$(in '59 minutes')" "$both" | check refused "$gateway" "one of class background"
-session "" "$(in '59 minutes')" "$both" | check refused "$gateway" "one of no class, so interactive"
-session agent "$(in '61 minutes')" "$both" | check refused "$gateway" "one lasting past an hour"
+session agent "$(after '59 minutes')" "$both" | check admitted "$gateway" "the gateway's agent Session naming its pod and claim, for 59 minutes"
+session agent "$(after '59 minutes')" "$both" | check refused "$other" "another account's, with the gateway's rights"
+session agent "$(after '59 minutes')" 'l8s.lemonade-server.ai/sandbox-claim-uid: c' | check refused "$gateway" "one naming no pod"
+session agent "$(after '59 minutes')" 'l8s.lemonade-server.ai/sandbox-pod-uid: p' | check refused "$gateway" "one naming no claim"
+session background "$(after '59 minutes')" "$both" | check refused "$gateway" "one of class background"
+session "" "$(after '59 minutes')" "$both" | check refused "$gateway" "one of no class, so interactive"
+session agent "$(after '61 minutes')" "$both" | check refused "$gateway" "one lasting past an hour"
 exit "$failed"
