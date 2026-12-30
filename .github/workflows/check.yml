@@ -1274,7 +1274,7 @@ jobs:
       - name: The host before the install, which l8s uninstall leaves it as again
         run: bash .github/scripts/host-state.sh > "$RUNNER_TEMP/host-before.txt"
 
-      - name: The Quickstart's install and hello as written, with this pull request's CLI and packaged chart, through L8S_CHART, in place of the release's, and the CPU in place of the GPU
+      - name: The Quickstart's install and hello as written, with this pull request's CLI and packaged chart, from an OCI registry as the release's is, and the CPU in place of the GPU
         timeout-minutes: 40
         run: |
           source .github/scripts/annotate-failures.sh "The Quickstart's install and hello"
@@ -1298,11 +1298,23 @@ jobs:
           docker load -i "$RUNNER_TEMP/build/lemonade.tar"
           docker save l8s-gateway:ci l8s-lemonade:ci -o images.tar
           bash .github/scripts/package-ci-chart.sh -d "$RUNNER_TEMP"
+          # The chart from a registry, as a released CLI pulls its own from ghcr.io, where Helm prints its pull before the
+          # release l8s reads. The registry serves TLS with a certificate of its own, which this job's later steps trust too.
+          registry=$RUNNER_TEMP/registry && mkdir -p "$registry"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$registry/tls.key" -out "$registry/tls.crt" \
+            -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1
+          cat /etc/ssl/certs/ca-certificates.crt "$registry/tls.crt" > "$registry/ca-bundle.pem"
+          export SSL_CERT_FILE=$registry/ca-bundle.pem
+          echo "SSL_CERT_FILE=$SSL_CERT_FILE" >> "$GITHUB_ENV"
+          docker run -d --name chart-registry -p 127.0.0.1:5000:5000 -v "$registry:/certs:ro" -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/tls.crt \
+            -e REGISTRY_HTTP_TLS_KEY=/certs/tls.key "$(grep -om1 'docker.io/library/registry:[^ ]*' .github/pins/Dockerfile)"
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null https://localhost:5000/v2/
+          helm push "$RUNNER_TEMP/lemonnetes-$version.tgz" oci://localhost:5000/charts
           {
             echo 'source .github/scripts/annotate-failures.sh "The Quickstart install, as written"'
             grep -vxF "$download" "$script" | sed "s#^$install\$#& --cpu --image-archive images.tar#"
           } > "$script.ci"
-          if ! L8S_CHART=$RUNNER_TEMP/lemonnetes-$version.tgz bash -euo pipefail "$script.ci" | tee "$RUNNER_TEMP/try-it.log"; then
+          if ! L8S_CHART=oci://localhost:5000/charts/lemonnetes L8S_CHART_VERSION=$version bash -euo pipefail "$script.ci" | tee "$RUNNER_TEMP/try-it.log"; then
             tail -n 40 "$RUNNER_TEMP/try-it.log" | bash .github/scripts/redact-credentials.sh
             exit 1
           fi
