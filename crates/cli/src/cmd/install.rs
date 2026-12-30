@@ -139,6 +139,17 @@ pub enum Device {
     Npu,
 }
 
+impl Device {
+    /// Refuses the NPU on a host without `systemd` running, which reads the drop-in that raises
+    /// K3s's locked-memory limit.
+    pub fn check_systemd(self, systemd: bool) -> Result<(), String> {
+        if self == Self::Npu && !systemd {
+            return Err("--npu raises K3s's locked-memory limit for its pods with a systemd drop-in, and this host doesn't run systemd".to_owned());
+        }
+        Ok(())
+    }
+}
+
 /// Whether `l8s install` runs as several hosts, and whether it asks before switching an install that
 /// serves.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -409,6 +420,7 @@ impl Host {
         if os == Os::Linux && !options.no_k3s {
             check_ptrace_scope()?;
             check_panic(options.panic, systemd())?;
+            options.device.check_systemd(systemd())?;
         }
         let render_gid = if local_gpu { Some(render_gid()?) } else { None };
         let address = if os == Os::Linux && !options.no_k3s && options.registry_host.is_none() {
@@ -2248,6 +2260,19 @@ mod tests {
                 String::from_utf8_lossy(&verified.stdout)
             );
         }
+    }
+
+    #[test]
+    fn the_npu_needs_systemd_and_the_gpu_and_cpu_don_t() {
+        assert!(
+            Device::Npu
+                .check_systemd(false)
+                .unwrap_err()
+                .contains("doesn't run systemd")
+        );
+        assert_eq!(Device::Npu.check_systemd(true), Ok(()));
+        assert_eq!(Device::Gpu.check_systemd(false), Ok(()));
+        assert_eq!(Device::Cpu.check_systemd(false), Ok(()));
     }
 
     #[test]
