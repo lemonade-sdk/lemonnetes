@@ -261,7 +261,8 @@ impl Gateway {
         // The engines are read while it waits, and the request opened once, so a refusal writes one
         // audit line.
         let _ = self.ready_held(key, model).await;
-        self.control.open_request(key, trace_id, Some(model), class)
+        self.control
+            .open_request(key, trace_id, Some(model), None, class)
     }
 
     /// On any engine that's ready, or `Gone` once the one whose place `ticket` holds isn't.
@@ -275,7 +276,7 @@ impl Gateway {
         mut changes: watch::Receiver<u64>,
     ) -> Waited {
         loop {
-            let read = self.control.ready_now(key, model);
+            let read = self.control.ready_now(key, model, None);
             // First, so its engine's replacement goes to whoever waited longest; but not for a
             // refusal of this key alone, as for its closed key, which says nothing of the engines.
             if let Ok(ready) = &read {
@@ -315,7 +316,7 @@ impl Gateway {
         let held = Instant::now() + self.config.hold;
         let mut changes = self.control.updates();
         loop {
-            match self.control.ready_now(key, model) {
+            match self.control.ready_now(key, model, None) {
                 Err(reply) if reply.code == ErrorCode::NotReady && Instant::now() < held => {
                     if let Ok(Err(_)) = tokio::time::timeout_at(held, changes.changed()).await {
                         return Err(reply);

@@ -98,6 +98,7 @@ async fn an_engine_is_ready_once_its_lemonade_lists_it_as_registered() {
             &KeyHash::of(KEY),
             TraceId::random(),
             Some(&model),
+            None,
             Class::default(),
         )
     };

@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use common::{Captured, DEPLOYMENT, MODEL, denial, deployment, key_hash, model, user};
-use control::crd::{self, Class, Model, ModelDeployment, Session, Tool, User};
+use control::crd::{self, Class, EngineKind, Model, ModelDeployment, Session, Tool, User};
 use control::policy::Denial;
 use control::{Agentgateway, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, TraceId};
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, Pod, Secret, Service};
@@ -1233,6 +1233,7 @@ async fn sessions_live_in_kubernetes_and_go_with_their_user() {
                 &key_hash("key-b"),
                 TraceId::random(),
                 None,
+                None,
                 Class::default()
             )),
             Denial::LabelExceedsClearance { .. }
@@ -2284,5 +2285,82 @@ async fn a_resize_past_the_nodes_memory_is_refused_until_the_need_fits() {
     for (api, name) in installed {
         api.delete(&name, &DeleteParams::default()).await.unwrap();
     }
+    cluster.delete_namespace().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
+async fn the_api_server_enforces_a_replica_model_s_rules() {
+    let cluster = Cluster::connect().await;
+    let models = cluster.api::<Model>();
+    let raw: Api<DynamicObject> = Api::namespaced_with(
+        cluster.client.clone(),
+        &cluster.namespace,
+        &ApiResource::erase::<Model>(&()),
+    );
+    let pinned = "ab".repeat(32);
+    let checkpoint = |file: &str, sha256: &str| json!({"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {file: sha256}});
+    for (engine, routes, refused) in [
+        (
+            "replica",
+            None,
+            "a replica model lists the routes its engines serve",
+        ),
+        (
+            "lemonade",
+            Some(json!(["/v1/chat/completions"])),
+            "only a replica model does",
+        ),
+        (
+            "replica",
+            Some(json!(["/v1/completions"])),
+            "Unsupported value",
+        ),
+        ("replica", Some(json!([])), "spec.routes"),
+    ] {
+        let mut spec = json!({"name": "Qwen3-0.6B-Replica", "recipe": "llama-server", "engine": engine,
+                              "approvedFor": [], "checkpoints": {"main": checkpoint("Qwen3-0.6B-Q4_0.gguf", &pinned)}});
+        if let Some(routes) = routes {
+            spec["routes"] = routes;
+        }
+        let object = json!({
+            "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
+            "kind": "Model",
+            "metadata": {"name": "refused"},
+            "spec": spec,
+        });
+        let (code, message) = refusal(
+            raw.create(
+                &PostParams::default(),
+                &serde_json::from_value(object).unwrap(),
+            )
+            .await,
+        );
+        assert_eq!(code, 422, "{message}");
+        assert!(message.contains(refused), "{refused}: {message}");
+    }
+    let mut replica = model("replica", "Qwen3-0.6B-Replica", &[]);
+    replica.spec.engine = EngineKind::Replica;
+    replica.spec.routes = Some(vec!["/v1/chat/completions".to_owned()]);
+    let replica = cluster.create(&replica).await;
+    assert_eq!(replica.spec.engine, EngineKind::Replica);
+    let (code, message) = refusal(
+        models
+            .patch(
+                "replica",
+                &PatchParams::default(),
+                &Patch::Merge(json!({"spec": {"engine": "lemonade", "routes": null}})),
+            )
+            .await,
+    );
+    assert_eq!(code, 422, "{message}");
+    assert!(message.contains("immutable"), "{message}");
+
+    let plain = cluster.create(&model("qwen3", MODEL, &[])).await;
+    assert_eq!(
+        plain.spec.engine,
+        EngineKind::Lemonade,
+        "a Model is Lemonade's unless it says"
+    );
     cluster.delete_namespace().await;
 }

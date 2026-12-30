@@ -596,6 +596,7 @@ fn a_request_still_open_when_the_runtime_stops_is_audited_before_the_log_closes(
         &KeyHash::of(KEY),
         TraceId::random(),
         Some(&model),
+        None,
         Class::default(),
     );
     let guard = Opened {

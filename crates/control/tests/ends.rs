@@ -22,6 +22,7 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
             &key_hash("key-a"),
             TraceId::random(),
             None,
+            None,
             Class::default(),
         )
         .unwrap()
@@ -60,6 +61,7 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
             &key_hash("key-a"),
             TraceId::random(),
             None,
+            None,
             Class::default(),
         )
         .unwrap()
@@ -90,6 +92,7 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
         .open_request(
             &key_hash("key-b"),
             TraceId::random(),
+            None,
             None,
             Class::default(),
         )

@@ -19,9 +19,13 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
 
     let open = |key: &str, model: Option<&str>, class| {
         let model = model.map(name);
-        world
-            .control
-            .open_request(&key_hash(key), TraceId::random(), model.as_ref(), class)
+        world.control.open_request(
+            &key_hash(key),
+            TraceId::random(),
+            model.as_ref(),
+            None,
+            class,
+        )
     };
     let opened = open("key-a", Some(MODEL), Class::Agent).unwrap();
     let after_open = captured.audit();
@@ -128,6 +132,7 @@ fn a_sent_answer_ending_after_its_session_closed_is_audited_as_delivered(
             &key_hash("key-a"),
             TraceId::random(),
             Some(&name(MODEL)),
+            None,
             Class::default(),
         )
         .unwrap()
@@ -172,6 +177,7 @@ fn a_label_is_audited_as_its_tags_sorted_and_joined_by_commas(
         &key_hash("key-c"),
         TraceId::random(),
         Some(&name(MODEL)),
+        None,
         Class::default(),
     );
     let line = captured.audit().pop().unwrap();
