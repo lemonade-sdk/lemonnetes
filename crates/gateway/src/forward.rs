@@ -121,25 +121,34 @@ impl Gateway {
         } else {
             compact.capacity() + NAME_ROOM + if thinks { THINKING_ROOM } else { 0 }
         };
+        let busy = || {
+            Refusal::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "gateway_busy",
+                "the gateway is holding too much for other requests; try again shortly",
+            )
+        };
+        let more = |permit: &tokio::sync::OwnedSemaphorePermit, bytes: usize| {
+            let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
+            Arc::clone(permit.semaphore())
+                .try_acquire_many_owned(bytes)
+                .map_err(|_| busy())
+        };
         for permit in [&mut budget.0, &mut budget.1] {
             drop(permit.split(permit.num_permits().saturating_sub(held)));
+            // Its namespaces' flat names may make the body it sends longer than what reading it took.
+            let short = held.saturating_sub(permit.num_permits());
+            if short > 0 && !namespaced.is_empty() {
+                permit.merge(more(permit, short)?);
+            }
         }
         // The namespaces' names stay as long as the answer, so their bytes take more of the budget,
         // from the person's share and the gateway's alike, until it ends.
-        let kept = u32::try_from(namespaced.bytes()).unwrap_or(u32::MAX);
+        let kept = namespaced.bytes();
         let kept_names = if kept == 0 {
             None
         } else {
-            let more = |permit: &tokio::sync::OwnedSemaphorePermit| {
-                Arc::clone(permit.semaphore()).try_acquire_many_owned(kept).ok()
-            };
-            Some(more(&budget.0).zip(more(&budget.1)).ok_or_else(|| {
-                Refusal::new(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "gateway_busy",
-                    "the gateway is holding too much for other requests; try again shortly",
-                )
-            })?)
+            Some((more(&budget.0, kept)?, more(&budget.1, kept)?))
         };
         let model = Name::new(requested.as_str()).map_err(|_| {
             Refusal::new(StatusCode::BAD_REQUEST, "invalid_model", "the model name isn't valid").param("model")
@@ -152,7 +161,7 @@ impl Gateway {
             open: true,
         };
         let Dispatched { guard, engine, slot } = self
-            .dispatched(&key, &model, &caller, held + kept as usize, &mut opened, guard)
+            .dispatched(&key, &model, &caller, held + kept, &mut opened, guard)
             .await?;
         self.remember(opened.session, engine.deployment.clone());
         let named = format!("user.{}", engine.deployment);

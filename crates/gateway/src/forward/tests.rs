@@ -796,3 +796,40 @@ async fn a_queued_requests_namespace_names_count_toward_its_labels_waiting_share
     first.await.unwrap().unwrap().into_body().collect().await.unwrap();
     waiting.abort();
 }
+
+#[tokio::test]
+async fn a_body_its_namespaces_lengthen_holds_the_budget_for_what_it_sends() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let full = gateway.body_budget.available_permits();
+    // A long namespace name and short tool names: each tool grows by the namespace's 66 bytes.
+    let functions: Vec<String> = (0..2000)
+        .map(|i| format!(r#"{{"type":"function","name":"f{i}"}}"#))
+        .collect();
+    let namespace = "n".repeat(64);
+    let tools = format!(
+        r#"[{{"type":"namespace","name":"{namespace}","tools":[{}]}}]"#,
+        functions.join(",")
+    );
+    let body = format!(r#"{{"model":"Qwen3-0.6B","input":"run it","tools":{tools}}}"#);
+    let names = crate::fields::check(Route::Responses, body.as_bytes())
+        .unwrap()
+        .namespaced
+        .bytes();
+    let sent = 2000 * (64 + 2) + body.len();
+    let (first, running) = through(&gateway, &engine, post(CHATS, KEY, CHAT)).await;
+    let waiting = tokio::spawn(gateway.clone().handle(post("/v1/responses", KEY, body.clone())));
+    waits_at(&gateway, "engine-finance").await;
+    let held = full - gateway.body_budget.available_permits();
+    let read = body.len();
+    assert!(
+        held >= sent + names,
+        "{held} bytes held for {sent} to send and {names} of names, read {read}"
+    );
+    running.json(r#"{"model": "x", "choices": []}"#).await;
+    first.await.unwrap().unwrap().into_body().collect().await.unwrap();
+    waiting.abort();
+}
