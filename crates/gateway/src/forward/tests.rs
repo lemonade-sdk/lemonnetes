@@ -755,3 +755,39 @@ async fn a_streams_namespace_names_hold_their_share_of_the_body_budget_until_it_
         "given back once it ended"
     );
 }
+
+#[tokio::test]
+async fn a_queued_requests_namespace_names_count_toward_its_labels_waiting_share() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let functions: Vec<String> = (0..1000)
+        .map(|i| format!(r#"{{"type":"function","name":"run_code_{i:0>40}"}}"#))
+        .collect();
+    let tools = format!(
+        r#"[{{"type":"namespace","name":"mcp__l8s","tools":[{}]}}]"#,
+        functions.join(",")
+    );
+    let body = format!(r#"{{"model":"Qwen3-0.6B","input":"run it","tools":{tools}}}"#);
+    let (first, running) = through(&gateway, &engine, post(CHATS, KEY, CHAT)).await;
+    let waiting = tokio::spawn(gateway.clone().handle(post("/v1/responses", KEY, body.clone())));
+    waits_at(&gateway, "engine-finance").await;
+    let share = (ROOMY / crate::budget::WAITING_SHARE) as usize;
+    let held: usize = gateway
+        .waiting_shares
+        .lock()
+        .values()
+        .map(|s| share - s.available_permits())
+        .sum();
+    // The names alone, each kept three ways, past what its body takes.
+    assert!(
+        held > body.len() + 1000 * 3 * 40,
+        "{held} bytes of the label's share for a {}-byte body",
+        body.len()
+    );
+    running.json(r#"{"model": "x", "choices": []}"#).await;
+    first.await.unwrap().unwrap().into_body().collect().await.unwrap();
+    waiting.abort();
+}

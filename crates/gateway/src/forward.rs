@@ -157,7 +157,9 @@ impl Gateway {
             engine,
             place: admitted,
             slot: running,
-        } = self.dispatched(&key, &model, tags, held, &mut opened, guard).await?;
+        } = self
+            .dispatched(&key, &model, tags, held + kept as usize, &mut opened, guard)
+            .await?;
         self.remember(opened.session, engine.deployment.clone());
         let named = format!("user.{}", engine.deployment);
         let sent = match form {

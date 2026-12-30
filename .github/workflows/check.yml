@@ -1171,6 +1171,18 @@ jobs:
             and .item.status == "completed" and (.item.result | tostring | test("42")))' "$RUNNER_TEMP/codex.json" > /dev/null ||
             { echo "::error::Codex didn't run print(6 * 7) with the code runner through the gateway's /mcp"; exit 1; }
 
+      - name: l8s install --values makes the code runner public by creating its Tool again, which never changes in place
+        if: matrix.shard == 'apps'
+        timeout-minutes: 20
+        run: |
+          source .github/scripts/annotate-failures.sh "the code runner's Tool"
+          uid=$(kubectl -n lemonade get tool code-runner -o jsonpath='{.metadata.uid}')
+          printf 'tools:\n  codeRunner:\n    approvedFor: []\n' > "$RUNNER_TEMP/public-runner.yaml"
+          L8S_CHART=deploy/chart/lemonnetes l8s install --no-k3s --values "$RUNNER_TEMP/public-runner.yaml" 2>&1 | tee "$RUNNER_TEMP/public-runner.log"
+          grep -qF 'l8s: deleting Tool code-runner, whose approvedFor changes from [finance] to []' "$RUNNER_TEMP/public-runner.log"
+          [ "$(kubectl -n lemonade get tool code-runner -o jsonpath='{.spec.approvedFor}')" = '[]' ]
+          [ "$(kubectl -n lemonade get tool code-runner -o jsonpath='{.metadata.uid}')" != "$uid" ]
+
       - name: Roll back to the base chart
         if: matrix.shard == 'upgrade' && steps.base.outputs.chart
         run: |
@@ -3589,6 +3601,10 @@ jobs:
               jq -e '.messages[-1].status == "complete" and ([.messages[] | select(.data.type == "ToolCallExecutionEvent") | .data.content[]]
               | any(.name == "calculator"))' team.json
             summary: jq -r '"\([.messages[] | select(.type == "message")] | length) messages, status \(.messages[-1].status)"' team.json
+            # The messages' types and statuses, and the tool calls' results, which the check reads.
+            diagnose: >-
+              jq -c '[.messages[] | {type, status, data_type: .data.type}], [.messages[] | select(.data.type == "ToolCallExecutionEvent") | .data.content]'
+              team.json
           - playbook: chat
             model: Qwen3-0.6B-GGUF
             # alice's key is at finance, so an engine serves that tag.

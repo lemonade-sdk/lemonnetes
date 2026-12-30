@@ -387,6 +387,13 @@ pub enum Kube {
     /// Stops unless the cluster runs a Kubernetes that `kubeVersion` in the chart's metadata,
     /// as helm show chart prints it, takes.
     ChartKubernetes(PathBuf),
+    /// Deletes each of the release's Tools in `namespace` whose fixed fields the upgrade's server
+    /// dry run `rendered` would change, once every check before the upgrade has passed, so the
+    /// upgrade creates it again.
+    ReplaceTools {
+        namespace: String,
+        rendered: Run,
+    },
     /// Every Deployment of Lemonade the release has: one, or with several hosts, one per host.
     Lemonades {
         namespace: String,
@@ -538,6 +545,10 @@ impl fmt::Display for Kube {
                 f,
                 "stop unless the cluster runs a Kubernetes that the kubeVersion in {} takes",
                 chart.display()
+            ),
+            Kube::ReplaceTools { namespace, rendered } => write!(
+                f,
+                "delete each of the Tools in {namespace} whose server, capabilities, approvedFor, isolation, or tools {rendered} renders changed, since a Tool never changes them in place; the upgrade creates them again"
             ),
             Kube::Crds { path, .. } => write!(
                 f,
@@ -1196,6 +1207,7 @@ impl Kube {
                     .await
                     .map_err(|e| format!("reading the cluster's version: {e}"))?,
             ),
+            Kube::ReplaceTools { namespace, rendered } => replace_tools(client, namespace, rendered).await,
             Kube::Crds { path, chart, namespace } => apply_definitions(client, path, chart, namespace).await,
             Kube::Leftovers {
                 namespace,
@@ -1777,9 +1789,17 @@ fn fixed_changes(live: &ToolSpec, rendered: &ToolSpec) -> Vec<String> {
                 format!("{}:{}{}", spec.server.service_name, spec.server.port, spec.server.path),
             ),
             ("capabilities.internet", spec.capabilities.internet.to_string()),
+            // A set, in any order.
             (
                 "approvedFor",
-                list(spec.approved_for.iter().map(String::as_str).collect()),
+                list(
+                    spec.approved_for
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect(),
+                ),
             ),
             ("isolation", format!("{:?}", spec.isolation)),
             ("tools", list(spec.tools.iter().map(|t| t.name.as_str()).collect())),
@@ -1839,7 +1859,7 @@ async fn delete_changed_tools(client: Client, namespace: &str, manifests: &[Valu
 /// Deletes each of the release's Tools whose fixed fields the upgrade `dry_run` renders, its server
 /// dry run with the chart's refusal of such a change standing down, would change, which a Tool
 /// never does in place, so the upgrade creates it again.
-pub async fn replace_tools(client: Client, namespace: &str, dry_run: &Run) -> Result<(), String> {
+async fn replace_tools(client: Client, namespace: &str, dry_run: &Run) -> Result<(), String> {
     let has_tools = Api::<Tool>::namespaced(client.clone(), namespace)
         .list(&ListParams::default().limit(1))
         .await
@@ -2109,6 +2129,24 @@ mod tests {
                 "code-runner".to_owned(),
                 "approvedFor changes from [] to [finance]".to_owned()
             )]
+        );
+    }
+
+    #[test]
+    fn approvals_in_another_order_are_the_same_approvals() {
+        let spec = |approved: &[&str]| -> ToolSpec {
+            serde_json::from_value(json!({
+                "server": {"serviceName": "lemonade-code-runner", "port": 8080, "path": "/mcp"},
+                "capabilities": {"internet": false},
+                "approvedFor": approved,
+                "isolation": "PerCall",
+                "tools": [{"name": "run", "description": "Runs a program.", "inputSchema": {"type": "object"}}]
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            fixed_changes(&spec(&["legal", "finance"]), &spec(&["finance", "legal"])),
+            Vec::<String>::new()
         );
     }
 

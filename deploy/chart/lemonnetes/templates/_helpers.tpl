@@ -1629,7 +1629,9 @@ runs set toolsReplacedByL8s. */}}
 {{- $name := index . 1 }}
 {{- $fixed := index . 2 }}
 {{- with lookup "l8s.lemonade-server.ai/v1alpha1" "Tool" $root.Release.Namespace $name }}
-{{- if and (not $root.Values.toolsReplacedByL8s) (ne (toJson (pick .spec "server" "capabilities" "approvedFor" "isolation")) (toJson $fixed)) }}
+{{- /* approvedFor is a set, so its order is no change. */}}
+{{- $live := set (pick .spec "server" "capabilities" "isolation") "approvedFor" (.spec.approvedFor | default list | sortAlpha) }}
+{{- if and (not $root.Values.toolsReplacedByL8s) (ne (toJson $live) (toJson $fixed)) }}
 {{- fail (printf "Tool %s's server, capabilities, approvedFor, or isolation would change, which a Tool never does in place: run kubectl delete tool %s -n %s, then upgrade again; l8s install does this itself" $name $name $root.Release.Namespace) }}
 {{- end }}
 {{- end }}
