@@ -97,7 +97,7 @@ if ((Get-FileHash demo_router_troubleshooting_guide.pdf).Hash -ne "2a9dc30b800c2
 do { Start-Sleep 2; curl.exe -sf -o NUL http://localhost:8000/health } until ($LASTEXITCODE -eq 0)
 $id = (curl.exe -sf -F user_id=bob -F name=router -F duration=2 -F speaker_1_name=Onyx -F speaker_2_name=Echo -F target_file=@demo_router_troubleshooting_guide.pdf http://localhost:8000/podcasts/generate | ConvertFrom-Json).task_id
 do { Start-Sleep 10; $run = Invoke-RestMethod "http://localhost:8000/podcasts/$id/status" } while ($run.status -in "processing", "pending")
-$run | Select-Object status, message | ConvertTo-Json
+$run | Select-Object status, message | ConvertTo-Json -Depth 10
 $transcript = Invoke-RestMethod "http://localhost:8000/podcasts/$id/transcript?user_id=bob"
 ($transcript.steps | Where-Object step_name -eq "final_json").response | ConvertFrom-Json | ForEach-Object { $_.dialogue } | Select-Object -First 4 | ForEach-Object { "$($_.speaker): $($_.text)" }
 curl.exe -sf -o podcast.mp3 "http://localhost:8000/podcasts/$id/audio?user_id=bob"

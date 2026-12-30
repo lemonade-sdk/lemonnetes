@@ -61,7 +61,7 @@ kubectl -n $ns cp "${pod}:/usr/local/lib/python3.12/site-packages/pydicom/data/t
 $id = (curl.exe -sf --retry 30 --retry-delay 2 --retry-all-errors -F file=@MR_small.dcm -F "patient_info=Made-up patient" -F "image_type=MRI Brain" http://localhost:7861/api/analyze | ConvertFrom-Json).job_id
 $tries = 0
 do { Start-Sleep 5; $run = Invoke-RestMethod "http://localhost:7861/api/analyze/$id"; $tries++ } while ($run.state -eq "running" -and $tries -lt 360)
-$run | Select-Object state, step, error | ConvertTo-Json
+$run | Select-Object state, step, error | ConvertTo-Json -Depth 10
 $run.result.report
 ```
 
