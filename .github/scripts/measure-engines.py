@@ -226,6 +226,8 @@ def ask(
         failure = f"the request failed: {error!r}"
     if failure is None and not done:
         failure = "the stream ended without [DONE]"
+    if failure is None and not usage:
+        failure = "the engine reported no token counts, so its rates can't be measured"
     ended = time.perf_counter()
     first = first or ended
     completion = usage.get("completion_tokens", 0)

@@ -50,6 +50,7 @@ def engine(request: pytest.FixtureRequest) -> Iterator[str]:
     [
         (CONTENT + USAGE + DONE, None),
         (CONTENT + USAGE, "the stream ended without [DONE]"),
+        (CONTENT + DONE, "the engine reported no token counts"),
         (
             CONTENT + b'data: {"error": {"code": 500, "message": "failed", "type": "server_error"}}\n\n' + DONE,
             "the engine sent an error event",
@@ -168,7 +169,7 @@ def test_the_benchmark_stops_at_a_failed_run_whose_answer_may_still_run(
 @pytest.mark.parametrize(
     ("engine", "failure"),
     [
-        (CONTENT.replace(b"data: ", b"data:") + b"data:[DONE]\n\n", None),
+        ((CONTENT + USAGE).replace(b"data: ", b"data:") + b"data:[DONE]\n\n", None),
         (
             CONTENT + b'data:{"error": {"message": "failed"}}\n\n' + DONE,
             "the engine sent an error event",
