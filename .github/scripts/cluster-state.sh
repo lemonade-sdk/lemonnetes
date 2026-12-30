@@ -77,6 +77,8 @@ case "$flavor" in
   wsl)
     cat "$temp"/port-forward-{gateway,open-webui}.err.log
     wsl.exe --list --verbose
+    # Windows' own memory, and the events it logs when it runs short or a VM stops.
+    powershell.exe -NoProfile -Command 'Get-CimInstance Win32_OperatingSystem | Format-List FreePhysicalMemory, TotalVisibleMemorySize, FreeVirtualMemory; Get-WinEvent -FilterHashtable @{LogName = "System"; StartTime = (Get-Date).AddHours(-2)} -ErrorAction SilentlyContinue | Where-Object ProviderName -Match "Resource-Exhaustion|Hyper-V|Wsl" | Select-Object -First 20 | Format-List TimeCreated, ProviderName, Id, Message'
     # Git Bash rewrites a Linux path it passes to a Windows program, so this one goes through as written.
     MSYS_NO_PATHCONV=1 wsl.exe -d l8s -u root -e sh -c 'tail -n 200 /var/log/k3s.log; free -m; dmesg | tail -n 50'
     ;;
