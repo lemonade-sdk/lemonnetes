@@ -28,6 +28,7 @@ mod queue;
 mod refusal;
 pub mod relay;
 pub mod routes;
+pub mod sandbox_key;
 pub mod stream;
 pub mod transport;
 
@@ -104,6 +105,7 @@ pub struct Gateway {
     load_asked: Mutex<HashMap<String, String>>,
     metrics: Arc<Metrics>,
     tools: Option<mcp::Tools>,
+    sandbox_keys: Option<sandbox_key::SandboxKeys>,
 }
 
 impl Gateway {
@@ -132,8 +134,16 @@ impl Gateway {
             load_asked: Mutex::default(),
             metrics: Arc::default(),
             tools: config.tools.clone().map(mcp::Tools::new),
+            sandbox_keys: None,
             config,
         }
+    }
+
+    /// The gateway, also trading warm agent sandboxes' tokens for keys at `POST /sandbox/key`.
+    #[must_use]
+    pub fn with_sandbox_keys(mut self, keys: sandbox_key::SandboxKeys) -> Self {
+        self.sandbox_keys = Some(keys);
+        self
     }
 }
 

@@ -85,6 +85,48 @@ fn served(method: &Method, path: &str, anthropic: bool, trace_id: TraceId) -> Re
     }
 }
 
+/// A warm agent sandbox's key, for the pod whose projected token `headers` carry as a bearer
+/// token, as JSON; never cached.
+async fn sandbox_key(
+    keys: &crate::sandbox_key::SandboxKeys,
+    method: &Method,
+    headers: &HeaderMap,
+    trace_id: TraceId,
+) -> Response<Body> {
+    let mut response = if method == Method::POST {
+        let token = headers
+            .get(AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split_once(' '))
+            .and_then(|(scheme, token)| scheme.eq_ignore_ascii_case("bearer").then_some(token.trim()))
+            .unwrap_or_default();
+        match keys.exchange(token).await {
+            Ok(issued) => full(
+                StatusCode::OK,
+                "application/json",
+                json!({"key": issued.key, "expires_at": issued.expires_at.to_string()}).to_string(),
+            ),
+            Err(refusal) => refused(&refusal, false, trace_id),
+        }
+    } else {
+        let mut refusal = refused(
+            &Refusal::new(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "method_not_allowed",
+                "this route doesn't take that method",
+            ),
+            false,
+            trace_id,
+        );
+        refusal.headers_mut().insert(ALLOW, HeaderValue::from_static("POST"));
+        refusal
+    };
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
 /// The key `headers` carry: a bearer token, or the x-api-key Anthropic's clients send unless given
 /// one.
 fn key(headers: &HeaderMap) -> Option<KeyHash> {
@@ -251,6 +293,11 @@ impl Gateway {
                 .headers_mut()
                 .insert(CONNECTION, HeaderValue::from_static("close"));
             return Ok(response);
+        }
+        if path == "/sandbox/key"
+            && let Some(keys) = &self.sandbox_keys
+        {
+            return Ok(sandbox_key(keys, request.method(), request.headers(), trace_id).await);
         }
         let served = match served(request.method(), &path, anthropic, trace_id) {
             Ok(served) => served,
