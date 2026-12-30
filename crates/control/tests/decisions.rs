@@ -1209,7 +1209,7 @@ async fn an_engine_whose_pod_resize_the_kubelet_defers_waits_for_memory_saying_w
             false,
             "WaitingForMemory",
             format!(
-                "the kubelet deferred the memory the Lemonade at {ENDPOINT} needs for its engines, so control asked for its current memory again rather than hold {NODE}'s memory from other pods, and starts none it hasn't loaded; it asks again within 10 minutes, or when its engines change: free memory on {NODE}, or serve fewer engines there. The kubelet said: {deferral}"
+                "the kubelet deferred the memory the Lemonade at {ENDPOINT} needs for its engines, so control asked for its current memory again rather than hold {NODE}'s memory from other pods, and starts none it hasn't loaded; it asks again every 30 s: free memory on {NODE}, or serve fewer engines there. The kubelet said: {deferral}"
             )
         )
     );
