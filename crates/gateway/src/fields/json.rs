@@ -24,9 +24,7 @@ pub(crate) const MAX_ENTRIES: usize = 10_000;
 /// parser; real requests, tool schemas included, nest far less.
 pub(crate) const MAX_DEPTH: usize = 64;
 
-pub(crate) struct TopLevel<'a, const MOST: usize = MAX_FIELDS>(
-    pub(crate) Result<Vec<(String, &'a RawValue)>, Refusal>,
-);
+pub(crate) struct TopLevel<'a, const MOST: usize = MAX_FIELDS>(pub(crate) Result<Vec<(String, &'a RawValue)>, Refusal>);
 
 impl<'de, const MOST: usize> Deserialize<'de> for TopLevel<'de, MOST> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -131,8 +129,7 @@ impl<'de, T> Deserialize<'de> for Entry<'de, T> {
 
 impl<'a, T: Deserialize<'a> + Shaped> Shaped for Entry<'a, T> {
     fn shaped(&self) -> bool {
-        !self.0.get().starts_with('{')
-            || serde_json::from_str::<T>(self.0.get()).is_ok_and(|entry| entry.shaped())
+        !self.0.get().starts_with('{') || serde_json::from_str::<T>(self.0.get()).is_ok_and(|entry| entry.shaped())
     }
 }
 

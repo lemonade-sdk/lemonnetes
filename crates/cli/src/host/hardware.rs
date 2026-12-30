@@ -26,11 +26,7 @@ pub struct Report {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub render_gid: Option<u32>,
     /// The GPU memory engines may take, in MiB, as the chart's `gpuMemoryMiB`.
-    #[serde(
-        default,
-        rename = "gpuMemoryMiB",
-        skip_serializing_if = "Option::is_none"
-    )]
+    #[serde(default, rename = "gpuMemoryMiB", skip_serializing_if = "Option::is_none")]
     pub gpu_memory_mib: Option<u64>,
 }
 
@@ -41,9 +37,7 @@ impl Report {
         let gpu = !found.is_empty();
         Report {
             backend: if gpu { "vulkan" } else { "cpu" }.to_owned(),
-            family: (found.len() == 1)
-                .then(|| found.into_iter().next())
-                .flatten(),
+            family: (found.len() == 1).then(|| found.into_iter().next()).flatten(),
             render_gid: render_gid.filter(|_| gpu),
             gpu_memory_mib: crate::cluster::live::gpu_memory_mib(sysfs).filter(|_| gpu),
         }
@@ -63,10 +57,7 @@ impl Report {
         if let Some(family) = &self.family {
             let digits = family.strip_prefix("gfx").unwrap_or_default();
             if !(3..=4).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return refused(
-                    &format!("family {family}"),
-                    "isn't a GPU family, such as gfx1151",
-                );
+                return refused(&format!("family {family}"), "isn't a GPU family, such as gfx1151");
             }
         }
         if self.render_gid == Some(0) {
@@ -95,13 +86,9 @@ pub fn families(sysfs: &Path) -> BTreeSet<String> {
         .filter_map(|node| {
             let properties = fs::read_to_string(node.ok()?.path().join("properties")).ok()?;
             let field = |name: &str| {
-                properties.lines().find_map(|line| {
-                    line.strip_prefix(name)?
-                        .strip_prefix(' ')?
-                        .trim()
-                        .parse::<u64>()
-                        .ok()
-                })
+                properties
+                    .lines()
+                    .find_map(|line| line.strip_prefix(name)?.strip_prefix(' ')?.trim().parse::<u64>().ok())
             };
             field("simd_count").filter(|count| *count > 0)?;
             let version = field("gfx_target_version").filter(|version| *version > 0)?;
@@ -141,16 +128,9 @@ mod tests {
             families(&fixtures.join("sysfs-strix-halo")),
             BTreeSet::from(["gfx1151".to_owned()])
         );
-        assert_eq!(
-            one_family(&fixtures.join("sysfs-strix-halo")).unwrap(),
-            "gfx1151"
-        );
+        assert_eq!(one_family(&fixtures.join("sysfs-strix-halo")).unwrap(), "gfx1151");
         assert!(families(&fixtures.join("sysfs-cpu")).is_empty());
-        assert!(
-            one_family(&fixtures.join("sysfs-cpu"))
-                .unwrap_err()
-                .contains("no GPU")
-        );
+        assert!(one_family(&fixtures.join("sysfs-cpu")).unwrap_err().contains("no GPU"));
         assert!(families(&fixtures.join("absent")).is_empty());
     }
 
@@ -221,14 +201,9 @@ mod tests {
         ] {
             let refused = bad.check("host-2").unwrap_err();
             assert!(refused.contains(field), "{refused}");
-            assert!(
-                refused.starts_with("Node host-2's hardware report"),
-                "{refused}"
-            );
+            assert!(refused.starts_with("Node host-2's hardware report"), "{refused}");
         }
-        assert!(
-            serde_json::from_str::<Report>(r#"{"backend":"vulkan","trust":"finance"}"#).is_err()
-        );
+        assert!(serde_json::from_str::<Report>(r#"{"backend":"vulkan","trust":"finance"}"#).is_err());
     }
 
     #[test]

@@ -21,10 +21,7 @@ fn a_missing_or_unreachable_cluster_is_named_with_what_to_do() {
             .env_remove("KUBERNETES_SERVICE_HOST")
             .output()
             .unwrap();
-        (
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-            started.elapsed(),
-        )
+        (String::from_utf8_lossy(&output.stderr).into_owned(), started.elapsed())
     };
     let (missing, _) = l8s(&dir.join("none"));
     let refusing = dir.join("refusing");
@@ -36,9 +33,7 @@ fn a_missing_or_unreachable_cluster_is_named_with_what_to_do() {
     let (unreachable, took) = l8s(&refusing);
     fs::remove_dir_all(&dir).unwrap();
     assert!(
-        missing.starts_with(
-            "l8s: no cluster to reach: l8s install sets one up, or name one with --kubeconfig"
-        ),
+        missing.starts_with("l8s: no cluster to reach: l8s install sets one up, or name one with --kubeconfig"),
         "{missing}"
     );
     assert!(

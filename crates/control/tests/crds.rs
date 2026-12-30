@@ -7,8 +7,7 @@ use control::crd::{Class, SessionSpec, definitions};
 
 #[test]
 fn the_chart_s_custom_resource_definitions_are_control_s() {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes/crds/l8s.yaml");
     let mut want = String::new();
     for definition in definitions() {
         want.push_str("---\n");
@@ -35,10 +34,7 @@ fn every_integer_has_a_format_the_api_server_checks() {
         .filter_map(|rest| rest.split('"').next())
         .filter(|format| format.contains("int"))
         .collect();
-    assert!(
-        formats.iter().all(|f| ["int32", "int64"].contains(f)),
-        "{formats:?}"
-    );
+    assert!(formats.iter().all(|f| ["int32", "int64"].contains(f)), "{formats:?}");
 }
 
 #[test]
@@ -65,10 +61,8 @@ fn a_class_reads_back_as_it_is_written_and_a_session_names_only_one_that_isnt_th
         assert_eq!(text.parse(), Ok(class));
         let session = SessionSpec {
             class,
-            ..serde_json::from_value(
-                serde_json::json!({"label": [], "expiresAt": "2027-01-01T00:00:00Z"}),
-            )
-            .unwrap()
+            ..serde_json::from_value(serde_json::json!({"label": [], "expirationTime": "2027-01-01T00:00:00Z"}))
+                .unwrap()
         };
         let written = serde_json::to_value(session).unwrap();
         let named = written.get("class").and_then(|c| c.as_str());

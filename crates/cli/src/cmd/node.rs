@@ -121,12 +121,7 @@ fn offer(node: &Node, plugin: bool) -> Offer {
 /// Once Node `name` has joined, reporting a GPU: AMD's device plugin, if the cluster runs none, then
 /// a wait, for at most `OFFER_AFTER`, for it to offer the GPU, from which l8s makes the host's kind.
 async fn offered(settings: &Settings, nodes: &Api<Node>, name: &str) -> Result<(), String> {
-    let read = async || {
-        nodes
-            .get(name)
-            .await
-            .map_err(|e| format!("reading Node {name}: {e}"))
-    };
+    let read = async || nodes.get(name).await.map_err(|e| format!("reading Node {name}: {e}"));
     let plugin = Api::<DaemonSet>::all(settings.client(false).await?)
         .list(&ListParams::default())
         .await
@@ -148,9 +143,7 @@ async fn offered(settings: &Settings, nodes: &Api<Node>, name: &str) -> Result<(
             eprintln!(
                 "l8s: {name} reports a GPU, and the cluster runs no device plugin to offer it, so l8s installs AMD's, as l8s install does on a GPU server."
             );
-            Plan(device_plugin_steps(settings, false))
-                .run(settings)
-                .await?;
+            Plan(device_plugin_steps(settings, false)).run(settings).await?;
         }
     }
     let started = Instant::now();
@@ -170,17 +163,9 @@ async fn offered(settings: &Settings, nodes: &Api<Node>, name: &str) -> Result<(
 fn check_tag(tag: &str) -> Result<(), String> {
     let fits = !tag.is_empty()
         && tag.len() <= 55
-        && tag
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-        && tag
-            .bytes()
-            .next()
-            .is_some_and(|b| b.is_ascii_alphanumeric())
-        && tag
-            .bytes()
-            .last()
-            .is_some_and(|b| b.is_ascii_alphanumeric());
+        && tag.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        && tag.bytes().next().is_some_and(|b| b.is_ascii_alphanumeric())
+        && tag.bytes().last().is_some_and(|b| b.is_ascii_alphanumeric());
     if fits {
         Ok(())
     } else {
@@ -325,9 +310,7 @@ pub async fn add(
     let admission = wait_to_join(&nodes, name, &token.join_id, since, ttl).await?;
     eprintln!("l8s: {name} joined.");
     let uid = admission.uid.clone();
-    Plan(vec![admit(name, Some(admission))])
-        .run(settings)
-        .await?;
+    Plan(vec![admit(name, Some(admission))]).run(settings).await?;
     let mut steps: Vec<Step> = trust
         .iter()
         .map(|tag| {
@@ -436,9 +419,7 @@ pub async fn admit_joined(settings: &Settings, name: &str, dry_run: bool) -> Res
     let admit = Plan(vec![admit(name, Some(admission))]);
     if dry_run {
         out!("{admit}");
-        outln!(
-            "\nThen l8s gives {name} a kind of its hardware and serves on it, as l8s install does."
-        );
+        outln!("\nThen l8s gives {name} a kind of its hardware and serves on it, as l8s install does.");
         return Ok(());
     }
     admit.run(settings).await?;
@@ -477,19 +458,13 @@ mod tests {
     fn a_host_counts_only_once_it_reports_this_token_s_id_and_registered_after_it() {
         let since: Timestamp = "2026-12-16T12:00:00Z".parse().unwrap();
         let id = "01234567890123456789012345678901";
-        assert_eq!(
-            came_through(&node("2026-12-16T12:01:00Z", None), id, since),
-            Ok(None)
-        );
+        assert_eq!(came_through(&node("2026-12-16T12:01:00Z", None), id, since), Ok(None));
         assert_eq!(
             came_through(&node("2026-12-16T12:01:00Z", Some(id)), id, since),
             Ok(Some(()))
         );
         let other = came_through(
-            &node(
-                "2026-12-16T12:01:00Z",
-                Some("10987654321098765432109876543210"),
-            ),
+            &node("2026-12-16T12:01:00Z", Some("10987654321098765432109876543210")),
             id,
             since,
         )

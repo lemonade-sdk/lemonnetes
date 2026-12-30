@@ -12,9 +12,7 @@ from conftest import ROOT
 
 TEMPLATE = ROOT / "deploy" / "chart" / "lemonnetes" / "templates" / "deployment.yaml"
 # Lemonade's container runs the check with sh on Linux, against a sysfs of symlinks.
-pytestmark = pytest.mark.skipif(
-    sys.platform == "win32", reason="the check runs in Lemonade's Linux container"
-)
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the check runs in Lemonade's Linux container")
 NOT_SET = "l8s: amdgpu's enforce_isolation isn't 1 on every partition"
 UNABLE = "'s amdgpu offers no enforce_isolation, or no cleaner shader"
 
@@ -70,9 +68,7 @@ def card(
         ({}, None),
     ],
 )
-def test_lemonade_starts_only_where_every_partition_of_every_amdgpu_gpu_isolates(
-    tmp_path, cards, refused
-):
+def test_lemonade_starts_only_where_every_partition_of_every_amdgpu_gpu_isolates(tmp_path, cards, refused):
     drm = tmp_path / "drm"
     for name, value in cards.items():
         card(drm, name, value)

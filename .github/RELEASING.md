@@ -36,7 +36,7 @@ Then the release pull request:
 3. **Commit it to a new branch,** which starts a pull request.
 4. **Replace the old version** with the new one everywhere in the README and the [playbooks](../docs/playbooks), on that branch: in each `--version` of the chart, each `releases/download/v<version>/` of the CLI, the `--branch v<version>` that the [agents playbook](../docs/playbooks/agents-with-coder.md) clones, and the files and tags that [Verify a release](../docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) names.
 
-**Check:** the pull request changes only Chart.yaml's `version` and `artifacthub.io/changes`, and those lines, and the two required checks pass.
+**Check:** the pull request changes only Chart.yaml's `version` and `artifacthub.io/changes`, the version strings, and the docs that name the release's new files, and the two required checks pass.
 
 - **Checks** fails if any of them differs from Chart.yaml's version, or if the README or a playbook installs or upgrades from `deploy/chart`, which readers without a clone don't have. It also fails if the new version isn't `0.MINOR.PATCH-alpha.N` or `0.MINOR.PATCH`, or comes before the latest release in SemVer's order: `0.1.0-alpha` < `0.1.0-alpha.1` < `0.1.0-alpha.10` < `0.1.0`.
 - **Package the chart, and check the release's files,** the pull request's **Release** run, builds every file the release publishes, and publishes nothing. **Run workflow** on the Release workflow does the same, from any branch.
@@ -70,7 +70,7 @@ The run builds every file again from the tag, and stops unless each matches the 
 
 It doesn't run Trivy or cargo-deny again: they passed these same bytes at the draft, and an advisory published since then would only leave a public release without its chart and images. The **Nightly** run reports such advisories in the crates, and the daily **Image scan** in the latest release's images.
 
-**Check:** the run passes. On the first release, ghcr.io creates the packages private, so make them public next. In the organization's **Packages**, open **charts/lemonnetes**, then **Package settings → Change visibility → Public**, which can't be undone. Do the same for **charts/lemonnetes-crds**, **l8s-gateway**, **l8s-docs-fetch**, and **l8s-lemonade**. Then, on a computer that isn't logged in to ghcr.io:
+**Check:** the run passes. ghcr.io creates a package private the first time a release pushes it, so make each new one public next: in the organization's **Packages**, open it, then **Package settings → Change visibility → Public**, which can't be undone. The release pushes **charts/lemonnetes**, **charts/lemonnetes-crds**, **l8s-gateway**, **l8s-docs-fetch**, and **l8s-lemonade**. Then, on a computer that isn't logged in to ghcr.io:
 
 - The [Quickstart](../docs/playbooks/quickstart.md)'s download URLs answer, which they don't until the release is published: `curl -fsSIL -o /dev/null https://github.com/lemonade-sdk/lemonnetes/releases/download/v<version>/l8s-linux-amd64`, and the same for `l8s-linux-amd64.deb`, `l8s-linux-amd64.rpm`, and `l8s-windows-amd64.exe`;
 - `docker pull ghcr.io/lemonade-sdk/l8s-gateway:<version>`, `docker pull ghcr.io/lemonade-sdk/l8s-docs-fetch:<version>`, and `docker pull ghcr.io/lemonade-sdk/l8s-lemonade:<version>` work;

@@ -15,9 +15,7 @@ pytestmark = NEEDS_BASH
 
 def git(repo, *args):
     """Runs git in `repo`, and returns what it printed."""
-    return subprocess.run(
-        ["git", "-C", str(repo), *args], check=True, capture_output=True, text=True
-    ).stdout
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout
 
 
 @pytest.fixture
@@ -77,12 +75,8 @@ def test_a_diff_with_paths_from_the_root_is_refused(repo):
     assert REFUSED in guard(repo, root)
 
 
-@pytest.mark.parametrize(
-    ("outcome", "title"), [("missed", "Mutant missed"), ("timeout", "Mutant timed out")]
-)
-def test_each_mutant_missed_or_timed_out_is_listed_and_annotated(
-    tmp_path, outcome, title
-):
+@pytest.mark.parametrize(("outcome", "title"), [("missed", "Mutant missed"), ("timeout", "Mutant timed out")])
+def test_each_mutant_missed_or_timed_out_is_listed_and_annotated(tmp_path, outcome, title):
     out = tmp_path / "mutants.out"
     out.mkdir()
     line = "gateway/src/fields.rs:12:5: replace parse -> u8 with 0"
@@ -97,7 +91,6 @@ def test_each_mutant_missed_or_timed_out_is_listed_and_annotated(
     )
 
     assert line in summary.read_text(), summary.read_text()
-    assert (
-        f"::warning file=crates/gateway/src/fields.rs,line=12,title={title}::{line}"
-        in reported.stdout
-    ), reported.stdout
+    assert f"::warning file=crates/gateway/src/fields.rs,line=12,title={title}::{line}" in reported.stdout, (
+        reported.stdout
+    )

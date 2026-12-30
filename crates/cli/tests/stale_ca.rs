@@ -14,13 +14,7 @@ fn an_exported_l8s_ca_doesnt_stop_env_from_reading_the_gateway_s_certificate() {
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_l8s"))
-        .args([
-            "env",
-            "--shell",
-            "sh",
-            "--gateway-url",
-            "https://192.0.2.10:13308/v1",
-        ])
+        .args(["env", "--shell", "sh", "--gateway-url", "https://192.0.2.10:13308/v1"])
         .env("L8S_KUBECONFIG", &kubeconfig)
         .env("L8S_CA", dir.join("stale.pem"))
         .env("XDG_CONFIG_HOME", dir.join("config"))
@@ -28,11 +22,7 @@ fn an_exported_l8s_ca_doesnt_stop_env_from_reading_the_gateway_s_certificate() {
         .output()
         .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        !output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+    assert!(!output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
     // It went to the cluster for the gateway's certificate, never to L8S_CA's file.
     assert!(stderr.contains("can't reach the cluster at"), "{stderr}");
     fs::remove_dir_all(&dir).unwrap();

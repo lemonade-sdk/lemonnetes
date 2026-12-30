@@ -47,10 +47,7 @@ impl Refusal {
 
     #[must_use]
     pub fn audited(self) -> Self {
-        Self {
-            audited: true,
-            ..self
-        }
+        Self { audited: true, ..self }
     }
 
     pub fn retry_after(&self) -> Option<u32> {
@@ -59,9 +56,7 @@ impl Refusal {
                 StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE,
                 "engine_busy" | "gateway_busy" | "user_bodies_busy",
             ) => Some(RETRY_BUSY),
-            (StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE, _) => {
-                Some(RETRY_NOT_READY)
-            }
+            (StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE, _) => Some(RETRY_NOT_READY),
             _ => None,
         }
     }
@@ -88,11 +83,7 @@ impl Refusal {
         let unauthenticated = reply.code == ErrorCode::InvalidApiKey
             || matches!(
                 reply.denial,
-                Some(
-                    Denial::ExpiryBeyondMaximum { .. }
-                        | Denial::SessionClosed
-                        | Denial::UserRevoked
-                )
+                Some(Denial::ExpiryBeyondMaximum { .. } | Denial::SessionClosed | Denial::UserRevoked)
             );
         if unauthenticated {
             return Self::invalid_key();
@@ -120,9 +111,7 @@ impl Refusal {
                     ) => {
                         "the model's engine was removed, replaced, or retagged, or its host stopped being trusted for these tags, during this request: send it again"
                     }
-                    Some(Denial::UnknownTool) => {
-                        "no tool of that name serves this key: call one that tools/list lists"
-                    }
+                    Some(Denial::UnknownTool) => "no tool of that name serves this key: call one that tools/list lists",
                     Some(Denial::ToolServesOtherLabel) => {
                         "that tool isn't approved for every tag of this key: call one that tools/list lists, or ask an operator to approve it for these tags, as https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/shared-tools.md#turn-tools-on shows"
                     }

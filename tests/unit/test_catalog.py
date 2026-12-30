@@ -34,9 +34,7 @@ def test_a_measurement_holds_only_for_every_file_it_was_taken_with() -> None:
 
 def test_a_chat_model_gets_no_longer_context_than_its_gguf_was_trained_on() -> None:
     record = json.loads((SCRIPTS / "catalog-inputs.json").read_text())
-    header = record["headers"][
-        "unsloth/Qwen3.6-35B-A3B-GGUF:Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"
-    ]
+    header = record["headers"]["unsloth/Qwen3.6-35B-A3B-GGUF:Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf"]
     assert written(record, "Qwen3.6-35B-A3B-GGUF")["ctxSize"] == 65536
     header["qwen35moe.context_length"] = 32768
     assert written(record, "Qwen3.6-35B-A3B-GGUF")["ctxSize"] == 32768
@@ -48,7 +46,5 @@ def test_a_gguf_checkpoint_without_a_variant_names_its_one_file() -> None:
     record = json.loads((SCRIPTS / "catalog-inputs.json").read_text())
     assert ":" not in record["models"]["bge-reranker-v2-m3-GGUF"]["checkpoint"]
     main = written(record, "bge-reranker-v2-m3-GGUF")["checkpoints"]["main"]
-    assert main["checkpoint"] == (
-        "pqnet/bge-reranker-v2-m3-Q8_0-GGUF:bge-reranker-v2-m3-q8_0.gguf"
-    )
+    assert main["checkpoint"] == ("pqnet/bge-reranker-v2-m3-Q8_0-GGUF:bge-reranker-v2-m3-q8_0.gguf")
     assert list(main["files"]) == ["bge-reranker-v2-m3-q8_0.gguf"]

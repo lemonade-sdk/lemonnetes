@@ -3,11 +3,11 @@ kind: NetworkPolicy
 metadata:
   name: {{ .Release.Name }}
   labels:
-    {{- include "l8s.labels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "lemonade") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "l8s.selectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "lemonade") | nindent 6 }}
   # Lemonade reaches nothing: the download Job fetches what it serves.
   policyTypes:
     - Ingress
@@ -18,7 +18,7 @@ spec:
         - podSelector:
             matchLabels:
               {{- if .Values.gateway.enabled }}
-              {{- include "l8s.gatewaySelectorLabels" . | nindent 14 }}
+              {{- include "l8s.selectorLabels" (list . "gateway") | nindent 14 }}
               {{- else }}
               {{- dict "app.kubernetes.io/name" "l8s" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "test" | toYaml | nindent 14 }}
               {{- end }}
@@ -31,11 +31,11 @@ kind: NetworkPolicy
 metadata:
   name: {{ .Release.Name }}-gateway
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "l8s.gatewaySelectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "gateway") | nindent 6 }}
   policyTypes:
     - Ingress
     - Egress
@@ -59,14 +59,14 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              {{- include "l8s.selectorLabels" . | nindent 14 }}
+              {{- include "l8s.selectorLabels" (list . "lemonade") | nindent 14 }}
       ports:
         - port: http
     {{- if .Values.tools.enabled }}
     - to:
         - podSelector:
             matchLabels:
-              {{- include "l8s.agentgatewaySelectorLabels" . | nindent 14 }}
+              {{- include "l8s.selectorLabels" (list . "agentgateway") | nindent 14 }}
       ports:
         - port: {{ include "l8s.agentgatewayPort" . }}
     {{- end }}

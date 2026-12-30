@@ -1,0 +1,6 @@
+event: response.output_item.done
+data: {"type":"response.output_item.done","item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"mcp__l8s__run_code","arguments":"{}"}}
+
+event: response.completed
+data: {"type":"response.completed","response":{"model":"x","output":[{"type":"function_call","id":"fc_1","call_id":"c1","name":"mcp__l8s__run_code","arguments":"{}"}]}}
+

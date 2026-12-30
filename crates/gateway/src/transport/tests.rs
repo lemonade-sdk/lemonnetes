@@ -36,9 +36,7 @@ async fn client(
         .await
         .unwrap();
     let length = body.len();
-    let request = format!(
-        "POST /v1/chat/completions HTTP/1.1\r\n{head}Content-Length: {length}\r\n\r\n{body}"
-    );
+    let request = format!("POST /v1/chat/completions HTTP/1.1\r\n{head}Content-Length: {length}\r\n\r\n{body}");
     client.write_all(request.as_bytes()).await.unwrap();
     (client, graceful)
 }
@@ -49,16 +47,12 @@ fn a_certificates_expiry_is_its_not_after() {
     let der = CertificateDer::from_pem_file(certificate).unwrap();
     // notAfter=Nov  6 21:16:46 2126 GMT, as openssl x509 -enddate reads it.
     assert_eq!(expires(&der), Some(4_949_673_406));
-    assert_eq!(
-        expires(&CertificateDer::from(vec![0x30, 0x03, 0x02, 0x01, 0x01])),
-        None
-    );
+    assert_eq!(expires(&CertificateDer::from(vec![0x30, 0x03, 0x02, 0x01, 0x01])), None);
 }
 
 #[test]
 fn a_key_read_from_another_renewal_than_its_certificate_is_refused() {
-    let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &SystemRandom::new())
-        .unwrap();
+    let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &SystemRandom::new()).unwrap();
     let key = std::env::temp_dir().join(format!("l8s-tls-test-{}.key", std::process::id()));
     std::fs::write(
         &key,
@@ -105,8 +99,7 @@ async fn a_write_fails_once_it_waits_the_timeout_and_slow_progress_never_fails()
 #[tokio::test]
 async fn a_flush_and_a_shutdown_reach_the_stream_beneath() {
     let (mut client, server) = tokio::io::duplex(64);
-    let mut written =
-        WriteProgress::new(tokio::io::BufWriter::new(server), Duration::from_secs(60));
+    let mut written = WriteProgress::new(tokio::io::BufWriter::new(server), Duration::from_secs(60));
     written.write_all(b"the answer's last bytes").await.unwrap();
     written.flush().await.unwrap();
     let mut read = [0u8; 23];
@@ -182,8 +175,7 @@ fn a_header_line_that_isnt_http_is_answered_with_an_empty_400_and_writes_no_log_
         ] {
             let (world, _engine) = World::alice();
             let gateway = world.gateway(config());
-            let head =
-                format!("Host: localhost:13308\r\n{header}Content-Type: application/json\r\n");
+            let head = format!("Host: localhost:13308\r\n{header}Content-Type: application/json\r\n");
             let (mut client, graceful) = client(&gateway, IDLE, &head, CHAT).await;
             let mut given = String::new();
             client.read_to_string(&mut given).await.unwrap();
@@ -208,9 +200,7 @@ async fn a_client_that_stops_reading_a_stream_loses_its_connection_and_its_engin
         ..config()
     });
     let stall = Duration::from_secs(1);
-    let head = format!(
-        "host: gateway\r\nauthorization: Bearer {KEY}\r\ncontent-type: application/json\r\n"
-    );
+    let head = format!("host: gateway\r\nauthorization: Bearer {KEY}\r\ncontent-type: application/json\r\n");
     let body = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
     let (mut client, graceful) = client(&gateway, stall, &head, body).await;
     // The engine streams without end, far past every buffer; the client reads none of it.
@@ -229,16 +219,13 @@ async fn a_client_that_stops_reading_a_stream_loses_its_connection_and_its_engin
         written.unwrap_err()
     });
     let started = Instant::now();
-    let ((status, _), ()) = tokio::join!(
-        called(&gateway, post("/v1/chat/completions", KEY, CHAT)),
-        async {
-            let sent = engine.take().await;
-            let waited = started.elapsed();
-            assert!(waited >= stall && waited < stall * 5, "{waited:?}");
-            sent.json(r#"{"model": "x", "choices": [{"message": {"content": "42"}}]}"#)
-                .await;
-        }
-    );
+    let ((status, _), ()) = tokio::join!(called(&gateway, post("/v1/chat/completions", KEY, CHAT)), async {
+        let sent = engine.take().await;
+        let waited = started.elapsed();
+        assert!(waited >= stall && waited < stall * 5, "{waited:?}");
+        sent.json(r#"{"model": "x", "choices": [{"message": {"content": "42"}}]}"#)
+            .await;
+    });
     assert_eq!(status, http::StatusCode::OK);
     let mut rest = Vec::new();
     let read = tokio::time::timeout(Duration::from_secs(5), client.read_to_end(&mut rest)).await;
@@ -259,11 +246,8 @@ async fn front_door(
     hyper_util::server::graceful::GracefulShutdown,
 ) {
     let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cli/tests/fixtures");
-    let certificate = crate::transport::Reloading::new(
-        fixtures.join("gateway.pem"),
-        fixtures.join("gateway.key"),
-    )
-    .unwrap();
+    let certificate =
+        crate::transport::Reloading::new(fixtures.join("gateway.pem"), fixtures.join("gateway.key")).unwrap();
     let acceptor = tokio_rustls::TlsAcceptor::from(certificate.server_config().unwrap());
     let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = front.local_addr().unwrap();
@@ -276,18 +260,14 @@ async fn front_door(
     });
     let mut roots = rustls::RootCertStore::empty();
     roots
-        .add(
-            rustls::pki_types::CertificateDer::from_pem_file(fixtures.join("gateway.pem")).unwrap(),
-        )
+        .add(rustls::pki_types::CertificateDer::from_pem_file(fixtures.join("gateway.pem")).unwrap())
         .unwrap();
     let connector = tokio_rustls::TlsConnector::from(Arc::new(
-        rustls::ClientConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_root_certificates(roots)
-        .with_no_client_auth(),
+        rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
     ));
     (address, connector, graceful)
 }

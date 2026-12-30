@@ -1,0 +1,3 @@
+	event: response.completed
+data: {"type":"response.completed","response":{"model":"Qwen3-0.6B","output":[{"type":"function_call","id":"fc_1","call_id":"c1","name":"mcp__l8s__run_code","a_id":"c1","name":"mcp__l8s__run_code","arguments":"{}"}]}}
+

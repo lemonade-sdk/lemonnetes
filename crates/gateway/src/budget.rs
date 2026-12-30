@@ -72,12 +72,7 @@ impl Gateway {
             .ok()
     }
 
-    pub(crate) async fn read<B>(
-        &self,
-        user: &str,
-        request: Request<B>,
-        max: usize,
-    ) -> Result<Received, Refusal>
+    pub(crate) async fn read<B>(&self, user: &str, request: Request<B>, max: usize) -> Result<Received, Refusal>
     where
         B: http_body::Body<Data = Bytes>,
         B::Error: Into<BoxError>,
@@ -124,12 +119,11 @@ impl Gateway {
             .ok()
             .and_then(Result::ok)
             .ok_or_else(user_busy)?;
-        let share =
-            tokio::time::timeout_at(deadline, share.acquire_many_owned(wanted.min(share_size)))
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .ok_or_else(user_busy)?;
+        let share = tokio::time::timeout_at(deadline, share.acquire_many_owned(wanted.min(share_size)))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or_else(user_busy)?;
         let budget = tokio::time::timeout_at(
             deadline,
             self.body_budget
@@ -148,19 +142,16 @@ impl Gateway {
         })?;
         let accept = request.headers().get(ACCEPT).cloned();
         let content_type = request.headers().get(CONTENT_TYPE).cloned();
-        let collected = tokio::time::timeout(
-            BODY_TIMEOUT,
-            Limited::new(request.into_body(), max).collect(),
-        )
-        .await
-        .map_err(|_| {
-            Refusal::new(
-                StatusCode::REQUEST_TIMEOUT,
-                "body_timeout",
-                "the request body didn't arrive in time",
-            )
-        })?
-        .map_err(|_| too_large())?;
+        let collected = tokio::time::timeout(BODY_TIMEOUT, Limited::new(request.into_body(), max).collect())
+            .await
+            .map_err(|_| {
+                Refusal::new(
+                    StatusCode::REQUEST_TIMEOUT,
+                    "body_timeout",
+                    "the request body didn't arrive in time",
+                )
+            })?
+            .map_err(|_| too_large())?;
         drop(reading);
         Ok(Received {
             accept,

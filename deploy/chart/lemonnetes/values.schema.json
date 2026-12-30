@@ -242,7 +242,7 @@
                 "type": "boolean"
               },
               "thinking": {
-                "enum": ["optional", "always"]
+                "enum": ["Optional", "Always"]
               },
               "sampling": {
                 "$ref": "#/definitions/sampling"
@@ -335,6 +335,10 @@
     },
     "renderWithoutCluster": {
       "type": "boolean"
+    },
+    "toolsReplacedByL8s": {
+      "type": "boolean",
+      "default": false
     },
     "hostKinds": {
       "type": ["object", "null"],

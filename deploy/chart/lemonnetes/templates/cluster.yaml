@@ -6,7 +6,7 @@ kind: ClusterRole
 metadata:
   name: {{ $name }}
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 rules:
   - apiGroups: [""]
     resources: ["nodes"]
@@ -17,7 +17,7 @@ kind: ClusterRoleBinding
 metadata:
   name: {{ $name }}
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
@@ -34,7 +34,7 @@ kind: ClusterRole
 metadata:
   name: {{ $name }}-admin
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
     rbac.authorization.k8s.io/aggregate-to-admin: "true"
 rules:
   - apiGroups: ["l8s.lemonade-server.ai"]
@@ -47,7 +47,7 @@ kind: ClusterRole
 metadata:
   name: {{ $name }}-view
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
     rbac.authorization.k8s.io/aggregate-to-view: "true"
 rules:
   - apiGroups: ["l8s.lemonade-server.ai"]
@@ -60,7 +60,7 @@ kind: ValidatingAdmissionPolicy
 metadata:
   name: {{ $name }}-sessions
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -85,7 +85,7 @@ kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: {{ $name }}-sessions
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 spec:
   policyName: {{ $name }}-sessions
   validationActions: [Deny]
@@ -101,7 +101,7 @@ kind: PriorityClass
 metadata:
   name: {{ include "l8s.priorityClass" . }}
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 value: {{ .Values.priority }}
 preemptionPolicy: Never
 globalDefault: false
@@ -117,7 +117,7 @@ kind: Namespace
 metadata:
   name: {{ $sandboxes }}
   labels:
-    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "code-runner") | nindent 4 }}
     pod-security.kubernetes.io/enforce: restricted
 ---
 apiVersion: networking.k8s.io/v1
@@ -126,7 +126,7 @@ metadata:
   name: deny-all
   namespace: {{ $sandboxes }}
   labels:
-    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "code-runner") | nindent 4 }}
 spec:
   podSelector: {}
   policyTypes:
@@ -140,7 +140,7 @@ metadata:
   name: sandboxes
   namespace: {{ $sandboxes }}
   labels:
-    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "code-runner") | nindent 4 }}
 spec:
   hard:
     pods: {{ add (mul .Values.tools.codeRunner.parallel 2) .Values.tools.codeRunner.warmSandboxes | quote }}
@@ -151,7 +151,7 @@ metadata:
   name: code-runner
   namespace: {{ $sandboxes }}
   labels:
-    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "code-runner") | nindent 4 }}
 spec:
   # agent-sandbox's own policy lets sandboxes reach the internet, so this one denies everything.
   networkPolicy:
@@ -162,7 +162,7 @@ spec:
   podTemplate:
     metadata:
       labels:
-        {{- include "l8s.sandboxSelectorLabels" . | nindent 8 }}
+        {{- include "l8s.podLabels" (list . "sandbox") | nindent 8 }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -230,7 +230,7 @@ metadata:
   name: code-runner
   namespace: {{ $sandboxes }}
   labels:
-    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "code-runner") | nindent 4 }}
 spec:
   replicas: {{ .Values.tools.codeRunner.warmSandboxes }}
   sandboxTemplateRef:
@@ -245,7 +245,7 @@ metadata:
   name: {{ .Release.Name }}-code-runner
   namespace: {{ $sandboxes }}
   labels:
-    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "code-runner") | nindent 4 }}
 rules:
   - apiGroups: ["extensions.agents.x-k8s.io"]
     resources: ["sandboxclaims"]
@@ -264,7 +264,7 @@ metadata:
   name: {{ .Release.Name }}-code-runner
   namespace: {{ $sandboxes }}
   labels:
-    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "code-runner") | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
@@ -282,7 +282,7 @@ kind: MutatingAdmissionPolicy
 metadata:
   name: {{ $name }}-gateway-ca
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
   annotations:
     # The ranges l8s connect --internet leaves out, as the download's policy does.
     l8s.lemonade-server.ai/excluded-cidrs: {{ include "l8s.excludedCIDRs" . | quote }}
@@ -326,7 +326,7 @@ kind: MutatingAdmissionPolicyBinding
 metadata:
   name: {{ $name }}-gateway-ca
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 spec:
   policyName: {{ $name }}-gateway-ca
   matchResources:
@@ -341,7 +341,7 @@ kind: ValidatingAdmissionPolicy
 metadata:
   name: {{ $name }}-no-node-pods
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -361,7 +361,7 @@ kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: {{ $name }}-no-node-pods-{{ $i }}
   labels:
-    {{- include "l8s.gatewayLabels" $ | nindent 4 }}
+    {{- include "l8s.labels" (list $ "gateway") | nindent 4 }}
 spec:
   policyName: {{ $name }}-no-node-pods
   validationActions: [Deny]
@@ -385,7 +385,7 @@ kind: MutatingAdmissionPolicy
 metadata:
   name: {{ $name }}-on-server
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 spec:
   matchConstraints:
     resourceRules:
@@ -427,7 +427,7 @@ kind: MutatingAdmissionPolicyBinding
 metadata:
   name: {{ $name }}-on-server-{{ $i }}
   labels:
-    {{- include "l8s.gatewayLabels" $ | nindent 4 }}
+    {{- include "l8s.labels" (list $ "gateway") | nindent 4 }}
 spec:
   policyName: {{ $name }}-on-server
   matchResources:
@@ -441,7 +441,7 @@ kind: MutatingAdmissionPolicy
 metadata:
   name: {{ $name }}-provisioner-on-server
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 spec:
   matchConstraints:
     resourceRules:
@@ -462,7 +462,7 @@ kind: MutatingAdmissionPolicyBinding
 metadata:
   name: {{ $name }}-provisioner-on-server-0
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 spec:
   policyName: {{ $name }}-provisioner-on-server
   matchResources:
@@ -475,7 +475,7 @@ kind: ValidatingAdmissionPolicy
 metadata:
   name: {{ $name }}-on-server-nodes
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -498,7 +498,7 @@ kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: {{ $name }}-on-server-nodes-{{ $i }}
   labels:
-    {{- include "l8s.gatewayLabels" $ | nindent 4 }}
+    {{- include "l8s.labels" (list $ "gateway") | nindent 4 }}
 spec:
   policyName: {{ $name }}-on-server-nodes
   validationActions: [Deny]
@@ -520,7 +520,7 @@ kind: ValidatingAdmissionPolicy
 metadata:
   name: {{ $name }}-lemonade-pods{{ if $first }}-first{{ end }}
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
   {{- if $first }}
   annotations:
     helm.sh/hook: pre-install,pre-upgrade,pre-rollback
@@ -559,7 +559,7 @@ kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: {{ $name }}-lemonade-pods{{ if $first }}-first{{ end }}
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
   {{- if $first }}
   annotations:
     helm.sh/hook: pre-install,pre-upgrade,pre-rollback
@@ -584,7 +584,7 @@ metadata:
   name: {{ .Release.Name }}-gateway-lemonade-pods
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 rules:
   - apiGroups: [""]
     resources: ["pods", "pods/resize"]
@@ -596,7 +596,7 @@ metadata:
   name: {{ .Release.Name }}-gateway-lemonade-pods
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role

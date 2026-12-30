@@ -410,7 +410,7 @@ tests:
           pattern: 'oras pull --ca-file /etc/l8s-registry/ca.crt -o "/tmp/\$tag" "\$record:\$tag"'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'if \[ -f /tmp/committed/record.txt \]; then\n  kept="\$declared\$\(tr ''\\n'' '' '' < /tmp/committed/record.txt\) \$pending "\n  for prefix in l8s/models l8s/builds; do\n'
+          pattern: '\]; then\n  kept="\$declared\$\(tr ''\\n'' '' '' < /tmp/committed/record.txt\) \$pending "\n  for prefix in l8s/models l8s/builds; do\n'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'oras manifest delete --force --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin "\$registry/\$repository:\$tag"'
@@ -419,7 +419,25 @@ tests:
           pattern: '\n *done\n *\[ -z "\$failed" \] \|\| continue\n *echo "l8s: deleted \$repository from the registry'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'printf ''%s\\n'' \$declared \$pending \| sort -u > /tmp/record.txt\n\(cd /tmp && oras push --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin "\$record:pending" record.txt'
+          pattern: 'printf ''%s\\n'' \$declared \$pending \| sort -u > /tmp/record.txt\necho [0-9]+ > /tmp/revision.txt\n\(cd /tmp && oras push --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin "\$record:pending" record.txt'
+
+  - it: deletes only when the committed record is the previous revision's, so after a rollback, as to a chart without the record, or a failed upgrade, it deletes nothing that time
+    template: download.yaml
+    release:
+      revision: 7
+    documentSelector:
+      path: kind
+      value: Job
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'if \[ -f /tmp/committed/record.txt \] && \[ "\$\(cat /tmp/committed/revision.txt 2>/dev/null \|\| true\)" = 6 \]; then\n'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'elif \[ -f /tmp/committed/record.txt \]; then\n  echo "l8s: the last revision this chart recorded as successful isn''t 6, as after a rollback or a failed upgrade, so the registry deletes nothing this time"\nfi\n'
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'echo 7 > /tmp/revision.txt\n\(cd /tmp && oras push --ca-file /etc/l8s-registry/ca.crt --username l8s-push --password-stdin "\$record:pending" record.txt revision.txt'
 
   - it: keeps the push container's record and scratch files off every volume the download, which runs downloaded code, can write
     template: download.yaml
@@ -581,7 +599,7 @@ tests:
           value:
             - apiGroups: [l8s.lemonade-server.ai]
               resources: [models/status]
-              resourceNames: [lemonade-gemma-3-4b-eebda62e, lemonade-qwen3-0.6b-884e502f]
+              resourceNames: [lemonade-gemma-3-4b-762c3b81, lemonade-qwen3-0.6b-2c8d34df]
               verbs: [get, patch]
 
   - it: gives the status Job small, fixed resources
@@ -626,8 +644,8 @@ tests:
       - equal:
           path: data["available.txt"]
           value: |
-            lemonade-qwen3-0.6b-884e502f l8s/models/unsloth/qwen3-0.6b-gguf:dd0ee1365fb27a27ab9c1eb76655b355484309cf8acbaa40158f15e92715741a
-            lemonade-gemma-3-4b-eebda62e l8s/models/ggml-org/gemma-3-4b-it-gguf:6176ede393d7d06d2a32cc165763981377c151f3e0ea1ddc957c404ee2118597
+            lemonade-qwen3-0.6b-2c8d34df l8s/models/unsloth/qwen3-0.6b-gguf:dd0ee1365fb27a27ab9c1eb76655b355484309cf8acbaa40158f15e92715741a
+            lemonade-gemma-3-4b-762c3b81 l8s/models/ggml-org/gemma-3-4b-it-gguf:6176ede393d7d06d2a32cc165763981377c151f3e0ea1ddc957c404ee2118597
 
   - it: gives zot a ServiceAccount of its own with no token
     template: registry.yaml

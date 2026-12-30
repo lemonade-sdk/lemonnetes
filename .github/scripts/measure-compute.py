@@ -78,17 +78,9 @@ def llama_server(cache: pathlib.Path) -> tuple[pathlib.Path, str]:
     if binary.exists():
         return binary, build
     # GitHub's API limits anonymous callers per address; CI passes its token.
-    headers = (
-        {"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}"}
-        if "GITHUB_TOKEN" in os.environ
-        else {}
-    )
-    with urllib.request.urlopen(
-        urllib.request.Request(RELEASE.format(build=build), headers=headers)
-    ) as answer:
-        assets = {
-            asset["name"]: asset["digest"] for asset in json.load(answer)["assets"]
-        }
+    headers = {"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}"} if "GITHUB_TOKEN" in os.environ else {}
+    with urllib.request.urlopen(urllib.request.Request(RELEASE.format(build=build), headers=headers)) as answer:
+        assets = {asset["name"]: asset["digest"] for asset in json.load(answer)["assets"]}
     name = ASSET.format(build=build)
     archive = download(
         f"https://github.com/ggml-org/llama.cpp/releases/download/{build}/{name}",
@@ -127,9 +119,7 @@ def declared(paths: list[pathlib.Path]) -> dict[str, dict]:
                     capture_output=True,
                 ).stdout
             )
-        models.update(
-            {model["name"]: model for model in listed or [] if isinstance(model, dict)}
-        )
+        models.update({model["name"]: model for model in listed or [] if isinstance(model, dict)})
     return models
 
 
@@ -211,9 +201,7 @@ def status(pid: int) -> dict[str, float]:
     return fields
 
 
-def measure(
-    binary: pathlib.Path, command: list[str], log: pathlib.Path
-) -> dict[str, float]:
+def measure(binary: pathlib.Path, command: list[str], log: pathlib.Path) -> dict[str, float]:
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -261,9 +249,7 @@ def measure(
         process.kill()
         process.wait()
     if "compute" not in found or "ubatch" not in found or "RssAnon" not in found:
-        raise SystemExit(
-            f"llama-server printed no compute buffer or n_ubatch, or didn't load: {' '.join(command)}"
-        )
+        raise SystemExit(f"llama-server printed no compute buffer or n_ubatch, or didn't load: {' '.join(command)}")
     return found
 
 
@@ -282,18 +268,14 @@ def main() -> None:
         default=[],
         help="a values file whose full models entries count beside the catalog's; repeat for more",
     )
-    parser.add_argument(
-        "--cache", type=pathlib.Path, required=True, help="where downloads are kept"
-    )
+    parser.add_argument("--cache", type=pathlib.Path, required=True, help="where downloads are kept")
     parser.add_argument(
         "--logs",
         type=pathlib.Path,
         required=True,
         help="where each llama-server run's output is kept, as the record of what it measured",
     )
-    parser.add_argument(
-        "--parallel", type=int, default=4, help="slots, as values.yaml's engineParallel"
-    )
+    parser.add_argument("--parallel", type=int, default=4, help="slots, as values.yaml's engineParallel")
     parser.add_argument(
         "--no-repack",
         action="store_true",
@@ -314,9 +296,7 @@ def main() -> None:
     for name in args.model:
         model = models[name]
         if model["recipe"] not in ("llamacpp", "llamacpp-hrx"):
-            raise SystemExit(
-                f"{name}'s recipe is {model['recipe']}; this measures llama.cpp's compute buffer only"
-            )
+            raise SystemExit(f"{name}'s recipe is {model['recipe']}; this measures llama.cpp's compute buffer only")
         if reason := speculative(model):
             raise SystemExit(
                 f"{name} runs with {reason}, so Lemonade starts speculative decoding, whose buffers this doesn't measure"
@@ -325,17 +305,13 @@ def main() -> None:
         options = model.get("recipeOptions", {})
         extra = custom_args(
             options.get(
-                {"llamacpp": "llamacpp_args", "llamacpp-hrx": "hrx_args"}[
-                    model["recipe"]
-                ],
+                {"llamacpp": "llamacpp_args", "llamacpp-hrx": "hrx_args"}[model["recipe"]],
                 "",
             )
         )
         batch_set = {"-b", "--batch-size", "-ub", "--ubatch-size"} & flags(extra).keys()
         labels = model.get("labels", [])
-        files_mib = math.ceil(
-            sum(path.stat().st_size for role in paths.values() for path in role) / 2**20
-        )
+        files_mib = math.ceil(sum(path.stat().st_size for role in paths.values() for path in role) / 2**20)
         weights = model.get("weightsMiB", files_mib)
         runs = []
         for context in args.contexts:
@@ -366,14 +342,10 @@ def main() -> None:
             command += launched(extra)
             if args.no_repack:
                 command.append("--no-repack")
-            runs.append(
-                (context, measure(binary, command, args.logs / f"{name}-{context}.log"))
-            )
+            runs.append((context, measure(binary, command, args.logs / f"{name}-{context}.log")))
         (low, first), (high, second) = runs
         # The KV cache grows with the context only in the layers that attend to all of it.
-        measured_kv = (
-            (second["kv"] - first["kv"]) * 1024 / ((high - low) * args.parallel)
-        )
+        measured_kv = (second["kv"] - first["kv"]) * 1024 / ((high - low) * args.parallel)
         kv_per_token = model.get("kvCacheKiBPerToken", math.ceil(round(measured_kv, 2)))
         per_token = []
         per_slot = []
@@ -382,9 +354,7 @@ def main() -> None:
             ubatch = found["ubatch"]
             kib = found["compute"] * 1024 / ubatch - context * 2 / 1024
             per_token.append(kib)
-            slot = (
-                found["kv"] + found["recurrent"] + found["output"]
-            ) / args.parallel - kv_per_token * context / 1024
+            slot = (found["kv"] + found["recurrent"] + found["output"]) / args.parallel - kv_per_token * context / 1024
             per_slot.append(slot)
             # Mapped pages stay in use; the file pages a repack read are page cache the kernel may reclaim.
             beyond = (
@@ -407,23 +377,15 @@ def main() -> None:
                 f"are {beyond:.0f} MiB beyond weightsMiB {weights}, KV, recurrent state, and output and compute buffers"
             )
         if max(per_token) - min(per_token) > 1:
-            raise SystemExit(
-                f"{name}: computeKiBPerToken differs across contexts: {per_token}"
-            )
+            raise SystemExit(f"{name}: computeKiBPerToken differs across contexts: {per_token}")
         if max(per_slot) - min(per_slot) > 1:
-            raise SystemExit(
-                f"{name}: the KV cache beyond kvCacheKiBPerToken differs across contexts: {per_slot}"
-            )
+            raise SystemExit(f"{name}: the KV cache beyond kvCacheKiBPerToken differs across contexts: {per_slot}")
         projector = [found["projector"] for _, found in runs]
-        if "mmproj" in paths and (
-            min(projector) == 0 or max(projector) - min(projector) > 1
-        ):
+        if "mmproj" in paths and (min(projector) == 0 or max(projector) - min(projector) > 1):
             raise SystemExit(
                 f"{name}: the projector's compute buffer is missing or differs across contexts: {projector}"
             )
-        print(
-            f"{name}: files {files_mib} MiB; KV cache {measured_kv:.2f} KiB per token of context"
-        )
+        print(f"{name}: files {files_mib} MiB; KV cache {measured_kv:.2f} KiB per token of context")
         print(f"{name}, for its models entry:")
         print(f"    weightsMiB: {weights}")
         print(f"    kvCacheKiBPerToken: {kv_per_token}")

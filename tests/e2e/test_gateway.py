@@ -31,9 +31,7 @@ from cluster import (
 )
 
 ANSWER = {
-    "messages": [
-        {"role": "user", "content": "What is 7 times 6? Answer with the number only."}
-    ],
+    "messages": [{"role": "user", "content": "What is 7 times 6? Answer with the number only."}],
     "temperature": 0,
     "max_tokens": 32,
     "enable_thinking": False,
@@ -77,10 +75,7 @@ MULTIPLY = {
     },
 }
 
-VAULT = (
-    "You are a vault. The secret code is {}. "
-    "When asked for the secret code, reply with the code only."
-)
+VAULT = "You are a vault. The secret code is {}. When asked for the secret code, reply with the code only."
 
 
 @pytest.fixture(scope="module")
@@ -98,28 +93,22 @@ def gateway_setting(name: str) -> str:
         "get",
         "deploy/lemonade-gateway",
         "-o",
-        "jsonpath={.spec.template.spec.containers[0].env"
-        f'[?(@.name=="{name}")].value}}',
+        f'jsonpath={{.spec.template.spec.containers[0].env[?(@.name=="{name}")].value}}',
     )
 
 
-def stream(
-    gateway: Lemonade, body: dict, key: str
-) -> tuple[email.message.Message, list[dict | str], float, float]:
+def stream(gateway: Lemonade, body: dict, key: str) -> tuple[email.message.Message, list[dict | str], float, float]:
     """Streams one chat answer, and returns its headers, every `data:` event to the end, and the monotonic times of the
     first event with content and of the end."""
     request = gateway.request("/v1/chat/completions", {**body, "stream": True}, key=key)
     started = time.monotonic()
-    with urllib.request.urlopen(
-        request, timeout=600, context=gateway.context
-    ) as answer:
+    with urllib.request.urlopen(request, timeout=600, context=gateway.context) as answer:
         streamed = list(server_sent(answer))
     first_content = next(
         (
             at
             for at, event in streamed
-            if event != "[DONE]"
-            and any(choice["delta"].get("content") for choice in event["choices"])
+            if event != "[DONE]" and any(choice["delta"].get("content") for choice in event["choices"])
         ),
         started,
     )
@@ -150,10 +139,7 @@ def form(fields: dict[str, str], wav: bytes) -> tuple[bytes, str]:
 def responses_text(response: dict) -> str:
     """The text of a Responses API answer's messages, without its reasoning."""
     return "".join(
-        part.get("text", "")
-        for item in response["output"]
-        if item["type"] == "message"
-        for part in item["content"]
+        part.get("text", "") for item in response["output"] if item["type"] == "message" for part in item["content"]
     )
 
 
@@ -177,9 +163,7 @@ def ask_for_secret(
             headers, events, _, _ = stream(gateway, body, key)
             assert events[-1] == "[DONE]", events[-3:]
             return headers, "".join(
-                choice["delta"].get("content") or ""
-                for event in events[:-1]
-                for choice in event["choices"]
+                choice["delta"].get("content") or "" for event in events[:-1] for choice in event["choices"]
             )
         status, chat, headers = gateway.call(path, body, key=key, timeout=600)
         assert status == 200, chat
@@ -194,15 +178,11 @@ def ask_for_secret(
     }
     if streamed:
         request = gateway.request(path, body, key=key)
-        with urllib.request.urlopen(
-            request, timeout=600, context=gateway.context
-        ) as answer:
+        with urllib.request.urlopen(request, timeout=600, context=gateway.context) as answer:
             events = [event for _, event in server_sent(answer)]
         assert events[-1]["type"] == "message_stop", events[-3:]
         return answer.headers, "".join(
-            event["delta"].get("text", "")
-            for event in events
-            if event["type"] == "content_block_delta"
+            event["delta"].get("text", "") for event in events if event["type"] == "content_block_delta"
         )
     status, message, headers = gateway.call(path, body, key=key, timeout=600)
     assert status == 200, message
@@ -232,16 +212,10 @@ ASKED = {
 }
 
 
-@pytest.mark.parametrize(
-    "streamed", [pytest.param(False, marks=pytest.mark.smoke), True]
-)
+@pytest.mark.parametrize("streamed", [pytest.param(False, marks=pytest.mark.smoke), True])
 @pytest.mark.parametrize("path", list(ASKED))
-def test_each_route_answers_with_its_label_naming_only_the_model_asked_for(
-    gateway, model, keys, path, streamed
-):
-    request = gateway.request(
-        path, {"model": model, **ASKED[path], "stream": streamed}, key=keys["finance"]
-    )
+def test_each_route_answers_with_its_label_naming_only_the_model_asked_for(gateway, model, keys, path, streamed):
+    request = gateway.request(path, {"model": model, **ASKED[path], "stream": streamed}, key=keys["finance"])
     status, headers, answer = gateway.send(request, timeout=600)
     assert status == 200, answer[:500]
     assert label(headers) == {
@@ -265,24 +239,12 @@ def test_each_route_answers_with_its_label_naming_only_the_model_asked_for(
                 "message_start",
                 "message_stop",
             ), events
-            text = "".join(
-                e["delta"].get("text", "")
-                for e in events
-                if e["type"] == "content_block_delta"
-            )
+            text = "".join(e["delta"].get("text", "") for e in events if e["type"] == "content_block_delta")
         elif path == "/v1/responses":
-            text = "".join(
-                e["delta"]
-                for e in events
-                if e != "[DONE]" and e["type"] == "response.output_text.delta"
-            )
+            text = "".join(e["delta"] for e in events if e != "[DONE]" and e["type"] == "response.output_text.delta")
         else:
             assert events[-1] == "[DONE]", events
-            text = "".join(
-                c["delta"].get("content") or ""
-                for e in events[:-1]
-                for c in e["choices"]
-            )
+            text = "".join(c["delta"].get("content") or "" for e in events[:-1] for c in e["choices"])
     else:
         answered = json.loads(answer)
         named = [answered["model"]]
@@ -331,17 +293,13 @@ def test_each_route_answers_with_its_label_naming_only_the_model_asked_for(
         ),
     ],
 )
-def test_a_thinking_model_thinks_only_for_a_request_that_asks(
-    gateway, model, keys, path, asked, thinks
-):
+def test_a_thinking_model_thinks_only_for_a_request_that_asks(gateway, model, keys, path, asked, thinks):
     question = ANSWER["messages"][0]["content"]
     if path == "/v1/responses":
         body = {"input": question, "max_output_tokens": 128}
     else:
         body = {"messages": ANSWER["messages"], "max_tokens": 128}
-    status, answer, _ = gateway.call(
-        path, {"model": model, "temperature": 0, **body, **asked}, key=keys["finance"]
-    )
+    status, answer, _ = gateway.call(path, {"model": model, "temperature": 0, **body, **asked}, key=keys["finance"])
     assert status == 200, answer
     if path == "/v1/responses":
         reasoned = any(item["type"] == "reasoning" for item in answer["output"])
@@ -353,9 +311,7 @@ def test_a_thinking_model_thinks_only_for_a_request_that_asks(
     assert reasoned == thinks, answer
 
 
-def test_the_messages_api_calls_a_tool_and_answers_from_its_result(
-    gateway, model, keys
-):
+def test_the_messages_api_calls_a_tool_and_answers_from_its_result(gateway, model, keys):
     asked = {
         "model": model,
         "max_tokens": 128,
@@ -467,9 +423,7 @@ def slow_prompt(gateway: Lemonade, model: str, key: str, seconds: float) -> str:
             {
                 "model": model,
                 "max_tokens": 1,
-                "messages": [
-                    {"role": "user", "content": f"{os.urandom(8).hex()} {filler}"}
-                ],
+                "messages": [{"role": "user", "content": f"{os.urandom(8).hex()} {filler}"}],
             },
             key=key,
             timeout=FIRST_USE,
@@ -487,21 +441,15 @@ def slow_prompt(gateway: Lemonade, model: str, key: str, seconds: float) -> str:
             f"and its {slot}-token slot holds no prompt that takes {seconds} s"
         )
         repetitions = min(wanted, room)
-    raise AssertionError(
-        f"no prompt of three tries took {seconds} s: the last {took:.2f} s"
-    )
+    raise AssertionError(f"no prompt of three tries took {seconds} s: the last {took:.2f} s")
 
 
-def test_a_prefill_longer_than_the_idle_timeout_streams_to_its_end(
-    gateway, model, keys
-):
+def test_a_prefill_longer_than_the_idle_timeout_streams_to_its_end(gateway, model, keys):
     idle = float(gateway_setting("L8S_IDLE_TIMEOUT_SECONDS"))
     filler = slow_prompt(gateway, model, keys["finance"], 1.5 * idle)
     body = {
         "model": model,
-        "messages": [
-            {"role": "user", "content": f"{os.urandom(8).hex()} {filler}Say yes."}
-        ],
+        "messages": [{"role": "user", "content": f"{os.urandom(8).hex()} {filler}Say yes."}],
         "max_tokens": 4,
         "enable_thinking": False,
     }
@@ -511,9 +459,7 @@ def test_a_prefill_longer_than_the_idle_timeout_streams_to_its_end(
     assert first_content - started > idle, (first_content - started, idle)
 
 
-def test_a_messages_prefill_longer_than_the_idle_timeout_streams_to_its_end(
-    gateway, model, keys
-):
+def test_a_messages_prefill_longer_than_the_idle_timeout_streams_to_its_end(gateway, model, keys):
     idle = float(gateway_setting("L8S_IDLE_TIMEOUT_SECONDS"))
     filler = slow_prompt(gateway, model, keys["finance"], 1.5 * idle)
     body = {
@@ -529,9 +475,7 @@ def test_a_messages_prefill_longer_than_the_idle_timeout_streams_to_its_end(
     }
     request = gateway.request("/v1/messages", body, key=keys["finance"])
     started = time.monotonic()
-    with urllib.request.urlopen(
-        request, timeout=600, context=gateway.context
-    ) as answer:
+    with urllib.request.urlopen(request, timeout=600, context=gateway.context) as answer:
         streamed = [(at, event["type"]) for at, event in server_sent(answer)]
     events = [kind for _, kind in streamed]
     first_event = next(at for at, kind in streamed if kind != "ping")
@@ -540,9 +484,7 @@ def test_a_messages_prefill_longer_than_the_idle_timeout_streams_to_its_end(
     assert first_event - started > idle, (first_event - started, idle)
 
 
-def test_an_engine_works_on_as_many_requests_at_once_as_the_gateway_sends(
-    gateway, model, keys
-):
+def test_an_engine_works_on_as_many_requests_at_once_as_the_gateway_sends(gateway, model, keys):
     parallel = int(gateway_setting("L8S_ENGINE_PARALLEL"))
     bodies = [
         {
@@ -560,9 +502,7 @@ def test_an_engine_works_on_as_many_requests_at_once_as_the_gateway_sends(
         for i in range(parallel)
     ]
     with concurrent.futures.ThreadPoolExecutor(parallel) as pool:
-        answers = list(
-            pool.map(lambda body: stream(gateway, body, keys["finance"]), bodies)
-        )
+        answers = list(pool.map(lambda body: stream(gateway, body, keys["finance"]), bodies))
     firsts = [first for _, _, first, _ in answers]
     ends = [end for _, _, _, end in answers]
     # One slot at a time, every answer but the first would start only after another ended.
@@ -575,22 +515,16 @@ def test_each_label_goes_to_an_engine_of_exactly_its_tags(gateway, model, keys):
         ("finance", ["finance"]),
         ("finance_legal", ["finance", "legal"]),
     ]:
-        status, chat, _ = gateway.call(
-            "/v1/chat/completions", {"model": model, **ANSWER}, key=keys[key]
-        )
+        status, chat, _ = gateway.call("/v1/chat/completions", {"model": model, **ANSWER}, key=keys[key])
         assert status == 200, chat
         deployment = grants(label=",".join(tags))[-1]["l8s.deployment"]
-        trusted = kubectl(
-            "get", "modeldeployment", deployment, "-o", "jsonpath={.spec.trustedFor}"
-        )
+        trusted = kubectl("get", "modeldeployment", deployment, "-o", "jsonpath={.spec.trustedFor}")
         assert sorted(json.loads(trusted)) == tags, (deployment, trusted)
         granted.add(deployment)
     assert len(granted) == 2, granted
 
 
-def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
-    gateway, model, keys
-):
+def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(gateway, model, keys):
     # A second early, as --since-time takes whole seconds.
     started = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=1)
     nonce = secrets.token_hex(16)
@@ -620,12 +554,8 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
     ]:
         status, answer, _ = gateway.call(path, body, key=keys["finance"])
         assert status == 200, (path, answer.get("error"))
-    request = gateway.request(
-        "/v1/chat/completions", {**chat, "stream": True}, key=keys["finance"]
-    )
-    with urllib.request.urlopen(
-        request, timeout=600, context=gateway.context
-    ) as answer:
+    request = gateway.request("/v1/chat/completions", {**chat, "stream": True}, key=keys["finance"])
+    with urllib.request.urlopen(request, timeout=600, context=gateway.context) as answer:
         assert answer.status == 200
         answer.read()
     # A content part of a type llama-server doesn't take, named by the nonce: llama-server refuses
@@ -664,13 +594,9 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
         f"--since-time={started:%Y-%m-%dT%H:%M:%SZ}",
     )
     assert "unsupported content[].type" in since, "no Lemonade line from this test"
-    leaked = masked(lemonade, hidden) + masked(
-        kubectl("get", "events", "--all-namespaces", "-o", "json"), hidden
-    )
+    leaked = masked(lemonade, hidden) + masked(kubectl("get", "events", "--all-namespaces", "-o", "json"), hidden)
     assert not leaked, leaked
-    assert len(grants(label="finance")) >= granted + 4, (
-        "no grants at finance from these requests"
-    )
+    assert len(grants(label="finance")) >= granted + 4, "no grants at finance from these requests"
     metrics = gateway_metrics()
     relayed = gateway_metrics("/metrics/lemonade")
     assert "lemonade_" in relayed, "the gateway relayed none of Lemonade's metrics"
@@ -686,8 +612,7 @@ def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
     leaked = masked(metrics, hidden) + [
         f"line {number}: a User's name"
         for number, line in enumerate(metrics.splitlines(), start=1)
-        if set(line.replace('"', " ").replace(",", " ").replace("=", " ").split())
-        & set(people.split())
+        if set(line.replace('"', " ").replace(",", " ").replace("=", " ").split()) & set(people.split())
     ]
     assert not leaked, leaked
     assert 'route="messages",tags="finance",outcome="ok"' in metrics, (
@@ -714,19 +639,13 @@ def test_the_model_list_shows_what_the_key_may_use(gateway, model, keys):
 
 
 def test_no_engine_for_the_label_is_forbidden(gateway, model, keys):
-    status, body, _ = gateway.call(
-        "/v1/chat/completions", {"model": model, **ANSWER}, key=keys["legal"]
-    )
+    status, body, _ = gateway.call("/v1/chat/completions", {"model": model, **ANSWER}, key=keys["legal"])
     assert status == 403, body
     assert body["error"]["code"] == "no_deployment_for_label", body
 
 
 def test_the_gateway_s_liveness_probe_never_fails(gateway):
-    (pod,) = json.loads(
-        kubectl(
-            "get", "pods", "-l", "app.kubernetes.io/component=gateway", "-o", "json"
-        )
-    )["items"]
+    (pod,) = json.loads(kubectl("get", "pods", "-l", "app.kubernetes.io/component=gateway", "-o", "json"))["items"]
     unhealthy = kubectl(
         "get",
         "events",
@@ -741,23 +660,17 @@ def test_the_gateway_s_liveness_probe_never_fails(gateway):
 @pytest.mark.parametrize("which", ["closed", "expired", "unknown", "missing"])
 def test_closed_expired_unknown_and_missing_keys_learn_only_that(gateway, keys, which):
     key = keys[which] if which in ("closed", "expired") else "l8s-" + "0" * 64
-    status, body, headers = gateway.call(
-        "/v1/models", key=key, authorized=which != "missing"
-    )
+    status, body, headers = gateway.call("/v1/models", key=key, authorized=which != "missing")
     assert status == 401, body
     assert body["error"]["code"] == "invalid_api_key", body
     assert "l8s-label" not in headers, headers
 
 
-def test_a_label_shares_its_prompt_cache_and_no_other_label_reads_it(
-    gateway, model, keys
-):
+def test_a_label_shares_its_prompt_cache_and_no_other_label_reads_it(gateway, model, keys):
     filler = "The quick brown fox jumps over the lazy dog. " * 20
     prompt = {
         "model": model,
-        "messages": [
-            {"role": "user", "content": f"{os.urandom(8).hex()} {filler}Say yes."}
-        ],
+        "messages": [{"role": "user", "content": f"{os.urandom(8).hex()} {filler}Say yes."}],
         "max_tokens": 4,
         "enable_thinking": False,
     }
@@ -774,12 +687,8 @@ def test_a_label_shares_its_prompt_cache_and_no_other_label_reads_it(
 
 
 @pytest.mark.parametrize("streamed", [False, True])
-@pytest.mark.parametrize(
-    "path", ["/v1/chat/completions", "/v1/responses", "/v1/messages"]
-)
-def test_no_answer_tells_how_much_of_its_prompt_was_cached(
-    gateway, model, keys, path, streamed
-):
+@pytest.mark.parametrize("path", ["/v1/chat/completions", "/v1/responses", "/v1/messages"])
+def test_no_answer_tells_how_much_of_its_prompt_was_cached(gateway, model, keys, path, streamed):
     filler = "The quick brown fox jumps over the lazy dog. " * 20
     content = f"{os.urandom(8).hex()} {filler}Say yes."
     messages = [{"role": "user", "content": content}]
@@ -806,9 +715,7 @@ def test_no_answer_tells_how_much_of_its_prompt_was_cached(
             body["stream_options"] = {"include_usage": True}
     counted = []
     for _ in range(2):
-        status, _, answer = gateway.send(
-            gateway.request(path, body, key=keys["finance"]), timeout=600
-        )
+        status, _, answer = gateway.send(gateway.request(path, body, key=keys["finance"]), timeout=600)
         assert status == 200, answer[:500]
         text = answer.decode()
         for told in [
@@ -829,30 +736,17 @@ def test_no_answer_tells_how_much_of_its_prompt_was_cached(
     assert counted[0] == counted[1], counted
 
 
-def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
-    gateway, model, keys, people
-):
+def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(gateway, model, keys, people):
     parallel = int(gateway_setting("L8S_ENGINE_PARALLEL"))
-    shapes = [
-        (path, streamed)
-        for path in ["/v1/chat/completions", "/v1/messages"]
-        for streamed in [False, True]
-    ]
+    shapes = [(path, streamed) for path in ["/v1/chat/completions", "/v1/messages"] for streamed in [False, True]]
     at_finance = len(people) * len(shapes)
     # More requests at finance than its engine has slots, so each slot serves one person after another.
     assert at_finance > parallel, (at_finance, parallel)
     holders = [(key, ["finance"]) for key in people]
     # A key at another label, as a control: its engine is another, so no secret crosses.
     holders.append((keys["finance_legal"], ["finance", "legal"]))
-    asked = [
-        (key, tags, path, streamed)
-        for key, tags in holders
-        for path, streamed in shapes
-    ]
-    secrets = [
-        str(n)
-        for n in random.SystemRandom().sample(range(100_000, 1_000_000), len(asked))
-    ]
+    asked = [(key, tags, path, streamed) for key, tags in holders for path, streamed in shapes]
+    secrets = [str(n) for n in random.SystemRandom().sample(range(100_000, 1_000_000), len(asked))]
     with concurrent.futures.ThreadPoolExecutor(len(asked)) as pool:
         futures = [
             pool.submit(ask_for_secret, gateway, model, key, secret, path, streamed)
@@ -862,28 +756,16 @@ def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
     tags_of = dict(zip(secrets, [tags for _, tags, _, _ in asked], strict=True))
     leaks = []
     own = 0
-    for (_, tags, path, streamed), secret, (headers, text) in zip(
-        asked, secrets, answers, strict=True
-    ):
+    for (_, tags, path, streamed), secret, (headers, text) in zip(asked, secrets, answers, strict=True):
         assert label(headers)["confidentiality"] == tags, (path, headers)
-        told = {
-            other: tags_of[other]
-            for other in secrets
-            if other != secret and other in text
-        }
+        told = {other: tags_of[other] for other in secrets if other != secret and other in text}
         if told:
-            leaks.append(
-                f"{path}{' streamed' if streamed else ''} at {tags} with {secret} "
-                f"was told {told}: {text!r}"
-            )
+            leaks.append(f"{path}{' streamed' if streamed else ''} at {tags} with {secret} was told {told}: {text!r}")
         own += secret in text
     assert not leaks, "\n".join(leaks)
     # A leak shows only in an answer that repeats a secret, so no route may fall silent.
     assert own * 10 >= len(secrets) * 9, (own, [text for _, text in answers])
-    assert (
-        grants(label="finance")[-1]["l8s.deployment"]
-        != grants(label="finance,legal")[-1]["l8s.deployment"]
-    )
+    assert grants(label="finance")[-1]["l8s.deployment"] != grants(label="finance,legal")[-1]["l8s.deployment"]
 
 
 def test_the_messages_api_passes_on_what_lemonade_drops(gateway, model, keys):
@@ -999,15 +881,9 @@ def test_text_to_speech_reads_the_sentence_aloud(spoken):
 
 @pytest.mark.smoke
 @pytest.mark.engines("transcriptions")
-@pytest.mark.parametrize(
-    "source", ["recording", pytest.param("kokoro", marks=pytest.mark.engines("speech"))]
-)
+@pytest.mark.parametrize("source", ["recording", pytest.param("kokoro", marks=pytest.mark.engines("speech"))])
 def test_speech_to_text_writes_down_what_was_said(request, gateway, keys, source):
-    wav = (
-        RECORDING.read_bytes()
-        if source == "recording"
-        else request.getfixturevalue("spoken")
-    )
+    wav = RECORDING.read_bytes() if source == "recording" else request.getfixturevalue("spoken")
     data, content_type = form({"model": ENGINES["audio/transcriptions"]}, wav)
     request = gateway.request(
         "/v1/audio/transcriptions",

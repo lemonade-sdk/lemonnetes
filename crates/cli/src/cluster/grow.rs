@@ -80,8 +80,7 @@ pub fn values_of(files: &[PathBuf]) -> Result<Value, String> {
     let mut values = Value::Object(Map::new());
     for file in files {
         let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-        let given: Value =
-            serde_saphyr::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
+        let given: Value = serde_saphyr::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?;
         if !given.is_null() {
             merge(&mut values, given);
         }
@@ -105,14 +104,7 @@ fn host_of(registry: &str) -> &str {
 pub fn all_values(settings: &Settings) -> Result<Value, String> {
     serde_json::from_str(&helm_output(
         settings,
-        &[
-            "get",
-            "values",
-            &settings.release,
-            "--all",
-            "--output",
-            "json",
-        ],
+        &["get", "values", &settings.release, "--all", "--output", "json"],
     )?)
     .map_err(|e| e.to_string())
 }
@@ -188,10 +180,7 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
     }
     let switch = !has_hosts(&current);
     if !switch && joined.labels.is_empty()
-        || switch
-            && joined.labels.is_empty()
-            && named.is_empty()
-            && options.several_hosts == SeveralHosts::No
+        || switch && joined.labels.is_empty() && named.is_empty() && options.several_hosts == SeveralHosts::No
     {
         return Ok(None);
     }
@@ -219,11 +208,7 @@ pub async fn grow(options: &Options, settings: &Settings) -> Result<Option<Grow>
     let clients = given
         .pointer("/registry/clients")
         .or_else(|| current.pointer("/registry/clients"))
-        .filter(|clients| {
-            clients
-                .as_array()
-                .is_some_and(|clients| !clients.is_empty())
-        });
+        .filter(|clients| clients.as_array().is_some_and(|clients| !clients.is_empty()));
     // With --no-k3s, the cluster isn't this host's K3s, so its registries.yaml, if any, isn't the cluster's.
     let here = (!options.no_k3s)
         .then(|| crate::host::registry::read_root(REGISTRIES))
@@ -277,10 +262,7 @@ fn server_values(
     if let Some(registry) = &registries {
         values.insert("registry".to_owned(), registry_values(registry, clients)?);
         // Hosts that joined pull from the port registries.yaml names, an earlier release's default among them.
-        if let Some(port) = registry
-            .rsplit_once(':')
-            .and_then(|(_, port)| port.parse::<u16>().ok())
-        {
+        if let Some(port) = registry.rsplit_once(':').and_then(|(_, port)| port.parse::<u16>().ok()) {
             zot.insert("service".to_owned(), json!({"nodePort": port}));
         }
     }
@@ -367,11 +349,7 @@ async fn registry_tls(
 fn kind_of(current: &Value, given: &Value, sysfs: &Path, here: bool) -> Result<Value, String> {
     let mut values = current.clone();
     merge(&mut values, given.clone());
-    let backend = match values
-        .get("backend")
-        .and_then(Value::as_str)
-        .unwrap_or("vulkan")
-    {
+    let backend = match values.get("backend").and_then(Value::as_str).unwrap_or("vulkan") {
         "auto" if here => Report::this(sysfs, None).backend,
         "auto" => {
             return Err("the release's backend is auto, which a host kind can't name, and with --no-k3s l8s can't read the server's hardware: set backend to vulkan or cpu in a values file, or switch on the K3s server".to_owned());
@@ -382,11 +360,9 @@ fn kind_of(current: &Value, given: &Value, sysfs: &Path, here: bool) -> Result<V
         .get("devices")
         .cloned()
         .unwrap_or_else(|| json!({"amd.com/gpu": 1}));
-    let gpus = devices.as_object().is_some_and(|devices| {
-        devices
-            .values()
-            .any(|count| count.as_u64().unwrap_or(0) > 0)
-    });
+    let gpus = devices
+        .as_object()
+        .is_some_and(|devices| devices.values().any(|count| count.as_u64().unwrap_or(0) > 0));
     // A host with no GPU, as l8s join reports one, so such hosts share the kind.
     if backend == "cpu" || !gpus {
         return Ok(json!({"cpu": {"backend": "cpu", "devices": null}}));
@@ -417,8 +393,7 @@ fn kind_of(current: &Value, given: &Value, sysfs: &Path, here: bool) -> Result<V
 /// `namespace`, signed by the CA in `dir`.
 pub fn tls_secret(dir: &Path, host: &str, namespace: &str) -> Result<Vec<u8>, String> {
     let (cert, key) = certificate(dir, host, namespace)?;
-    let ca = fs::read_to_string(dir.join(CA_CERT))
-        .map_err(|e| format!("{}: {e}", dir.join(CA_CERT).display()))?;
+    let ca = fs::read_to_string(dir.join(CA_CERT)).map_err(|e| format!("{}: {e}", dir.join(CA_CERT).display()))?;
     let secret = json!({
         "apiVersion": "v1",
         "kind": "Secret",
@@ -444,11 +419,7 @@ async fn server_of(client: kube::Client, given: &Value, current: &Value) -> Resu
 /// The K3s server's Node: the cluster's one control-plane Node, else its only Node.
 async fn server_node(client: kube::Client) -> Result<String, String> {
     let nodes: Api<Node> = Api::all(client);
-    let named = |list: Vec<Node>| -> Vec<String> {
-        list.into_iter()
-            .filter_map(|node| node.metadata.name)
-            .collect()
-    };
+    let named = |list: Vec<Node>| -> Vec<String> { list.into_iter().filter_map(|node| node.metadata.name).collect() };
     let servers = named(
         nodes
             .list(&ListParams::default().labels("node-role.kubernetes.io/control-plane"))
@@ -465,22 +436,14 @@ async fn server_node(client: kube::Client) -> Result<String, String> {
     );
     match (servers.as_slice(), all.as_slice()) {
         ([server], _) | ([], [server]) => Ok(server.clone()),
-        _ => Err(
-            "this cluster has no one server Node: set node, in your values, to the K3s server's"
-                .to_owned(),
-        ),
+        _ => Err("this cluster has no one server Node: set node, in your values, to the K3s server's".to_owned()),
     }
 }
 
 /// The steps that grow the release: the values l8s sets, Secret `REGISTRY_TLS` if it's needed, an
 /// upgrade that runs zot on one host, once zot is ready the server labeled a host of its kind, and
 /// the upgrade with your values.
-pub fn plan(
-    grow: &Grow,
-    options: &Options,
-    settings: &Settings,
-    version: Option<&str>,
-) -> Result<Plan, String> {
+pub fn plan(grow: &Grow, options: &Options, settings: &Settings, version: Option<&str>) -> Result<Plan, String> {
     let file = |name: &str, value: &Value, shown: String| {
         let path = settings.dirs.cache.join(name);
         let save = Step::Save {
@@ -517,11 +480,7 @@ pub fn plan(
             hosts,
             format!(
                 "hostKinds {}, of the hosts' hardware",
-                names
-                    .iter()
-                    .map(|name| name.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
+                names.iter().map(|name| name.as_str()).collect::<Vec<_>>().join(", ")
             ),
         );
         steps.push(write);
@@ -530,14 +489,7 @@ pub fn plan(
     if grow.switch {
         steps.push(yours);
         steps.extend(grow.tls.clone().map(Step::Kube));
-        steps.extend(
-            upgrade_with(
-                settings,
-                version,
-                ["-f".to_owned(), ours, "-f".to_owned(), first],
-            )?
-            .0,
-        );
+        steps.extend(upgrade_with(settings, version, ["-f".to_owned(), ours, "-f".to_owned(), first])?.0);
         steps.push(Step::Kube(Kube::StatefulSetReady {
             namespace: settings.namespace.clone(),
             name: "l8s-registry".to_owned(),
@@ -582,10 +534,7 @@ pub fn plan(
 /// Stops Lemonade for the devices a `ROCm` build takes just before `upgrade`'s Helm step, once no
 /// check before it can refuse, so a refusal leaves Lemonade serving.
 fn stop_before_helm(upgrade: &mut Vec<Step>, settings: &Settings) {
-    if let Some(helm) = upgrade
-        .iter()
-        .position(|step| matches!(step, Step::HelmUpgrade(_)))
-    {
+    if let Some(helm) = upgrade.iter().position(|step| matches!(step, Step::HelmUpgrade(_))) {
         upgrade.insert(
             helm,
             Step::Kube(Kube::ScaleToZero {
@@ -641,16 +590,11 @@ mod tests {
         let stop = at(|s| matches!(s, Step::Kube(Kube::ScaleToZero { .. })));
         assert!(at(|s| matches!(s, Step::Fits(_))) < stop, "{planned}");
         assert!(at(|s| matches!(s, Step::Release(_))) < stop, "{planned}");
-        assert_eq!(
-            stop + 1,
-            at(|s| matches!(s, Step::HelmUpgrade(_))),
-            "{planned}"
-        );
+        assert_eq!(stop + 1, at(|s| matches!(s, Step::HelmUpgrade(_))), "{planned}");
     }
 
     #[test]
-    fn a_host_serving_alone_becomes_a_kind_of_its_backend_devices_groups_gpu_memory_and_rocm_family()
-     {
+    fn a_host_serving_alone_becomes_a_kind_of_its_backend_devices_groups_gpu_memory_and_rocm_family() {
         let current = json!({"backend": "vulkan", "deviceGroups": [992], "gpuMemoryMiB": 64042});
         assert_eq!(
             kind_of(&current, &json!({}), Path::new("/absent"), true).unwrap(),
@@ -682,12 +626,8 @@ mod tests {
         assert_eq!(halo["vulkan"]["backend"], "vulkan", "{halo}");
         let cpu = kind_of(&auto, &json!({}), &fixtures.join("sysfs-cpu"), true).unwrap();
         assert_eq!(cpu, json!({"cpu": {"backend": "cpu", "devices": null}}));
-        let refused =
-            kind_of(&auto, &json!({}), &fixtures.join("sysfs-strix-halo"), false).unwrap_err();
-        assert!(
-            refused.contains("set backend to vulkan or cpu"),
-            "{refused}"
-        );
+        let refused = kind_of(&auto, &json!({}), &fixtures.join("sysfs-strix-halo"), false).unwrap_err();
+        assert!(refused.contains("set backend to vulkan or cpu"), "{refused}");
     }
 
     /// On every OS, the grow writes its files itself, running no install(1), which Windows lacks and
@@ -718,16 +658,12 @@ mod tests {
             removals: Removals::default(),
         };
         let plan = plan(&grow, &Options::default(), &settings, None).unwrap();
-        let saved = plan
-            .0
-            .iter()
-            .filter(|step| matches!(step, Step::Save { .. }))
-            .count();
+        let saved = plan.0.iter().filter(|step| matches!(step, Step::Save { .. })).count();
         assert_eq!(saved, 3, "{plan}");
         assert!(
-            plan.0
-                .iter()
-                .all(|step| !matches!(step, Step::Run(run) if run.argv.first().is_some_and(|program| program == "install"))),
+            plan.0.iter().all(
+                |step| !matches!(step, Step::Run(run) if run.argv.first().is_some_and(|program| program == "install"))
+            ),
             "{plan}"
         );
     }
@@ -757,18 +693,14 @@ mod tests {
         };
         assert!(!format!("{step:?} {step}").contains("PRIVATE KEY"));
         let secret: Value =
-            serde_json::from_slice(&tls_secret(&dir, "server.example.lan", "lemonade").unwrap())
-                .unwrap();
+            serde_json::from_slice(&tls_secret(&dir, "server.example.lan", "lemonade").unwrap()).unwrap();
         assert_eq!(
             secret["metadata"],
             json!({"name": REGISTRY_TLS, "namespace": "lemonade"})
         );
         for key in ["tls.crt", "tls.key", "ca.crt"] {
             assert!(
-                secret["stringData"][key]
-                    .as_str()
-                    .unwrap()
-                    .starts_with("-----BEGIN"),
+                secret["stringData"][key].as_str().unwrap().starts_with("-----BEGIN"),
                 "{key}"
             );
         }
@@ -781,16 +713,8 @@ mod tests {
         let values = json!({"settings": {"ctx_size": 8192}});
         assert!(!in_play(SeveralHosts::No, &values, &one));
         assert!(in_play(SeveralHosts::Yes, &values, &one));
-        assert!(in_play(
-            SeveralHosts::No,
-            &json!({"hostKinds": {"cpu": {}}}),
-            &one
-        ));
-        assert!(in_play(
-            SeveralHosts::No,
-            &values,
-            &json!({"hostKinds": {"cpu": {}}})
-        ));
+        assert!(in_play(SeveralHosts::No, &json!({"hostKinds": {"cpu": {}}}), &one));
+        assert!(in_play(SeveralHosts::No, &values, &json!({"hostKinds": {"cpu": {}}})));
     }
 
     #[test]
@@ -839,11 +763,7 @@ mod tests {
             "node: server\nzot: {enabled: true, pvc: {storage: 10Gi}}\nengines: [a]\n",
         )
         .unwrap();
-        fs::write(
-            &b,
-            "zot: {pvc: {storage: 20Gi}}\nengines: [b]\nhostKinds: {gpu: {}}\n",
-        )
-        .unwrap();
+        fs::write(&b, "zot: {pvc: {storage: 20Gi}}\nengines: [b]\nhostKinds: {gpu: {}}\n").unwrap();
         let values = values_of(&[a, b]).unwrap();
         assert_eq!(
             values,

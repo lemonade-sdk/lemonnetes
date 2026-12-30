@@ -35,7 +35,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              {{- include (ternary "l8s.gatewaySelectorLabels" "l8s.selectorLabels" .Values.gateway.enabled) . | nindent 14 }}
+              {{- include "l8s.selectorLabels" (list . (ternary "gateway" "lemonade" .Values.gateway.enabled)) | nindent 14 }}
       ports:
         - port: {{ ternary "https" "http" .Values.gateway.enabled }}
 ---

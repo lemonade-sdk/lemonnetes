@@ -1,6 +1,6 @@
 # Governance
 
-Lemonnetes lives in the [lemonade-sdk](https://github.com/lemonade-sdk) organization on GitHub, beside Lemonade, and follows [Lemonade's philosophy](https://github.com/lemonade-sdk/lemonade/blob/main/docs/dev/philosophy.md) and [AI content policy](https://github.com/lemonade-sdk/lemonade/blob/main/docs/dev/ai-content-policy.md).
+Lemonnetes lives in the [lemonade-sdk](https://github.com/lemonade-sdk) organization on GitHub, beside Lemonade, and follows [Lemonade's philosophy](https://github.com/lemonade-sdk/lemonade/blob/main/docs/dev/philosophy.md). It has an [AI policy](#ai-use) of its own.
 
 ## Roles
 
@@ -10,11 +10,21 @@ Lemonnetes lives in the [lemonade-sdk](https://github.com/lemonade-sdk) organiza
 
 ## Maintainers
 
-Lemonnetes has one maintainer today. Each maintainer is listed here with their name, GitHub account, contact, and affiliation, and updates their entry within 30 days of a change in affiliation.
+Maintained by [@hunhoffe](https://github.com/hunhoffe).
 
 ## Decisions
 
 Small changes are decided in their pull requests. Anything bigger, such as a new component or dependency, starts with an issue, as [CONTRIBUTING.md](CONTRIBUTING.md#issues-and-pull-requests) says. A design goes in an issue labeled `rfc:open-for-comment`, for discussion. Anyone may comment, and the maintainer decides, on the issue or pull request.
+
+## AI use
+
+The same rules hold for maintainers and contributors:
+
+- **AI is welcome.** Code and text written with AI tools are welcome here.
+- **Say so.** Add a `Co-Authored-By:` trailer to each commit an AI tool helped write, or say in the pull request or issue what it did.
+- **A person answers for it.** Every change has a named human author, who has read all of it and answers for it in review.
+- **Show it works.** Back every claim with the commands you ran and their results. Code passes the [tests](CONTRIBUTING.md#tests).
+- **Unchecked work is closed.** A pull request or issue with untested code, or with claims no one checked, is closed.
 
 ## Moving up
 

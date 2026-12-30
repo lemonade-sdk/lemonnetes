@@ -48,3 +48,21 @@ def test_powershell_gets_a_check_after_each_complete_statement(lines, checks):
     script = docs_blocks.checked(lines, "docs/guide.md", 1)
     checked_lines = re.findall(r"docs/guide\.md:(\d+) exited with", script)
     assert [int(n) for n in checked_lines] == checks, script
+
+
+def test_only_the_blueprints_a_job_runs_have_their_blocks_extracted():
+    extracted = set(
+        re.findall(
+            r"^    ([a-z-]+)\)$",
+            (ROOT / ".github/scripts/blueprint-blocks.sh").read_text(),
+            re.MULTILINE,
+        )
+    )
+    run = set(
+        re.findall(
+            r"^ +- playbook: ([a-z-]+)$",
+            (ROOT / ".github/workflows/check.yml").read_text(),
+            re.MULTILINE,
+        )
+    )
+    assert extracted == run

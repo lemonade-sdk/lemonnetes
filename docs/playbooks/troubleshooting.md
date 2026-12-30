@@ -71,6 +71,8 @@ kubectl -n kube-system get pods
 kubectl get node -o jsonpath='{.items[0].status.allocatable}'
 ```
 
+`Insufficient memory`, while `kubectl -n lemonade describe pod` shows a Lemonade pod with `PodResizePending` and reason `Deferred`, means a resize of Lemonade's memory waits, and Kubernetes counts it as taken. Control takes such a resize back, unless it was down then. Run `kubectl -n lemonade delete pod <that pod>`; its Deployment makes it again at the memory it starts with.
+
 ### An install, upgrade, or rollback fails on a hook
 
 `l8s logs download` says why, and [Declare models](models.md#declare-models) covers each failure. Lemonade keeps serving the previous models, unless the upgrade stopped it to install engine builds that need its devices.

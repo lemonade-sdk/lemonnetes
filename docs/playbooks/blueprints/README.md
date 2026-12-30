@@ -21,7 +21,7 @@ Each uses Qwen3-VL-8B-Instruct unless it says otherwise:
 - **[PDF to podcast](pdf-to-podcast.md)** turns a PDF into a podcast with two hosts, with kokoro-v1 for speech. It needs the internet once, and an image you build.
 - **[Preventative healthcare](preventative-healthcare.md)** drafts emails that invite patients to a screening.
 
-CI runs every playbook's steps as written, on kind on the CPU, in bash and then in PowerShell 7 on Linux ([when](../../../.github/CONTRIBUTING.md#the-install-steps-as-written)). Windows PowerShell 5.1 hasn't run them. AMD's other blueprints have no playbook yet ([#178](https://github.com/lemonade-sdk/lemonnetes/issues/178)): some need routes the gateway doesn't serve, and some run no LLM.
+CI runs every playbook's steps as written but PDF to podcast's, on kind on the CPU, in bash and then in PowerShell 7 on Linux ([when](../../../.github/CONTRIBUTING.md#the-install-steps-as-written)). Windows PowerShell 5.1 hasn't run them. AMD's other blueprints have no playbook yet ([#178](https://github.com/lemonade-sdk/lemonnetes/issues/178)): some need routes the gateway doesn't serve, and some run no LLM.
 
 ## What Lemonnetes hosts, and what it doesn't
 

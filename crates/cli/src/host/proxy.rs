@@ -61,20 +61,13 @@ impl Proxy {
             })
         };
         let https = url("HTTPS_PROXY")?;
-        let authority = https
-            .split_once("://")
-            .map_or(https.as_str(), |(_, rest)| rest);
+        let authority = https.split_once("://").map_or(https.as_str(), |(_, rest)| rest);
         let authority = authority.split('/').next().unwrap_or_default();
-        let host = authority
-            .rsplit_once('@')
-            .map_or(authority, |(_, host)| host);
+        let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
         let addresses = (host, 0)
             .to_socket_addrs()
             .or_else(|_| host.to_socket_addrs())
-            .map_or_else(
-                |_| Vec::new(),
-                |found| found.map(|address| address.ip()).collect(),
-            );
+            .map_or_else(|_| Vec::new(), |found| found.map(|address| address.ip()).collect());
         Some(Self {
             addresses,
             https,
@@ -166,12 +159,7 @@ impl Proxy {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        root_file(
-            K3S_PROXY_ENV,
-            "0600",
-            text,
-            format!("the proxy for K3s: {shown}"),
-        )
+        root_file(K3S_PROXY_ENV, "0600", text, format!("the proxy for K3s: {shown}"))
     }
 }
 
@@ -185,6 +173,5 @@ pub fn without_credentials(url: &str) -> Option<String> {
 
 /// `url` with any user information in it replaced, for a plan to print.
 pub fn redacted(url: &str) -> String {
-    without_credentials(url)
-        .map_or_else(|| url.to_owned(), |bare| bare.replacen("://", "://***@", 1))
+    without_credentials(url).map_or_else(|| url.to_owned(), |bare| bare.replacen("://", "://***@", 1))
 }
