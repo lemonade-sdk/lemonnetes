@@ -1244,7 +1244,7 @@ jobs:
           # The Deployment stays until its pods are gone; Helm's own --wait sometimes returns before then (helm/helm#32261).
           kubectl -n lemonade wait --for=delete deploy/lemonade --timeout=5m
           kubectl -n lemonade get pvc lemonade-models
-          helm install lemonade deploy/chart/lemonnetes --namespace lemonade --set devices=null --set backend=cpu --set gateway.enabled=false -f tests/e2e/models.yaml -f "$RUNNER_TEMP/slim.yaml"
+          helm install lemonade deploy/chart/lemonnetes --namespace lemonade --set devices=null --set backend=cpu --set gateway.enabled=false --set gateway.image=l8s-gateway:ci -f tests/e2e/models.yaml -f "$RUNNER_TEMP/slim.yaml"
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
           kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
           [ "$(kept)" = "$before" ] || { echo "::error::the reinstall downloaded $file again, where the volume kept it"; exit 1; }
@@ -2289,8 +2289,9 @@ jobs:
               with urllib.request.urlopen(request, context=context, timeout=30) as answer:
                   print(f"truststore reached the gateway: {answer.status}")
           except OSError as error:
-              print(f"truststore refused the gateway: {error}")
-              sys.exit(1)
+              print(f"truststore didn't reach the gateway: {error}")
+              # 3 for a certificate it refused, so other failures prove nothing about the certificate.
+              sys.exit(3 if isinstance(getattr(error, "reason", error), ssl.SSLCertVerificationError) else 1)
           EOF
           {
             cat <<'EOF'
@@ -2314,15 +2315,15 @@ jobs:
               'l8s key create --user alice' \
               'python -m pip install --quiet --require-hashes -r truststore.txt' \
               'l8s env | Invoke-Expression' \
-              'python truststore-check.py; $refused = $LASTEXITCODE; $LASTEXITCODE = 0' \
-              'if (-not $refused) { throw "truststore took the base release certificate, so this check proves nothing" }' \
               '$before = kubectl -n lemonade get secret lemonade-gateway-tls -o json | ConvertFrom-Json' \
+              '$ownCA = -not $before.data."ca.crt" -or $before.data."ca.crt" -eq $before.data."tls.crt"' \
+              'python truststore-check.py; $code = $LASTEXITCODE; $LASTEXITCODE = 0' \
+              'if (($ownCA -and $code -ne 3) -or (-not $ownCA -and $code -ne 0)) { throw "truststore exited $code on the base release, where its own CA should be refused (3) and a separate CA answered (0)" }' \
               "\$env:L8S_CHART = 'lemonnetes-$version.tgz'" \
               "Copy-Item '$build' \"\$env:LOCALAPPDATA\\Programs\\l8s\\l8s.exe\"" \
               "$upgrade" \
               "$load" \
               '$after = kubectl -n lemonade get secret lemonade-gateway-tls -o json | ConvertFrom-Json' \
-              '$ownCA = -not $before.data."ca.crt" -or $before.data."ca.crt" -eq $before.data."tls.crt"' \
               'if (-not $after.data."ca.crt" -or $after.data."ca.crt" -eq $after.data."tls.crt" -or ($ownCA -and $after.data."tls.crt" -eq $before.data."tls.crt")) { throw "the upgrade kept a certificate that is its own CA, or made one" }' \
               'python truststore-check.py' \
               'l8s key list' \
