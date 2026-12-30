@@ -1724,8 +1724,8 @@ jobs:
         env:
           DISABLE_AUTOUPDATER: "1"
           # The Windows x64 build of the Claude Code the workspace image pins, for Linux, in deploy/coder/claude-code/Dockerfile.
-          CLAUDE_CODE_VERSION: 2.1.334
-          CLAUDE_CODE_SHA256: b4b2b03ec6e746ee8c6a317b1b58d76066317213f3bbde13922eb82ff6f82618
+          CLAUDE_CODE_VERSION: 2.1.358
+          CLAUDE_CODE_SHA256: d1c090f2df26b29a0c4995e74ebaf5b69296809abbe0eafcc6fd5e0e2cdbba22
         run: |
           source .github/scripts/annotate-failures.sh "PowerShell steps"
           pinned=$(sed -n 's|.*/claude-code-linux-x64-\([0-9.]*[0-9]\)\.tgz.*|\1|p' deploy/coder/claude-code/Dockerfile)
