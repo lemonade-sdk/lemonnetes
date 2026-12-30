@@ -84,6 +84,22 @@ tests:
       - hasDocuments:
           count: 1
 
+  - it: leaves an NPU engine out of the GPU's memory, since FastFlowLM maps its model into host memory
+    template: deployment.yaml
+    set:
+      # The GPU's engine alone: 365, KV 112 KiB × 2,048 × 4 = 896, and engineOverheadMiB 1,536, plus 4 MiB of slots.
+      gpuMemoryMiB: 2801
+      devices: {amd.com/gpu: 1, devic.es/npu: 1}
+      models:
+        - Qwen3-0.6B-GGUF
+        - {name: qwen3-0.6b-FLM, recipe: flm, weightsMiB: 1000, kvCacheKiBPerToken: 112, computeMiB: 100, checkpoints: {main: {checkpoint: "qwen3:0.6b"}}}
+      engines:
+        - {name: gpu, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 2048}
+        - {name: npu, model: qwen3-0.6b-FLM, tags: [], ctxSize: 4096}
+    asserts:
+      - hasDocuments:
+          count: 1
+
   - it: checks nothing on the CPU
     template: deployment.yaml
     set:

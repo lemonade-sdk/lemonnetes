@@ -1011,6 +1011,27 @@ tests:
           value: "1536"
         template: configmap.yaml
 
+  - it: counts an NPU engine, whose model FastFlowLM maps into host memory, in the memory request beside a GPU
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: {amd.com/gpu: 1, devic.es/npu: 1}
+      deviceGroups: [992]
+      models:
+        - *qwen
+        - &flm {name: qwen3-0.6b-FLM, recipe: flm, weightsMiB: 1000, kvCacheKiBPerToken: 112, computeMiB: 100, checkpoints: {main: {checkpoint: "qwen3:0.6b"}}}
+      engines:
+        - {name: gpu, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+        - {name: npu, model: qwen3-0.6b-FLM, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+    asserts:
+      # 512, engineMemoryMiB 1,024 for the GPU's engine, and for the NPU's, its files 1,000 once, then its weights 1,000,
+      # KV 112 KiB × 4,096 × 4 = 1,792, and computeMiB 100.
+      - equal:
+          path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
+          value: "5428"
+        template: configmap.yaml
+
   - it: on the CPU, reads the model's own -ub however Lemonade reads it, quoted or after two spaces
     template: deployment.yaml
     set:

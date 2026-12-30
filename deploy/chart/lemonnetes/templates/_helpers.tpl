@@ -1151,7 +1151,8 @@ Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  20
 {{- /* With the gateway and no memory request or limit set, the memory a Lemonade's pod requests, in MiB: 512 for
 Lemonade, and on a device, engineMemoryMiB per engine; on the CPU, each model's files once, in the page cache, and
 each engine its own copy of its weights, which llama.cpp repacks, its KV cache, and its compute buffer, all from the
-model's sizes: findings.md, section 1. Beside a device, so do Kokoro and a recipe whose model sets its CPU build.
+model's sizes: findings.md, section 1. Beside a device, so do Kokoro, a recipe whose model sets its CPU build, and
+FastFlowLM, which maps its model into host memory for the NPU.
 Otherwise empty. */}}
 {{- define "l8s.memoryMiB" -}}
 {{- $root := index . 0 }}
@@ -1167,7 +1168,7 @@ Otherwise empty. */}}
 {{- $files := dict }}
 {{- range $engine := $lemonade.engines }}
 {{- with get $models $engine.model }}
-{{- if not (or (eq $lemonade.backend "cpu") (empty $lemonade.devices) (eq .recipe "kokoro") (eq (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString) "cpu")) }}
+{{- if not (or (eq $lemonade.backend "cpu") (empty $lemonade.devices) (eq .recipe "kokoro") (eq .recipe "flm") (eq (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString) "cpu")) }}
 {{- $memory = add $memory $root.Values.engineMemoryMiB }}
 {{- else }}
 {{- $gpu := ternary (printf "give engine %s a GPU kind's hostKind, so kind %s's hosts don't serve it" $engine.name $lemonade.kind) "serve this one on a GPU" (and (not (empty $lemonade.kind)) (or (eq $lemonade.backend "cpu") (empty $lemonade.devices))) }}
