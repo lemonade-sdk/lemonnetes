@@ -141,7 +141,7 @@ The workspace's `permissions` parameter picks the mode:
 - **From the image only:** hooks, permission rules, skills, subagents, status line and file suggestion commands, and the helpers for its key, a proxy's login, and telemetry headers.
 - **The gateway only:** for requests, and for MCP, the server the template sets up; no plugin marketplace.
 - **No memory from `~/.claude`.** A repository's own `CLAUDE.md` files still load, so a later session in that checkout reads what an earlier one wrote there.
-- **Its own environment for commands:** shell, home and config folders, `PATH`, `LD_*`, `BUN_OPTIONS`, and `NODE_OPTIONS`, whatever a settings file's `env` or the starting terminal sets.
+- **Its own environment for commands:** shell, home and config folders, `PATH`, `LD_*`, `BUN_OPTIONS`, `BUN_INSPECT_PRELOAD`, and `NODE_OPTIONS`, whatever a settings file's `env` or the starting terminal sets.
 - **No auto mode,** which needs Claude models.
 
 **Git** still runs programs a repository's own config names, even on `git status`. The image's [Dockerfile](../../deploy/coder/claude-code/Dockerfile) overrides the one-value keys, such as `core.fsmonitor` and `credential.helper`, and blanks every filter and textconv, but not `diff.external`, diff and merge drivers, a remote's `uploadpack`, `core.gitProxy`, or `!` aliases. So use repositories whose `.git` you made in the workspace, as [Work on a repository](#work-on-a-repository) does.

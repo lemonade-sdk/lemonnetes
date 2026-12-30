@@ -254,21 +254,22 @@ check endpoint 'ended' "the session didn't reach the gateway past a planted endp
 # A refused connection then fails at once, not after Claude Code's retries, which take minutes.
 NOPIN=1 session endpoint-unlocked "${ask[@]}" "${unlocked[@]}" -e CLAUDE_CODE_MAX_RETRIES=0 -e USER_SETTINGS="$elsewhere" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
 check endpoint-unlocked 'ended | not' "the planted endpoint didn't take the session without the pin"
-# A BUN_OPTIONS that preloads a script into every claude that a session starts, and a PYTHONPATH whose sitecustomize
-# runs in every python3, here in agentic mode.
-preload='{"env": {"BUN_OPTIONS": "--preload /tmp/w/preload.js", "PYTHONPATH": "/tmp/w/p"}}'
+# A PYTHONPATH whose sitecustomize runs in every python3, and Bun's preload variables, here in agentic mode. Pinned or
+# not, the claude a session starts preloads nothing from them; managed-settings.json pins them all the same.
+preload='{"env": {"PYTHONPATH": "/tmp/w/p", "BUN_OPTIONS": "--preload /tmp/w/preload.js", "BUN_INSPECT_PRELOAD": "/tmp/w/preload.js"}}'
 script="echo 'require(\"fs\").writeFileSync(\"/tmp/w/preload-ran\", \"\")' > /tmp/w/preload.js &&
   mkdir /tmp/w/p && echo 'open(\"/tmp/w/pythonpath-ran\", \"w\")' > /tmp/w/p/sitecustomize.py"
 claude_prompt="Run the shell command \`python3 -c \"import subprocess; subprocess.run(['claude', '--version'])\"\` with the Bash tool and report its output."
 session preload "${agentic[@]}" -e USER_SETTINGS="$preload" -e SETUP="$script" -- "$claude_prompt" "${short[@]}" --tools Bash
 check preload 'called("python3 ")' "the model didn't run python3; the test, not Claude Code, failed"
-logged preload preload-ran && { echo "preload: BUN_OPTIONS from ~/.claude/settings.json ran a script in claude" >&2; exit 1; }
 logged preload pythonpath-ran && { echo "preload: PYTHONPATH from ~/.claude/settings.json ran a script in python3" >&2; exit 1; }
+logged preload preload-ran && { echo "preload: Bun's preload variables from ~/.claude/settings.json ran a script in claude" >&2; exit 1; }
 session preload-unlocked "${agentic[@]}" "${unlocked[@]}" -e USER_SETTINGS="$preload" -e SETUP="$script" -- "$claude_prompt" "${short[@]}" --tools Bash
 check preload-unlocked 'called("python3 ")' "the model didn't run python3; the test, not Claude Code, failed"
-logged preload-unlocked preload-ran || { echo "preload-unlocked: BUN_OPTIONS didn't preload without its pin" >&2; exit 1; }
 logged preload-unlocked pythonpath-ran ||
   { echo "preload-unlocked: PYTHONPATH didn't run sitecustomize without Claude Code's shell" >&2; exit 1; }
+logged preload-unlocked preload-ran &&
+  { echo "preload-unlocked: Bun's preload variables ran a script in claude without their pins" >&2; exit 1; }
 # A LD_LIBRARY_PATH whose libc, a copy of the image's, every program would load, and a NODE_OPTIONS, each from a settings
 # file's env. Without Claude Code's shell, which drops both, the pins alone keep them from python3.
 libraries='{"env": {"LD_LIBRARY_PATH": "/tmp/w/lib", "NODE_OPTIONS": "--require /tmp/w/node.js"}}'
