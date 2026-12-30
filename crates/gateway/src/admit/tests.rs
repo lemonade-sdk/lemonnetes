@@ -1003,6 +1003,69 @@ async fn a_replica_s_replacement_takes_no_more_requests_at_once_than_its_own_slo
 }
 
 #[tokio::test]
+async fn a_replica_that_never_answers_gives_its_slot_back_at_the_headers_timeout() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(Config {
+        headers_timeout: Duration::from_millis(200),
+        ..config()
+    });
+    let first = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let stalled = engine.take().await;
+    assert_eq!(first.await.unwrap().unwrap().status(), StatusCode::GATEWAY_TIMEOUT);
+    // Its engine holds the connection open, answering nothing, while the next request comes.
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let sent = tokio::time::timeout(Duration::from_secs(5), engine.take())
+        .await
+        .expect("the stalled request's slot went back");
+    ok(second, sent).await;
+    drop(stalled);
+}
+
+#[tokio::test]
+async fn a_replica_silent_mid_answer_not_streamed_gives_its_slot_back_at_the_idle_timeout() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(Config {
+        idle_timeout: Duration::from_millis(200),
+        ..config()
+    });
+    let first = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let mut stalled = engine.take().await;
+    let head = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+        ANSWER.len()
+    );
+    stalled.socket.write_all(head.as_bytes()).await.unwrap();
+    _ = first.await;
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let sent = tokio::time::timeout(Duration::from_secs(5), engine.take())
+        .await
+        .expect("the silent answer's slot went back");
+    ok(second, sent).await;
+    drop(stalled);
+}
+
+#[tokio::test]
+async fn a_replica_silent_mid_answer_gives_its_slot_back_at_the_idle_timeout() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(Config {
+        idle_timeout: Duration::from_millis(200),
+        ..config()
+    });
+    let (stalled, streaming) = stream(&gateway, &engine, KEY).await;
+    // Its client stays, and its engine sends nothing more.
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let sent = tokio::time::timeout(Duration::from_secs(5), engine.take())
+        .await
+        .expect("the silent answer's slot went back");
+    ok(second, sent).await;
+    drop(stalled);
+    _ = streaming.await;
+}
+
+#[tokio::test]
 async fn a_replica_s_slot_stays_taken_until_an_answer_not_streamed_ends_though_its_client_left() {
     let (mut world, engine) = World::alice();
     as_replica(&mut world, &engine, 1, &[PATH]);

@@ -354,11 +354,14 @@ impl Gateway {
             return Ok((response.map(BodyExt::boxed), Some(slot)));
         }
         let (told, answer) = tokio::sync::oneshot::channel();
+        // A replica that stalls gives its slot back as the request's own timeouts end it.
+        let (headers, idle) = (self.config.headers_timeout, self.config.idle_timeout);
         tokio::spawn(async move {
             let _slot = slot;
-            let (parts, mut incoming) = match asked.await {
-                Ok(response) => response.into_parts(),
-                Err(error) => return drop(told.send(Err(error))),
+            let (parts, mut incoming) = match tokio::time::timeout(headers, asked).await {
+                Ok(Ok(response)) => response.into_parts(),
+                Ok(Err(error)) => return drop(told.send(Err(error))),
+                Err(_) => return,
             };
             // A replica cancels a stream whose connection closes, but goes on with an answer it isn't streaming.
             let streamed = parts
@@ -371,10 +374,10 @@ impl Gateway {
             drop(told.send(Ok(Response::from_parts(parts, body.boxed()))));
             loop {
                 let frame = tokio::select! {
-                    frame = incoming.frame() => frame,
+                    frame = tokio::time::timeout(idle, incoming.frame()) => frame,
                     () = frames.closed(), if streamed => return,
                 };
-                let Some(frame) = frame else { return };
+                let Ok(Some(frame)) = frame else { return };
                 let failed = frame.is_err();
                 if !frames.is_closed() {
                     drop(frames.send(frame).await);
