@@ -64,3 +64,16 @@ tests:
       toolsReplacedByL8s: true
     asserts:
       - notFailedTemplate: {}
+
+  - it: takes a live Tool's approvals in another order as unchanged, since they're a set
+    kubernetesProvider:
+      scheme: *toolScheme
+      objects:
+        - apiVersion: l8s.lemonade-server.ai/v1alpha1
+          kind: Tool
+          metadata: {name: code-runner, namespace: lemonade}
+          spec:
+            <<: *liveRunner
+            approvedFor: [legal, finance]
+    asserts:
+      - notFailedTemplate: {}
