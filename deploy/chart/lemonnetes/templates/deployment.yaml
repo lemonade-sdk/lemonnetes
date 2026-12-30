@@ -36,6 +36,9 @@ and with gpuSharing, they're what the pod claims of it. */}}
 {{- $claimMiB := 0 }}
 {{- if $lemonade.claim }}
 {{- $claimMiB = max 256 (mul (div (add $total 255) 256) 256) }}
+{{- if and $lemonade.gpuMemoryMiB (gt (int $claimMiB) (int $lemonade.gpuMemoryMiB)) }}
+{{- fail (printf "the engines on %s claim %d MiB of the GPU, its engines' %d rounded up to the driver's 256 MiB step, more than its gpuMemoryMiB, %d, so the scheduler would leave Lemonade's pod Pending. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel: docs/playbooks/models.md, Size engines" (ternary (printf "host %s" $lemonade.node) "this host" (ne $lemonade.node "")) (int $claimMiB) (int $total) (int $lemonade.gpuMemoryMiB)) }}
+{{- end }}
 {{- $claimName = printf "%s-gpu-%s" $lemonade.name (include "l8s.gpuClaimSpec" (list . $claimMiB) | sha256sum | trunc 10) }}
 {{- end }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $lemonade.devices }}

@@ -177,3 +177,12 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition[^\n]*\n(.*\n)* *exit 1\n(.*\n)*lemond --host '
         documentSelector: {path: kind, value: Job}
+
+  - it: refuses engines whose claim, rounded up to the driver's step, is past gpuMemoryMiB, though their total isn't
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 3800
+    asserts:
+      # 3,697 MiB of engines fit 3,800, but the claim rounds up to 3,840.
+      - failedTemplate:
+          errorPattern: the engines on host node-a claim 3840 MiB of the GPU, its engines' 3697 rounded up to the driver's 256 MiB step, more than its gpuMemoryMiB, 3800
