@@ -270,7 +270,7 @@ Every error says what happened and what to do next, as the CLI's do in [install.
 
 ```text
 l8s: l8s installs K3s on Linux and Rancher Desktop on Windows; here, pass --no-k3s to install on the cluster your kubeconfig reaches
-l8s: kernel.yama.ptrace_scope is 0, so an engine could read another engine's memory, and Lemonade's pod won't start: set it to 1 with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it
+l8s: kernel.yama.ptrace_scope is 0, so an engine could read another engine's memory, and Lemonade's pod won't start: set it to 1 with sudo sysctl kernel.yama.ptrace_scope=1, and keep it with: echo kernel.yama.ptrace_scope=1 | sudo tee /etc/sysctl.d/90-l8s-ptrace.conf
 ```
 
 ### Rules for chart changes
@@ -351,7 +351,7 @@ Each pull request runs the [Release](workflows/release.yml) workflow's dry run, 
 
 ### Every day, and every week
 
-Daily, [a scan](workflows/scan.yml) runs Trivy on every image the chart runs, and lists fixable HIGH and CRITICAL findings in an issue labeled `image-scan`. Within a week, bump the image or accept the finding in [trivyignore.yaml](trivyignore.yaml), with a reason and an `expired_at` at most 45 days out, or the scan fails. Weekly, [OpenSSF Scorecard](workflows/scorecard.yml) scores the supply chain.
+Daily, [a scan](workflows/scan.yml) runs Trivy on the repository for secrets, and on every image the chart runs, and lists fixable HIGH and CRITICAL findings in an issue labeled `image-scan`. Within a week, bump the image or accept the finding in [trivyignore.yaml](trivyignore.yaml), with a reason and an `expired_at` at most 45 days out, or the scan fails. Weekly, [OpenSSF Scorecard](workflows/scorecard.yml) scores the supply chain.
 
 ## Pinned versions
 

@@ -19,8 +19,8 @@ use crate::config::{Chart, File, K3sOrigin, OPERATORS, RELEASE_VERSION, Settings
 use crate::host::gpu::{AmdGpu, GPU_ISOLATION_RULE, GpuIsolation, GpuRule, NOT_HERE, gpu_isolation_note};
 use crate::host::k3s::{
     AUDIT_DAYS, CURL_RETRY_FLAGS, K3S_KUBECONFIG, K3S_SERVER, K3sHere, Panic, check_panic, check_ptrace_scope,
-    k3s_here_steps, k3s_server_flags, k3s_server_steps, kernel_before, panic_unit_here, render_gid, route_source,
-    systemd,
+    k3s_here_steps, k3s_server_flags, k3s_server_steps, kernel_before, panic_unit_here, ptrace_scope, render_gid,
+    route_source, systemd,
 };
 use crate::host::proxy::Proxy;
 use crate::host::rancher_desktop::{RANCHER_DESKTOP_CONTEXT, rancher_desktop_steps};
@@ -386,7 +386,7 @@ impl Host {
         let login = std::env::var(variable).map_err(|_| format!("can't tell who you are: set {variable}"))?;
         let local_gpu = os == Os::Linux && !options.cpu && !options.no_k3s;
         if os == Os::Linux && !options.no_k3s {
-            check_ptrace_scope()?;
+            check_ptrace_scope(&ptrace_scope())?;
             check_panic(options.panic, systemd())?;
         }
         let render_gid = if local_gpu { Some(render_gid()?) } else { None };
@@ -1280,7 +1280,7 @@ mod tests {
         on_k3s_networks,
     };
     use crate::host::proxy::{K3S_PROXY_ENV, PROXY_SECRET, redacted, without_credentials};
-    use crate::host::rancher_desktop::check_rancher_desktop;
+    use crate::host::rancher_desktop::{check_rancher_desktop, rancher_desktop_settings};
     use crate::host::registry::registries_yaml;
     use crate::plan::{golden, quote};
     use crate::test_support::FORK;
@@ -2149,6 +2149,17 @@ mod tests {
         );
         assert_eq!(check_panic(Panic::Hang, true), Ok(()));
         assert_eq!(check_panic(Panic::Reboot, false), Ok(()));
+    }
+
+    #[test]
+    fn a_ptrace_scope_of_0_is_refused_with_the_file_that_keeps_1() {
+        assert!(
+            check_ptrace_scope("0\n")
+                .unwrap_err()
+                .ends_with("echo kernel.yama.ptrace_scope=1 | sudo tee /etc/sysctl.d/90-l8s-ptrace.conf")
+        );
+        assert_eq!(check_ptrace_scope("1\n"), Ok(()));
+        assert_eq!(check_ptrace_scope(""), Ok(()));
     }
 
     #[test]
@@ -3511,6 +3522,12 @@ mod tests {
         );
         let both = ok(settings("moby", true, "1.34.6")).unwrap_err();
         golden("install-rancher-desktop-changed", &format!("{both}\n"));
+    }
+
+    #[test]
+    fn rancher_desktop_without_rdctl_on_path_says_to_open_a_new_powershell() {
+        let missing = rancher_desktop_settings("l8s-test-no-such-rdctl").unwrap_err();
+        assert!(missing.contains("open a new PowerShell"), "{missing}");
     }
 
     #[test]

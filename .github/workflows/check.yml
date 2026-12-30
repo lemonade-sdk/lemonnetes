@@ -1974,6 +1974,21 @@ jobs:
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/lemonade.tar"
           # The install starts a stopped Rancher Desktop, as after a person installs it; the images stay loaded.
           rdctl shutdown
+          timeout 60 bash -c 'while rdctl list-settings > /dev/null 2>&1; do sleep 2; done'
+          # A shell opened before Rancher Desktop's install, without rdctl on PATH, and a Rancher Desktop first opened at its
+          # own defaults: l8s install refuses each, saying what to do.
+          if PATH=$(tr ':' '\n' <<< "$PATH" | grep -v 'Rancher Desktop' | paste -sd: -) "$RUNNER_TEMP/build/l8s.exe" install 2> rd-path.log; then
+            echo "::error::l8s install ran without rdctl on PATH"; exit 1
+          fi
+          grep -qF 'open a new PowerShell' rd-path.log || { cat rd-path.log; exit 1; }
+          rd_settings="$(cygpath "$LOCALAPPDATA")/rancher-desktop/settings.json"
+          cp "$rd_settings" "$RUNNER_TEMP/rd-settings.json"
+          jq '.containerEngine.name = "moby" | .kubernetes.version = "1.36.0"' "$RUNNER_TEMP/rd-settings.json" > "$rd_settings"
+          if "$RUNNER_TEMP/build/l8s.exe" install 2> rd-defaults.log; then
+            echo "::error::l8s install changed Rancher Desktop's engine and Kubernetes without asking"; exit 1
+          fi
+          cp "$RUNNER_TEMP/rd-settings.json" "$rd_settings"
+          grep -qF 'run rdctl start --kubernetes.version=1.37.1 --container-engine.name=containerd' rd-defaults.log || { cat rd-defaults.log; exit 1; }
           # The CLI where the download leaves it, in the folder the install puts on PATH, and the chart with the gateway's and the slim Lemonade images
           # pinned, as the release packages it.
           folder="$(cygpath "$LOCALAPPDATA")/Programs/l8s"
@@ -3430,11 +3445,12 @@ jobs:
           # 5. bob's legal key reaches no model, then the legal engine's.
           source "$dir/bob/1.sh" > bob-before.txt
           [ ! -s bob-before.txt ]
+          models=$(grep -F 'l8s chat --user bob --list' "$dir/bob/1.sh")
+          eval "$models" 2>&1 >/dev/null | grep -qF 'l8s: this key reaches no model yet'
           cp "$dir/bob/1.yaml" engines.yaml
           source "$dir/bob/2.sh" | tee status.txt
           grep -qE '^lemonade-chat-.* public ' status.txt
           grep -qE '^lemonade-legal-.* legal ' status.txt
-          models=$(grep -F 'l8s chat --user bob --list' "$dir/bob/1.sh")
           [ "$(eval "$models")" = Qwen3-0.6B-GGUF ]
 
           # 6. The list holds alice's two keys and bob's one, and once bob is removed, bob's key is refused.

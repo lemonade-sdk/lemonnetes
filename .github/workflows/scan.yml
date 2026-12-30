@@ -36,6 +36,22 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "20"
 
 jobs:
+  secrets:
+    name: No secret in the repository, by Trivy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Trivy's secret scan, without the CLI tests' fixture key
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
+            fs --quiet --scanners secret --exit-code 1 --skip-dirs /repo/crates/cli/tests/fixtures /repo
+
   images:
     name: The chart's images
     runs-on: ubuntu-24.04

@@ -306,7 +306,7 @@ pub fn volume_verdict(
     volume: f64,
     provisioner: Option<&str>,
 ) -> Result<Option<String>, String> {
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(clippy::cast_precision_loss, reason = "byte counts stay far below 2^53")]
     if (total.bytes + kept.bytes) as f64 <= volume {
         return Ok(None);
     }
@@ -433,7 +433,11 @@ pub fn memory_verdict(
 }
 
 /// A quantity's `bytes`, as `progress::bytes` says them.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a quantity's bytes are non-negative, and shown whole"
+)]
 fn shown(bytes: f64) -> String {
     progress::bytes(bytes as u64)
 }

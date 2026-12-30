@@ -46,7 +46,7 @@ pub fn lifetime(text: &str) -> Result<SignedDuration, String> {
     let duration = text
         .parse::<Span>()
         .and_then(|span| span.to_duration(SpanRelativeTo::days_are_24_hours()))
-        .map_err(|e| format!("{text}: {e}"))?;
+        .map_err(|_| format!("{text}: give a number and a unit, such as 8h or 30d"))?;
     if duration <= CLOCK_SKEW_MARGIN {
         return Err(format!(
             "{text}: a key must last longer than the {CLOCK_SKEW_MARGIN:#} kept for clock skew"
@@ -712,6 +712,10 @@ mod tests {
         for bad in ["", "d", "0d", "-1d", "30", "5m", "1 month"] {
             assert!(lifetime(bad).is_err(), "{bad}");
         }
+        assert_eq!(
+            lifetime("30").unwrap_err(),
+            "30: give a number and a unit, such as 8h or 30d"
+        );
     }
 
     #[test]

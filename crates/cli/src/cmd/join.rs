@@ -28,7 +28,7 @@ use crate::host::gpu::{AmdGpu, GpuIsolation, GpuRule, gpu_isolation_note};
 use crate::host::hardware::{HARDWARE, Report};
 use crate::host::k3s::{
     K3S_BINARY, K3S_DATA, Panic, check_panic, check_ptrace_scope, k3s_network, k3s_steps, kernel_before, kernel_record,
-    on_k3s_networks, panic_unit_here, render_gid, root_file, systemd,
+    on_k3s_networks, panic_unit_here, ptrace_scope, render_gid, root_file, systemd,
 };
 use crate::host::proxy::Proxy;
 use crate::host::registry::{REGISTRIES, REGISTRY_CA, read_root, registries_steps};
@@ -530,7 +530,7 @@ impl NewHost {
     pub fn this() -> Result<Self, String> {
         let os = Os::this();
         if os == Os::Linux {
-            check_ptrace_scope()?;
+            check_ptrace_scope(&ptrace_scope())?;
         }
         Ok(Self {
             os,
