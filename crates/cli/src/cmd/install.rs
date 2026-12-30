@@ -1116,7 +1116,7 @@ impl Removals {
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
-        let new: Value = serde_json::from_slice(&output.stdout)
+        let new = crate::cluster::fits::release(&output.stdout)
             .map_err(|e| format!("helm upgrade --dry-run=server's release: {e}"))?;
         let values = models::release_values(settings)?;
         let manifest = helm_output(settings, &["get", "manifest", &settings.release])?;

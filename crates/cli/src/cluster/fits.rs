@@ -444,8 +444,20 @@ fn shown(bytes: f64) -> String {
 
 /// Helm's rendered objects, from its release, `json`, which `helm upgrade -o json` and `helm
 /// status -o json` print, hooks included, and the values it renders them with.
+/// Helm's release, as `helm upgrade -o json` prints it: after an `oci://` chart's `Pulled:` and
+/// `Digest:` lines, which Helm 4 prints to standard output first.
+pub fn release(printed: &[u8]) -> Result<Value, serde_json::Error> {
+    let start = printed
+        .split_inclusive(|&b| b == b'\n')
+        .take_while(|line| !line.starts_with(b"{"))
+        .map(<[u8]>::len)
+        .sum::<usize>();
+    serde_json::from_slice(printed.get(start..).unwrap_or_default())
+}
+
 pub fn rendered(json: &[u8]) -> Result<(Vec<Value>, Value), String> {
-    let release: Value = serde_json::from_slice(json).map_err(|e| format!("reading Helm's release: {e}"))?;
+    let release: Value = release(json).map_err(|e| format!("reading Helm's release: {e}"))?;
+
     let texts = std::iter::once(release.get("manifest"))
         .chain(
             release
@@ -988,6 +1000,18 @@ mod tests {
             "",
         );
         models::catalog(&settings).unwrap()
+    }
+
+    #[test]
+    fn the_release_helm_prints_after_an_oci_chart_s_pull_lines_is_read() {
+        // Helm 4.3.3's helm upgrade -o json of an oci:// chart, as it prints to standard output.
+        let printed = "Pulled: ghcr.io/lemonade-sdk/charts/lemonnetes:0.1.0-alpha.1\nDigest: sha256:8b21e8c7c5d806a463a5cd9d6204528959e867aadf10921ad299fa3c95b7ab85\n{\"manifest\": \"kind: ConfigMap\\nmetadata: {name: one}\\n\", \"config\": {}}\n";
+        let (manifests, _) = super::rendered(printed.as_bytes()).unwrap();
+        assert_eq!(
+            manifests,
+            [serde_json::json!({"kind": "ConfigMap", "metadata": {"name": "one"}})]
+        );
+        assert_eq!(release(printed.as_bytes()).unwrap()["config"], serde_json::json!({}));
     }
 
     #[test]
