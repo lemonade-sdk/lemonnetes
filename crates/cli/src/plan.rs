@@ -1780,10 +1780,9 @@ fn fixed_changes(live: &ToolSpec, rendered: &ToolSpec) -> Vec<String> {
         .collect()
 }
 
-/// Deletes each of the release's Tools whose fixed fields the upgrade `dry_run` renders, a server
-/// dry run, would change, which a Tool never does in place, so the upgrade creates it again.
-/// Helm renders it on the client for this, where the chart's own refusal of such a change, by its
-/// lookup, finds nothing.
+/// Deletes each of the release's Tools whose fixed fields the upgrade `dry_run` renders, its server
+/// dry run with the chart's refusal of such a change standing down, would change, which a Tool
+/// never does in place, so the upgrade creates it again.
 pub async fn replace_tools(client: Client, namespace: &str, dry_run: &Run) -> Result<(), String> {
     let tools: Api<Tool> = Api::namespaced(client, namespace);
     let live = match tools.list(&ListParams::default()).await {
@@ -1795,20 +1794,14 @@ pub async fn replace_tools(client: Client, namespace: &str, dry_run: &Run) -> Re
     if live.is_empty() {
         return Ok(());
     }
-    let mut client_side = dry_run.clone();
-    for arg in &mut client_side.argv {
-        if arg == "--dry-run=server" {
-            "--dry-run=client".clone_into(arg);
-        }
-    }
-    let (program, args) = client_side.argv.split_first().ok_or("no helm")?;
+    let (program, args) = dry_run.argv.split_first().ok_or("no helm")?;
     let output = Command::new(program)
         .args(args)
         .output()
         .map_err(|e| format!("{program}: {e}"))?;
     if !output.status.success() {
         return Err(format!(
-            "{client_side} failed: {}",
+            "{dry_run} failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
