@@ -14,7 +14,9 @@ NOW = datetime.datetime(2026, 12, 30, 12, tzinfo=datetime.UTC).timestamp()
 
 
 def test_a_key_is_asked_for_again_ten_minutes_before_it_expires() -> None:
-    assert keyfetch.wait_after(200, "2026-12-30T13:00:00Z", NOW) == 3000
+    assert not keyfetch.due("2026-12-30T12:50:01Z", NOW)
+    assert keyfetch.due("2026-12-30T12:10:00Z", NOW)
+    assert keyfetch.wait_after(200, "2026-12-30T12:12:00Z", NOW) == 120
 
 
 def test_an_unclaimed_pod_asks_again_soon_and_a_busy_gateway_later() -> None:
@@ -23,8 +25,9 @@ def test_an_unclaimed_pod_asks_again_soon_and_a_busy_gateway_later() -> None:
     assert keyfetch.wait_after(503, None, NOW) == keyfetch.BUSY_WAIT
 
 
-def test_a_refused_pod_stops_asking() -> None:
-    assert keyfetch.wait_after(403, None, NOW) is None
+def test_a_refused_claim_is_asked_about_again_later_and_a_route_that_isn_t_there_stops_it() -> None:
+    assert keyfetch.wait_after(403, None, NOW) == keyfetch.RECHECK
+    assert keyfetch.wait_after(404, None, NOW) is None
 
 
 def test_a_key_replaces_the_last_whole_and_only_its_account_reads_it(tmp_path: pathlib.Path) -> None:
@@ -42,3 +45,7 @@ def test_it_asks_only_once_a_claim_has_labelled_its_pod(tmp_path: pathlib.Path) 
     assert not keyfetch.claimed(labels)
     labels.write_text(labels.read_text() + 'l8s.lemonade-server.ai/claimed="true"\n')
     assert keyfetch.claimed(labels)
+
+
+def test_a_held_key_is_checked_again_every_few_minutes_so_a_new_one_comes_soon_after_a_revocation() -> None:
+    assert keyfetch.wait_after(200, "2026-12-30T13:00:00Z", NOW) == keyfetch.RECHECK

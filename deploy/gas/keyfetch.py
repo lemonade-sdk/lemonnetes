@@ -23,17 +23,27 @@ CLAIMED = 'l8s.lemonade-server.ai/claimed="true"'
 RENEW_BEFORE = 600
 UNCLAIMED_WAIT = 2
 BUSY_WAIT = 30
+# How often a held key is checked at the gateway, so one a changed claim ended is replaced within minutes.
+RECHECK = 300
+
+
+def due(expires_at: str, now: float) -> bool:
+    """Whether a key expiring at `expires_at` is due for renewal."""
+    return now >= datetime.datetime.fromisoformat(expires_at).timestamp() - RENEW_BEFORE
 
 
 def wait_after(status: int, expires_at: str | None, now: float) -> float | None:
-    """Seconds until the next ask after an answer of `status`, or None for a refusal that asking again won't change."""
+    """Seconds until the next check after an answer of `status`, or None for a refusal that asking again won't change."""
     if status == 200 and expires_at:
         expiry = datetime.datetime.fromisoformat(expires_at).timestamp()
-        return max(expiry - RENEW_BEFORE - now, UNCLAIMED_WAIT)
+        return max(min(expiry - RENEW_BEFORE - now, RECHECK), UNCLAIMED_WAIT)
     if status == 409:
         return UNCLAIMED_WAIT
     if status in (429, 503):
         return BUSY_WAIT
+    # A claim the gateway refused may be changed back; nothing else asking again won't change.
+    if status == 403:
+        return RECHECK
     return None
 
 
@@ -59,6 +69,16 @@ def ask(url: str, token: str, context: ssl.SSLContext) -> tuple[int, dict]:
         return refused.code, json.loads(refused.read() or b"{}")
 
 
+def works(url: str, key: str, context: ssl.SSLContext) -> bool:
+    """Whether the gateway still takes `key`: its Session may have ended with a changed claim."""
+    request = urllib.request.Request(url, headers={"authorization": f"Bearer {key}"})
+    try:
+        with urllib.request.urlopen(request, timeout=30, context=context):
+            return True
+    except urllib.error.HTTPError as refused:
+        return refused.code != 401
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", required=True, help="the gateway's /sandbox/key")
@@ -72,8 +92,13 @@ def main() -> int:
     context = ssl.create_default_context(cafile=str(args.ca))
     while not claimed(args.labels):
         time.sleep(UNCLAIMED_WAIT)
+    models = args.url.removesuffix("/sandbox/key") + "/v1/models"
+    expires_at = None
     while True:
         try:
+            if expires_at and not due(expires_at, time.time()) and works(models, args.key.read_text(), context):
+                time.sleep(RECHECK)
+                continue
             status, body = ask(args.url, args.token.read_text().strip(), context)
         except (OSError, ValueError) as e:
             print(f"keyfetch: {e}", file=sys.stderr, flush=True)
@@ -81,6 +106,7 @@ def main() -> int:
             continue
         if status == 200:
             write_key(args.key, body["key"])
+            expires_at = body["expires_at"]
             print(f"keyfetch: a key, until {body['expires_at']}", flush=True)
         wait = wait_after(status, body.get("expires_at"), time.time())
         if wait is None:
