@@ -547,7 +547,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              {{- include "l8s.gatewaySelectorLabels" $ | nindent 14 }}
+              {{- include "l8s.selectorLabels" (list $ "gateway") | nindent 14 }}
       ports:
         - {protocol: TCP, port: https}
     {{- if $gas.signer.enabled }}
