@@ -706,7 +706,7 @@ fn before_k3s(host: &Host, options: &Options, settings: &Settings, registry: &st
             NPU_MEMLOCK_LIMIT,
             "K3s's drop-in that lets its pods lock 1 GiB of memory, as FastFlowLM needs for the NPU",
         ));
-    } else if host.npu_memlock {
+    } else if options.device == Device::Cpu && host.npu_memlock {
         steps.push(Step::Run(Run::root(["rm", "-f", NPU_MEMLOCK])));
     }
     Ok(steps)
@@ -3562,25 +3562,27 @@ mod tests {
     }
 
     #[test]
-    fn an_install_without_npu_removes_the_npu_s_memlock_drop_in_before_k3s_restarts() {
+    fn a_cpu_install_removes_the_npu_s_memlock_drop_in_and_a_gpu_install_keeps_the_release_s_npu_working() {
         let host = Host {
             npu_memlock: true,
             ..linux()
         };
-        let planned = plan(&host, &Options::default(), &alice(local_chart()), None)
-            .unwrap()
-            .0
-            .to_string();
+        let cpu = Options {
+            device: Device::Cpu,
+            ..Options::default()
+        };
+        let planned = plan(&host, &cpu, &alice(local_chart()), None).unwrap().0.to_string();
         let removed = planned.find(&format!("sudo rm -f {NPU_MEMLOCK}")).expect(&planned);
         assert!(
             removed < planned.find("INSTALL_K3S_FORCE_RESTART").unwrap(),
             "{planned}"
         );
-        let kept = plan(&linux(), &Options::default(), &alice(local_chart()), None)
+        // A GPU install keeps the release's devices, the NPU among them, so the limit it needs stays.
+        let gpu = plan(&host, &Options::default(), &alice(local_chart()), None)
             .unwrap()
             .0
             .to_string();
-        assert!(!kept.contains(NPU_MEMLOCK), "{kept}");
+        assert!(!gpu.contains(NPU_MEMLOCK), "{gpu}");
     }
 
     #[test]
