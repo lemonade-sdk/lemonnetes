@@ -288,3 +288,11 @@ tests:
     documentSelector: {path: kind, value: StatefulSet}
     asserts:
       - equal: {path: spec.template.spec.priorityClassName, value: l8s-lemonade-lemonade-gas-50000}
+
+  - it: doesn't trust /mcp for an untagged key whenever tools are on, since any Tool, the chart's or not, may reach the internet
+    set:
+      tools.enabled: true
+      tools.docsFetch.hosts: []
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":false'}

@@ -49,7 +49,9 @@
 {{- if and $perAgent $production (not (has $gas.governance.host $gas.signer.hosts)) }}
 {{- fail "gas.shape perAgent with GAS's production profile: gas.governance.host must be one of gas.signer.hosts, whose signer signs the ledgers" }}
 {{- end }}
-{{- $internet := and (gt (len .Values.tools.docsFetch.hosts) 0) .Values.tools.enabled }}
+{{- /* Any Tool may reach the internet, the chart's docs fetcher or one an operator adds later, which the chart can't
+see; control lets one serve only keys with no tags (internet_tool_public_only). */}}
+{{- $internet := .Values.tools.enabled }}
 {{- $port := .Values.service.port }}
 {{- $gatewayHost := printf "%s.%s.svc" .Release.Name .Release.Namespace }}
 {{- $signerURL := printf "http://%s-gas-signer.%s.svc:13500" .Release.Name .Release.Namespace }}
@@ -76,8 +78,6 @@
 {{- if mod (int $agent.memoryMiB) 2 }}
 {{- fail (printf "gas.agents %s: memoryMiB must be even, as Firecracker takes it" $agent.name) }}
 {{- end }}
-{{- /* The docs fetcher, the chart's one tool with internet access, serves only keys with no tags. Tools made
-outside the chart aren't seen here. */}}
 {{- $trusted := and (eq $gas.taintScreening "whenInternet") (not (and $internet (empty $agent.tags))) }}
 {{- $labels := dict "app.kubernetes.io/name" "l8s" "app.kubernetes.io/instance" $.Release.Name "app.kubernetes.io/component" "gas" "l8s.lemonade-server.ai/gas-agent" $agent.name }}
 ---

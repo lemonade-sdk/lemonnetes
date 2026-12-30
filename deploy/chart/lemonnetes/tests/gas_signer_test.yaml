@@ -108,3 +108,18 @@ tests:
       - contains:
           path: spec.template.spec.volumes
           content: {name: ledger-key, secret: {secretName: lemonade-gas-ledger-key-host-1, items: [{key: public.pem, path: public.pem}]}}
+
+  - it: tolerates the governance host's taints on that host's signer, under the per-agent shape
+    template: gas-signer.yaml
+    set:
+      gas.shape: perAgent
+      gas.governance.host: host-2
+      gas.governance.tolerations:
+        - {key: l8s.lemonade-server.ai/governance, operator: Exists, effect: NoSchedule}
+    asserts:
+      - equal:
+          path: 'spec.template.spec.tolerations[0].key'
+          value: l8s.lemonade-server.ai/governance
+        documentSelector: {path: metadata.name, value: lemonade-gas-signer-host-2}
+      - notExists: {path: spec.template.spec.tolerations}
+        documentSelector: {path: metadata.name, value: lemonade-gas-signer-host-1}
