@@ -44,5 +44,5 @@ for name in ${L8S_MODEL_FILES:-}; do
 done
 [ -n "$shard" ] || refuse "the model's pinned files, L8S_MODEL_FILES (${L8S_MODEL_FILES:-unset}), include no GGUF"
 
-exec python3 -I /opt/plasm/arch/gfx1151/tools/serve/plasm_openai.py --engine /opt/plasm/qwen4_kfd \
+exec python3 -I /opt/plasm/arch/gfx1151/tools/serve/plasm_openai.py --engine /opt/plasm/qwen4_kfd_cb \
   --gguf "$shard" --udata /opt/plasm/unicode-data.cpp --host 0.0.0.0 --port "$L8S_PORT" --model-id "$L8S_MODEL"

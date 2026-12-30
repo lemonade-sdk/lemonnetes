@@ -149,7 +149,7 @@ A model with a `replica` block in values is served by a server of its own, which
 - **Ready by its own health:** an engine is ready once its pod is, by a readiness probe on its server's health path, and the gateway sends it its model's own name and no key; only the gateway reaches it, by NetworkPolicy, and it reaches nothing.
 - **A label never meets another's pod:** the pod carries a hash of its ModelDeployment, and each such version has a Service of its own, which selects it, so a retagged engine's ModelDeployment names a Service that never listed the old label's pod, even while that pod finishes its answers.
 - **Its files:** from the models' volume, read-only, in the Hugging Face cache's layout at the revision values pin; the operator places them, and a container in the server's image checks each against its SHA-256 before the server starts.
-- **A client that leaves:** a replica, such as Plasm's front, may go on with an answer no one reads, so the gateway reads it to its end, unread, before the engine's slot goes back, and the next request waits in the gateway meanwhile; the audit line says the answer was cut.
+- **A client that leaves:** a stream's ends the gateway's connection to the replica, which cancels it, and its slot goes back at once. An answer that isn't streamed goes on with no one reading it, so the gateway reads it to its end, unread, before the slot goes back, and the next request waits in the gateway meanwhile; the audit line says the answer was cut.
 - **Stopping:** its endpoint turns unready at once, and the pod waits `drainSeconds` for its open answers; a change replaces the pod whole, since a second can't get the first's devices.
 
 ### Models pinned file by file

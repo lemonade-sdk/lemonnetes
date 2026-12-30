@@ -5,19 +5,29 @@
 What runs where, on one host:
 
 - **The gateway**, as in every install: keys, labels, the queue, and the only way in.
-- **One pod per engine**, running Plasm's own OpenAI front, `plasm_openai.py`, which starts Plasm's engine, `qwen4_kfd`, and passes it one request at a time. The pod gets the host's GPU from AMD's device plugin, and the model's files from the models' volume, read-only.
+- **One pod per engine**, running Plasm's own OpenAI front, `plasm_openai.py`, which starts Plasm's continuous-batching engine, `qwen4_kfd_cb`, and passes it up to 8 requests at once. The pod gets the host's GPU from AMD's device plugin, and the model's files from the models' volume, read-only.
 - **No Lemonade.** A release whose models are all replicas runs none, so `l8s models load` and `unload` have nothing to do; a release serves Lemonade's models or replicas, not both, for now.
 
 ## What you need
 
-- **A Strix Halo (gfx1151), on Linux x86-64, as the host's only GPU.** Plasm builds its serve engine for gfx1151 alone, and its gfx1151 runtime opens the first GPU in the host's topology, with no way to name another; the image's entrypoint refuses to start, saying why, on any other GPU or a second one. Plasm was tested on Linux 7.2.7 with `amd_iommu=off`.
+- **A Strix Halo (gfx1151), on Linux x86-64, as the host's only GPU.** Plasm builds its serve engine for gfx1151 alone, and its gfx1151 runtime opens the first GPU in the host's topology, with no way to name another; the image's entrypoint refuses to start, saying why, on any other GPU or a second one. This playbook ran on Linux 7.0.
 - **One host.** Replica engines don't run with `hostKinds` yet.
+- **K3s allowed to lock memory.** Plasm locks an 11.1 GiB copy of the model's per-token tables in memory, so decode never waits on a page fault. A pod gets the locked-memory limit of K3s's own service, 8 MiB by default, and Pod Security lets no pod raise it, so raise K3s's:
+
+  ```bash
+  sudo mkdir -p /etc/systemd/system/k3s.service.d
+  printf '[Service]\nLimitMEMLOCK=infinity\n' | sudo tee /etc/systemd/system/k3s.service.d/memlock.conf
+  sudo systemctl daemon-reload
+  sudo systemctl restart k3s
+  ```
+
+  Without it, Plasm logs `PLE_RESIDENT could not mlock` and serves the tables from the page cache instead, where decode can take page faults when memory runs short.
 - **Docker, or another image builder,** to build the image, which nothing publishes yet.
-- **About 36 GB of disk** for the model's files, 35.2 GB as Hugging Face lists them, and room in the GPU's memory: Plasm's README asks GTT to hold 21.7 GiB of weights plus about 48.6 KB per position of context.
+- **About 36 GB of disk** for the model's files, 35.2 GB as Hugging Face lists them, and about 32 GiB of GTT, the GPU's share of the host's memory: on a Strix Halo the engine as built used 32,021 MiB, its 21.7 GiB of weights and its 8 slots' context.
 
 ## Build the image
 
-The image builds Plasm from source at the commit its [Dockerfile](../../deploy/plasm/Dockerfile) pins, on the CPU, with the toolchain Plasm's gfx1151 kernels need, each checked by SHA-256: LLVM 23.1.8 for their translation from Plasm's gfx1201 kernels, AMD's LLVM 23 from TheRock for the native ones, and NASM 3.01, and carries only Plasm's engine, front, and tokenizer, and llama.cpp's Unicode tables. TheRock's comes from its 7.14.0a20260612 nightly in its public bucket, or else its 7.14.1 release from repo.amd.com, which refuses some networks, such as GitHub's runners; the two build the same engine, byte for byte. The context, 16,384 positions, is fixed at build, as far as Plasm measured its output against llama.cpp's; `--build-arg MAX_SEQ=<a multiple of 1024>` builds another.
+The image builds Plasm from source at the commit its [Dockerfile](../../deploy/plasm/Dockerfile) pins, on the CPU, with the toolchain Plasm's gfx1151 kernels need, each checked by SHA-256: LLVM 23.1.8 for their translation from Plasm's gfx1201 kernels, AMD's LLVM 23 from TheRock for the native ones, and NASM 3.01, and carries only Plasm's engine, front, and tokenizer, and llama.cpp's Unicode tables. TheRock's comes from its 7.14.0a20260612 nightly in its public bucket, or else its 7.14.1 release from repo.amd.com, which refuses some networks, such as GitHub's runners. Its 8 slots of 16,384 positions each are fixed at build, the context as far as Plasm measured its output against llama.cpp's; `--build-arg MAX_SLOTS=<n>` and `--build-arg MAX_SEQ=<a multiple of 1024>` build others.
 
 ```bash
 docker build -t l8s-plasm:dev deploy/plasm
@@ -42,7 +52,7 @@ models:
     recipe: plasm
     replica:
       image: docker.io/library/l8s-plasm:dev@sha256:<the digest>
-      slots: 1
+      slots: 8
       routes: [/v1/chat/completions]
       devices: {amd.com/gpu: 1}
       memoryMiB: 16384
@@ -55,10 +65,10 @@ models:
           UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4"
 ```
 
-- **`slots`:** 1. Plasm's front runs one request at a time; the gateway queues the rest, up to 32.
+- **`slots`:** 8, the requests the image's engine runs at once; the gateway queues the rest, up to 32.
 - **`routes`:** chat completions alone, which is all Plasm's front serves; the gateway refuses the others with `route_not_served`.
 - **`devices`:** the whole GPU, by the name the device plugin gives it, such as `amd.com/gpu-8060s` under product naming.
-- **`memoryMiB`:** the pod's host memory, its request and its limit, which must hold the model's second file, 11.5 GiB, in the page cache, beside the front and the engine; what one host used is for the lab run to measure.
+- **`memoryMiB`:** the pod's host memory, its request and its limit, which holds the 11.1 GiB of locked tables beside the front and the engine: on a Strix Halo the pod used 11,574 MiB at most.
 - **Engines:** with none declared, the model gets one for keys with no tags; one engine per label, as with Lemonade.
 
 Then install, as the Quickstart's [Install](quickstart.md#1-install) does:
@@ -108,15 +118,13 @@ curl --cacert "$L8S_CA" https://localhost:13308/v1/chat/completions -H "Authoriz
 ## What it does and doesn't
 
 - **One model,** Qwen4-35B-A3B, the one Plasm's gfx1151 serve engine runs.
-- **One request at a time,** greedy: Plasm's front accepts and ignores sampling fields.
+- **Up to 8 requests at once, with sampling:** `temperature`, `top_p`, `top_k`, `min_p`, and `seed` reach Plasm, and the same seed gives the same answer.
 - **Chat completions only,** with no tools: no Responses API or Messages API, so no Claude Code or other agent that needs them, and no tool calls. A converter is on the [roadmap](../../ROADMAP.md#engines-and-hardware), with the rest of what replica engines don't do yet.
 - **No prompt cache:** each request starts from an empty context, so each turn of a conversation reads it all again, and a request's time to first token doesn't show whether someone sent its prompt before.
 - **A context fixed at build,** 16,384 positions, of which a request, prompt and answer together, gets 16,380; a longer one gets Plasm's 400.
-- **An answer runs to its end:** Plasm can't cancel one, so after a client leaves, the engine goes on until its answer reaches `max_tokens`, and the gateway holds its slot until then, so the next request waits in the gateway, not inside Plasm. Plasm's newer continuous-batching build cancels a stream whose client leaves; the image's commit predates it.
-- **Decode reads the model's second file through the page cache,** charged to the pod's memory: with less than the file left there, decode takes page faults and slows, which `measure-engines.py`'s major faults show. Plasm's newer commits lock it in memory; the image's commit doesn't.
-- **Stop strings can leak:** Plasm's front sends each piece as it decodes it, so a stop string that spans two pieces can leave its first part in the answer. Plasm's newer front holds back a stop string's possible start.
-- **Its errors carry a number as their code:** a context too long for the build, and any other request Plasm refuses, answers 400 with `error.code` 400; its message says which.
-- **Health:** nothing answers while the model loads, so the pod is unready then; once loaded, `/health` stays healthy if the engine process dies while idle, and the next request restarts it, and fails.
+- **A stream stops when its client leaves:** the gateway closes its connection, Plasm cancels it, and its slot goes to the next request. An answer that isn't streamed can't be cancelled: it runs to `max_tokens`, and the gateway holds its slot until then, so the next request waits in the gateway, not inside Plasm.
+- **Its errors:** a context too long for the build answers 400 with `error.code` `context_length_exceeded`; any other request Plasm refuses, 400 with `error.code` 400, its message saying which.
+- **Health:** `/health` answers 503 while the model loads and once the engine process has died, so the pod is unready then.
 - **A failed start:** Plasm's README reports that some engine starts fail on gfx1151 with exit status 3, which we haven't measured; Kubernetes starts the container again.
 - **A rollout waits:** each change stops the pod, after `drainSeconds` for its open answers, then loads the model again; requests wait up to `gateway.holdSeconds` meanwhile.
 - **Linux, x86-64, one host, the whole GPU,** so one Plasm engine, and so one label, per Strix Halo.
@@ -127,7 +135,19 @@ curl --cacert "$L8S_CA" https://localhost:13308/v1/chat/completions -H "Authoriz
 
 ```bash
 pod=$(kubectl -n lemonade get pod -l app.kubernetes.io/component=replica -o jsonpath='{.items[0].metadata.name}')
-python3 -I .github/scripts/measure-engines.py --gateway https://localhost:13308 --ca "$L8S_CA" --key-file <(printf '%s' "$L8S_KEY") --model Qwen4-35B-A3B-Plasm --pod "lemonade/$pod" --card /sys/class/drm/card1/device --note "Plasm, MAX_SEQ 16384"
+python3 -I .github/scripts/measure-engines.py --gateway https://localhost:13308 --ca "$L8S_CA" --key-file <(printf '%s' "$L8S_KEY") --model Qwen4-35B-A3B-Plasm --pod "lemonade/$pod" --card /sys/class/drm/card1/device --note "Plasm, MAX_SEQ 16384, MAX_SLOTS 8"
 ```
+
+On a Strix Halo, with Linux 7.0, K3s v1.37.2, and the tables locked, one request at a time, 5 runs each:
+
+| Prompt | Time to first token | Prompt tok/s | Decode tok/s |
+| --- | ---: | ---: | ---: |
+| short, 57 tokens | 0.13 s | 430 | 93.5 |
+| 128 | 0.17 s | 785 | 142.5 |
+| 1,024 | 0.46 s | 2,275 | 144.1 |
+| 4,096 | 1.58 s | 2,606 | 138.7 |
+| 16,000 | 6.34 s | 2,527 | 135.7 |
+
+The engine held 32,021 MiB of GTT and the pod 11,574 MiB of host memory, with no major page faults. With 8 requests of 256 tokens at once, it decoded 244.9 tok/s in all, 32.3 for each, and a 9th waited in the gateway.
 
 The same model on Lemonade's llama.cpp is the same files declared as a Lemonade model, in a release of its own, installed once the Plasm release is uninstalled with `helm -n lemonade uninstall lemonade`, which keeps the models' volume.

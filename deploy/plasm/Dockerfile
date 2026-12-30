@@ -1,6 +1,7 @@
-# Plasm's Qwen4-35B-A3B engine for a Strix Halo's GPU (gfx1151), with Plasm's own OpenAI front, as a replica
-# engine's image: docker build -t l8s-plasm deploy/plasm
-# The engine holds its context, MAX_SEQ positions, from the build: --build-arg MAX_SEQ=<a multiple of 1024>.
+# Plasm's Qwen4-35B-A3B continuous-batching engine for a Strix Halo's GPU (gfx1151), with Plasm's own OpenAI front,
+# as a replica engine's image: docker build -t l8s-plasm deploy/plasm
+# The engine holds MAX_SLOTS requests of MAX_SEQ positions each, from the build: --build-arg MAX_SEQ=<a multiple of
+# 1024> --build-arg MAX_SLOTS=<n>.
 # docs/playbooks/plasm.md loads it into K3s and serves it.
 FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS build
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
@@ -15,7 +16,7 @@ RUN sed -i "/^# http:\/\/snapshot/{s/^# /URIs: /;n;d}" /etc/apt/sources.list.d/d
 # AMD's LLVM 23, which Plasm's README names, for its native gfx1151 kernels, which LLVM's own releases refuse in
 # gfx11's 16-bit forms. Its assembler, disassembler, linker, and the libraries they load come from TheRock's build
 # for gfx1151, in this stage alone: the first of these that answers with its SHA-256. repo.amd.com refuses GitHub's
-# runners (403), and TheRock's public bucket holds no 7.14.1; the two build the same engine, byte for byte.
+# runners (403), and TheRock's public bucket holds no 7.14.1.
 RUN for source in \
       "0a724aed8cd30c410bc9a70f216c921d9e135ffc0b64317b9d4ef8b9ad2a877b https://therock-nightly-tarball.s3.amazonaws.com/therock-dist-linux-gfx1151-7.14.0a20260612.tar.gz" \
       "c40e8f2bd6630a7d11557c762b99c6fa8afb04c9bd0e51ed1675ee1ca24afb00 https://repo.amd.com/rocm/tarball/therock-dist-linux-gfx1151-7.14.1.tar.gz"; do \
@@ -53,7 +54,7 @@ RUN curl -fsSL --retry 5 --retry-all-errors -o /nasm.tar.xz https://www.nasm.us/
     make -j"$(nproc)" > /dev/null; \
     make install > /dev/null
 # Plasm at a commit; git checks the commit's hash against its content.
-ARG PLASM_COMMIT=5ef4d2db328f8b802dcb8a60f83daf3aad15b699
+ARG PLASM_COMMIT=86e15dd1fcf3231334d48b92be595969e0fb0248
 RUN git init -q /plasm; \
     git -C /plasm fetch -q --depth 1 https://github.com/ROCm/plasm.git "$PLASM_COMMIT"; \
     git -C /plasm checkout -q FETCH_HEAD
@@ -65,18 +66,23 @@ RUN curl -fsSL --retry 5 --retry-all-errors -o /unicode-data.cpp \
       https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/LICENSE; \
     echo "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d  /llama.cpp-LICENSE" | sha256sum -c -
 ARG MAX_SEQ=16384
+ARG MAX_SLOTS=8
 WORKDIR /plasm
-# Plasm's own build of its serve engine for gfx1151, as arch/gfx1151/README.md gives it, with the kernels' output
-# directory absolute, since build_kernels.sh runs NASM from each engine's directory; then its check that the engine
-# links with no interpreter.
+# Plasm's own build of its continuous-batching serve engine for gfx1151, with the steps arch/gfx1151/README.md gives,
+# the kernels' output directory absolute, since build_kernels.sh runs NASM from each engine's directory; then its
+# check that the engine links with no interpreter.
 RUN --network=none LLVM=/llvm/bin bash arch/gfx1151/translate/build_kernels.sh -o /plasm/arch/gfx1151/build/isa \
       arch/gfx1151/translate/lists/qwen4_mtp3.txt arch/gfx1151/translate/lists/qwen4_other.txt; \
     export LLVM=/therock/lib/llvm/bin; \
     bash arch/gfx1151/engines/qwen4ctx/build_qsa.sh; \
+    bash arch/gfx1151/engines/qwen4ctx/build_lmh.sh; \
     bash arch/gfx1151/engines/qwen4ctx/build_prefill.sh; \
     bash arch/gfx1151/engines/qwen4ctx/pf_gemm/build_pf.sh; \
-    SERVE=1 PF=1 PF_C=512 MAX_SEQ="$MAX_SEQ" bash arch/gfx1151/tools/build_qwen4.sh; \
-    ! readelf -lW arch/gfx1151/build/engine/qwen4/build/qwen4_kfd | grep -q INTERP
+    bash arch/gfx1151/engines/qwen4ctx/build_dec.sh; \
+    bash arch/gfx1151/engines/qwen4ctx/build_q4gemv.sh; \
+    bash arch/gfx1151/engines/qwen4ctx/gemv/build_gemv.sh; \
+    SERVE_CB=1 MAX_SLOTS="$MAX_SLOTS" PF=1 MAX_SEQ="$MAX_SEQ" bash arch/gfx1151/tools/build_qwen4.sh; \
+    ! readelf -lW arch/gfx1151/build/engine/qwen4/build/qwen4_kfd_cb | grep -q INTERP
 
 # Plasm's front is Python's standard library alone.
 FROM docker.io/library/python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
@@ -91,9 +97,9 @@ RUN snapshot=$(printf '%s\n' 20261216T000000Z "$(sed -n 's|^# http://snapshot.de
     rm -rf /var/lib/apt/lists/*; \
     python3 -m pip uninstall -y --root-user-action=ignore pip
 COPY --from=build /plasm/LICENSE /opt/plasm/LICENSE
-COPY --from=build --chmod=0755 /plasm/arch/gfx1151/build/engine/qwen4/build/qwen4_kfd /opt/plasm/qwen4_kfd
+COPY --from=build --chmod=0755 /plasm/arch/gfx1151/build/engine/qwen4/build/qwen4_kfd_cb /opt/plasm/qwen4_kfd_cb
 # The front finds the tokenizer at its own path's ../../../gfx1201/tests/tok.
-COPY --from=build /plasm/arch/gfx1151/tools/serve/plasm_openai.py /opt/plasm/arch/gfx1151/tools/serve/
+COPY --from=build /plasm/arch/gfx1151/tools/serve/plasm_openai.py /plasm/arch/gfx1151/tools/serve/muse_glimmer_profile.py /opt/plasm/arch/gfx1151/tools/serve/
 COPY --from=build /plasm/arch/gfx1201/tests/tok/tokref.py /plasm/arch/gfx1201/tests/tok/gguf_meta.py /opt/plasm/arch/gfx1201/tests/tok/
 COPY --from=build /unicode-data.cpp /opt/plasm/unicode-data.cpp
 COPY --from=build /llama.cpp-LICENSE /opt/plasm/LICENSE.llama.cpp

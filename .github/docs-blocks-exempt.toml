@@ -86,6 +86,9 @@
 ["docs/playbooks/models.md"."## What restarts Lemonade"]
 "--from-file=token=" = "Needs a Hugging Face token from an account that accepted a gated repository's terms"
 
+["docs/playbooks/plasm.md"."## What you need"]
+"sudo mkdir -p /etc/systemd/system/k3s.service.d" = "Changes the host's K3s service and restarts it; the e2e-replicas job's replica locks no memory"
+
 ["docs/playbooks/plasm.md"."## Build the image"]
 "docker build -t l8s-plasm:dev deploy/plasm" = "The build job builds the same Dockerfile, with BuildKit, and scans it"
 "docker save l8s-plasm:dev" = "Imports the image into K3s on a Strix Halo, as deploy/coder/demo.sh imports its own on K3s"
