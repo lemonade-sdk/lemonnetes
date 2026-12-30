@@ -850,7 +850,13 @@ fn chart_steps(
     let fits = Fits::before(&upgrade, local_disk(installed));
     let replace = Step::Kube(Kube::ReplaceTools {
         namespace: installed.namespace.clone(),
-        rendered: fits.dry_run.clone(),
+        release: installed.release.clone(),
+        rendered: Box::new(fits.dry_run.clone()),
+        status: Box::new(helm(
+            installed,
+            ["status", &installed.release, "-o", "json"],
+            &installed.namespace,
+        )),
     });
     steps.push(Step::Fits(Box::new(fits)));
     steps.extend(fitted);
@@ -1036,7 +1042,13 @@ pub fn upgrade_with(
     let fits = Fits::before(&upgrade, local_disk(settings));
     let replace = Step::Kube(Kube::ReplaceTools {
         namespace: settings.namespace.clone(),
-        rendered: fits.dry_run.clone(),
+        release: settings.release.clone(),
+        rendered: Box::new(fits.dry_run.clone()),
+        status: Box::new(helm(
+            settings,
+            ["status", &settings.release, "-o", "json"],
+            &settings.namespace,
+        )),
     });
     steps.push(Step::Fits(Box::new(fits)));
     steps.push(replace);

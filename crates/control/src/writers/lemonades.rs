@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
 use std::pin::pin;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures::{StreamExt, stream};
 use k8s_openapi::api::core::v1::{ConfigMap, Pod};
@@ -56,8 +56,8 @@ pub(crate) async fn tend(client: Client, control: Control) {
         Some(((), ()))
     });
     let mut changes = pin!(stream::select(stream::select(pod_changes, config_map_changes), ticks,));
-    // By pod name, the memory request the kubelet last deferred, in MiB, which control took back.
-    let mut deferred: BTreeMap<String, u64> = BTreeMap::new();
+    // By pod name, the memory request the kubelet last deferred, in MiB, and when control took it back.
+    let mut deferred: BTreeMap<String, (u64, Instant)> = BTreeMap::new();
     while changes.next().await.is_some() {
         control.lemonade_pods(pod_store.state().iter().filter_map(|pod| endpoint(pod)).collect());
         deferred.retain(|name, _| pod_store.state().iter().any(|pod| &pod.name_any() == name));
@@ -148,7 +148,7 @@ async fn step(
     config_maps: &Store<ConfigMap>,
     namespace: &str,
     control: &Control,
-    deferred: &mut BTreeMap<String, u64>,
+    deferred: &mut BTreeMap<String, (u64, Instant)>,
 ) {
     if pod.metadata.deletion_timestamp.is_some() {
         return;
@@ -223,7 +223,7 @@ async fn resize(
     allocated_mib: Option<u64>,
     draining: bool,
     control: &Control,
-    deferred: &mut BTreeMap<String, u64>,
+    deferred: &mut BTreeMap<String, (u64, Instant)>,
 ) {
     let Some(spec) = &pod.spec else {
         return;
@@ -243,7 +243,15 @@ async fn resize(
         .and_then(|c| c.resources.as_ref()?.requests.as_ref()?.get("memory"))
         .and_then(|q| mib(&q.0));
     let why = deferral(pod);
-    match next_resize(requested, wanted_mib, allocated_mib, why.is_some(), draining) {
+    match next_resize(
+        requested,
+        wanted_mib,
+        allocated_mib,
+        why.is_some(),
+        deferred.get(&name),
+        draining,
+        Instant::now(),
+    ) {
         NextResize::Done => {
             control.resize_refused(address, None);
             control.resize_deferred(address, None);
@@ -254,7 +262,7 @@ async fn resize(
         NextResize::TakeBack(allocated_mib) => {
             control.resize_refused(address, None);
             if control.live() && patch_memory(pods, &name, allocated_mib).await.is_ok() {
-                if deferred.get(&name) != Some(&wanted_mib) {
+                if deferred.get(&name).map(|(mib, _)| *mib) != Some(wanted_mib) {
                     tracing::warn!(
                         k8s.pod.name = name,
                         k8s.node.name = node,
@@ -263,7 +271,7 @@ async fn resize(
                     );
                 }
                 control.resize_deferred(address, why);
-                deferred.insert(name, wanted_mib);
+                deferred.insert(name, (wanted_mib, Instant::now()));
             }
             return;
         }
@@ -304,7 +312,7 @@ async fn resize(
 enum NextResize {
     /// It's the engines', and the kubelet hasn't deferred it: forget any deferral.
     Done,
-    /// Leave it: a draining pod keeps more.
+    /// Leave it: a draining pod keeps more, or control took back this request less than `RETRY` ago.
     Wait,
     /// The kubelet deferred the engines' request: ask for the memory the pod has, in MiB, again.
     TakeBack(u64),
@@ -313,13 +321,17 @@ enum NextResize {
 }
 
 /// The next step for a pod whose memory request is `requested`, whose engines need `wanted`, which
-/// the kubelet has given `allocated`, all in MiB, with its resize `deferred` now.
+/// the kubelet has given `allocated`, all in MiB, with its resize `deferred` now, and `last` the
+/// request the kubelet last deferred and when control took it back, at `now`. A deferred request is
+/// asked for again at most every `RETRY`, as each take-back changes the pod, which starts a pass.
 fn next_resize(
     requested: Option<u64>,
     wanted: u64,
     allocated: Option<u64>,
     deferred: bool,
+    last: Option<&(u64, Instant)>,
     draining: bool,
+    now: Instant,
 ) -> NextResize {
     if requested == Some(wanted) {
         return match (deferred, allocated) {
@@ -328,7 +340,8 @@ fn next_resize(
             (true, None) => NextResize::Wait,
         };
     }
-    if draining && requested > Some(wanted) {
+    let lately = last.is_some_and(|(mib, at)| *mib == wanted && now.duration_since(*at) < RETRY);
+    if draining && requested > Some(wanted) || lately {
         NextResize::Wait
     } else {
         NextResize::Ask
@@ -378,22 +391,58 @@ mod tests {
     fn a_deferred_resize_is_taken_back_to_the_memory_the_pod_has() {
         // As the kubelet deferred 5319Mi on an 8 GiB node, which had given the pod 3098Mi.
         assert_eq!(
-            next_resize(Some(5319), 5319, Some(3098), true, false),
+            next_resize(
+                Some(5319),
+                5319,
+                Some(3098),
+                true,
+                None,
+                false,
+                std::time::Instant::now()
+            ),
             NextResize::TakeBack(3098)
         );
-        assert_eq!(next_resize(Some(5319), 5319, None, true, false), NextResize::Wait);
         assert_eq!(
-            next_resize(Some(5319), 5319, Some(5319), false, false),
+            next_resize(Some(5319), 5319, None, true, None, false, std::time::Instant::now()),
+            NextResize::Wait
+        );
+        assert_eq!(
+            next_resize(
+                Some(5319),
+                5319,
+                Some(5319),
+                false,
+                None,
+                false,
+                std::time::Instant::now()
+            ),
             NextResize::Done
         );
     }
 
     #[test]
-    fn control_asks_again_for_memory_the_kubelet_deferred_at_its_next_pass() {
-        // A deferral is often brief, as while an upgrade's old pods end, and the registrar registers no
-        // engine until the pod has the memory, so control asks again every pass rather than wait.
-        assert_eq!(next_resize(Some(3098), 5319, Some(3098), false, false), NextResize::Ask);
-        assert_eq!(next_resize(Some(3098), 4200, Some(3098), false, false), NextResize::Ask);
+    fn control_asks_again_for_deferred_memory_at_most_every_30_s_whatever_starts_its_pass() {
+        let at = std::time::Instant::now();
+        let last = (5319, at);
+        let after = |seconds| at + std::time::Duration::from_secs(seconds);
+        // The take-back's own patch changes the pod, whose watch starts a pass at once.
+        assert_eq!(
+            next_resize(Some(3098), 5319, Some(3098), false, Some(&last), false, after(1)),
+            NextResize::Wait
+        );
+        assert_eq!(
+            next_resize(Some(3098), 5319, Some(3098), false, Some(&last), false, after(29)),
+            NextResize::Wait
+        );
+        assert_eq!(
+            next_resize(Some(3098), 5319, Some(3098), false, Some(&last), false, after(30)),
+            NextResize::Ask
+        );
+        assert_eq!(
+            next_resize(Some(3098), 4200, Some(3098), false, Some(&last), false, after(1)),
+            NextResize::Ask,
+            "other engines' memory is asked for at once"
+        );
     }
 
     #[test]
