@@ -13,6 +13,7 @@ Lemonnetes runs [Lemonade](https://github.com/lemonade-sdk/lemonade), AMD's loca
 
 - **Lemonade:** one pod per host, holding its GPU and running its engines.
 - **Engine:** one model loaded for one label, as its own process.
+- **Replica engine:** a prototype, a server of its own in a pod of its own, with no Lemonade, such as [Plasm](playbooks/plasm.md) ([below](#replica-engines)).
 - **Gateway:** Lemonnetes's own Rust program, and the only way in.
 - **Control:** the policy library in the gateway, which decides each request from Kubernetes objects.
 - **Tools:** shared MCP tools behind the gateway, a code runner and a docs fetcher.
@@ -139,6 +140,17 @@ The chart accepts seven of the recipes in Lemonade v2026.52.0's backend table, t
 - **Excluded:** Ryzen AI LLM, which is Windows-only; and `moonshine`, which writes beside its model on the read-only volume.
 
 A recipe passes once each registered name runs in its own process (measured for llama.cpp only); GPU local memory is cleared between processes and its files are pinned and checked, or each gap is stated; and, for llama.cpp, the cache flags above hold. `vllm` models pin every file of their snapshot and its commit. `flm` models are approved by name, not pinned, a risk [security.md](security.md) states.
+
+### Replica engines
+
+A model with a `replica` block in values is served by a server of its own, which speaks OpenAI's chat completions, with no Lemonade in front: each of its engines is a pod of its own, holding the devices it asks for, the whole GPU or none. A release serves Lemonade's models or replicas, not both, for now, and one whose models are all replicas runs no Lemonade at all: no Lemonade pod, Service, key, or download Job. Replicas run on one host, for now. [Plasm](playbooks/plasm.md), on a Strix Halo, is the first.
+
+- **The engine:** its Model says `engine: replica` and lists the `routes` its server serves; its ModelDeployment gives its `slots`, the requests its server takes at once, which the gateway admits to it, queueing the rest as for any engine. The gateway refuses another route at once with 400 `route_not_served`, naming those it serves, so a Messages request to Plasm, which serves chat completions alone, gets an answer, not a wait.
+- **Ready by its own health:** an engine is ready once its pod is, by a readiness probe on its server's health path, and the gateway sends it its model's own name and no key; only the gateway reaches it, by NetworkPolicy, and it reaches nothing.
+- **A label never meets another's pod:** the pod carries a hash of its ModelDeployment, and each such version has a Service of its own, which selects it, so a retagged engine's ModelDeployment names a Service that never listed the old label's pod, even while that pod finishes its answers.
+- **Its files:** from the models' volume, read-only, in the Hugging Face cache's layout at the revision values pin; the operator places them, and a container in the server's image checks each against its SHA-256 before the server starts.
+- **A client that leaves:** a replica, such as Plasm's front, may go on with an answer no one reads, so the gateway reads it to its end, unread, before the engine's slot goes back, and the next request waits in the gateway meanwhile; the audit line says the answer was cut.
+- **Stopping:** its endpoint turns unready at once, and the pod waits `drainSeconds` for its open answers; a change replaces the pod whole, since a second can't get the first's devices.
 
 ### Models pinned file by file
 
