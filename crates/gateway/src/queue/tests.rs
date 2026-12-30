@@ -365,12 +365,12 @@ async fn a_sessions_next_turn_within_its_lease_goes_ahead_of_a_newcomer_who_wait
 #[tokio::test(start_paused = true)]
 async fn a_better_class_takes_an_idle_lease_at_once_and_the_session_that_held_it_waits() {
     let queue = leased(LEASE);
-    drop(ask(&queue, "agent", Agent, 1).try_slot().unwrap());
-    let person = ask(&queue, "alice", Interactive, 1).try_slot();
-    assert!(person.is_some(), "the agent's idle lease yields to a person");
-    drop(person);
-    let mut agent = ask(&queue, "agent", Agent, 1);
-    assert!(agent.try_slot().is_none(), "its lease went to alice");
+    drop(ask(&queue, "batch", Background, 1).try_slot().unwrap());
+    let agent = ask(&queue, "agent", Agent, 1).try_slot();
+    assert!(agent.is_some(), "the batch's idle lease yields to an agent");
+    drop(agent);
+    let mut batch = ask(&queue, "batch", Background, 1);
+    assert!(batch.try_slot().is_none(), "its lease went to the agent");
 }
 
 #[tokio::test(start_paused = true)]
@@ -391,12 +391,12 @@ async fn a_waiter_aged_past_an_idle_leases_class_takes_it_before_the_lease_ends(
 #[tokio::test(start_paused = true)]
 async fn a_session_that_always_has_a_request_waiting_starves_no_one_of_its_class() {
     let queue = leased(LEASE);
-    let mut running = ask(&queue, "alice", Interactive, 1).try_slot().unwrap();
-    let mut bob = ask(&queue, "bob", Interactive, 1);
-    let mut next = ask(&queue, "alice", Interactive, 1);
+    let mut running = ask(&queue, "alice", Agent, 1).try_slot().unwrap();
+    let mut bob = ask(&queue, "bob", Agent, 1);
+    let mut next = ask(&queue, "alice", Agent, 1);
     for _ in 0..4 {
         tokio::time::advance(AGING / 4).await;
-        let again = ask(&queue, "alice", Interactive, 1);
+        let again = ask(&queue, "alice", Agent, 1);
         drop(running);
         if bob.try_slot().is_some() {
             assert_eq!(Instant::now(), bob.turn().since + AGING, "bob waits an aging, no more");
@@ -431,4 +431,30 @@ async fn within_a_class_the_smaller_request_goes_first_until_the_larger_has_wait
     );
     let (i, _slot) = next(slot, &mut waiting);
     assert_eq!(i, 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn people_run_at_once_beyond_the_leases_and_leave_agents_theirs() {
+    let queue = Queue::new(Limits {
+        slots: 2,
+        kept: 0,
+        waiting: 8,
+        aging: AGING,
+        lease: LEASE,
+    });
+    drop(ask(&queue, "agent", Agent, 1).try_slot().unwrap());
+    drop(ask(&queue, "alice", Interactive, 1).try_slot().unwrap());
+    let people: Vec<_> = ["bob", "carol"]
+        .map(|person| ask(&queue, person, Interactive, 1).try_slot())
+        .into();
+    assert!(
+        people.iter().all(Option::is_some),
+        "people beyond the leases run at once"
+    );
+    drop(people);
+    assert!(
+        ask(&queue, "agent", Agent, 1).try_slot().is_some(),
+        "the agent kept its lease"
+    );
+    assert_eq!(queue.leases(), BTreeMap::from([("a".to_owned(), 1)]));
 }

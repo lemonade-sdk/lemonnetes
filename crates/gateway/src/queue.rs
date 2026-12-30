@@ -1,6 +1,6 @@
 //! The queue for engines' slots: people before agents, each waiting request to whichever of its
-//! engines frees a slot first, and each engine's slots leased to as many sessions at once, so a
-//! session's next turn finds its prompt still cached.
+//! engines frees a slot first, and each engine's slots leased to as many agents' sessions at once,
+//! so that others' prompts don't take an agent's slot between its turns.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
@@ -86,6 +86,8 @@ struct Lease {
 
 /// What a session's leases let it do on an engine.
 enum Leasing {
+    /// Run without a lease, as people's requests do.
+    Unleased,
     /// Run, under the lease it holds or one still free.
     Held,
     /// Run, taking this session's lease.
@@ -138,10 +140,14 @@ impl State {
         self.leases.retain(|_, leases| !leases.is_empty());
     }
 
-    /// Whether `session` may run on `engine` as `rank`, its class less one for each aging waited,
-    /// and the session whose lease it takes, if any: an idle one of a worse class. With as many
-    /// leases as slots, a free slot means an idle lease, so a waiter's aging always reaches one.
-    fn leasable(&self, engine: &str, session: &str, rank: i64) -> Leasing {
+    /// Whether a request of `class` from `session` may run on `engine` as `rank`, its class less
+    /// one for each aging waited, and the session whose lease it takes, if any: an idle one of a
+    /// worse class. People's requests take none. With as many leases as slots, a free slot means
+    /// an idle lease, so a waiter's aging always reaches one.
+    fn leasable(&self, engine: &str, class: Class, session: &str, rank: u32) -> Leasing {
+        if waited_for(class) {
+            return Leasing::Unleased;
+        }
         let Some(leases) = self.leases.get(engine) else {
             return Leasing::Held;
         };
@@ -150,16 +156,16 @@ impl State {
         }
         leases
             .iter()
-            .filter(|(_, l)| l.running == 0 && i64::from(l.class as u32) > rank)
+            .filter(|(_, l)| l.running == 0 && l.class as u32 > rank)
             .max_by_key(|(_, l)| (l.class, Reverse(l.idle_since)))
             .map_or(Leasing::Full, |(taken, _)| Leasing::Takes(taken.clone()))
     }
 
     /// The slots of `engine` a new request of `class` from `session` may take now.
     fn open(&self, engine: &str, class: Class, session: &str) -> usize {
-        match self.leasable(engine, session, i64::from(class as u32)) {
+        match self.leasable(engine, class, session, class as u32) {
             Leasing::Full => 0,
-            Leasing::Held | Leasing::Takes(_) => self.free(engine, class),
+            Leasing::Unleased | Leasing::Held | Leasing::Takes(_) => self.free(engine, class),
         }
     }
 
@@ -205,28 +211,26 @@ impl State {
     fn grant(&mut self, queue: &Queue, now: Instant) {
         self.expire(now);
         let aging = self.limits.aging.as_millis().max(1);
-        let mut order: Vec<(u32, usize, u64, u32)> = self
+        let mut order: Vec<(u32, usize, u64)> = self
             .waiters
             .iter()
             .map(|(number, w)| {
                 let aged = now.saturating_duration_since(w.turn.since).as_millis() / aging;
                 let aged = u32::try_from(aged).unwrap_or(u32::MAX);
                 let footprint = if aged == 0 { w.claim.footprint } else { 0 };
-                ((w.claim.class as u32).saturating_sub(aged), footprint, *number, aged)
+                ((w.claim.class as u32).saturating_sub(aged), footprint, *number)
             })
             .collect();
         order.sort_unstable();
-        for (_, _, number, aged) in order {
-            let Some((engine, taken)) = self.waiters.get(&number).and_then(|w| {
-                let rank = i64::from(w.claim.class as u32) - i64::from(aged);
+        for (rank, _, number) in order {
+            let Some((engine, leasing)) = self.waiters.get(&number).and_then(|w| {
                 w.engines.iter().find_map(|engine| {
                     if self.free(engine, w.claim.class) == 0 {
                         return None;
                     }
-                    match self.leasable(engine, &w.claim.session, rank) {
+                    match self.leasable(engine, w.claim.class, &w.claim.session, rank) {
                         Leasing::Full => None,
-                        Leasing::Held => Some((engine.clone(), None)),
-                        Leasing::Takes(taken) => Some((engine.clone(), Some(taken))),
+                        leasing => Some((engine.clone(), leasing)),
                     }
                 })
             }) else {
@@ -236,11 +240,20 @@ impl State {
                 continue;
             };
             let unattended = !waited_for(waiter.claim.class);
-            let leases = self.leases.entry(engine.clone()).or_default();
-            if let Some(taken) = taken {
-                leases.remove(&taken);
+            if let Leasing::Takes(taken) = &leasing
+                && let Some(leases) = self.leases.get_mut(&engine)
+            {
+                leases.remove(taken);
             }
-            let lease = leases.get(&waiter.claim.session).map_or(number, |l| l.id);
+            let lease = match leasing {
+                Leasing::Unleased => None,
+                _ => Some(
+                    self.leases
+                        .get(&engine)
+                        .and_then(|leases| leases.get(&waiter.claim.session))
+                        .map_or(number, |l| l.id),
+                ),
+            };
             let slot = Slot {
                 engine: engine.clone(),
                 unattended,
@@ -250,15 +263,18 @@ impl State {
             };
             match waiter.grant.send(slot) {
                 Ok(()) => {
-                    let held = leases.entry(waiter.claim.session).or_insert(Lease {
-                        key: waiter.claim.key,
-                        class: waiter.claim.class,
-                        id: number,
-                        running: 0,
-                        idle_since: now,
-                    });
-                    held.class = waiter.claim.class;
-                    held.running += 1;
+                    if lease.is_some() {
+                        let leases = self.leases.entry(engine.clone()).or_default();
+                        let held = leases.entry(waiter.claim.session).or_insert(Lease {
+                            key: waiter.claim.key,
+                            class: waiter.claim.class,
+                            id: number,
+                            running: 0,
+                            idle_since: now,
+                        });
+                        held.class = waiter.claim.class;
+                        held.running += 1;
+                    }
                     let running = self.running.entry(engine).or_default();
                     running.all += 1;
                     running.unattended += usize::from(unattended);
@@ -483,8 +499,8 @@ pub struct Slot {
     engine: String,
     unattended: bool,
     session: String,
-    /// The id of the lease it runs under.
-    lease: u64,
+    /// The id of the lease it runs under; people's requests run under none.
+    lease: Option<u64>,
     queue: Option<Queue>,
 }
 
@@ -512,7 +528,7 @@ impl Drop for Slot {
             .leases
             .get_mut(&self.engine)
             .and_then(|leases| leases.get_mut(&self.session))
-            .filter(|l| l.id == self.lease)
+            .filter(|l| Some(l.id) == self.lease)
         {
             lease.running -= 1;
             lease.idle_since = now;

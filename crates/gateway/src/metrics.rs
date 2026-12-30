@@ -199,7 +199,7 @@ impl Metrics {
         );
         registry.register(
             "engine_leases",
-            "Sessions each engine serves at once, at most its slots: those with a request running there, or whose last one there ended within the session lease",
+            "Agent and background Sessions each engine serves at once, at most its slots: those with a request running there, or whose last one there ended within the session lease",
             self.engine_leases.clone(),
         );
         registry.register(

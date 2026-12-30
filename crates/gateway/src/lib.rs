@@ -51,7 +51,7 @@ use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::layer::SubscriberExt;
 
-use crate::admit::{CLASS_AGING, ENGINE_WAITING, KEPT_SLOTS, Sticky, Waits};
+use crate::admit::{CLASS_AGING, ENGINE_WAITING, KEPT_SLOTS, SESSION_LEASE, Sticky, Waits};
 use crate::budget::UserShare;
 use crate::metrics::Metrics;
 use crate::queue::{Limits, Queue};
@@ -79,12 +79,8 @@ pub struct Config {
     pub slot_wait: Duration,
     /// How long a request whose model has engines at its label, none ready, waits for one.
     pub hold: Duration,
-    /// Requests each engine works on at once: its llama-server's slots, and the sessions it serves
-    /// at once.
+    /// Requests each engine works on at once: its llama-server's slots.
     pub engine_parallel: usize,
-    /// How long a session keeps its place on an engine once its last request there ends, so its
-    /// next turn finds its prompt cached.
-    pub session_lease: Duration,
     /// agentgateway's URL, if this install serves tools.
     pub tools: Option<String>,
 }
@@ -130,7 +126,7 @@ impl Gateway {
                 kept: KEPT_SLOTS,
                 waiting: ENGINE_WAITING,
                 aging: CLASS_AGING,
-                lease: config.session_lease,
+                lease: SESSION_LEASE,
             }),
             waits: Mutex::default(),
             sticky: Arc::default(),

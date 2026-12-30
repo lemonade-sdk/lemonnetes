@@ -27,6 +27,10 @@ pub(crate) const KEPT_SLOTS: usize = 1;
 /// How long a request waits to be served as the class before its own, so no class starves.
 pub(crate) const CLASS_AGING: Duration = Duration::from_secs(30);
 
+/// How long an agent's session keeps its lease on an engine once its last request there ends:
+/// longer than most tool calls, and no longer than a waiting request's aging.
+pub(crate) const SESSION_LEASE: Duration = Duration::from_secs(30);
+
 const STICKY_SESSIONS: usize = 1024;
 
 /// Each session's last engine, with `uses` so forgetting the least recently used needs no scan.

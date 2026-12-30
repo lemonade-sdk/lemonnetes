@@ -46,7 +46,6 @@ pub(crate) const PARALLEL: usize = 4;
 pub(crate) const HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
 pub(crate) const SLOT_WAIT: Duration = Duration::from_secs(300);
 pub(crate) const HOLD: Duration = Duration::from_secs(120);
-pub(crate) const SESSION_LEASE: Duration = Duration::from_secs(30);
 
 /// A request of `class` from one session, under `KEY`.
 pub(crate) fn claim(class: Class) -> Claim {
@@ -68,7 +67,6 @@ pub(crate) fn config() -> Config {
         slot_wait: SLOT_WAIT,
         hold: HOLD,
         engine_parallel: PARALLEL,
-        session_lease: SESSION_LEASE,
         tools: None,
     }
 }

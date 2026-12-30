@@ -126,7 +126,7 @@ async fn metrics_count_by_route_tags_outcome_and_engine_and_name_no_person_or_ke
         r#"l8s_gateway_first_token_seconds_count{kind="chat"} 0"#,
         r#"l8s_gateway_engine_requests{engine="engine-finance",state="running"} 0"#,
         r#"l8s_gateway_engine_requests{engine="engine-finance",state="waiting"} 0"#,
-        r#"l8s_gateway_engine_leases{engine="engine-finance"} 1"#,
+        r#"l8s_gateway_engine_leases{engine="engine-finance"} 0"#,
         "l8s_users 1",
         "l8s_sessions 1",
         "l8s_gateway_certificate_expiration_timestamp_seconds 4949673406",
@@ -136,8 +136,11 @@ async fn metrics_count_by_route_tags_outcome_and_engine_and_name_no_person_or_ke
 }
 
 #[tokio::test]
-async fn a_request_whose_engine_read_under_half_its_sessions_last_prompt_from_cache_counts_as_read_again() {
-    let (world, engine) = World::alice();
+async fn an_agents_request_whose_engine_read_under_half_its_sessions_last_prompt_from_cache_counts_and_leases() {
+    let (mut world, engine) = World::alice();
+    let mut agent = objects(0).1;
+    agent.spec.class = control::crd::Class::Agent;
+    put(&mut world.sessions, agent);
     let gateway = world.gateway(config());
     let timed = |cached: u32, read: u32| format!(r#""timings":{{"cache_n":{cached},"prompt_n":{read}}}"#);
     let whole = |cached, read| {
@@ -165,8 +168,12 @@ async fn a_request_whose_engine_read_under_half_its_sessions_last_prompt_from_ca
     }
     lemonade.await.unwrap();
     let text = scraped(&gateway, None).await;
-    let sample = r#"l8s_gateway_engine_reprefills_total{engine="engine-finance"} 1"#;
-    assert!(text.lines().any(|line| line == sample), "{text}");
+    for sample in [
+        r#"l8s_gateway_engine_reprefills_total{engine="engine-finance"} 1"#,
+        r#"l8s_gateway_engine_leases{engine="engine-finance"} 1"#,
+    ] {
+        assert!(text.lines().any(|line| line == sample), "{sample}\n{text}");
+    }
 }
 
 #[tokio::test]

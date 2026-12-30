@@ -51,8 +51,6 @@ const MAX_CONNECTIONS: usize = 512;
 /// Well under the gateway's memory limit.
 const BODY_BUDGET: u32 = 128 << 20;
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
-/// Longer than most of an agent's tool calls, and no longer than a waiting request's aging.
-const SESSION_LEASE: Duration = Duration::from_secs(30);
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -113,7 +111,6 @@ impl Settings {
                 slot_wait: seconds("L8S_SLOT_WAIT_SECONDS")?,
                 hold: seconds("L8S_HOLD_SECONDS")?,
                 engine_parallel: setting("L8S_ENGINE_PARALLEL")?,
-                session_lease: SESSION_LEASE,
                 tools: std::env::var("L8S_AGENTGATEWAY_URL").ok(),
             },
             max_session: Duration::from_secs(max_days.saturating_mul(86_400)),

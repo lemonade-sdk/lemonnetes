@@ -77,7 +77,6 @@ async fn held(wait: Duration, hold: Duration) -> (World, Engine, Arc<Gateway>, S
     put(&mut world.sessions, session(&alice, OTHER_KEY, "finance"));
     let gateway = world.gateway(Config {
         engine_parallel: 1,
-        session_lease: Duration::ZERO,
         slot_wait: wait,
         hold,
         ..config()
@@ -271,7 +270,6 @@ async fn a_request_under_an_agents_key_waits_behind_a_persons_that_came_later() 
     put(&mut world.sessions, agents);
     let gateway = world.gateway(Config {
         engine_parallel: 1,
-        session_lease: Duration::ZERO,
         ..config()
     });
     let ask = |key| tokio::spawn(gateway.clone().handle(post(PATH, key, CHAT)));
@@ -300,8 +298,12 @@ async fn a_request_under_an_agents_key_waits_behind_a_persons_that_came_later() 
 #[tokio::test]
 async fn a_revoked_sessions_lease_ends_at_the_next_change_so_another_session_runs_at_once() {
     let (mut world, engine) = World::alice();
-    let other = session(&objects(0).0, OTHER_KEY, "finance");
+    let mut other = session(&objects(0).0, OTHER_KEY, "finance");
+    other.spec.class = Class::Agent;
+    let mut agent = objects(0).1;
+    agent.spec.class = Class::Agent;
     put(&mut world.sessions, other.clone());
+    put(&mut world.sessions, agent);
     let gateway = world.gateway(Config {
         engine_parallel: 1,
         ..config()
@@ -323,7 +325,6 @@ async fn a_waiting_request_goes_to_whichever_of_its_engines_frees_a_slot_first()
         let (world, engines) = World::hosts(2);
         let gateway = world.gateway(Config {
             engine_parallel: 1,
-            session_lease: Duration::ZERO,
             ..config()
         });
         let mut busy = [None, None];
@@ -346,7 +347,6 @@ async fn a_waiting_session_keeps_its_cache_engine() {
     let (world, engines) = World::hosts(2);
     let gateway = world.gateway(Config {
         engine_parallel: 1,
-        session_lease: Duration::ZERO,
         ..config()
     });
     let (home, call, sent) = taken(&gateway, &engines, KEY).await;
