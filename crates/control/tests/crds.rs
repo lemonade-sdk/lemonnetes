@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use control::crd::definitions;
+use control::crd::{Class, SessionSpec, definitions};
 
 #[test]
 fn the_chart_s_custom_resource_definitions_are_control_s() {
@@ -47,4 +47,26 @@ fn every_kind_is_in_category_l8s_for_kubectl_get_l8s() {
             definition.spec.names.kind
         );
     }
+}
+
+#[test]
+fn a_class_reads_back_as_it_is_written_and_a_session_names_only_one_that_isnt_the_default() {
+    for (class, text) in [
+        (Class::Interactive, "interactive"),
+        (Class::Completion, "completion"),
+        (Class::Agent, "agent"),
+        (Class::Background, "background"),
+    ] {
+        assert_eq!(class.as_str(), text);
+        assert_eq!(text.parse(), Ok(class));
+        let session = SessionSpec {
+            class,
+            ..serde_json::from_value(serde_json::json!({"label": [], "expirationTime": "2027-01-01T00:00:00Z"}))
+                .unwrap()
+        };
+        let written = serde_json::to_value(session).unwrap();
+        let named = written.get("class").and_then(|c| c.as_str());
+        assert_eq!(named, (class != Class::default()).then_some(text));
+    }
+    assert!("Agent".parse::<Class>().is_err());
 }

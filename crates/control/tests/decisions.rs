@@ -11,7 +11,7 @@ use common::{
     DEPLOYMENT, ENDPOINT, ENDPOINT_ADDRESS, MODEL, NAMESPACE, NODE, OTHER_DEPLOYMENT, OTHER_NODE, World, code, denial,
     deployment, endpoint_slice, key_hash, model, name, node, put, remove, session, user, user_with_uid,
 };
-use control::crd::{HOST_KIND_LABEL, ModelDeployment, User};
+use control::crd::{Class, HOST_KIND_LABEL, ModelDeployment, User};
 use control::policy::Denial;
 use control::{Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, STALE_AFTER, TraceId};
 use k8s_openapi::api::discovery::v1::EndpointPort;
@@ -24,7 +24,7 @@ use kube::{Config, Resource, ResourceExt};
 fn started(world: &World, key: &str, deployment: &str) -> u64 {
     let request = world
         .control
-        .open_request(&key_hash(key), TraceId::random(), Some(&name(MODEL)))
+        .open_request(&key_hash(key), TraceId::random(), Some(&name(MODEL)), Class::default())
         .unwrap()
         .request;
     world
@@ -39,7 +39,7 @@ async fn a_key_acts_only_on_its_own_sessions_requests() {
     let world = World::new();
     let alices = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), None)
+        .open_request(&key_hash("key-a"), TraceId::random(), None, Class::default())
         .unwrap()
         .request;
 
@@ -58,7 +58,7 @@ async fn a_key_acts_only_on_its_own_sessions_requests() {
         code(
             world
                 .control
-                .open_request(&key_hash("key-nobody"), TraceId::random(), None)
+                .open_request(&key_hash("key-nobody"), TraceId::random(), None, Class::default())
         ),
         ErrorCode::InvalidApiKey
     );
@@ -69,7 +69,7 @@ async fn a_request_starts_once_and_completes_only_once_started() {
     let world = World::new();
     let request = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), None)
+        .open_request(&key_hash("key-a"), TraceId::random(), None, Class::default())
         .unwrap()
         .request;
 
@@ -109,7 +109,7 @@ async fn a_request_belongs_to_the_session_object_it_was_opened_under() {
     let mut world = World::new();
     let request = world
         .control
-        .open_request(&key_hash("key-b"), TraceId::random(), None)
+        .open_request(&key_hash("key-b"), TraceId::random(), None, Class::default())
         .unwrap()
         .request;
 
@@ -139,7 +139,12 @@ async fn a_request_for_a_model_starts_only_where_that_model_is_served() {
 
     let named = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            Class::default(),
+        )
         .unwrap()
         .request;
     assert_eq!(
@@ -154,7 +159,7 @@ async fn a_request_for_a_model_starts_only_where_that_model_is_served() {
     );
     let routed = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), None)
+        .open_request(&key_hash("key-a"), TraceId::random(), None, Class::default())
         .unwrap()
         .request;
     world
@@ -167,7 +172,7 @@ async fn a_request_for_a_model_starts_only_where_that_model_is_served() {
 fn next_on(world: &World, key: &str, deployment: &str) -> String {
     let dispatched = world
         .control
-        .open_request(&key_hash(key), TraceId::random(), Some(&name(MODEL)))
+        .open_request(&key_hash(key), TraceId::random(), Some(&name(MODEL)), Class::default())
         .and_then(|opened| {
             world
                 .control
@@ -504,18 +509,19 @@ async fn an_engines_label_is_its_trusted_tags_within_its_models_approval() {
         Denial::DeploymentServesOtherLabel
     );
     assert_eq!(
-        denial(
-            world
-                .control
-                .open_request(&key_hash("key-l"), TraceId::random(), Some(&name(MODEL)))
-        ),
+        denial(world.control.open_request(
+            &key_hash("key-l"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            Class::default()
+        )),
         Denial::NoDeploymentForLabel {
             model: MODEL.to_owned()
         }
     );
     let request = world
         .control
-        .open_request(&key_hash("key-l"), TraceId::random(), None)
+        .open_request(&key_hash("key-l"), TraceId::random(), None, Class::default())
         .unwrap();
     assert_eq!(
         (request.candidates.as_slice(), request.unready.as_slice()),
@@ -548,7 +554,7 @@ async fn a_session_goes_only_to_an_engine_of_exactly_its_label() {
     let candidates = |key: &str| -> Vec<String> {
         let opened = world
             .control
-            .open_request(&key_hash(key), TraceId::random(), None)
+            .open_request(&key_hash(key), TraceId::random(), None, Class::default())
             .unwrap();
         opened.candidates.into_iter().map(|c| c.deployment).collect()
     };
@@ -561,7 +567,7 @@ async fn a_session_goes_only_to_an_engine_of_exactly_its_label() {
     ] {
         let request = world
             .control
-            .open_request(&key_hash(key), TraceId::random(), None)
+            .open_request(&key_hash(key), TraceId::random(), None, Class::default())
             .unwrap()
             .request;
         assert_eq!(
@@ -588,13 +594,18 @@ async fn an_engine_takes_work_only_with_a_ready_endpoint_on_its_own_node() {
         put(&mut world.endpoint_slices, slice);
         let refused = world
             .control
-            .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
+            .open_request(
+                &key_hash("key-a"),
+                TraceId::random(),
+                Some(&name(MODEL)),
+                Class::default(),
+            )
             .unwrap_err();
         assert_eq!(refused.code, ErrorCode::NotReady);
         assert_eq!(refused.unready, [OTHER_DEPLOYMENT, DEPLOYMENT]);
         let request = world
             .control
-            .open_request(&key_hash("key-a"), TraceId::random(), None)
+            .open_request(&key_hash("key-a"), TraceId::random(), None, Class::default())
             .unwrap();
         assert_eq!(request.candidates, []);
         assert_eq!(
@@ -617,7 +628,7 @@ async fn an_engine_takes_work_only_with_a_ready_endpoint_on_its_own_node() {
     put(&mut world.endpoint_slices, endpoint_slice(DEPLOYMENT, NODE, true));
     let candidates: Vec<(String, String)> = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), None)
+        .open_request(&key_hash("key-a"), TraceId::random(), None, Class::default())
         .unwrap()
         .candidates
         .into_iter()
@@ -681,7 +692,12 @@ async fn an_engine_whose_service_also_reaches_another_node_takes_no_work() {
     );
     let opened = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            Class::default(),
+        )
         .unwrap();
     // Another writer's slice, whose endpoint's readiness is unset, as kube-proxy routes over it.
     let mut elsewhere = endpoint_slice(DEPLOYMENT, OTHER_NODE, true);
@@ -707,7 +723,12 @@ async fn an_engine_whose_service_also_reaches_another_node_takes_no_work() {
     );
     let refused = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            Class::default(),
+        )
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::NotReady);
     assert_eq!(refused.unready, [DEPLOYMENT]);
@@ -715,7 +736,12 @@ async fn an_engine_whose_service_also_reaches_another_node_takes_no_work() {
     remove(&mut world.endpoint_slices, elsewhere);
     let candidates = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            Class::default(),
+        )
         .unwrap()
         .candidates;
     assert_eq!(candidates.len(), 1);
@@ -733,7 +759,7 @@ async fn an_endpoint_whose_readiness_is_unset_counts_as_ready() {
 
     let opened = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), None)
+        .open_request(&key_hash("key-a"), TraceId::random(), None, Class::default())
         .unwrap();
     assert_eq!(opened.unready, [DEPLOYMENT]);
 }
@@ -743,7 +769,12 @@ async fn dispatch_returns_the_endpoint_it_authorized_not_the_one_seen_at_opening
     let mut world = World::new();
     let opened = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            Class::default(),
+        )
         .unwrap();
     let seen = opened.candidates.iter().find(|c| c.deployment == DEPLOYMENT);
     assert_eq!(seen.unwrap().endpoint, "10.42.0.17:13305");
@@ -789,7 +820,12 @@ async fn an_engine_placed_by_host_labels_serves_only_while_its_node_carries_them
     let candidates = |world: &World| -> Vec<String> {
         world
             .control
-            .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
+            .open_request(
+                &key_hash("key-a"),
+                TraceId::random(),
+                Some(&name(MODEL)),
+                Class::default(),
+            )
             .unwrap()
             .candidates
             .into_iter()
@@ -818,7 +854,7 @@ async fn an_engine_placed_by_host_labels_serves_only_while_its_node_carries_them
     assert_eq!(candidates(&world), [OTHER_DEPLOYMENT]);
     let next = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), None)
+        .open_request(&key_hash("key-a"), TraceId::random(), None, Class::default())
         .unwrap()
         .request;
     let refused = world.control.dispatch(&key_hash("key-a"), next, &name(DEPLOYMENT));
@@ -883,7 +919,12 @@ async fn only_the_oldest_model_of_a_name_is_served() {
 
     let request = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            Class::default(),
+        )
         .unwrap();
     let candidates: Vec<&str> = request.candidates.iter().map(|c| c.deployment.as_str()).collect();
     assert_eq!(candidates, [OTHER_DEPLOYMENT, DEPLOYMENT]);
@@ -947,7 +988,7 @@ async fn a_request_ends_whatever_has_become_of_its_session() {
     let completing = started(&world, "key-a", DEPLOYMENT);
     let failing = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), None)
+        .open_request(&key_hash("key-a"), TraceId::random(), None, Class::default())
         .unwrap()
         .request;
     let mut expired = session("key-a", &user("alice", &["finance", "legal"]), &["finance"]);
@@ -978,7 +1019,7 @@ async fn a_request_ends_while_a_watch_is_stale() {
     let completing = started(&world, "key-a", DEPLOYMENT);
     let failing = world
         .control
-        .open_request(&key_hash("key-b"), TraceId::random(), None)
+        .open_request(&key_hash("key-b"), TraceId::random(), None, Class::default())
         .unwrap()
         .request;
 
@@ -1054,7 +1095,7 @@ async fn nothing_is_decided_before_every_cache_has_listed() {
 
     assert_eq!(code(control.check_key(&key_hash("key-a"))), ErrorCode::Unavailable);
     assert_eq!(
-        code(control.open_request(&key_hash("key-a"), TraceId::random(), None)),
+        code(control.open_request(&key_hash("key-a"), TraceId::random(), None, Class::default())),
         ErrorCode::Unavailable
     );
     assert_eq!((control.users(), control.sessions()), (None, None));
@@ -1064,7 +1105,12 @@ async fn nothing_is_decided_before_every_cache_has_listed() {
 fn engines_for(world: &World) -> (Vec<String>, Vec<String>) {
     let opened = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            Class::default(),
+        )
         .unwrap();
     let mut candidates: Vec<String> = opened.candidates.iter().map(|c| c.deployment.clone()).collect();
     candidates.sort();
@@ -1171,11 +1217,12 @@ async fn an_engine_held_until_the_gateway_reads_its_lemonade_takes_work_as_soon_
     // A new Lemonade pod with the memory its engines need, which the gateway hasn't read yet.
     assert!(world.control.memory_short(ENDPOINT_ADDRESS, false, &listed));
     assert_eq!(
-        code(
-            world
-                .control
-                .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
-        ),
+        code(world.control.open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            Class::default()
+        )),
         ErrorCode::NotReady
     );
     // The gateway reads it, with nothing loaded; nothing else happens to the pod.
@@ -1311,7 +1358,12 @@ async fn an_engine_takes_work_only_once_its_lemonade_has_registered_it() {
     world.register(&[OTHER_DEPLOYMENT]);
     let opened = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            Class::default(),
+        )
         .unwrap();
     let candidates: Vec<&str> = opened.candidates.iter().map(|c| c.deployment.as_str()).collect();
     assert_eq!(candidates, [OTHER_DEPLOYMENT]);
@@ -1331,7 +1383,12 @@ async fn an_engine_takes_work_only_once_its_lemonade_has_registered_it() {
     assert_eq!(
         world
             .control
-            .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
+            .open_request(
+                &key_hash("key-a"),
+                TraceId::random(),
+                Some(&name(MODEL)),
+                Class::default()
+            )
             .unwrap()
             .unready,
         [DEPLOYMENT],
@@ -1339,11 +1396,12 @@ async fn an_engine_takes_work_only_once_its_lemonade_has_registered_it() {
     );
     world.control.registrations([]);
     assert_eq!(
-        code(
-            world
-                .control
-                .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
-        ),
+        code(world.control.open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            Class::default()
+        )),
         ErrorCode::NotReady,
         "an endpoint left out is forgotten"
     );
@@ -1351,7 +1409,12 @@ async fn an_engine_takes_work_only_once_its_lemonade_has_registered_it() {
     assert_eq!(
         world
             .control
-            .open_request(&key_hash("key-a"), TraceId::random(), Some(&name(MODEL)))
+            .open_request(
+                &key_hash("key-a"),
+                TraceId::random(),
+                Some(&name(MODEL)),
+                Class::default()
+            )
             .unwrap()
             .unready,
         Vec::<String>::new()

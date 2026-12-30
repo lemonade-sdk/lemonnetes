@@ -126,6 +126,7 @@ impl Request {
                 &settings.namespace,
                 &self.user,
                 self.label.clone(),
+                control::crd::Class::default(),
                 self.expires,
                 true,
             )
@@ -215,7 +216,14 @@ impl Request {
             }
             None => String::from(KeyHash::of(
                 &issuer
-                    .write(target, held.secret, &self.user, self.label.clone(), self.expires)
+                    .write(
+                        target,
+                        held.secret,
+                        &self.user,
+                        self.label.clone(),
+                        control::crd::Class::default(),
+                        self.expires,
+                    )
                     .await?
                     .key,
             )),

@@ -1,3 +1,4 @@
+use crate::crd::Class;
 use crate::policy::{Denial, Label};
 use k8s_openapi::jiff::Timestamp;
 use serde_json::{Map, Value};
@@ -85,11 +86,13 @@ pub enum Answer {
     Held,
 }
 
-/// Who holds a key: the `User`, by UID, and the session's label.
+/// Who holds a key: the `User`, by UID, and the session's label and class.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyHolder {
     pub user: String,
     pub label: Label,
+    /// The first class its requests are served as.
+    pub class: Class,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

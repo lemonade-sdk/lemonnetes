@@ -97,7 +97,7 @@ export L8S_AS_GROUPS=l8s:operators
    ```bash
    l8s user add bob
    id=$(coder users show bob -o json | jq -b -r .id)
-   l8s key create --user bob --expires 7d --secret "agents/l8s-key-$id"
+   l8s key create --user bob --class agent --expires 7d --secret "agents/l8s-key-$id"
    ```
 
    It never prints the key, and runs as written in Git Bash on Windows too. For tags, add `--label`, and an engine that serves the template's model for exactly those tags.
@@ -114,6 +114,7 @@ kubectl -n agents delete secret "l8s-key-$id"
 Good to know:
 
 - **Keys last 7 days** here, since the agent can read its key. To renew bob's, run `l8s key rotate --expires 7d --secret "agents/l8s-key-$id"` before it expires, or the `l8s key create` above after it has closed or expired, then restart bob's workspaces. `demo.sh` renews alice's.
+- **Agents' keys need `--class agent`,** so people's requests go first ([the queue](../design.md#bounds-before-and-after-the-key)): `l8s key create` issues `interactive` keys by default, and `l8s connect` always does. Agents then leave one slot of an engine's 2 or more to people.
 - **Restart the workspaces** after reinstalling Coder or the gateway, and after copying a new gateway certificate into the `l8s-ca` ConfigMap, as `demo.sh` does.
 
 ## Open Codex or Claude Code

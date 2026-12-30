@@ -41,6 +41,7 @@ mod progress;
 #[cfg(test)]
 mod test_support;
 
+use control::crd::Class;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -569,6 +570,10 @@ enum KeyCommand {
         /// None: public.
         #[arg(long, value_delimiter = ',')]
         label: Vec<String>,
+        /// What its requests are for, from the first served to the last: interactive, completion,
+        /// agent, or background.
+        #[arg(long, default_value = "interactive")]
+        class: Class,
         /// How long the key works, such as 8h or 30d, up to the install's maximum.
         #[arg(long, default_value = "30d", value_parser = people::lifetime)]
         expires: SignedDuration,
@@ -582,7 +587,7 @@ enum KeyCommand {
     },
     /// List the keys issued, by ID.
     List,
-    /// Replace a Secret's live key with a new one for the same User and label, then close the old
+    /// Replace a Secret's live key with a new one for the same User, label, and class, then close the old
     /// key.
     ///
     /// Pods that read the old key as they started need a restart.
@@ -878,6 +883,7 @@ impl KeyCommand {
             KeyCommand::Create {
                 user,
                 label,
+                class,
                 expires,
                 secret: Some(target),
                 ..
@@ -897,18 +903,19 @@ impl KeyCommand {
                     ));
                 }
                 issuer
-                    .write(&target, held.secret, &user, label, expires)
+                    .write(&target, held.secret, &user, label, class, expires)
                     .await
                     .map(drop)
             }
             KeyCommand::Create {
                 user,
                 label,
+                class,
                 expires,
                 secret: None,
                 print,
             } => {
-                let issued = people::create_key(client, namespace, &user, label, expires, dry_run).await?;
+                let issued = people::create_key(client, namespace, &user, label, class, expires, dry_run).await?;
                 let expires_at = issued.expires_at;
                 if dry_run {
                     eprintln!("Would issue a key to {user}, expiring at {expires_at}; the dry run issued none.");

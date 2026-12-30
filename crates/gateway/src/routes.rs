@@ -5,13 +5,15 @@ use std::convert::Infallible;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use control::crd::Class;
 use control::{KeyHash, TraceId};
 use http::header::{ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
-use http::{HeaderMap, HeaderValue, Method, Request, Response, StatusCode};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
+use crate::admit::Caller;
 use crate::fields::Route;
 use crate::metrics::{MODELS, TOOLS};
 use crate::refusal::Refusal;
@@ -95,6 +97,24 @@ fn key(headers: &HeaderMap) -> Option<KeyHash> {
         .map(str::trim)
         .filter(|key| !key.is_empty())
         .map(KeyHash::of)
+}
+
+/// The class a request asks to be served as, no better than its key's, and in its answer the class
+/// it was.
+pub(crate) const CLASS: HeaderName = HeaderName::from_static("l8s-class");
+
+/// The class a request with `headers` is served as: the one it asks for, or its key's `best` if it
+/// asks for none or a better one.
+fn class(headers: &HeaderMap, best: Class) -> Result<Class, Refusal> {
+    let Some(asked) = headers.get(&CLASS) else {
+        return Ok(best);
+    };
+    asked
+        .to_str()
+        .map_err(|e| e.to_string())
+        .and_then(str::parse::<Class>)
+        .map(|asked| asked.max(best))
+        .map_err(|e| Refusal::new(StatusCode::BAD_REQUEST, "invalid_class", format!("l8s-class: {e}")))
 }
 
 pub(crate) fn full(status: StatusCode, content_type: &'static str, body: impl Into<Bytes>) -> Response<Body> {
@@ -259,8 +279,8 @@ impl Gateway {
         let Some(key) = key else {
             return Ok(unauthenticated(&Refusal::invalid_key()));
         };
-        let (user, label) = match self.control.check_key(&key) {
-            Ok(holder) => (holder.user, holder.label),
+        let (user, label, best) = match self.control.check_key(&key) {
+            Ok(holder) => (holder.user, holder.label, holder.class),
             Err(reply) => return Ok(unauthenticated(&reply.into())),
         };
         let tags = label.to_string();
@@ -268,7 +288,17 @@ impl Gateway {
             Served::Models => self
                 .models(&key, trace_id, path.strip_prefix(MODEL_PATH))
                 .inspect(|r| self.metrics.request(name, &tags, "ok", r.status())),
-            Served::Engine(route) => self.forward(route, key, trace_id, &user, &tags, arrived, request).await,
+            Served::Engine(route) => match class(request.headers(), best) {
+                Ok(class) => {
+                    let caller = Caller {
+                        user: &user,
+                        tags: &tags,
+                        class,
+                    };
+                    self.forward(route, key, trace_id, caller, arrived, request).await
+                }
+                Err(refusal) => Err(refusal),
+            },
             Served::Tools => {
                 let response = self.call_tools(key, trace_id, &user, &label, request).await;
                 let outcome = match response.extensions().get::<Refusal>() {

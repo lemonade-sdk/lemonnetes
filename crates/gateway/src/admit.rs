@@ -1,21 +1,29 @@
 //! Which engine a request goes to, and its wait for one of that engine's slots: a session stays on
-//! its last engine while that has room, and a request waits at most the slot wait.
+//! its last engine while that has room, people's requests go before agents', and a request waits at
+//! most the slot wait.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::sync::Arc;
 use std::time::Duration;
 
+use control::crd::Class;
 use control::{Candidate, ErrorCode, ErrorReply, KeyHash, Name, RequestOpened, TraceId};
 use http::StatusCode;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::Gateway;
 use crate::forward::Opened;
+use crate::queue::{Slot, Ticket, Turn};
 use crate::refusal::Refusal;
 
-/// Requests that may wait for an engine, beyond those it works on.
+/// Requests of one class that may wait for an engine, beyond those it works on.
 pub(crate) const ENGINE_WAITING: usize = 32;
+
+/// Slots an engine with more than this keeps for people's requests.
+pub(crate) const KEPT_SLOTS: usize = 1;
+
+/// How long a request waits to be served as the class before its own, so no class starves.
+pub(crate) const CLASS_AGING: Duration = Duration::from_secs(30);
 
 const STICKY_SESSIONS: usize = 1024;
 
@@ -72,9 +80,6 @@ impl Sticky {
     }
 }
 
-/// Admission to one engine: the first answers at once, the second those and the ones waiting.
-pub(crate) type Admission = (Arc<Semaphore>, Arc<Semaphore>);
-
 /// One engine's requests waiting for a slot now: when each began, with how many began then.
 #[derive(Default)]
 pub(crate) struct Waits {
@@ -128,34 +133,38 @@ impl Drop for Waiting<'_> {
 }
 
 enum Waited {
-    Slot(OwnedSemaphorePermit),
+    Slot(Slot),
     /// The engine no longer serves the request's model at its key's label.
     Gone,
     /// The slot wait ran out.
     Full,
 }
 
+/// Whose request it is, and what it's for.
+pub(crate) struct Caller<'a> {
+    /// The `User`'s UID.
+    pub(crate) user: &'a str,
+    /// The key's label.
+    pub(crate) tags: &'a str,
+    pub(crate) class: Class,
+}
+
 pub(crate) struct Dispatched {
     pub(crate) guard: Opened,
     pub(crate) engine: Candidate,
-    pub(crate) place: OwnedSemaphorePermit,
-    pub(crate) slot: OwnedSemaphorePermit,
+    pub(crate) slot: Slot,
 }
 
 enum Placed {
     Nowhere,
     Busy,
-    Admitted {
-        candidate: Candidate,
-        place: OwnedSemaphorePermit,
-        running: Arc<Semaphore>,
-    },
+    Admitted(Ticket),
 }
 
 impl Gateway {
     /// The session's last engine holds its prompt cache; fewest sessions breaks ties so sessions
     /// that start one at a time spread across idle engines.
-    fn choose(&self, session: &str, candidates: &[Candidate]) -> Option<Candidate> {
+    fn choose(&self, session: &str, class: Class, candidates: &[Candidate]) -> Option<Candidate> {
         let (stuck, sessions): (_, HashMap<&str, usize>) = {
             let sticky = self.sticky.lock();
             (
@@ -166,16 +175,8 @@ impl Gateway {
                     .collect(),
             )
         };
-        let engines = self.engines.lock();
-        let room = |deployment: &str| {
-            engines.get(deployment).map_or(
-                (
-                    self.config.engine_parallel,
-                    self.config.engine_parallel + ENGINE_WAITING,
-                ),
-                |(admitted, running)| (running.available_permits(), admitted.available_permits()),
-            )
-        };
+        let room = self.queue.room(candidates.iter().map(|c| c.deployment.as_str()), class);
+        let room = |deployment: &str| room.get(deployment).copied().unwrap_or_default();
         let none_free = candidates.iter().all(|c| room(&c.deployment).0 == 0);
         candidates
             .iter()
@@ -197,34 +198,29 @@ impl Gateway {
             .cloned()
     }
 
-    /// If another request took the chosen engine's last place in the meantime, the next choice.
-    fn admit(&self, session: &str, candidates: &[Candidate]) -> Placed {
+    /// A ticket for a slot of the session's last engine if `choose` picks it and it still has room
+    /// as the request joins, or else of any of `candidates`, preferred in the order it picks them,
+    /// at `turn` if the request had one.
+    fn admit(&self, session: &str, class: Class, candidates: &[Candidate], turn: Option<Turn>) -> Placed {
         if candidates.is_empty() {
             return Placed::Nowhere;
         }
+        let cached = self.sticky.lock().engine(session).cloned();
+        let mut stays = false;
         let mut left = candidates.to_vec();
-        while let Some(candidate) = self.choose(session, &left) {
-            let (admitted, running) = self
-                .engines
-                .lock()
-                .entry(candidate.deployment.clone())
-                .or_insert_with(|| {
-                    (
-                        Arc::new(Semaphore::new(self.config.engine_parallel + ENGINE_WAITING)),
-                        Arc::new(Semaphore::new(self.config.engine_parallel)),
-                    )
-                })
-                .clone();
-            if let Ok(place) = admitted.try_acquire_owned() {
-                return Placed::Admitted {
-                    candidate,
-                    place,
-                    running,
-                };
-            }
-            left.retain(|c| c.deployment != candidate.deployment);
+        let mut engines = Vec::with_capacity(left.len());
+        for _ in candidates {
+            let Some(next) = self.choose(session, class, &left) else {
+                break;
+            };
+            left.retain(|c| c.deployment != next.deployment);
+            // Reading its prompt again elsewhere takes longer than most waits for its own engine.
+            stays |= engines.is_empty() && Some(&next.deployment) == cached.as_ref();
+            engines.push(next.deployment);
         }
-        Placed::Busy
+        self.queue
+            .join(class, engines, turn, stays)
+            .map_or(Placed::Busy, Placed::Admitted)
     }
 
     pub(crate) fn remember(&self, session: String, deployment: String) {
@@ -236,46 +232,52 @@ impl Gateway {
         key: &KeyHash,
         trace_id: TraceId,
         model: &Name,
+        class: Class,
     ) -> Result<RequestOpened, ErrorReply> {
         // The engines are read while it waits, and the request opened once, so a refusal writes one
         // audit line.
         let _ = self.ready_held(key, model).await;
-        self.control.open_request(key, trace_id, Some(model))
+        self.control.open_request(key, trace_id, Some(model), class)
     }
 
-    /// `changes` predates the read of the candidates, so the engine may have gone already.
+    /// On any engine that's ready, or `Gone` once the one whose place `ticket` holds isn't.
+    /// `changes` predates the read of the candidates, so that engine may have gone already.
     async fn slot(
         &self,
         key: &KeyHash,
         model: &Name,
-        deployment: &str,
-        running: Arc<Semaphore>,
+        ticket: &mut Ticket,
         until: Instant,
         mut changes: watch::Receiver<u64>,
     ) -> Waited {
-        let acquired = tokio::time::timeout_at(until, running.acquire_owned());
-        tokio::pin!(acquired);
-        if !self.control.still_ready(key, model, deployment) {
-            return Waited::Gone;
-        }
         loop {
+            let read = self.control.ready_now(key, model);
+            // First, so its engine's replacement goes to whoever waited longest; but not for a
+            // refusal of this key alone, as for its closed key, which says nothing of the engines.
+            if let Ok(ready) = &read {
+                ticket.serve(&ready.iter().map(|c| c.deployment.as_str()).collect::<Vec<_>>());
+            }
+            let ready = read.unwrap_or_default();
+            if !ready.iter().any(|c| c.deployment == ticket.home()) {
+                // Another engine may have given it a slot meanwhile.
+                return ticket
+                    .try_slot()
+                    .filter(|slot| ready.iter().any(|c| c.deployment == slot.engine()))
+                    .map_or(Waited::Gone, Waited::Slot);
+            }
             tokio::select! {
-                slot = &mut acquired => {
-                    let Ok(Ok(slot)) = slot else {
+                slot = tokio::time::timeout_at(until, ticket.slot()) => {
+                    let Ok(Some(slot)) = slot else {
                         tracing::warn!(
-                            deployment,
+                            deployment = ticket.home(),
                             seconds = self.config.slot_wait.as_secs(),
-                            "a request waited the slot wait for an engine that stayed full"
+                            "a request waited the slot wait for engines that stayed full"
                         );
                         return Waited::Full;
                     };
                     return Waited::Slot(slot);
                 }
-                Ok(()) = changes.changed() => {
-                    if !self.control.still_ready(key, model, deployment) {
-                        return Waited::Gone;
-                    }
-                }
+                Ok(()) = changes.changed() => {}
             }
         }
     }
@@ -316,12 +318,13 @@ impl Gateway {
     }
 
     /// An upgrade may replace the engine, or it may go unready, while the request waits: it then
-    /// goes on among the engines that stand, within the same slot wait and its one waiting share.
+    /// goes on among the engines that stand, at the turn it had, within the same slot wait and its
+    /// one waiting share.
     pub(crate) async fn dispatched(
         &self,
         key: &KeyHash,
         model: &Name,
-        tags: &str,
+        caller: &Caller<'_>,
         bytes: usize,
         opened: &mut RequestOpened,
         guard: Opened,
@@ -329,6 +332,7 @@ impl Gateway {
         let busy = |message: String| Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "engine_busy", message);
         let until = Instant::now() + self.config.slot_wait;
         let mut room = None;
+        let mut turn = None;
         loop {
             // One slot wait in all, however many engines the request waits for.
             if Instant::now() >= until {
@@ -336,7 +340,7 @@ impl Gateway {
             }
             // Before the candidates are read, so no change after they are goes unseen.
             let changes = self.control.updates();
-            let (candidate, place, running) = match self.admit(&opened.session, &opened.candidates) {
+            let mut ticket = match self.admit(&opened.session, caller.class, &opened.candidates, turn) {
                 Placed::Nowhere => return Err(guard.refuse(Refusal::not_ready())),
                 Placed::Busy => {
                     return Err(guard.refuse(busy(format!(
@@ -344,32 +348,29 @@ impl Gateway {
                         self.config.engine_parallel
                     ))));
                 }
-                Placed::Admitted {
-                    candidate,
-                    place,
-                    running,
-                } => (candidate, place, running),
+                Placed::Admitted(ticket) => ticket,
             };
-            let waiting = Waiting::begin(self, &candidate.deployment);
-            let waited = if let Ok(slot) = Arc::clone(&running).try_acquire_owned() {
+            turn = Some(ticket.turn());
+            let home = ticket.home().to_owned();
+            let waiting = Waiting::begin(self, &home);
+            let waited = if let Some(slot) = ticket.try_slot() {
                 Waited::Slot(slot)
             } else {
                 if room.is_none() {
-                    room = self.waiting_room(tags, bytes);
+                    room = self.waiting_room(caller.tags, bytes);
                     if room.is_none() {
                         return Err(guard.refuse(busy(
                             "too many requests are queued for this label's engines; try again shortly".to_owned(),
                         )));
                     }
                 }
-                self.slot(key, model, &candidate.deployment, running, until, changes)
-                    .await
+                self.slot(key, model, &mut ticket, until, changes).await
             };
             drop(waiting);
+            drop(ticket);
             let slot = match waited {
                 Waited::Slot(slot) => slot,
                 Waited::Gone => {
-                    drop(place);
                     opened.candidates = match self.reread(key, model, until).await {
                         Ok(ready) => ready,
                         Err(refusal) => return Err(guard.refuse(refusal)),
@@ -378,23 +379,18 @@ impl Gateway {
                 }
                 Waited::Full => return Err(guard.refuse(self.stayed_full(model))),
             };
-            let Ok(deployment) = Name::new(candidate.deployment.as_str()) else {
+            let Ok(deployment) = Name::new(slot.engine()) else {
                 return Err(guard.refuse(Refusal::not_ready()));
             };
             // The engine as dispatch authorized it, which may have changed since the request opened.
             match self.control.dispatch(key, guard.request, &deployment) {
                 Ok(engine) => {
-                    return Ok(Dispatched {
-                        guard,
-                        engine,
-                        place,
-                        slot,
-                    });
+                    return Ok(Dispatched { guard, engine, slot });
                 }
                 Err(ErrorReply {
                     denial: Some(denial), ..
                 }) if denial.engine_unavailable() => {
-                    drop((place, slot));
+                    drop(slot);
                     opened.candidates = match self.reread(key, model, until).await {
                         Ok(ready) => ready,
                         Err(refusal) => return Err(guard.refuse(refusal)),

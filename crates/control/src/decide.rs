@@ -14,7 +14,7 @@ use kube::{Resource, ResourceExt};
 use crate::call::{
     Answer, Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened, ThinkingSwitch,
 };
-use crate::crd::{HOST_KIND_LABEL, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, User};
+use crate::crd::{Class, HOST_KIND_LABEL, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, User};
 use crate::facts::{Control, SERVICE_SLICES};
 use crate::policy::{self, Denial, Label};
 use crate::wire::{KeyHash, Name, TraceId};
@@ -479,6 +479,7 @@ impl Control {
         self.holder(key).map(|holder| KeyHolder {
             user: holder.user.uid().unwrap_or_default(),
             label: holder.label,
+            class: holder.session.spec.class,
         })
     }
 
@@ -498,11 +499,13 @@ impl Control {
         key: &KeyHash,
         trace_id: TraceId,
         model: Option<&Name>,
+        class: Class,
     ) -> Result<RequestOpened, ErrorReply> {
         let mut requests = self.inner.requests.lock();
         let holder = self.holder(key)?;
         let audit = Audit {
             model: model.map(Name::as_str),
+            class: Some(class.as_str()),
             ..Audit::of("request_opened", &holder, trace_id)
         };
         let (candidates, unready) = match self.candidates(&holder, model) {
@@ -580,13 +583,6 @@ impl Control {
     pub fn ready_now(&self, key: &KeyHash, model: &Name) -> Result<Vec<Candidate>, ErrorReply> {
         let holder = self.holder(key)?;
         self.candidates(&holder, Some(model)).map(|(ready, _)| ready)
-    }
-
-    /// Whether `deployment` is still one of the ready engines the key's session may use for
-    /// `model`, as a request waiting for its slot checks at each change, without opening another.
-    pub fn still_ready(&self, key: &KeyHash, model: &Name, deployment: &str) -> bool {
-        self.ready_now(key, model)
-            .is_ok_and(|ready| ready.iter().any(|c| c.deployment == deployment))
     }
 
     /// The models the key's session may use now, without opening a request.
@@ -911,6 +907,8 @@ struct Audit<'a> {
     label: Option<String>,
     request: Option<u64>,
     model: Option<&'a str>,
+    /// The class the request is served as.
+    class: Option<&'static str>,
     deployment: Option<&'a str>,
     node: Option<&'a str>,
     tool: Option<&'a str>,
@@ -972,6 +970,7 @@ impl<'a> Audit<'a> {
                 l8s.label = self.label,
                 l8s.request = self.request,
                 gen_ai.request.model = self.model,
+                l8s.class = self.class,
                 l8s.deployment = self.deployment,
                 k8s.node.name = self.node,
                 gen_ai.tool.name = self.tool,
