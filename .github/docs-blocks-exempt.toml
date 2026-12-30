@@ -11,7 +11,9 @@
 "coder ssh demo -- cat pr.md" = "Fetches the branch and pr.md the agent wrote in the workspace"
 
 ["docs/playbooks/blueprints/pdf-to-podcast.md"."## Install it"]
-"podcast" = "No job runs this playbook: Qwen3-4B's podcast outline needs more than the 600 s engine timeout on a 4-vCPU runner"
+"bp-podcast" = "No job runs this playbook: Qwen3-4B's podcast outline needs more than the 600 s engine timeout on a 4-vCPU runner"
+"docker buildx build" = "No job runs this playbook: Qwen3-4B's podcast outline needs more than the 600 s engine timeout on a 4-vCPU runner"
+"kubectl -n" = "No job runs this playbook: Qwen3-4B's podcast outline needs more than the 600 s engine timeout on a 4-vCPU runner"
 
 ["docs/playbooks/blueprints/pdf-to-podcast.md"."## Make a podcast"]
 "podcast" = "No job runs this playbook: Qwen3-4B's podcast outline needs more than the 600 s engine timeout on a 4-vCPU runner"
