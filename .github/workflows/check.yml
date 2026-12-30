@@ -1216,13 +1216,24 @@ jobs:
           # no gateway image, which this repository's chart, unlike a released one, doesn't pin, and its Jobs run.
           helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set gateway.image=l8s-gateway:ci -f "$RUNNER_TEMP/slim.yaml"
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
+          # The model's file on the volume, which the reinstall finds rather than downloads again. Lemonade serves only declared
+          # models, so the reinstall declares it.
+          file=$(sed -n 's/^ *\([^ :]*\.gguf\): .*/\1/p' tests/e2e/models.yaml | head -n 1)
+          kept() {
+            # shellcheck disable=SC2016 # the pod's own shell expands $HOME and $0
+            kubectl -n lemonade exec deploy/lemonade -c lemonade -- \
+              sh -c 'find "$HOME/.cache/huggingface/hub" -path "*/snapshots/*" -name "$0" -exec stat -c "%i %n" {} +' "$file"
+          }
+          before=$(kept)
+          [ -n "$before" ] || { echo "::error::$file isn't on the models' volume before the uninstall"; exit 1; }
           helm -n lemonade uninstall lemonade --cascade foreground
           # The Deployment stays until its pods are gone; Helm's own --wait sometimes returns before then (helm/helm#32261).
           kubectl -n lemonade wait --for=delete deploy/lemonade --timeout=5m
           kubectl -n lemonade get pvc lemonade-models
-          helm install lemonade deploy/chart/lemonnetes --namespace lemonade --set devices=null --set backend=cpu --set gateway.enabled=false -f "$RUNNER_TEMP/slim.yaml"
+          helm install lemonade deploy/chart/lemonnetes --namespace lemonade --set devices=null --set backend=cpu --set gateway.enabled=false -f tests/e2e/models.yaml -f "$RUNNER_TEMP/slim.yaml"
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
           kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
+          [ "$(kept)" = "$before" ] || { echo "::error::the reinstall downloaded $file again, where the volume kept it"; exit 1; }
 
       - &dns-leaks
         name: No cluster-internal name left the cluster, by CoreDNS's query log
@@ -2223,7 +2234,10 @@ jobs:
           work=$RUNNER_TEMP/upgrade && mkdir -p "$work"
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/SHA256SUMS" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/SHA256SUMS"
-          (cd "$work" && grep -qx 'l8s-windows-amd64.exe: OK' < <(sha256sum -c SHA256SUMS --ignore-missing) && mv l8s-windows-amd64.exe l8s.exe)
+          # v0.1.0-alpha.1's CLI can't read Helm's release after an oci:// chart's pull lines, so its install takes the release's chart file.
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/lemonnetes-$BASE.tgz" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/lemonnetes-$BASE.tgz"
+          (cd "$work" && [ "$(sha256sum -c SHA256SUMS --ignore-missing | grep -cxE "(l8s-windows-amd64\.exe|lemonnetes-${BASE//./\\.}\.tgz): OK")" = 2 ] &&
+            mv l8s-windows-amd64.exe l8s.exe && mkdir base && mv "lemonnetes-$BASE.tgz" base/)
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/lemonade.tar"
           bash .github/scripts/package-ci-chart.sh -d "$work"
@@ -2242,7 +2256,7 @@ jobs:
           EOF
             # The base release's README install, and a key it saves before the upgrade, which the upgrade keeps.
             printf '%s\n' \
-              '.\l8s.exe install' \
+              "if ('$BASE' -eq '0.1.0-alpha.1') { .\\l8s.exe install --chart 'base\\lemonnetes-$BASE.tgz' } else { .\\l8s.exe install }" \
               '.\l8s.exe user add alice' \
               '.\l8s.exe key create --user alice' \
               "\$env:L8S_CHART = 'lemonnetes-$version.tgz'" \
