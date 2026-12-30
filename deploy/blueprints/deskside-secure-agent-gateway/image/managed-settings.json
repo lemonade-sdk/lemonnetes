@@ -3,7 +3,12 @@
   "allowManagedHooksOnly": true,
   "allowManagedMcpServersOnly": true,
   "allowManagedPermissionRulesOnly": true,
+  "allowedProviders": ["customEndpoint"],
+  "apiKeyHelper": "printenv ANTHROPIC_AUTH_TOKEN",
+  "otelHeadersHelper": "echo {}",
+  "proxyAuthHelper": "echo none",
   "env": {
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:13399",
     "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
     "LD_PRELOAD": "",
     "LD_AUDIT": "",

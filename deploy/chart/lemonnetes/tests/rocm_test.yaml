@@ -184,14 +184,14 @@ tests:
           content:
             name: build-llamacpp
             image:
-              reference: registry.example:30500/l8s/builds/llamacpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              reference: registry.example:30050/l8s/builds/llamacpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
       - contains:
           path: spec.template.spec.volumes
           content:
             name: build-therock
             image:
-              reference: registry.example:30500/l8s/builds/therock/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              reference: registry.example:30050/l8s/builds/therock/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
       - contains:
           path: spec.template.spec.containers[0].volumeMounts
@@ -218,6 +218,17 @@ tests:
         documentSelector:
           path: metadata.name
           value: lemonade-start
+      # lets the stop Job read only the Deployments it stops
+      - contains:
+          path: rules
+          content:
+            apiGroups: [apps]
+            resources: [deployments]
+            resourceNames: [lemonade-host-c, lemonade-host-e]
+            verbs: [get]
+        documentSelector:
+          path: kind
+          value: Role
 
   - it: refuses an upgrade that builds for ROCm from a release before the ROCm build Jobs' credential, which the upgrade would apply only after them
     template: build.yaml
@@ -255,23 +266,7 @@ tests:
           data: {username: bDhzLXJvY20tcHVzaA==, password: cHVzaA==}
     asserts:
       - failedTemplate:
-          errorPattern: "this release predates the download Job's own registry credential, as one that gave registry.existingSecret does, and an upgrade runs that Job before it creates the credential: uninstall it"
-
-  - it: lets the stop Job read only the Deployments it stops
-    template: scale.yaml
-    release:
-      upgrade: true
-    asserts:
-      - contains:
-          path: rules
-          content:
-            apiGroups: [apps]
-            resources: [deployments]
-            resourceNames: [lemonade-host-c, lemonade-host-e]
-            verbs: [get]
-        documentSelector:
-          path: kind
-          value: Role
+          errorPattern: "this release predates the download Job's own registry credential, and an upgrade runs that Job before it creates the credential: uninstall it"
 
   - it: on a first install, stops the building host for its build, and starts every host
     template: scale.yaml
@@ -311,10 +306,10 @@ tests:
                 volumes:
                   - name: build-llamacpp
                     image:
-                      reference: registry.example:30500/l8s/builds/llamacpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+                      reference: registry.example:30050/l8s/builds/llamacpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
                   - name: build-therock
                     image:
-                      reference: registry.example:30500/l8s/builds/therock/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+                      reference: registry.example:30050/l8s/builds/therock/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
           status: {observedGeneration: 2.0, readyReplicas: 1.0}
     asserts:
       - hasDocuments:
@@ -365,10 +360,10 @@ tests:
                 volumes:
                   - name: build-llamacpp
                     image:
-                      reference: registry.example:30500/l8s/builds/llamacpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+                      reference: registry.example:30050/l8s/builds/llamacpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
                   - name: build-therock
                     image:
-                      reference: registry.example:30500/l8s/builds/therock/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+                      reference: registry.example:30050/l8s/builds/therock/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
           status: {observedGeneration: 2.0, readyReplicas: 1.0}
     asserts:
       - equal:
@@ -396,7 +391,7 @@ tests:
           content:
             name: build-whispercpp
             image:
-              reference: registry.example:30500/l8s/builds/whispercpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+              reference: registry.example:30050/l8s/builds/whispercpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
               pullPolicy: IfNotPresent
         template: deployment.yaml
         documentIndex: 1
@@ -446,10 +441,10 @@ tests:
                 volumes:
                   - name: build-llamacpp
                     image:
-                      reference: registry.example:30500/l8s/builds/llamacpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+                      reference: registry.example:30050/l8s/builds/llamacpp/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
                   - name: build-therock
                     image:
-                      reference: registry.example:30500/l8s/builds/therock/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
+                      reference: registry.example:30050/l8s/builds/therock/rocm-gfx1100:033b345464fa87692e40cfb7dcfc3f5d71da63e226ba4bf20971986d1719d45e
           status: {observedGeneration: 1.0, readyReplicas: 0.0}
     asserts:
       - hasDocuments:
@@ -488,13 +483,21 @@ tests:
                 - {key: registry-ca.crt, path: ca.crt}
       - lengthEqual:
           path: spec.template.spec.volumes
-          count: 6
+          count: 7
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: push-tmp
+            emptyDir: {}
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: '--username l8s-rocm-push --password-stdin'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'case " l8s/builds/llamacpp/rocm-gfx1100:[0-9a-f]{64} l8s/builds/therock/rocm-gfx1100:[0-9a-f]{64} " in'
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'oras manifest delete|/record'
 
   - it: gives the ROCm build Jobs the registry's CA alone, and has the download Job push only what it packs, as l8s-push
     template: download.yaml
@@ -513,7 +516,13 @@ tests:
           value: Job
       - notMatchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'rocm-gfx'
+          pattern: 'case " [^"]*rocm-gfx'
+        documentSelector:
+          path: kind
+          value: Job
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'declared=" [^"]*l8s/builds/llamacpp/rocm-gfx1100 l8s/builds/llamacpp/rocm-gfx1151 [^"]*l8s/builds/therock/rocm-gfx1100 l8s/builds/therock/rocm-gfx1151 [^"]*"'
         documentSelector:
           path: kind
           value: Job

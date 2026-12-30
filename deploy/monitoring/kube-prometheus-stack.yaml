@@ -6,17 +6,12 @@ alertmanager:
   enabled: false
 grafana:
   enabled: false
-kubeStateMetrics:
-  enabled: true
 kubelet:
-  enabled: true
   serviceMonitor:
     # cAdvisor alone, for the CPU and memory of whole pods in Lemonnetes's namespaces, its tools'
     # sandboxes', Coder's, its workspaces', and Open WebUI's.
     kubelet: false
     probes: false
-    resource: false
-    cAdvisor: true
     cAdvisorInterval: 15s
     cAdvisorMetricRelabelings:
       - sourceLabels: [__name__]
@@ -35,7 +30,7 @@ kubelet:
         replacement: $1-$2-$3-$4-$5
       # Workspaces', sandboxes', and Open WebUI's pod names, and Open WebUI's namespaces, can name a
       # person: each keeps only its UID, and its scope where its namespace tells it, before
-      # Prometheus stores it. A sandbox's scope comes from its caller's kind, in the rules below.
+      # Prometheus stores it. A claimed sandbox's scope comes from the rules below.
       - sourceLabels: [namespace]
         regex: monitoring|coder
         targetLabel: scope
@@ -144,9 +139,9 @@ kube-state-metrics:
   image:
     sha: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
   namespaces: lemonade,lemonade-sandboxes,monitoring
-  # For the recording rules that tell Lemonade from the gateway, and a sandbox's caller.
+  # For the recording rules that tell Lemonade from the gateway, and a claimed sandbox.
   metricLabelsAllowlist:
-    - pods=[app.kubernetes.io/name,app.kubernetes.io/component,l8s.lemonade-server.ai/caller-kind]
+    - pods=[app.kubernetes.io/name,app.kubernetes.io/component,l8s.lemonade-server.ai/claimed]
   collectors:
     - nodes
     - pods
@@ -154,8 +149,8 @@ kube-state-metrics:
   prometheus:
     monitor:
       http:
-        # Of a sandbox, only kube_pod_labels, with no pod name, for the rules to join its
-        # caller's kind by its UID: its pod's, owners', and Job's names can name a person.
+        # Of a sandbox, only kube_pod_labels, with no pod name, for the rules to find a claimed
+        # one by its UID: its pod's, owners', and Job's names can name a person.
         metricRelabelings:
           - sourceLabels: [namespace, __name__]
             regex: lemonade-sandboxes;kube_pod_labels
@@ -264,20 +259,17 @@ additionalPrometheusRulesMap:
   # Cluster-wide, so here rather than in each Lemonnetes release, whose rules would record the same series.
   l8s-scopes:
     groups:
-        # The CPU and memory of each host, and of the work on it by scope: serving (Lemonade and its engines), people's work, agents' work, supervised or unattended, unattributed work, and Lemonnetes's system, for the dashboard's View.
+        # The CPU and memory of each host, and of the work on it by scope: serving (Lemonade and its engines), people's work, agents' work, tool sandboxes as unattributed work, and Lemonnetes's system, for the dashboard's View.
         - name: l8s-scopes
           rules:
             - record: l8s:host_cpu_cores:rate5m
               expr: sum by (node) (label_replace(rate(node_cpu_seconds_total{mode!~"idle|iowait|steal"}[5m]), "node", "$1", "instance", "(.+)"))
             - record: l8s:host_memory_bytes
               expr: sum by (node) (label_replace(node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes, "node", "$1", "instance", "(.+)"))
-            # Pods cAdvisor's relabeling didn't classify by namespace: a tool sandbox by its caller's kind, Lemonade and its engines as serving, and the rest as system.
+            # Pods cAdvisor's relabeling didn't classify by namespace: a claimed tool sandbox as unattributed, Lemonade and its engines as serving, and the rest as system.
             - record: l8s:pod_scope
               expr: |
-                label_replace(max by (uid) (kube_pod_labels{label_l8s_lemonade_server_ai_caller_kind="person"}), "scope", "people", "", "")
-                or on (uid) label_replace(max by (uid) (kube_pod_labels{label_l8s_lemonade_server_ai_caller_kind="agent-supervised"}), "scope", "agents-supervised", "", "")
-                or on (uid) label_replace(max by (uid) (kube_pod_labels{label_l8s_lemonade_server_ai_caller_kind="agent-unattended"}), "scope", "agents-unattended", "", "")
-                or on (uid) label_replace(max by (uid) (kube_pod_labels{label_l8s_lemonade_server_ai_caller_kind!=""}), "scope", "unattributed", "", "")
+                label_replace(max by (uid) (kube_pod_labels{label_l8s_lemonade_server_ai_claimed="true"}), "scope", "unattributed", "", "")
                 or on (uid) label_replace(max by (uid) (kube_pod_labels{label_app_kubernetes_io_name="l8s", label_app_kubernetes_io_component="lemonade"}), "scope", "serving", "", "")
                 or on (uid) label_replace(max by (uid) (kube_pod_labels), "scope", "system", "", "")
             # Every scope on every host, at 0 where nothing runs, beside the host's own.
@@ -291,7 +283,6 @@ additionalPrometheusRulesMap:
                 or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "serving", "", "")
                 or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "people", "", "")
                 or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "agents-supervised", "", "")
-                or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "agents-unattended", "", "")
                 or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "unattributed", "", "")
                 or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "system", "", "")
             - record: l8s:scope_memory_bytes
@@ -304,6 +295,5 @@ additionalPrometheusRulesMap:
                 or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "serving", "", "")
                 or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "people", "", "")
                 or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "agents-supervised", "", "")
-                or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "agents-unattended", "", "")
                 or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "unattributed", "", "")
                 or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "system", "", "")

@@ -31,11 +31,3 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
-
-  - it: refuses a port outside 1 to 65535
-    template: service.yaml
-    set:
-      service.port: 70000
-    asserts:
-      - failedTemplate:
-          errorPattern: "at '/service/port': maximum"

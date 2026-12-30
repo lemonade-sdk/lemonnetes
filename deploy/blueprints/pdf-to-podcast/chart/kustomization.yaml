@@ -1,9 +1,8 @@
 helmGlobals:
-  chartHome: charts
+  chartHome: .
 helmCharts:
   - name: aimsb-pdf-to-podcast
     releaseName: pp
-    namespace: bp-podcast
     valuesFile: values.yaml
 images:
   - name: docker.io/amdenterpriseai/image-aimsb-pdf-to-podcast-application
@@ -17,6 +16,10 @@ patches:
       - op: add
         path: /metadata/labels/l8s.lemonade-server.ai~1key-sidecar
         value: "true"
+      # The playbook restarts the app to close the internet, and a rolling restart needs room for two apps at once.
+      - op: add
+        path: /spec/strategy
+        value: {type: Recreate}
       # Each container's request is near its measured peak, with no CPU limit: here 431 MiB.
       - op: replace
         path: /spec/template/spec/containers/0/resources

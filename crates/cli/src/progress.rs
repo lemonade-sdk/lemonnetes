@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 use std::io::{IsTerminal, Write as _};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
@@ -12,11 +11,9 @@ use k8s_openapi::jiff::Timestamp;
 use kube::api::{ListParams, LogParams};
 use kube::{Api, Client};
 
-use crate::live;
-use crate::status::why_not_ready;
+use crate::cluster::live;
+use crate::cmd::status::why_not_ready;
 
-/// Set by `--quiet`: nothing shows while l8s waits, though steps, results, and errors still do.
-pub static QUIET: AtomicBool = AtomicBool::new(false);
 /// How often a wait reads the cluster to say why it still waits.
 pub const POLL: Duration = Duration::from_secs(3);
 /// Off a terminal, the least time between two lines of one wait.
@@ -27,6 +24,19 @@ const STILL: Duration = Duration::from_mins(1);
 const TICK: Duration = Duration::from_millis(250);
 /// ASCII, which every Windows console font has.
 const SPINNER: [char; 4] = ['-', '\\', '|', '/'];
+
+/// What the person types after `prompt` on the terminal, or none off a terminal.
+pub fn answer(prompt: &str) -> Result<Option<String>, String> {
+    if !std::io::stdin().is_terminal() {
+        return Ok(None);
+    }
+    eprint!("{prompt}");
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .map_err(|e| e.to_string())?;
+    Ok(Some(answer.trim().to_owned()))
+}
 
 /// One thing l8s waits for, shown until `done` or dropped.
 #[derive(Clone)]
@@ -71,9 +81,7 @@ impl Waiting {
 
     fn on_stderr(what: String, showing: bool) -> Self {
         let dumb = std::env::var_os("TERM").is_some_and(|term| term == "dumb");
-        if QUIET.load(Ordering::Relaxed) {
-            Self::new(what, Shown::Quiet)
-        } else if !std::io::stderr().is_terminal() || dumb {
+        if !std::io::stderr().is_terminal() || dumb {
             Self::lines(what, Box::new(std::io::stderr()))
         } else {
             let waiting = Self::new(
@@ -188,7 +196,7 @@ impl Drop for Inner {
     }
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -563,35 +571,7 @@ pub async fn release_state(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    #[ignore = "run by a_quiet_wait_notes_nothing"]
-    fn a_quiet_wait_that_notes() {
-        Waiting::new("waiting".to_owned(), Shown::Quiet).note("l8s-noted");
-    }
-
-    #[test]
-    fn a_quiet_wait_notes_nothing() {
-        let ran = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--ignored",
-                "--exact",
-                "progress::tests::a_quiet_wait_that_notes",
-                "--test-threads=1",
-                "--nocapture",
-            ])
-            .output()
-            .unwrap();
-        let (stdout, stderr) = (
-            String::from_utf8_lossy(&ran.stdout),
-            String::from_utf8_lossy(&ran.stderr),
-        );
-        assert!(
-            ran.status.success() && stdout.contains("1 passed"),
-            "{stdout}"
-        );
-        assert!(!stderr.contains("l8s-noted"), "{stderr}");
-    }
+    use crate::test_support::test_cluster;
 
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
@@ -600,15 +580,7 @@ mod tests {
         use k8s_openapi::api::core::v1::Namespace;
         use kube::api::{DeleteParams, Patch, PatchParams};
 
-        let path = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-        let config = kube::Config::from_custom_kubeconfig(
-            kube::config::Kubeconfig::read_from(&path).unwrap(),
-            &kube::config::KubeConfigOptions::default(),
-        )
-        .await
-        .unwrap();
-        let client = Client::try_from(config).unwrap();
+        let client = test_cluster().await;
         let namespace = "l8s-progress-test-release";
         let apply = PatchParams::apply("l8s-progress-test").force();
         let ns: Namespace =

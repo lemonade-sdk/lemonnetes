@@ -4,11 +4,13 @@
 mod common;
 
 use common::{
-    Captured, DEPLOYMENT, NODE, World, denial, key_hash, name, node, remove, session, user,
+    Captured, DEPLOYMENT, NODE, World, denial, deployment, key_hash, name, put, remove, session,
+    user,
 };
-use control::Answer;
+use control::crd::Class;
+use control::policy::Denial;
+use control::{Answer, TraceId};
 use kube::ResourceExt;
-use policy::Denial;
 
 #[tokio::test]
 async fn a_request_ends_once_and_only_its_end_is_audited() {
@@ -16,21 +18,30 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
     let (captured, _guard) = Captured::install();
     let refused = world
         .control
-        .open_request(&key_hash("key-a"), None, None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            None,
+            None,
+            Class::default(),
+        )
         .unwrap()
         .request;
     world
         .control
         .dispatch(&key_hash("key-a"), refused, &name(DEPLOYMENT))
         .unwrap();
-    remove(&mut world.nodes, node(NODE, "uid-node-a", true, false));
+    put(
+        &mut world.deployments,
+        deployment(DEPLOYMENT, NODE, &["legal"]),
+    );
     assert_eq!(
         denial(
             world
                 .control
                 .complete_request(&key_hash("key-a"), refused, Answer::Held)
         ),
-        Denial::RequestCut
+        Denial::DeploymentServesOtherLabel
     );
     let after_end = captured.audit().len();
 
@@ -46,7 +57,13 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
     }
     let unstarted = world
         .control
-        .open_request(&key_hash("key-a"), None, None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            None,
+            None,
+            Class::default(),
+        )
         .unwrap()
         .request;
     assert_eq!(
@@ -72,7 +89,13 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
     let bob = user("bob", &["finance"]);
     let bobs = world
         .control
-        .open_request(&key_hash("key-b"), None, None)
+        .open_request(
+            &key_hash("key-b"),
+            TraceId::random(),
+            None,
+            None,
+            Class::default(),
+        )
         .unwrap()
         .request;
     remove(&mut world.sessions, session("key-b", &bob, &["finance"]));

@@ -134,6 +134,7 @@ tests:
       hostKinds:
         halo: {backend: vulkan, deviceGroups: [992]}
       registry.address: 192.0.2.1:30500
+      registry.clients: [192.0.2.0/24]
       zot.enabled: true
     asserts:
       - failedTemplate:

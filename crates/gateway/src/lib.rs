@@ -14,35 +14,148 @@
     )
 )]
 
+mod admit;
+mod budget;
 pub mod fields;
+mod forward;
+#[cfg(test)]
+mod harness;
 pub mod jobs;
-mod label;
+pub mod mcp;
 mod metrics;
-mod progress;
+pub mod preload;
+mod queue;
 mod refusal;
-pub mod server;
-pub mod sources;
-pub mod tls;
+pub mod relay;
+pub mod routes;
+pub mod stream;
+pub mod transport;
 
+use std::collections::HashMap;
+use std::convert::Infallible;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use hyper::server::conn::http1;
-use hyper::service::service_fn;
-use hyper_util::rt::{TokioIo, TokioTimer};
-use hyper_util::server::graceful::Watcher;
-use tokio::net::TcpStream;
+use bytes::Bytes;
+use control::Control;
+use http_body_util::combinators::BoxBody;
+use hyper_util::client::legacy::Client;
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::rt::TokioExecutor;
+use parking_lot::Mutex;
 use tokio::runtime::Runtime;
-use tokio_rustls::TlsAcceptor;
+use tokio::sync::Semaphore;
+use tracing::Level;
 use tracing_appender::non_blocking::WorkerGuard;
+use tracing_subscriber::filter::Targets;
+use tracing_subscriber::layer::SubscriberExt;
 
-use crate::progress::WriteProgress;
-use crate::server::Gateway;
+use crate::admit::{CLASS_AGING, ENGINE_WAITING, KEPT_SLOTS, Sticky, Waits};
+use crate::budget::UserShare;
+use crate::metrics::Metrics;
+use crate::queue::{Limits, Queue};
 
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// A client gets this long to send a request's headers, so an idle connection doesn't hold a slot.
-pub const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
+pub type Body = BoxBody<Bytes, BoxError>;
+
+/// The largest JSON answer, or line of a streamed one, read whole, to give back its `model` as the
+/// client named it.
+const MAX_ANSWER: usize = 8 << 20;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
+pub struct Config {
+    /// Lemonade's `api-key`, which the gateway sends Lemonade's engines; none in a release of
+    /// replicas, which runs no Lemonade.
+    pub lemonade_key: Option<String>,
+    /// Bytes of request bodies held at once: each counts twice while it's read and checked, then
+    /// as sent on, and is never parsed into more.
+    pub body_budget: u32,
+    /// How long a streamed answer may be silent before it ends as not whole.
+    pub idle_timeout: Duration,
+    /// How long an answer that isn't streamed gets until its headers, and a Messages API stream
+    /// gets of silence: Lemonade's converter drops its own heartbeats there, so a prefill sends
+    /// nothing at all.
+    pub headers_timeout: Duration,
+    pub slot_wait: Duration,
+    /// How long a request whose model has engines at its label, none ready, waits for one.
+    pub hold: Duration,
+    /// Requests each engine works on at once: its llama-server's slots.
+    pub engine_parallel: usize,
+    /// agentgateway's URL, if this install serves tools.
+    pub tools: Option<String>,
+}
+
+pub struct Gateway {
+    control: Control,
+    config: Config,
+    /// Each body takes twice its declared length, or `MAX_BODY`, while it's read and checked.
+    body_budget: Arc<Semaphore>,
+    /// By `User` UID.
+    user_shares: Mutex<HashMap<String, UserShare>>,
+    /// By label.
+    waiting_shares: Mutex<HashMap<String, Arc<Semaphore>>>,
+    client: Client<HttpConnector, BoxBody<Bytes, Infallible>>,
+    queue: Queue,
+    waits: Mutex<HashMap<String, Waits>>,
+    /// Each session's last engine, so its prompt cache stays warm.
+    sticky: Mutex<Sticky>,
+    /// By engine, the endpoint it was asked to load at, so a failed load isn't asked again until
+    /// its Lemonade is replaced: Lemonade unloads every engine to retry a failed load.
+    load_asked: Mutex<HashMap<String, String>>,
+    metrics: Arc<Metrics>,
+    tools: Option<mcp::Tools>,
+}
+
+impl Gateway {
+    pub fn new(control: Control, config: Config) -> Self {
+        let mut connector = HttpConnector::new();
+        connector.set_connect_timeout(Some(CONNECT_TIMEOUT));
+        connector.set_nodelay(true);
+        Self {
+            control,
+            body_budget: Arc::new(Semaphore::new(config.body_budget as usize)),
+            user_shares: Mutex::default(),
+            waiting_shares: Mutex::default(),
+            // Lemonade closes a connection after a streamed answer though it says keep-alive, so a
+            // reused one can fail a request already sent.
+            client: Client::builder(TokioExecutor::new())
+                .pool_max_idle_per_host(0)
+                .build(connector),
+            queue: Queue::new(Limits {
+                slots: config.engine_parallel,
+                kept: KEPT_SLOTS,
+                waiting: ENGINE_WAITING,
+                aging: CLASS_AGING,
+            }),
+            waits: Mutex::default(),
+            sticky: Mutex::default(),
+            load_asked: Mutex::default(),
+            metrics: Arc::default(),
+            tools: config.tools.clone().map(mcp::Tools::new),
+            config,
+        }
+    }
+}
+
+/// The gateway's log, as JSON lines to `writer`. kube's own lines below ERROR are left out: they
+/// quote what the API server sent, as a list that didn't parse, its Users and Sessions included.
+pub fn log<W>(writer: W) -> impl tracing::Subscriber + Send + Sync + 'static
+where
+    W: for<'w> tracing_subscriber::fmt::MakeWriter<'w> + Send + Sync + 'static,
+{
+    let kube = Targets::new()
+        .with_default(Level::INFO)
+        .with_target("kube_client", Level::ERROR)
+        .with_target("kube_runtime", Level::ERROR);
+    tracing_subscriber::fmt()
+        .json()
+        .with_current_span(false)
+        .with_writer(writer)
+        .finish()
+        .with(kube)
+}
 
 /// Runs `work`, then stops `runtime` before `flush`: requests still open in its tasks write their
 /// end to the log as those tasks drop.
@@ -51,32 +164,4 @@ pub fn run_to_end<T>(runtime: Runtime, flush: WorkerGuard, work: impl Future<Out
     drop(runtime);
     drop(flush);
     ended
-}
-
-/// Serves one front-door connection over TLS until it ends, its client reads nothing for `idle`
-/// while an answer waits to go out, or `watcher` says to stop.
-pub async fn serve_tls(
-    stream: TcpStream,
-    idle: Duration,
-    acceptor: &TlsAcceptor,
-    gateway: Arc<Gateway>,
-    watcher: Watcher,
-) {
-    let stream = WriteProgress::new(stream, idle);
-    let Ok(Ok(tls)) = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await else {
-        return;
-    };
-    let service = service_fn(move |request| gateway.clone().handle(request));
-    let connection = http1::Builder::new()
-        .timer(TokioTimer::new())
-        .header_read_timeout(HEADER_TIMEOUT)
-        .serve_connection(TokioIo::new(tls), service);
-    match watcher.watch(connection).await {
-        Err(error) if error.is_parse() => tracing::warn!(
-            %error,
-            "a client sent a request that isn't HTTP the gateway can read: it was answered with an error status and no body, and its connection closed"
-        ),
-        Err(error) => tracing::debug!(%error, "a connection ended with an error"),
-        Ok(()) => {}
-    }
 }

@@ -1,0 +1,191 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 782" width="840" height="782" role="img" aria-labelledby="t d">
+  <title id="t">Lemonnetes's layers, and what you can swap</title>
+  <desc id="d">Six layers from the bottom up, with observability beside them. 1, hardware: AMD GPUs on Vulkan or ROCm; CPUs, x86-64, and arm64 for llama.cpp on one host; the NPU is planned. 2, Kubernetes: K3s, which l8s install sets up, swappable for any Kubernetes 1.36 or 1.37, such as kind, k0s, RKE2, kubeadm, minikube, or Rancher Desktop on Windows; AMD's device plugin, swappable for another plugin; DRA is planned. 3, engines: Lemonade, with llama.cpp, whisper.cpp, Kokoro, stable-diffusion.cpp, and vLLM, in the slim image or Lemonade's own; replica engines such as Plasm are coming. 4, Lemonnetes's own core, not swappable: the gateway, whose certificate you can swap, control, the custom resources, the l8s CLI, and the Helm chart. 5, optional tools over MCP: agentgateway, the code runner, whose sandboxes can use a VM runtime, the optional docs fetcher, and your own MCP servers. 6, apps and agents: any client with a key, and optional Open WebUI, Coder with any agent, and AMD's blueprints. 7, optional Prometheus and Perses, or your own Prometheus, read the gateway, Lemonade's engines, and each host.</desc>
+  <defs>
+    <symbol id="sw" viewBox="0 0 16 16"><path d="M2 5.5 H13 M10 2.5 L13 5.5 L10 8.5 M14 10.5 H3 M6 7.5 L3 10.5 L6 13.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#1F2328">
+    <rect width="840" height="782" rx="18" fill="#FFFDF5"/>
+    <text x="20" y="38" font-size="17" font-weight="700">Lemonnetes's layers, and what you can swap</text>
+    <rect x="20" y="56" width="22" height="16" rx="5" fill="#FFD43B" stroke="#1F2328" stroke-width="1.5"/>
+    <text x="48" y="69" font-size="12.5" fill="#57606A">Lemonnetes's own</text>
+    <use href="#sw" x="184" y="58" width="14" height="14" color="#1D4FB8"/>
+    <text x="202" y="69" font-size="12.5" font-weight="700" fill="#1D4FB8">swap it for what's named</text>
+    <rect x="404" y="55" width="71" height="18" rx="9" fill="#E3F1DC" stroke="#2F6420" stroke-width="1.2"/>
+    <text x="439.5" y="68" font-size="12" font-weight="700" text-anchor="middle" fill="#2F6420">optional</text>
+    <text x="483" y="69" font-size="12.5" fill="#57606A">leave it out</text>
+    <rect x="582" y="56" width="22" height="16" rx="5" fill="none" stroke="#A4530B" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="610" y="69" font-size="12.5" fill="#57606A">planned or coming</text>
+    <rect x="16" y="86" width="674" height="104" rx="16" fill="#F3F5F8" stroke="#C5CCD5" stroke-width="1.5"/>
+    <circle cx="38" cy="110" r="11" fill="#2B5FD0"/>
+    <text x="38" y="114.5" font-weight="700" text-anchor="middle" fill="#FFFFFF">6</text>
+    <text x="56" y="115" font-size="14" font-weight="700">Apps and</text>
+    <text x="56" y="132" font-size="14" font-weight="700">agents</text>
+    <text x="28" y="153" font-size="12.5" fill="#57606A">bring your own</text>
+    <rect x="150.0" y="94" width="125.75" height="88" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="162.0" y="115" font-size="14" font-weight="700">Your apps</text>
+    <text x="162.0" y="132" fill="#57606A">OpenAI or</text>
+    <text x="162.0" y="149" fill="#57606A">Anthropic APIs</text>
+    <use href="#sw" x="162.0" y="157" width="14" height="14" color="#1D4FB8"/>
+    <text x="180.0" y="168" font-size="12.5" font-weight="700" fill="#1D4FB8">any client</text>
+    <rect x="284.75" y="94" width="125.75" height="88" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="296.75" y="115" font-size="14" font-weight="700">Open WebUI</text>
+    <text x="296.75" y="132" fill="#57606A">browser chat</text>
+    <rect x="296.75" y="140" width="71" height="18" rx="9" fill="#E3F1DC" stroke="#2F6420" stroke-width="1.2"/>
+    <text x="332.25" y="153" font-size="12" font-weight="700" text-anchor="middle" fill="#2F6420">optional</text>
+    <rect x="419.5" y="94" width="125.75" height="88" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="431.5" y="115" font-size="14" font-weight="700">Coder</text>
+    <text x="431.5" y="132" fill="#57606A">Claude Code</text>
+    <rect x="431.5" y="140" width="71" height="18" rx="9" fill="#E3F1DC" stroke="#2F6420" stroke-width="1.2"/>
+    <text x="467.0" y="153" font-size="12" font-weight="700" text-anchor="middle" fill="#2F6420">optional</text>
+    <use href="#sw" x="431.5" y="166" width="14" height="14" color="#1D4FB8"/>
+    <text x="449.5" y="177" font-size="12.5" font-weight="700" fill="#1D4FB8">any agent</text>
+    <rect x="554.25" y="94" width="125.75" height="88" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="566.25" y="115" font-size="14" font-weight="700">Blueprints</text>
+    <text x="566.25" y="132" fill="#57606A">AMD's Helm apps</text>
+    <rect x="566.25" y="140" width="71" height="18" rx="9" fill="#E3F1DC" stroke="#2F6420" stroke-width="1.2"/>
+    <text x="601.75" y="153" font-size="12" font-weight="700" text-anchor="middle" fill="#2F6420">optional</text>
+    <rect x="16" y="200" width="674" height="104" rx="16" fill="#F3F5F8" stroke="#C5CCD5" stroke-width="1.5"/>
+    <circle cx="38" cy="224" r="11" fill="#2B5FD0"/>
+    <text x="38" y="228.5" font-weight="700" text-anchor="middle" fill="#FFFFFF">5</text>
+    <text x="56" y="229" font-size="14" font-weight="700">Tools</text>
+    <text x="56" y="246" font-size="14" font-weight="700">over MCP</text>
+    <rect x="28" y="257" width="71" height="18" rx="9" fill="#E3F1DC" stroke="#2F6420" stroke-width="1.2"/>
+    <text x="63.5" y="270" font-size="12" font-weight="700" text-anchor="middle" fill="#2F6420">optional</text>
+    <rect x="150.0" y="208" width="125.75" height="88" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="162.0" y="229" font-size="14" font-weight="700">agentgateway</text>
+    <text x="162.0" y="246" fill="#57606A">passes a call if</text>
+    <text x="162.0" y="263" fill="#57606A">its tags allow</text>
+    <rect x="284.75" y="208" width="125.75" height="88" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="296.75" y="229" font-size="14" font-weight="700">Code runner</text>
+    <text x="296.75" y="246" fill="#57606A">a sandbox per call</text>
+    <use href="#sw" x="296.75" y="254" width="14" height="14" color="#1D4FB8"/>
+    <text x="314.75" y="265" font-size="12.5" font-weight="700" fill="#1D4FB8">a VM runtime</text>
+    <rect x="419.5" y="208" width="125.75" height="88" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="431.5" y="229" font-size="14" font-weight="700">Docs fetcher</text>
+    <text x="431.5" y="246" fill="#57606A">listed sites only</text>
+    <rect x="431.5" y="254" width="71" height="18" rx="9" fill="#E3F1DC" stroke="#2F6420" stroke-width="1.2"/>
+    <text x="467.0" y="267" font-size="12" font-weight="700" text-anchor="middle" fill="#2F6420">optional</text>
+    <rect x="554.25" y="208" width="125.75" height="88" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="566.25" y="229" font-size="14" font-weight="700">Your tools</text>
+    <text x="566.25" y="246" fill="#57606A">MCP servers</text>
+    <rect x="566.25" y="254" width="71" height="18" rx="9" fill="#E3F1DC" stroke="#2F6420" stroke-width="1.2"/>
+    <text x="601.75" y="267" font-size="12" font-weight="700" text-anchor="middle" fill="#2F6420">optional</text>
+    <rect x="16" y="314" width="674" height="116" rx="16" fill="#FFF3C4" stroke="#B07A12" stroke-width="1.5"/>
+    <circle cx="38" cy="338" r="11" fill="#2B5FD0"/>
+    <text x="38" y="342.5" font-weight="700" text-anchor="middle" fill="#FFFFFF">4</text>
+    <text x="56" y="343" font-size="14" font-weight="700">Lemonnetes</text>
+    <text x="56" y="360" font-size="14" font-weight="700">core</text>
+    <text x="28" y="381" font-size="12.5" fill="#57606A">not swappable</text>
+    <rect x="150" y="322" width="166" height="100" rx="12" fill="#FFD43B" stroke="#1F2328" stroke-width="2"/>
+    <g fill="#1F2328">
+    <text x="162" y="343" font-size="14" font-weight="700">Gateway</text>
+    <text x="162" y="360">a key per person,</text>
+    <text x="162" y="377">exact-label routing,</text>
+    <text x="162" y="394">and audit</text>
+    </g>
+    <use href="#sw" x="162" y="402" width="14" height="14" color="#1D4FB8"/>
+    <text x="180" y="413" font-size="12.5" font-weight="700" fill="#1D4FB8">its certificate</text>
+    <rect x="325" y="322" width="108" height="100" rx="12" fill="#FFD43B" stroke="#1F2328" stroke-width="2"/>
+    <g fill="#1F2328">
+    <text x="337" y="343" font-size="14" font-weight="700">Control</text>
+    <text x="337" y="360">decides each</text>
+    <text x="337" y="377">request, in the</text>
+    <text x="337" y="394">gateway</text>
+    </g>
+    <rect x="442" y="322" width="140" height="100" rx="12" fill="#FFD43B" stroke="#1F2328" stroke-width="2"/>
+    <g fill="#1F2328">
+    <text x="454" y="343" font-size="14" font-weight="700">Resources</text>
+    <text x="454" y="360">User, Session,</text>
+    <text x="454" y="377">Model, Tool, and</text>
+    <text x="454" y="394">ModelDeployment</text>
+    </g>
+    <rect x="591" y="322" width="91" height="100" rx="12" fill="#FFD43B" stroke="#1F2328" stroke-width="2"/>
+    <g fill="#1F2328">
+    <text x="603" y="343" font-size="14" font-weight="700">l8s CLI</text>
+    <text x="603" y="360">and the</text>
+    <text x="603" y="377">Helm chart</text>
+    </g>
+    <rect x="16" y="440" width="674" height="104" rx="16" fill="#F3F5F8" stroke="#C5CCD5" stroke-width="1.5"/>
+    <circle cx="38" cy="464" r="11" fill="#2B5FD0"/>
+    <text x="38" y="468.5" font-weight="700" text-anchor="middle" fill="#FFFFFF">3</text>
+    <text x="56" y="469" font-size="14" font-weight="700">Engines</text>
+    <text x="28" y="490" font-size="12.5" fill="#57606A">by recipe</text>
+    <rect x="150" y="448" width="336" height="88" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="162" y="469" font-size="14" font-weight="700">Lemonade</text>
+    <text x="162" y="486" fill="#57606A">llama.cpp, whisper.cpp, Kokoro,</text>
+    <text x="162" y="503" fill="#57606A">stable-diffusion.cpp, and vLLM</text>
+    <use href="#sw" x="162" y="511" width="14" height="14" color="#1D4FB8"/>
+    <text x="180" y="522" font-size="12.5" font-weight="700" fill="#1D4FB8">its image: slim, or Lemonade's own</text>
+    <rect x="496" y="448" width="186" height="88" rx="12" fill="#F3F5F8" stroke="#A4530B" stroke-width="2" stroke-dasharray="6 4"/>
+    <text x="508" y="469" font-size="14" font-weight="700">Replica engines</text>
+    <text x="508" y="486" fill="#57606A">such as Plasm</text>
+    <rect x="508" y="494" width="57" height="18" rx="9" fill="#FFF1E0" stroke="#A4530B" stroke-width="1.2"/>
+    <text x="536.5" y="507" font-size="12" font-weight="700" text-anchor="middle" fill="#A4530B">coming</text>
+    <rect x="16" y="554" width="674" height="118" rx="16" fill="#F3F5F8" stroke="#C5CCD5" stroke-width="1.5"/>
+    <circle cx="38" cy="578" r="11" fill="#2B5FD0"/>
+    <text x="38" y="582.5" font-weight="700" text-anchor="middle" fill="#FFFFFF">2</text>
+    <text x="56" y="583" font-size="14" font-weight="700">Kubernetes</text>
+    <rect x="150" y="562" width="262" height="102" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="162" y="583" font-size="14" font-weight="700">K3s, set up by l8s install</text>
+    <text x="162" y="600" fill="#57606A">or kind, k0s, RKE2, kubeadm,</text>
+    <text x="162" y="617" fill="#57606A">minikube; Rancher Desktop on</text>
+    <text x="162" y="634" fill="#57606A">Windows</text>
+    <use href="#sw" x="162" y="642" width="14" height="14" color="#1D4FB8"/>
+    <text x="180" y="653" font-size="12.5" font-weight="700" fill="#1D4FB8">any Kubernetes 1.36 or 1.37</text>
+    <rect x="422" y="562" width="148" height="102" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="434" y="583" font-size="14" font-weight="700">AMD's device</text>
+    <text x="434" y="600" fill="#57606A">plugin: the GPU</text>
+    <text x="434" y="617" fill="#57606A">for Lemonade</text>
+    <use href="#sw" x="434" y="625" width="14" height="14" color="#1D4FB8"/>
+    <text x="452" y="636" font-size="12.5" font-weight="700" fill="#1D4FB8">another plugin</text>
+    <rect x="580" y="562" width="102" height="102" rx="12" fill="#F3F5F8" stroke="#A4530B" stroke-width="2" stroke-dasharray="6 4"/>
+    <text x="592" y="583" font-size="14" font-weight="700">DRA</text>
+    <text x="592" y="600" fill="#57606A">devices by</text>
+    <text x="592" y="617" fill="#57606A">claim</text>
+    <rect x="592" y="625" width="64" height="18" rx="9" fill="#FFF1E0" stroke="#A4530B" stroke-width="1.2"/>
+    <text x="624.0" y="638" font-size="12" font-weight="700" text-anchor="middle" fill="#A4530B">planned</text>
+    <rect x="16" y="682" width="674" height="84" rx="16" fill="#F3F5F8" stroke="#C5CCD5" stroke-width="1.5"/>
+    <circle cx="38" cy="706" r="11" fill="#2B5FD0"/>
+    <text x="38" y="710.5" font-weight="700" text-anchor="middle" fill="#FFFFFF">1</text>
+    <text x="56" y="711" font-size="14" font-weight="700">Hardware</text>
+    <rect x="150" y="690" width="178" height="68" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="162" y="711" font-size="14" font-weight="700">AMD GPUs</text>
+    <text x="162" y="728" fill="#57606A">Vulkan or ROCm</text>
+    <text x="162" y="745" fill="#57606A">through Lemonade</text>
+    <rect x="337" y="690" width="220" height="68" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="349" y="711" font-size="14" font-weight="700">CPUs</text>
+    <text x="349" y="728" fill="#57606A">x86-64, and arm64 for</text>
+    <text x="349" y="745" fill="#57606A">llama.cpp on one host</text>
+    <rect x="566" y="690" width="116" height="68" rx="12" fill="#F3F5F8" stroke="#A4530B" stroke-width="2" stroke-dasharray="6 4"/>
+    <text x="578" y="711" font-size="14" font-weight="700">NPU</text>
+    <text x="578" y="728" fill="#57606A">FastFlowLM</text>
+    <rect x="578" y="736" width="64" height="18" rx="9" fill="#FFF1E0" stroke="#A4530B" stroke-width="1.2"/>
+    <text x="610.0" y="749" font-size="12" font-weight="700" text-anchor="middle" fill="#A4530B">planned</text>
+    <rect x="698" y="86" width="130" height="680" rx="16" fill="#F3F5F8" stroke="#C5CCD5" stroke-width="1.5"/>
+    <circle cx="720" cy="110" r="11" fill="#2B5FD0"/>
+    <text x="720" y="114.5" font-weight="700" text-anchor="middle" fill="#FFFFFF">7</text>
+    <text x="738" y="115" font-size="14" font-weight="700">Watching</text>
+    <rect x="710" y="130" width="71" height="18" rx="9" fill="#E3F1DC" stroke="#2F6420" stroke-width="1.2"/>
+    <text x="745.5" y="143" font-size="12" font-weight="700" text-anchor="middle" fill="#2F6420">optional</text>
+    <rect x="704" y="162" width="118" height="104" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="716" y="183" font-size="14" font-weight="700">Prometheus</text>
+    <text x="716" y="200" fill="#57606A">and Perses,</text>
+    <text x="716" y="217" fill="#57606A">a dashboard</text>
+    <use href="#sw" x="716" y="225" width="14" height="14" color="#1D4FB8"/>
+    <text x="734" y="236" font-size="12.5" font-weight="700" fill="#1D4FB8">your own</text>
+    <text x="710" y="300" font-size="12.5" font-weight="700" fill="#57606A">It reads:</text>
+    <path d="M690 372.0 H708" stroke="#57606A" stroke-width="1.5" stroke-dasharray="3 3"/>
+    <circle cx="712" cy="372.0" r="3.5" fill="#57606A"/>
+    <text x="722" y="369.0" font-size="12.5" fill="#57606A">the gateway's</text>
+    <text x="722" y="385.0" font-size="12.5" fill="#57606A">requests</text>
+    <path d="M690 492.0 H708" stroke="#57606A" stroke-width="1.5" stroke-dasharray="3 3"/>
+    <circle cx="712" cy="492.0" r="3.5" fill="#57606A"/>
+    <text x="722" y="489.0" font-size="12.5" fill="#57606A">Lemonade's</text>
+    <text x="722" y="505.0" font-size="12.5" fill="#57606A">engines</text>
+    <path d="M690 724.0 H708" stroke="#57606A" stroke-width="1.5" stroke-dasharray="3 3"/>
+    <circle cx="712" cy="724.0" r="3.5" fill="#57606A"/>
+    <text x="722" y="721.0" font-size="12.5" fill="#57606A">each host's</text>
+    <text x="722" y="737.0" font-size="12.5" fill="#57606A">GPU, CPU, RAM</text>
+  </g>
+</svg>

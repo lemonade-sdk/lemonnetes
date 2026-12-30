@@ -67,8 +67,8 @@ def download(url: str, path: pathlib.Path, pin: str) -> pathlib.Path:
 
 
 def lemonade_tag() -> str:
-    image = (CHART / "values.yaml").read_text(encoding="utf-8").splitlines()[0]
-    return re.search(r":(v[\d.]+)@", image).group(1)
+    values = (CHART / "values.yaml").read_text(encoding="utf-8")
+    return re.search(r"^image: \S+:(v[\d.]+)@", values, re.MULTILINE).group(1)
 
 
 def llama_server(cache: pathlib.Path) -> tuple[pathlib.Path, str]:
@@ -146,7 +146,7 @@ def files(model: dict, cache: pathlib.Path) -> dict[str, list[pathlib.Path]]:
 
 
 def custom_args(text: str) -> list[str]:
-    # As Lemonade v2026.50.10's parse_custom_args splits a model's llama-server arguments.
+    # As Lemonade v2026.52.0's parse_custom_args splits a model's llama-server arguments.
     tokens = []
     current = ""
     quote = ""

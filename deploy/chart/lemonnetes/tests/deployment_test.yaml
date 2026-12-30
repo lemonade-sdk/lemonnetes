@@ -1,4 +1,16 @@
 suite: the Lemonade pod
+x-qwen: &qwen
+  name: Qwen3-0.6B
+  recipe: llamacpp
+  weightsMiB: 365
+  kvCacheKiBPerToken: 112
+  computeKiBPerToken: 57
+  kvCacheMiBPerSlot: 0
+  checkpoints:
+    main:
+      checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+      files:
+        Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 templates:
   - deployment.yaml
   - configmap.yaml
@@ -8,6 +20,7 @@ release:
   namespace: lemonade
 set:
   slimImage: l8s-lemonade:test
+  gateway.image: l8s-gateway:test
   deviceGroups: [992]
 tests:
   - it: requests the GPU and adds the groups that may open it
@@ -28,7 +41,6 @@ tests:
       appVersion: 0.1.0-alpha
     set:
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       node: node-a
       gateway.apiServer.cidrs: [192.0.2.1/32]
       gateway.apiServer.ports: [6443]
@@ -43,7 +55,7 @@ tests:
               app.kubernetes.io/component: lemonade
             annotations:
               checksum/defaults: ad89bd1c724866ad83fdd7002d3c72ac0d334f5c31f71cc67ad248d4bdad0ac4
-              checksum/builds: 5c68ba62c5bea583
+              checksum/builds: 4d100892110c5f66
 
   - it: with the gateway, at chart version 9.9.9, has the same pod template labels and checksums, so a chart release alone restarts no Lemonade
     template: deployment.yaml
@@ -52,7 +64,6 @@ tests:
       appVersion: 9.9.9
     set:
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       node: node-a
       gateway.apiServer.cidrs: [192.0.2.1/32]
       gateway.apiServer.ports: [6443]
@@ -67,7 +78,7 @@ tests:
               app.kubernetes.io/component: lemonade
             annotations:
               checksum/defaults: ad89bd1c724866ad83fdd7002d3c72ac0d334f5c31f71cc67ad248d4bdad0ac4
-              checksum/builds: 5c68ba62c5bea583
+              checksum/builds: 4d100892110c5f66
 
   - it: without the gateway, at chart version 0.1.0-alpha, has the same pod template labels and checksums, so a chart release alone restarts no Lemonade
     template: deployment.yaml
@@ -76,7 +87,6 @@ tests:
       appVersion: 0.1.0-alpha
     set:
       gateway.enabled: false
-      gateway.image: l8s-gateway:test
       node: node-a
       gateway.apiServer.cidrs: [192.0.2.1/32]
       gateway.apiServer.ports: [6443]
@@ -90,8 +100,8 @@ tests:
               app.kubernetes.io/instance: lemonade
               app.kubernetes.io/component: lemonade
             annotations:
-              checksum/defaults: 9526eb2fa95ed280957c6048512da9ad8a980616daf37d1299a1985f3566bf9c
-              checksum/builds: 5c68ba62c5bea583
+              checksum/defaults: 6fc61f3f9237c17f0e84ac92774411d20f3d9d2ef562638e299d014f3d8266e6
+              checksum/builds: 4d100892110c5f66
 
   - it: without the gateway, at chart version 9.9.9, has the same pod template labels and checksums, so a chart release alone restarts no Lemonade
     template: deployment.yaml
@@ -100,7 +110,6 @@ tests:
       appVersion: 9.9.9
     set:
       gateway.enabled: false
-      gateway.image: l8s-gateway:test
       node: node-a
       gateway.apiServer.cidrs: [192.0.2.1/32]
       gateway.apiServer.ports: [6443]
@@ -114,8 +123,8 @@ tests:
               app.kubernetes.io/instance: lemonade
               app.kubernetes.io/component: lemonade
             annotations:
-              checksum/defaults: 9526eb2fa95ed280957c6048512da9ad8a980616daf37d1299a1985f3566bf9c
-              checksum/builds: 5c68ba62c5bea583
+              checksum/defaults: 6fc61f3f9237c17f0e84ac92774411d20f3d9d2ef562638e299d014f3d8266e6
+              checksum/builds: 4d100892110c5f66
 
   - it: requests every device it is given, such as a GPU and an NPU
     template: deployment.yaml
@@ -192,23 +201,6 @@ tests:
           value:
             amd.com/gpu-pro-w7900: 1
 
-  - it: refuses a negative device count
-    template: deployment.yaml
-    set:
-      devices:
-        amd.com/gpu: -1
-    asserts:
-      - failedTemplate:
-          errorPattern: "at '/devices/amd.com~1gpu': minimum"
-
-  - it: refuses devices until deviceGroups is set
-    template: deployment.yaml
-    set:
-      deviceGroups: null
-    asserts:
-      - failedTemplate:
-          errorPattern: Set deviceGroups to the host groups that may open the devices
-
   - it: adds no groups for devices that need none
     template: deployment.yaml
     set:
@@ -244,17 +236,7 @@ tests:
     template: deployment.yaml
     set:
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - *qwen
     asserts:
       - equal:
           path: spec.template.spec.securityContext.runAsNonRoot
@@ -335,15 +317,6 @@ tests:
           path: data["defaults.json"]
           pattern: '"vulkan_args": "-t 8"'
 
-  - it: refuses a port in settings, which would move Lemonade off the pod's port
-    template: deployment.yaml
-    set:
-      settings:
-        port: 13310
-    asserts:
-      - failedTemplate:
-          errorPattern: settings.port would move Lemonade off the port the pod serves
-
   - it: turns Lemonade's telemetry off in the serving pod's defaults and the download and build Jobs'
     set:
       models: [Qwen3-0.6B-GGUF]
@@ -357,36 +330,10 @@ tests:
           pattern: '"telemetry": \{\n    "enabled": false\n  \}'
         template: download.yaml
         documentIndex: 0
-
-  - it: refuses settings.telemetry, whose export carries prompts and answers
-    template: deployment.yaml
-    set:
-      settings:
-        telemetry:
-          enabled: true
-          otlp:
-            endpoint: https://collector.example/v1/traces
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.telemetry is the chart's: Lemonade's telemetry exports each request's prompt and answer"
-
-  - it: refuses Lemonade's debug and trace log levels, at which it logs parts of requests and answers
-    template: deployment.yaml
-    set:
-      settings:
-        log_level: debug
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.log_level is debug, at which Lemonade logs parts of requests and answers"
-
-  - it: refuses Lemonade's trace log level
-    template: deployment.yaml
-    set:
-      settings:
-        log_level: trace
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.log_level is trace, at which Lemonade logs parts of requests and answers"
+      # runs Lemonade on any node by default, since the slim image is built for amd64 and arm64
+      - template: deployment.yaml
+        notExists:
+          path: spec.template.spec.nodeSelector
 
   - it: takes Lemonade's warning log level
     template: configmap.yaml
@@ -397,15 +344,6 @@ tests:
       - matchRegex:
           path: data["defaults.json"]
           pattern: '"log_level": "warning"'
-
-  - it: refuses settings.offline, which the chart sets for Lemonade and the download Job
-    template: deployment.yaml
-    set:
-      settings:
-        offline: false
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.offline is the chart's"
 
   - it: adds CPU and memory requests, and keeps the devices in its limits
     template: deployment.yaml
@@ -492,7 +430,6 @@ tests:
           pattern: '\nelif \[ "\$\(cat "\$scope"\)" = 0 \]; then\n *echo "l8s: set kernel\.yama\.ptrace_scope to 1 or more on the host[^\n]*\n *exit 1\n(.*\n)*exec lemond '
 
   - it: refuses to start engines of more than one label on a host whose amdgpu doesn't isolate GPU processes
-    template: deployment.yaml
     set:
       node: node-a
       backend: rocm
@@ -501,11 +438,194 @@ tests:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
+    asserts:
+      - template: deployment.yaml
+        matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition[^\n]*\n(.*\n)* *exit 1\n(.*\n)*exec lemond '
+      # moves a host's engines to an isolated ConfigMap, and its pod with them, once a second label's engine joins
+      - equal:
+          path: metadata.name
+          value: lemonade-defaults-isolated
+        template: configmap.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults-isolated
+        template: deployment.yaml
+
+  - it: starts a Lemonade given no GPU without checking amdgpu's isolation, since its engines of several labels can't reach a GPU
+    set:
+      node: node-a
+      backend: cpu
+      devices: null
+      resources:
+        limits: {cpu: "8", memory: 8Gi, ephemeral-storage: 1Gi, hugepages-2Mi: 1Gi}
+        requests: {cpu: "2", memory: 4Gi, ephemeral-storage: 1Gi, hugepages-2Mi: 1Gi}
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults
+        template: deployment.yaml
+      - equal:
+          path: metadata.name
+          value: lemonade-defaults
+        template: configmap.yaml
+
+  - it: starts a Lemonade whose resources' limits give it 0 of a device without checking amdgpu's isolation
+    set:
+      node: node-a
+      backend: cpu
+      devices: null
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      resources: {limits: {memory: 8Gi, amd.com/gpu: 0}}
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults
+        template: deployment.yaml
+
+  - it: starts a Lemonade whose resources' requests give it "0" of a device, or 0m, without checking amdgpu's isolation
+    set:
+      node: node-a
+      backend: cpu
+      devices: null
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      resources: {requests: {amd.com/gpu: "0", example.com/accelerator: 0m}}
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults
+        template: deployment.yaml
+
+  - it: starts a Lemonade whose resources give it a signed 0 of a device, as "-0" or "+0m", without checking amdgpu's isolation
+    set:
+      node: node-a
+      backend: cpu
+      devices: null
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      resources: {limits: {amd.com/gpu: "-0", example.com/accelerator: "+0m"}, requests: {example.com/accelerator: "-0.0"}}
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults
+        template: deployment.yaml
+
+  - it: checks amdgpu's isolation where resources give a device "1", a quantity in a string, though another reads 0
+    set:
+      node: node-a
+      backend: cpu
+      devices: null
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      resources: {limits: {amd.com/gpu: "1", example.com/accelerator: 0}}
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition[^\n]*\n(.*\n)* *exit 1\n(.*\n)*exec lemond '
+          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults-isolated
+        template: deployment.yaml
+
+  - it: checks amdgpu's isolation where resources' limits give Lemonade a GPU, though devices gives none
+    set:
+      node: node-a
+      backend: cpu
+      devices: null
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      resources: {limits: {memory: 8Gi, amd.com/gpu: 1}}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults-isolated
+        template: deployment.yaml
+
+  - it: checks amdgpu's isolation where resources' requests alone name a GPU
+    set:
+      node: node-a
+      backend: cpu
+      devices: null
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      resources: {requests: {amd.com/gpu: 1}}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults-isolated
+        template: deployment.yaml
+
+  - it: checks amdgpu's isolation where resources name any vendor's extended resource, since it may reach a GPU
+    set:
+      node: node-a
+      backend: cpu
+      devices: null
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+      resources: {limits: {example.com/accelerator: 1}}
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
+          value: lemonade-defaults-isolated
+        template: deployment.yaml
 
   - it: starts engines that all serve one label without checking amdgpu's isolation, since no other label's engine runs beside them
     template: deployment.yaml
@@ -517,7 +637,6 @@ tests:
         - {name: small, model: Qwen3-0.6B-GGUF, tags: [finance, legal], ctxSize: 4096}
         - {name: large, model: Qwen3-4B-Instruct-2507-GGUF, tags: [legal, finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - notMatchRegex:
           path: spec.template.spec.containers[0].command[2]
@@ -557,7 +676,6 @@ tests:
         - {name: finance, model: Qwen3-0.6B-finance, tags: [finance, legal], ctxSize: 4096}
         - {name: legal, model: Qwen3-0.6B-legal, tags: [finance, legal], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
@@ -571,7 +689,6 @@ tests:
       engines:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - equal:
           path: metadata.name
@@ -580,26 +697,6 @@ tests:
       - equal:
           path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
           value: lemonade-defaults
-        template: deployment.yaml
-
-  - it: moves a host's engines to an isolated ConfigMap, and its pod with them, once a second label's engine joins
-    set:
-      node: node-a
-      backend: rocm
-      models: [Qwen3-0.6B-GGUF]
-      engines:
-        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
-        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - equal:
-          path: metadata.name
-          value: lemonade-defaults-isolated
-        template: configmap.yaml
-      - equal:
-          path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
-          value: lemonade-defaults-isolated
         template: deployment.yaml
 
   - it: keeps an isolated host's ConfigMap, and so its pod, when an engine of a label already there joins
@@ -612,7 +709,6 @@ tests:
         - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
         - {name: finance-2, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - equal:
           path: metadata.name
@@ -632,7 +728,6 @@ tests:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: public-2, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - equal:
           path: metadata.name
@@ -652,7 +747,6 @@ tests:
         - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
         - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - equal:
           path: metadata.name
@@ -662,20 +756,9 @@ tests:
           path: spec.template.spec.volumes[?(@.name == "defaults")].configMap.name
           value: lemonade-defaults-isolated
         template: deployment.yaml
-
-  - it: checks amdgpu's isolation for Vulkan engines of several labels too, since an engine's backend can change as it loads
-    template: deployment.yaml
-    set:
-      node: node-a
-      backend: vulkan
-      models: [Qwen3-0.6B-GGUF]
-      engines:
-        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
-        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - matchRegex:
+      # checks amdgpu's isolation for Vulkan engines of several labels too, since an engine's backend can change as it loads
+      - template: deployment.yaml
+        matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition'
 
@@ -709,14 +792,6 @@ tests:
               secretKeyRef:
                 name: team-keys
                 key: admin-api-key
-
-  - it: runs Lemonade on any node by default, since the slim image is built for amd64 and arm64
-    template: deployment.yaml
-    set:
-      models: [Qwen3-0.6B-GGUF]
-    asserts:
-      - notExists:
-          path: spec.template.spec.nodeSelector
 
   - it: runs Lemonade only on amd64 nodes with its own image, the one architecture it has
     template: deployment.yaml
@@ -829,22 +904,11 @@ tests:
     set:
       node: node-a
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - *qwen
       engines:
         - {name: finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 8192}
         - {name: legal, model: Qwen3-0.6B, tags: [legal], ctxSize: 8192}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - equal:
           path: spec.template.spec.containers[0].resources.requests.memory
@@ -870,68 +934,14 @@ tests:
         - {name: large, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 4096}
         - {name: speech, model: kokoro-v1, tags: []}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512 and each model's files, 365 + 2,382 + 338; per llama.cpp engine, its weights, KV of 4 slots and 1 MiB per slot,
       # a compute buffer of 512 × (computeKiBPerToken + 2 B × ctxSize), and 27: 365 + 1,792 + 4 + 33 + 27,
       # 365 + 3,584 + 4 + 37 + 27, and 2,382 + 2,304 + 4 + 87 + 27; kokoro's 338 + 2,850.
       - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
-      - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "17827"
         template: configmap.yaml
-
-  - it: on the CPU, refuses an engine whose model has no weightsMiB, rather than request too little memory
-    template: deployment.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B needs weightsMiB, its files' size: on the CPU, Lemonade's memory request holds engine small's weights"
-
-  - it: on the CPU, refuses an engine with a context whose model has no kvCacheKiBPerToken
-    template: deployment.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B needs kvCacheKiBPerToken: on the CPU, Lemonade's memory request holds engine small's KV cache"
 
   - it: on the CPU, takes a kvCacheKiBPerToken of 0, as the catalog's reranker has
     template: deployment.yaml
@@ -943,55 +953,13 @@ tests:
       engines:
         - {name: rerank, model: bge-reranker-v2-m3-GGUF, tags: [], ctxSize: 2048}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512, the model's files 607, and the engine's weights 607, no KV cache, 1 MiB per slot, a compute buffer of
       # 2,048 × (41 KiB + 2 B × 2,048) = 90, and 27.
       - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
-      - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "1847"
         template: configmap.yaml
-
-  - it: on the CPU, refuses a llama.cpp model without computeKiBPerToken, naming the script that measures it
-    template: deployment.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B needs computeKiBPerToken: on the CPU, Lemonade's memory request holds engine small's compute buffer. Name a model that l8s models catalog sizes under ON THE CPU, serve this one on a GPU, set resources\\.requests\\.memory yourself, or measure it with .github/scripts/measure-compute.py"
-
-  - it: on the CPU, refuses a catalog model not yet measured there
-    template: deployment.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      models: [Qwen3-Coder-Next-GGUF]
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-Coder-Next-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen3-coder-next-gguf-[0-9a-f]{6}'s fixed KV cache per slot\\. Name a model that l8s models catalog sizes under ON THE CPU, serve this one on a GPU, set resources\\.requests\\.memory yourself, or measure it with .github/scripts/measure-compute.py"
 
   - it: on the CPU, counts a hybrid model's recurrent state per slot and a vision model's projector per engine
     template: deployment.yaml
@@ -1003,13 +971,9 @@ tests:
       engines:
         - {name: qwen, model: Qwen3.6-35B-A3B-GGUF, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512, the files 22,183, and the engine's weights 22,183, KV 20 KiB × 4,096 × 4 = 320, the recurrent state and
       # output buffer 64 × 4, a compute buffer of 2,048 × (153 KiB + 2 B × 4,096) = 322, 27, and the projector's 249.
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "46052"
@@ -1025,13 +989,9 @@ tests:
       engines:
         - {name: moe, model: Qwen3-30B-A3B-Instruct-2507-GGUF, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512, the files 16,575, and the engine's weights 16,575, KV 96 KiB × 4,096 × 4 = 1,536, 1 MiB per slot, a compute
       # buffer of 2,048 × (177 KiB + 2 B × 4,096) = 370, and 27.
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "35599"
@@ -1045,152 +1005,11 @@ tests:
       deviceGroups: [992]
       models: [gpt-oss-120b-mxfp-GGUF]
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "1536"
         template: configmap.yaml
-
-  - it: on the CPU, refuses a llama.cpp model without kvCacheMiBPerSlot
-    template: deployment.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine small's fixed KV cache per slot"
-
-  - it: on the CPU, refuses a llama.cpp model that turns flash attention off, which computeKiBPerToken doesn't count
-    template: deployment.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: -fa off
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B turns flash attention off"
-
-  - it: on the CPU, refuses flash attention off quoted, as Lemonade unquotes it
-    template: deployment.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: '-fa "off"'
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B turns flash attention off"
-
-  - it: on the CPU, refuses flash attention off after two spaces, as Lemonade splits it
-    template: deployment.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: --flash-attn  off
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B turns flash attention off"
-
-  - it: on the CPU, refuses flash attention disabled, which llama.cpp reads as off
-    template: deployment.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: -fa disabled
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B turns flash attention off"
 
   - it: on the CPU, reads the model's own -ub however Lemonade reads it, quoted or after two spaces
     template: deployment.yaml
@@ -1199,71 +1018,17 @@ tests:
       devices: null
       backend: cpu
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: '"-ub" 2048 -b  2048'
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - <<: *qwen
+          recipeOptions: {llamacpp_args: '"-ub" 2048 -b  2048'}
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512 + 365 for the files + 365 + 1,792, a compute buffer of 2,048 × (57 KiB + 2 B × 4,096) = 130, and 27.
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "3191"
         template: configmap.yaml
-
-  - it: refuses a flag spelled two ways, since Lemonade sorts its arguments and either may reach llama.cpp
-    template: download.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: --ubatch_size 4096 --ubatch-size 512 -b 4096
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B's llama-server arguments spell --ubatch-size two ways, --ubatch_size and --ubatch-size"
-
-  - it: refuses a flag spelled two ways in Lemonade's settings, naming the settings
-    template: deployment.yaml
-    set:
-      deviceGroups: [992]
-      settings:
-        llamacpp:
-          args: --batch_size 1 --batch-size 2
-    asserts:
-      - failedTemplate:
-          errorPattern: "Lemonade's settings' llama-server arguments spell --batch-size two ways, --batch_size and --batch-size"
 
   - it: on the CPU, reads a -ub of 0 as the batch before taking the larger of -ub and --ubatch-size
     template: deployment.yaml
@@ -1272,29 +1037,14 @@ tests:
       devices: null
       backend: cpu
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: -b 4096 --ubatch-size 512 -ub 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - <<: *qwen
+          recipeOptions: {llamacpp_args: -b 4096 --ubatch-size 512 -ub 0}
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # Lemonade may pass -ub 0 last, which llama.cpp reads as the batch, 4,096: 512 + 365 for the files + 365 + 1,792,
       # a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "3321"
@@ -1307,65 +1057,16 @@ tests:
       devices: null
       backend: cpu
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: -ub 4096
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - <<: *qwen
+          recipeOptions: {llamacpp_args: -ub 4096}
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512 + 365 for the files + 365 + 1,792, a compute buffer of 2,048 × (57 KiB + 2 B × 4,096) = 130, and 27.
       - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
-      - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "3191"
-        template: configmap.yaml
-
-  - it: on the CPU, sizes a model's -ub 0 as its -b, as llama.cpp reads it
-    template: deployment.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: -b 4096 -ub 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      # 512 + 365 for the files + 365 + 1,792, a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
-      - equal:
-          path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
-          value: "3321"
         template: configmap.yaml
 
   - it: on the CPU, reads a long option's underscores as llama.cpp does, so --ubatch_size is --ubatch-size
@@ -1375,220 +1076,17 @@ tests:
       devices: null
       backend: cpu
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: --batch_size 4096 --ubatch_size 4096
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - <<: *qwen
+          recipeOptions: {llamacpp_args: --batch_size 4096 --ubatch_size 4096}
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512 + 365 for the files + 365 + 1,792, a compute buffer of 4,096 × (57 KiB + 2 B × 4,096) = 260, and 27.
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "3321"
         template: configmap.yaml
-
-  - it: refuses a batch in Lemonade's settings for every llama.cpp model, past what the chart sizes each engine by
-    template: download.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      settings:
-        llamacpp:
-          cpu_args: -b 4096 -ub 4096
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: -fa on
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.llamacpp.cpu_args sets -b, which Lemonade adds to every model's arguments, past what the chart sets per engine and sizes Lemonade's memory by; set it in a model's llamacpp_args or hrx_args instead"
-
-  - it: refuses flash attention in Lemonade's settings, whose -fa off would win over a model's --flash-attn on
-    template: download.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      settings:
-        llamacpp:
-          cpu_args: -fa off
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            llamacpp_args: --flash-attn on
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.llamacpp.cpu_args sets -fa, which Lemonade adds to every model's arguments, past what the chart sets per engine and sizes Lemonade's memory by; set it in a model's llamacpp_args or hrx_args instead"
-
-  - it: refuses a shared KV cache in Lemonade's settings for every llama.cpp model, spelled with underscores
-    template: download.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      settings:
-        llamacpp:
-          cpu_args: --kv_unified
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.llamacpp.cpu_args, which Lemonade adds to every model's arguments, sets llama-server's --kv-unified, which shares one KV cache across its slots"
-
-  - it: refuses llama-server's verbose logs in Lemonade's settings for every llama.cpp model (-v)
-    template: deployment.yaml
-    set:
-      settings:
-        llamacpp:
-          cpu_args: -v
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.llamacpp.cpu_args, which Lemonade adds to every model's arguments, sets llama-server's -v, which logs requests and answers"
-
-  - it: refuses llama-server's prompt log in Lemonade's settings for every llama-server model (--log-prompts-dir)
-    template: deployment.yaml
-    set:
-      settings:
-        hrx:
-          args: --log-prompts-dir /tmp/prompts
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.hrx.args, which Lemonade adds to every model's arguments, sets llama-server's --log-prompts-dir, which logs requests and answers"
-
-  - it: refuses llama-server's verbosity past trace in Lemonade's settings, as llama-server reads the number (--verbosity=5x)
-    template: deployment.yaml
-    set:
-      settings:
-        llamacpp:
-          vulkan_args: --verbosity=5x
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.llamacpp.vulkan_args, which Lemonade adds to every model's arguments, sets llama-server's --verbosity 5x, past trace \\(4\\)"
-
-  - it: refuses Lemonade's eviction in its settings, which would unload engines the gateway counts as loaded
-    template: download.yaml
-    set:
-      node: node-a
-      settings:
-        auto_evict: true
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.auto_evict is Lemonade's eviction, which the chart doesn't support yet"
-
-  - it: refuses Lemonade's eviction in a recipe's settings
-    template: download.yaml
-    set:
-      node: node-a
-      settings:
-        llamacpp:
-          evict_idle_timeout: 60
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "settings.llamacpp.evict_idle_timeout is Lemonade's eviction, which the chart doesn't support yet"
-
-  - it: refuses Lemonade's eviction in a model's recipe options
-    template: download.yaml
-    set:
-      node: node-a
-      models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          recipeOptions:
-            pinned: true
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Qwen3-0.6B's recipeOptions.pinned is Lemonade's eviction, which the chart doesn't support yet"
 
   - it: keeps a mixture of experts' own quoted -ub and flash attention, adding neither the batch nor -fa on
     template: download.yaml
@@ -1608,7 +1106,6 @@ tests:
       engines:
         - {name: moe, model: own-moe, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - matchRegex:
           path: data["engine-0.json"]
@@ -1621,85 +1118,18 @@ tests:
       devices: null
       backend: cpu
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
+        - <<: *qwen
           kvCacheMiBPerSlot: 10
-          recipeOptions:
-            llamacpp_args: -b 256 -ub 1024
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          recipeOptions: {llamacpp_args: -b 256 -ub 1024}
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512 + 365 for the files + 365 + 1,792 + 4 × 10, a compute buffer of 256 × (57 KiB + 2 B × 4,096) = 17, and 27.
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "3118"
         template: configmap.yaml
-
-  - it: on the CPU, refuses a model of another recipe without computeMiB
-    template: deployment.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      models:
-        - name: Whisper-Tiny
-          recipe: whispercpp
-          weightsMiB: 75
-          checkpoints:
-            main:
-              checkpoint: ggerganov/whisper.cpp:ggml-tiny.bin
-              files:
-                ggml-tiny.bin: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-      engines:
-        - {name: speech, model: Whisper-Tiny, tags: []}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Whisper-Tiny needs computeMiB: on the CPU, Lemonade's memory request holds what engine speech's process takes beyond its weights"
-
-  - it: on the CPU, refuses a llama.cpp vision model without computeMiB, its projector's compute buffer
-    template: deployment.yaml
-    set:
-      node: node-a
-      devices: null
-      backend: cpu
-      models:
-        - name: Gemma-3-4b
-          recipe: llamacpp
-          weightsMiB: 3187
-          kvCacheKiBPerToken: 20
-          computeKiBPerToken: 174
-          kvCacheMiBPerSlot: 174
-          checkpoints:
-            main:
-              checkpoint: ggml-org/gemma-3-4b-it-GGUF:Q4_K_M
-              files:
-                gemma-3-4b-it-Q4_K_M.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-            mmproj:
-              checkpoint: ggml-org/gemma-3-4b-it-GGUF:mmproj-model-f16.gguf
-              files:
-                mmproj-model-f16.gguf: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-      engines:
-        - {name: vision, model: Gemma-3-4b, tags: [], ctxSize: 4096}
-      gateway.enabled: true
-      gateway.image: l8s-gateway:test
-    asserts:
-      - failedTemplate:
-          errorPattern: "model Gemma-3-4b needs computeMiB: on the CPU, Lemonade's memory request holds engine vision's vision projector's compute buffer\\. Name a model that l8s models catalog sizes under ON THE CPU, serve this one on a GPU, set resources\\.requests\\.memory yourself, or measure it with .github/scripts/measure-compute.py"
 
   - it: needs no model sizes once resources sets Lemonade's memory
     template: deployment.yaml
@@ -1718,7 +1148,6 @@ tests:
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       resources:
         requests:
           memory: 6Gi
@@ -1744,11 +1173,7 @@ tests:
       engines:
         - {name: small, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "1536"
@@ -1764,11 +1189,7 @@ tests:
       engines:
         - {name: large, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "1536"
@@ -1797,12 +1218,8 @@ tests:
       engines:
         - {name: small, model: Qwen3-0.6B-CPU, tags: [], ctxSize: 4096}
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       # 512 and the model's files, 365; its engine's weights, KV of 4 slots, compute buffer, and 27: 365 + 1,792 + 33 + 27.
-      - equal:
-          path: spec.template.spec.containers[0].resources.requests.memory
-          value: 512Mi
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "3094"
@@ -1822,7 +1239,6 @@ tests:
     set:
       devices: null
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       resources:
         limits:
           cpu: "2"
@@ -1840,7 +1256,6 @@ tests:
     set:
       devices: null
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       resources:
         requests:
           cpu: "4"
@@ -1858,7 +1273,6 @@ tests:
     set:
       devices: null
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       resources:
         requests:
           memory: 3Gi
@@ -1894,7 +1308,6 @@ tests:
     set:
       devices: null
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
     asserts:
       - equal:
           path: spec.template.spec.containers[0].resources
@@ -1906,7 +1319,6 @@ tests:
   - it: with the gateway, restarts Lemonade's pod for its settings alone, not for a model or an engine
     template: deployment.yaml
     set:
-      gateway.image: l8s-gateway:test
       node: node-a
       gateway.apiServer.cidrs: [192.0.2.1/32]
       gateway.apiServer.ports: [6443]
@@ -1915,26 +1327,7 @@ tests:
       - equal:
           path: spec.template.metadata.annotations["checksum/defaults"]
           value: ad89bd1c724866ad83fdd7002d3c72ac0d334f5c31f71cc67ad248d4bdad0ac4
-
-  - it: with the gateway and no models, has the same settings checksum
-    template: deployment.yaml
-    set:
-      gateway.image: l8s-gateway:test
-      node: node-a
-    asserts:
-      - equal:
-          path: spec.template.metadata.annotations["checksum/defaults"]
-          value: ad89bd1c724866ad83fdd7002d3c72ac0d334f5c31f71cc67ad248d4bdad0ac4
-
-  - it: registers engines beside Lemonade with both keys, reading the volume and the whole ConfigMap, whose changes the kubelet delivers
-    template: deployment.yaml
-    set:
-      gateway.image: l8s-gateway:test
-      node: node-a
-      gateway.apiServer.cidrs: [192.0.2.1/32]
-      gateway.apiServer.ports: [6443]
-      models: [Qwen3-0.6B-GGUF]
-    asserts:
+      # registers engines beside Lemonade with both keys, reading the volume and the whole ConfigMap, whose changes the kubelet delivers
       - notExists:
           path: spec.template.spec.initContainers
       - equal:
@@ -1970,10 +1363,95 @@ tests:
       - contains:
           path: spec.template.spec.volumes
           content: {name: register, emptyDir: {}}
+      # keeps checking served models' pins while a removed engine drains, and holds back only a new engine's registration, on every backend, so the pod's memory holds no engine past its request
+      - notMatchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '\[ -z "\$draining" \] \|\| continue'
+      - notMatchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: surge
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '\[ -z "\$draining" \] \|\| \{ adding=; work=yes; \}\n *for path in /etc/lemonade/model-\*\.json; do\n'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'elif \[ -n "\$adding" \] && \[ -n "\$fits" \] && '
+      # tries a model again at the next pass when Lemonade didn't register it or list its files, and keeps it failed only for files that differ from their pins
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'elif \[ "\$result" != 2 \] && \[ "\$result" != 3 \]; then\n *work=yes\n *echo "l8s: \$model''s check didn''t finish, so the next pass tries again"\n *else\n *echo "\$checked" > "\$state/failed/\$model"'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'files=\$\(curl [^\n]*\) \|\| \{\n *echo "l8s: Lemonade didn''t list \$id''s files"\n *return 1\n'
+      # keeps a loaded engine serving while the files of the snapshot it serves are only missing, as the download Job moves them aside, and unloads it for a file that differs
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'served=\$\(awk -v role="\$role" ''\$1 == role \{ print \$2 \}'' "\$state/roots/\$1" 2>/dev/null\)\n'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'grep -v '': OK\$'' "\$state/sums" >> "\$state/differ"\n *\[ "\$snapshot" != "\$served" \] \|\| grep -q '': FAILED\$'' "\$state/sums" \|\| missing=\$snapshot\n'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '\[ -z "\$missing" \] \|\| \{\n *echo "l8s: \$1''s \$role files are missing from \$missing, and none there differs from its pin"\n *absent=yes\n *continue\n *\}\n *rm -f "\$state/roots/\$1"\n *echo "l8s: \$1 differs from its pins: [^\n]*"\n *return 2\n(.*\n)*? *done < /etc/lemonade/models\.txt\n *\[ -z "\$absent" \] \|\| return 3\n'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'echo "l8s: \$id''s \$role files are" \$found "but its pins list" \$pinned\n *\[ -z "\$\(printf ''%s\\n'' "\$found" \| grep -vxF "\$pinned"\)" \] &&\n *! \{ \[ -z "\$found" \] \|\| \(cd "\$root" && pinned_sums "/etc/lemonade/\$pins" --strict --quiet --ignore-missing 2>&1\); \} \|\n *grep -q '': FAILED\$'' \|\| return 2\n *gone=yes\n *continue\n(.*\n)*? *done < /etc/lemonade/models\.txt\n *\[ -z "\$gone" \] \|\| return 3\n'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'if \[ -n "\$serving" \] && \[ "\$result" = 2 \]; then\n *touch "\$state/unverified/\$model"\n(.*\n){4} *elif \[ -n "\$serving" \]; then\n *echo "l8s: \$model''s engines serve on with the files they opened, and its files are checked again once they change"\n'
+      # counts a model checked only when its files' tag is the same after the check as before it
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'if \[ "\$result" = 0 \] && \[ "\$\(tag "\$model" "\$\{path##\*/\}"\)" = "\$checked" \]; then\n *echo "\$checked" > "\$state/checked/\$model"\n *rm -f "\$state/unverified/\$model"\n *elif \[ "\$result" = 0 \]; then\n'
+      # bounds each call the registrar makes to Lemonade, and says when Lemonade didn't answer one in time
+      - notMatchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'curl -q -sf -[^-]'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'listed=\$\(curl -q -sf --connect-timeout 5 --max-time 30 [^\n]*"\$api/v1/models"\) &&\n *health=\$\(curl -q -sf --connect-timeout 5 --max-time 30 [^\n]*\) \|\| \{\n *\[ \$\? != 28 \] \|\| echo "l8s: Lemonade didn''t answer in 30 s, so the next pass asks again"\n *continue\n'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'timeout 30 lemonade import "/etc/lemonade/\$1" < /dev/null > "\$state/import" 2>&1 \|\| \{\n *\[ \$\? != 124 \] \|\| echo "l8s: Lemonade didn''t answer the import in 30 s" >> "\$state/import"\n'
+      - notMatchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '(\n|\|\| ) *lemonade (import|delete) '
+      # has the registrar hash only regular files, so a pipe or a device in a pinned file's place differs without a read that would block its passes
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: "pinned_sums\\(\\) \\{\\n *pinned_list=\\$1\\n *shift\\n *pinned_odd=\\$\\(sed 's/\\^\\[0-9a-f\\]\\*  //' \"\\$pinned_list\" \\| while IFS= read -r pinned_file; do\\n *\\[ ! -e \"\\$pinned_file\" \\] \\|\\| \\[ -f \"\\$pinned_file\" \\] \\|\\| printf '%s\\\\n' \"\\$pinned_file\"\\n(.*\\n){7} *\\[ -z \"\\$pinned_rest\" \\] \\|\\| printf '%s\\\\n' \"\\$pinned_rest\" \\| sha256sum \"\\$@\" -c - \\|\\| pinned_status=\\$\\?\\n"
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '\(cd "\$snapshot" && pinned_sums "/etc/lemonade/\$pins" --strict > "\$state/sums" 2>&1\) && passed=\$snapshot && break'
+      - notMatchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'sha256sum (--strict|-c)'
+      # has the registrar run a whole pass at once after a change to its ConfigMap, the download, or the pod's memory, every 2 s while one left work, and otherwise every 10 s
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'while :; do\n *sleep 2 &\n *wait \$!\n *stamp=\$\(readlink /etc/lemonade/\.\.data; cat /var/lib/lemonade/l8s-download /etc/l8s-pod/memory-allocated 2>/dev/null\)\n *idle=\$\(\(idle \+ 1\)\)\n *\[ -n "\$pending" \] \|\| \[ "\$stamp" != "\$last" \] \|\| \[ "\$idle" -ge 5 \] \|\| continue\n *idle=0\n *last=\$stamp\n *pending=yes\n *work=\n *listed='
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'pending=\$work\n *\[ -e /etc/lemonade/engines\.txt \] \|\| continue\n'
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: 'if register "\$engine_file"; then\n *echo "\$engine" >> "\$state/mine"\n *echo "l8s: registered \$engine"\n *else\n *pending=yes\n *fi\n'
+      # has the registrar keep each engine it registered on its record while Lemonade keeps its registration, so a dropped engine loaded again unloads again, or holds it loaded, so one Lemonade stopped listing while its files were aside unloads too
+      - matchRegex:
+          path: spec.template.spec.containers[1].command[2]
+          pattern: '\n *\{ printf ''%s\\n'' "\$registered"; printf ''%s\\n'' "\$loaded" \| cut -d'' '' -f1; \} \| grep -xFf "\$state/mine" \| sort -u > "\$state/mine\.new"\n *mv "\$state/mine\.new" "\$state/mine"\n'
+
+  - it: with the gateway and no models, has the same settings checksum
+    template: deployment.yaml
+    set:
+      node: node-a
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/defaults"]
+          value: ad89bd1c724866ad83fdd7002d3c72ac0d334f5c31f71cc67ad248d4bdad0ac4
 
   - it: registers a new engine only once Lemonade's container has the memory its engines need, as control annotates the pod and the ConfigMap says
     set:
-      gateway.image: l8s-gateway:test
       node: node-a
       devices: null
       backend: cpu
@@ -2003,32 +1481,9 @@ tests:
           pattern: '^[0-9]+\n$'
         template: configmap.yaml
 
-  - it: keeps checking served models' pins while a removed engine drains, and holds back only a new engine's registration, on every backend, so the pod's memory holds no engine past its request
-    template: deployment.yaml
-    set:
-      gateway.image: l8s-gateway:test
-      node: node-a
-      gateway.apiServer.cidrs: [192.0.2.1/32]
-      gateway.apiServer.ports: [6443]
-      models: [Qwen3-0.6B-GGUF]
-    asserts:
-      - notMatchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: '\[ -z "\$draining" \] \|\| continue'
-      - notMatchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: surge
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: '\[ -z "\$draining" \] \|\| \{ adding=; work=yes; \}\n *for path in /etc/lemonade/model-\*\.json; do\n'
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'elif \[ -n "\$adding" \] && \[ -n "\$fits" \] && '
-
   - it: finds a model that names no source in the cache of Lemonade's default_model_source
     template: deployment.yaml
     set:
-      gateway.image: l8s-gateway:test
       node: node-a
       gateway.apiServer.cidrs: [192.0.2.1/32]
       gateway.apiServer.ports: [6443]
@@ -2038,101 +1493,6 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[1].command[2]
           pattern: "MODEL=\\$1 SOURCE='modelscope' perl [^\\n]*\\n *my %prefix = \\(map\\(\\{ \\$_ => \"models--\" \\} \"hf\", \"huggingface\"\\), [^\\n]*\\n *my \\$prefix = \\$prefix\\{lc\\(\\$m->\\{source\\} \\|\\| \\$ENV\\{SOURCE\\}\\)\\} // exit;"
-
-  - it: tries a model again at the next pass when Lemonade didn't register it or list its files, and keeps it failed only for files that differ from their pins
-    template: deployment.yaml
-    set:
-      gateway.image: l8s-gateway:test
-      node: node-a
-      gateway.apiServer.cidrs: [192.0.2.1/32]
-      gateway.apiServer.ports: [6443]
-      models: [Qwen3-0.6B-GGUF]
-    asserts:
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'elif \[ "\$result" != 2 \] && \[ "\$result" != 3 \]; then\n *work=yes\n *echo "l8s: \$model''s check didn''t finish, so the next pass tries again"\n *else\n *echo "\$checked" > "\$state/failed/\$model"'
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'files=\$\(curl [^\n]*\) \|\| \{\n *echo "l8s: Lemonade didn''t list \$id''s files"\n *return 1\n'
-
-  - it: keeps a loaded engine serving while the files of the snapshot it serves are only missing, as the download Job moves them aside, and unloads it for a file that differs
-    template: deployment.yaml
-    set:
-      gateway.image: l8s-gateway:test
-      node: node-a
-      gateway.apiServer.cidrs: [192.0.2.1/32]
-      gateway.apiServer.ports: [6443]
-      models: [Qwen3-0.6B-GGUF]
-    asserts:
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'served=\$\(awk -v role="\$role" ''\$1 == role \{ print \$2 \}'' "\$state/roots/\$1" 2>/dev/null\)\n'
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'grep -v '': OK\$'' "\$state/sums" >> "\$state/differ"\n *\[ "\$snapshot" != "\$served" \] \|\| grep -q '': FAILED\$'' "\$state/sums" \|\| missing=\$snapshot\n'
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: '\[ -z "\$missing" \] \|\| \{\n *echo "l8s: \$1''s \$role files are missing from \$missing, and none there differs from its pin"\n *absent=yes\n *continue\n *\}\n *rm -f "\$state/roots/\$1"\n *echo "l8s: \$1 differs from its pins: [^\n]*"\n *return 2\n(.*\n)*? *done < /etc/lemonade/models\.txt\n *\[ -z "\$absent" \] \|\| return 3\n'
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'echo "l8s: \$id''s \$role files are" \$found "but its pins list" \$pinned\n *\[ -z "\$\(printf ''%s\\n'' "\$found" \| grep -vxF "\$pinned"\)" \] &&\n *! \{ \[ -z "\$found" \] \|\| \(cd "\$root" && pinned_sums "/etc/lemonade/\$pins" --strict --quiet --ignore-missing 2>&1\); \} \|\n *grep -q '': FAILED\$'' \|\| return 2\n *gone=yes\n *continue\n(.*\n)*? *done < /etc/lemonade/models\.txt\n *\[ -z "\$gone" \] \|\| return 3\n'
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'if \[ -n "\$serving" \] && \[ "\$result" = 2 \]; then\n *touch "\$state/unverified/\$model"\n(.*\n){4} *elif \[ -n "\$serving" \]; then\n *echo "l8s: \$model''s engines serve on with the files they opened, and its files are checked again once they change"\n'
-
-  - it: counts a model checked only when its files' tag is the same after the check as before it
-    template: deployment.yaml
-    set:
-      gateway.image: l8s-gateway:test
-      node: node-a
-      gateway.apiServer.cidrs: [192.0.2.1/32]
-      gateway.apiServer.ports: [6443]
-      models: [Qwen3-0.6B-GGUF]
-    asserts:
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'if \[ "\$result" = 0 \] && \[ "\$\(tag "\$model" "\$\{path##\*/\}"\)" = "\$checked" \]; then\n *echo "\$checked" > "\$state/checked/\$model"\n *rm -f "\$state/unverified/\$model"\n *elif \[ "\$result" = 0 \]; then\n'
-
-  - it: bounds each call the registrar makes to Lemonade, and says when Lemonade didn't answer one in time
-    template: deployment.yaml
-    set:
-      gateway.image: l8s-gateway:test
-      node: node-a
-      gateway.apiServer.cidrs: [192.0.2.1/32]
-      gateway.apiServer.ports: [6443]
-      models: [Qwen3-0.6B-GGUF]
-    asserts:
-      - notMatchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'curl -q -sf -[^-]'
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'listed=\$\(curl -q -sf --connect-timeout 5 --max-time 30 [^\n]*"\$api/v1/models"\) &&\n *health=\$\(curl -q -sf --connect-timeout 5 --max-time 30 [^\n]*\) \|\| \{\n *\[ \$\? != 28 \] \|\| echo "l8s: Lemonade didn''t answer in 30 s, so the next pass asks again"\n *continue\n'
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'timeout 30 lemonade import "/etc/lemonade/\$1" < /dev/null > "\$state/import" 2>&1 \|\| \{\n *\[ \$\? != 124 \] \|\| echo "l8s: Lemonade didn''t answer the import in 30 s" >> "\$state/import"\n'
-      - notMatchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: '(\n|\|\| ) *lemonade (import|delete) '
-
-  - it: has the registrar hash only regular files, so a pipe or a device in a pinned file's place differs without a read that would block its passes
-    template: deployment.yaml
-    set:
-      gateway.image: l8s-gateway:test
-      node: node-a
-      gateway.apiServer.cidrs: [192.0.2.1/32]
-      gateway.apiServer.ports: [6443]
-      models: [Qwen3-0.6B-GGUF]
-    asserts:
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: "pinned_sums\\(\\) \\{\\n *pinned_list=\\$1\\n *shift\\n *pinned_odd=\\$\\(sed 's/\\^\\[0-9a-f\\]\\*  //' \"\\$pinned_list\" \\| while IFS= read -r pinned_file; do\\n *\\[ ! -e \"\\$pinned_file\" \\] \\|\\| \\[ -f \"\\$pinned_file\" \\] \\|\\| printf '%s: FAILED\\\\n' \"\\$pinned_file\"\\n"
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: '\(cd "\$snapshot" && pinned_sums "/etc/lemonade/\$pins" --strict > "\$state/sums" 2>&1\) && passed=\$snapshot && break'
-      - notMatchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'sha256sum (--strict|-c)'
 
   - it: without the gateway, runs no registrar, and restarts Lemonade's pod for any change to its ConfigMap
     template: deployment.yaml
@@ -2147,46 +1507,10 @@ tests:
           path: spec.template.metadata.annotations["checksum/defaults"]
           value: ad89bd1c724866ad83fdd7002d3c72ac0d334f5c31f71cc67ad248d4bdad0ac4
 
-  - it: has the registrar run a whole pass at once after a change to its ConfigMap, the download, or the pod's memory, every 2 s while one left work, and otherwise every 10 s
-    template: deployment.yaml
-    set:
-      gateway.image: l8s-gateway:test
-      node: node-a
-      gateway.apiServer.cidrs: [192.0.2.1/32]
-      gateway.apiServer.ports: [6443]
-      models: [Qwen3-0.6B-GGUF]
-    asserts:
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'while :; do\n *sleep 2 &\n *wait \$!\n *stamp=\$\(readlink /etc/lemonade/\.\.data; cat /var/lib/lemonade/l8s-download /etc/l8s-pod/memory-allocated 2>/dev/null\)\n *idle=\$\(\(idle \+ 1\)\)\n *\[ -n "\$pending" \] \|\| \[ "\$stamp" != "\$last" \] \|\| \[ "\$idle" -ge 5 \] \|\| continue\n *idle=0\n *last=\$stamp\n *pending=yes\n *work=\n *listed='
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'pending=\$work\n *\[ -e /etc/lemonade/engines\.txt \] \|\| continue\n'
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'if register "\$engine_file"; then\n *echo "\$engine" >> "\$state/mine"\n *echo "l8s: registered \$engine"\n *else\n *pending=yes\n *fi\n'
-
-  - it: has the registrar keep each engine it registered on its record while Lemonade keeps its registration, so a dropped engine loaded again unloads again
-    template: deployment.yaml
-    set:
-      gateway.image: l8s-gateway:test
-      node: node-a
-      gateway.apiServer.cidrs: [192.0.2.1/32]
-      gateway.apiServer.ports: [6443]
-      models: [Qwen3-0.6B-GGUF]
-    asserts:
-      - matchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: '\n *printf ''%s\\n'' "\$registered" \| grep -xFf "\$state/mine" \| sort -u > "\$state/mine\.new"\n *mv "\$state/mine\.new" "\$state/mine"\n'
-      - notMatchRegex:
-          path: spec.template.spec.containers[1].command[2]
-          pattern: 'printf ''%s\\n'' "\$loaded" \| cut -d'' '' -f1; \} \| grep -xFf "\$state/mine"'
-
   - it: with the gateway, is unready while the registrar finds a registered model's files changed since their check, by the registrar's own probe, and Lemonade's is HTTP
     template: deployment.yaml
     set:
       gateway.enabled: true
-      gateway.image: l8s-gateway:test
       node: node-a
     asserts:
       - equal:

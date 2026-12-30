@@ -3,10 +3,8 @@
 # both, and the tagged engines run on agent-0 alone. Their models are engines.json's, which the job
 # installs before this file.
 node: k3d-l8s-server-0
-backend: cpu
-devices: null
 registry:
-  address: k3d-l8s-server-0:30500
+  address: k3d-l8s-server-0:30050
   clients: [198.19.128.0/17]  # where docker-network.sh puts the nodes
 zot:
   enabled: true
@@ -18,7 +16,7 @@ zot:
   pvc:
     storage: 5Gi
 hostKinds:
-  cpu: {}
+  cpu: {backend: cpu}
 engines:
   - {name: finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 8192}
   - {name: finance-legal, model: Qwen3-0.6B, tags: [finance, legal], ctxSize: 4096}
@@ -27,5 +25,3 @@ engines:
   - {name: rerank, model: jina-reranker-v1-tiny-en-GGUF, tags: [finance], ctxSize: 2048}
   - {name: transcriptions, model: Whisper-Tiny, tags: [finance]}
   - {name: speech, model: kokoro-v1, tags: [finance]}
-gateway:
-  idleTimeoutSeconds: 2

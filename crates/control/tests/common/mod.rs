@@ -5,9 +5,10 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use control::crd::{
-    Checkpoint, EngineKind, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, ServiceRef,
-    Session, SessionSpec, Tool, User, UserSpec,
+    Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, ServiceRef, Session,
+    SessionSpec, Tool, User, UserSpec,
 };
+use control::policy::Denial;
 use control::{
     Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, KeyHash, Name, Stores,
 };
@@ -18,7 +19,6 @@ use k8s_openapi::jiff::{SignedDuration, Timestamp};
 use kube::runtime::reflector::{self, store::Writer};
 use kube::runtime::watcher;
 use kube::{Api, Client, Config, Resource};
-use policy::Denial;
 use serde_json::Value;
 
 pub const NAMESPACE: &str = "lemonade";
@@ -75,6 +75,7 @@ pub fn session(key: &str, owner: &User, label: &[&str]) -> Session {
         spec: SessionSpec {
             label: label.iter().map(|c| (*c).to_owned()).collect(),
             expires_at: Time(Timestamp::now() + SignedDuration::from_hours(24)),
+            class: control::crd::Class::default(),
         },
     }
 }
@@ -84,10 +85,10 @@ pub fn model(name: &str, served: &str, approved_for: &[&str]) -> Model {
     Model {
         metadata: meta(name, &format!("uid-{name}")),
         spec: ModelSpec {
+            engine: control::crd::EngineKind::Lemonade,
+            routes: None,
             name: served.to_owned(),
             recipe: "llamacpp".to_owned(),
-            engine: EngineKind::Lemonade,
-            routes: None,
             recipe_options: None,
             labels: Vec::new(),
             source: "huggingface".to_owned(),
@@ -113,14 +114,14 @@ pub fn deployment(name: &str, node: &str, trusted_for: &[&str]) -> ModelDeployme
     ModelDeployment {
         metadata: meta(name, &format!("uid-{name}")),
         spec: ModelDeploymentSpec {
+            slots: None,
             node: node.to_owned(),
             model: "qwen3".to_owned(),
             trusted_for: trusted_for.iter().map(|c| (*c).to_owned()).collect(),
-            engine_service: Some(ServiceRef {
+            engine_service: ServiceRef {
                 name: name.to_owned(),
-            }),
+            },
             host_kind: None,
-            slots: None,
         },
         status: None,
     }

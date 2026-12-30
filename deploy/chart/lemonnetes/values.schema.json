@@ -6,26 +6,146 @@
       "additionalProperties": false,
       "properties": {
         "temperature": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3.4028234663852886e+38
         },
         "top_p": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         },
         "top_k": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "maximum": 2147483647
         },
         "min_p": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
         },
         "presence_penalty": {
-          "type": "number"
+          "type": "number",
+          "minimum": -3.4028234663852886e+38,
+          "maximum": 3.4028234663852886e+38
+        }
+      }
+    },
+    "tag": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[A-Za-z0-9._:/-]+$"
+    },
+    "quantity": {
+      "type": "string",
+      "pattern": "^((\\+?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+)))|(-((0+(\\.0*)?)|(\\.0+))))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?[0-9]+))?$"
+    },
+    "quantities": {
+      "type": ["object", "null"],
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "number",
+            "minimum": 0
+          },
+          {
+            "$ref": "#/definitions/quantity"
+          }
+        ]
+      }
+    },
+    "resources": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "requests": {
+          "$ref": "#/definitions/quantities"
+        },
+        "limits": {
+          "$ref": "#/definitions/quantities"
         }
       }
     }
   },
   "type": "object",
   "additionalProperties": false,
+  "required": ["drainSeconds", "metrics"],
+  "allOf": [
+    {
+      "if": {"properties": {"hostKinds": {"type": "object", "minProperties": 1}}, "required": ["hostKinds"]},
+      "then": {"properties": {"gateway": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]}}, "required": ["gateway"]}
+    },
+    {
+      "if": {"properties": {"hostKinds": {"type": "object", "minProperties": 1}}, "required": ["hostKinds"]},
+      "then": {"properties": {"node": {"minLength": 1}}, "required": ["node"]}
+    },
+    {
+      "if": {"properties": {"hostKinds": {"type": "object", "minProperties": 1}}, "required": ["hostKinds"]},
+      "then": {"properties": {"registry": {"properties": {"address": {"minLength": 1}}, "required": ["address"]}}, "required": ["registry"]}
+    },
+    {
+      "if": {"properties": {"hostKinds": {"type": "object", "minProperties": 1}}, "required": ["hostKinds"]},
+      "then": {"properties": {"zot": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]}}, "required": ["zot"]}
+    },
+    {
+      "if": {"properties": {"hostKinds": {"type": "object", "minProperties": 1}}, "required": ["hostKinds"]},
+      "then": {"properties": {"engines": {"items": {"properties": {"tags": {"items": {"maxLength": 55, "pattern": "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$"}}}}}}}
+    },
+    {
+      "if": {"properties": {"engines": {"contains": {"required": ["hostKind"]}}}, "required": ["engines"]},
+      "then": {"properties": {"hostKinds": {"type": "object", "minProperties": 1}}, "required": ["hostKinds"]}
+    },
+    {
+      "if": {"properties": {"zot": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]}}, "required": ["zot"]},
+      "then": {"properties": {"node": {"minLength": 1}}, "required": ["node"]}
+    },
+    {
+      "if": {"properties": {"zot": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]}}, "required": ["zot"]},
+      "then": {"properties": {"registry": {"properties": {"clients": {"type": "array", "minItems": 1}}, "required": ["clients"]}}, "required": ["registry"]}
+    },
+    {
+      "if": {"properties": {"tls": {"properties": {"source": {"const": "existing"}}, "required": ["source"]}}, "required": ["tls"]},
+      "then": {"properties": {"tls": {"properties": {"existingSecret": {"minLength": 1}}, "required": ["existingSecret"]}}, "required": ["tls"]}
+    },
+    {
+      "if": {"properties": {"tls": {"properties": {"existingSecret": {"minLength": 1}}, "required": ["existingSecret"]}}, "required": ["tls"]},
+      "then": {"properties": {"tls": {"properties": {"source": {"enum": ["auto", "existing"]}}, "required": ["source"]}}, "required": ["tls"]}
+    },
+    {
+      "if": {"properties": {"hostKinds": {"type": "object", "not": {"additionalProperties": {"not": {"properties": {"backend": {"const": "rocm"}}}}}}}, "required": ["hostKinds"]},
+      "then": {"properties": {"settings": {"properties": {"rocm_install_method": {"const": "tarball"}}}}}
+    },
+    {
+      "if": {"properties": {"tools": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]}}, "required": ["tools"]},
+      "then": {"properties": {"gateway": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]}}, "required": ["gateway"]}
+    },
+    {
+      "if": {"properties": {"gateway": {"properties": {"enabled": {"const": false}}, "required": ["enabled"]}}, "required": ["gateway"]},
+      "then": {"properties": {"engines": {"maxItems": 0}}}
+    },
+    {
+      "if": {"properties": {"gateway": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]}}, "required": ["gateway"]},
+      "then": {"properties": {"metrics": {"properties": {"podMonitor": {"properties": {"enabled": {"const": false}}}}}}}
+    },
+    {
+      "if": {"properties": {"gateway": {"properties": {"enabled": {"const": true}}}, "metrics": {"properties": {"gatewayPodMonitor": {"const": true}}}}, "required": ["gateway", "metrics"]},
+      "then": {"properties": {"metrics": {"properties": {"namespace": {"minLength": 1}}, "required": ["namespace"]}}, "required": ["metrics"]}
+    },
+    {
+      "if": {"properties": {"gateway": {"properties": {"enabled": {"const": true}}}, "metrics": {"properties": {"dashboard": {"const": true}}}}, "required": ["gateway", "metrics"]},
+      "then": {"properties": {"metrics": {"properties": {"namespace": {"minLength": 1}}, "required": ["namespace"]}}, "required": ["metrics"]}
+    },
+    {
+      "if": {"properties": {"service": {"properties": {"externalTrafficPolicy": {"minLength": 1}}, "required": ["externalTrafficPolicy"]}}, "required": ["service"]},
+      "then": {"properties": {"gateway": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]}}, "required": ["gateway"]}
+    },
+    {
+      "if": {"properties": {"service": {"properties": {"externalTrafficPolicy": {"minLength": 1}}, "required": ["externalTrafficPolicy"]}}, "required": ["service"]},
+      "then": {"properties": {"service": {"properties": {"type": {"enum": ["LoadBalancer", "NodePort"]}}, "required": ["type"]}}, "required": ["service"]}
+    }
+  ],
   "properties": {
     "image": {
       "type": "string"
@@ -62,6 +182,10 @@
               {
                 "if": {"properties": {"recipe": {"not": {"enum": ["vllm", "flm"]}}}},
                 "then": {"properties": {"checkpoints": {"additionalProperties": {"required": ["files"]}}}}
+              },
+              {
+                "if": {"properties": {"recipe": {"const": "vllm"}}},
+                "then": {"properties": {"checkpoints": {"additionalProperties": {"required": ["files", "revision"]}}}}
               },
               {
                 "if": {"not": {"required": ["replica"]}},
@@ -136,27 +260,33 @@
               },
               "weightsMiB": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "maximum": 9223372036854775807
               },
               "kvCacheKiBPerToken": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "maximum": 9223372036854775807
               },
               "ctxSize": {
                 "type": "integer",
-                "minimum": 512
+                "minimum": 512,
+                "maximum": 2147483647
               },
               "kvCacheMiBPerSlot": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "maximum": 9223372036854775807
               },
               "computeKiBPerToken": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "maximum": 9223372036854775807
               },
               "computeMiB": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "maximum": 9223372036854775807
               },
               "moe": {
                 "type": "boolean"
@@ -173,7 +303,7 @@
               "approvedFor": {
                 "type": "array",
                 "items": {
-                  "type": "string"
+                  "$ref": "#/definitions/tag"
                 }
               },
               "checkpoints": {
@@ -231,17 +361,18 @@
           "tags": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/definitions/tag"
             }
           },
           "ctxSize": {
             "type": "integer",
-            "minimum": 512
+            "minimum": 512,
+            "maximum": 2147483647
           },
           "thinking": {
             "type": "boolean"
           },
-                    "hostKind": {
+          "hostKind": {
             "type": "string",
             "pattern": "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$",
             "maxLength": 63
@@ -276,21 +407,36 @@
             "type": ["object", "null"],
             "additionalProperties": {
               "type": ["integer", "null"],
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 9223372036854775807
             }
           },
           "deviceGroups": {
             "type": ["array", "null"],
             "items": {
               "type": "integer",
-              "minimum": 0
+              "minimum": 0,
+              "maximum": 4294967295
             }
           },
           "gpuMemoryMiB": {
             "type": "integer",
-            "minimum": 0
+            "minimum": 0,
+            "maximum": 9223372036854775807
           }
-        }
+        },
+        "required": ["backend"],
+        "allOf": [
+          {
+            "if": {"required": ["backend"], "properties": {"backend": {"const": "rocm"}}},
+            "then": {"required": ["family"]},
+            "else": {"not": {"required": ["family"]}}
+          },
+          {
+            "if": {"required": ["devices"], "properties": {"devices": {"type": "object", "not": {"additionalProperties": {"enum": [0, null]}}}}},
+            "then": {"required": ["deviceGroups"], "properties": {"deviceGroups": {"type": "array"}}}
+          }
+        ]
       }
     },
     "registry": {
@@ -333,19 +479,23 @@
     },
     "engineMemoryMiB": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9223372036854775807
     },
     "drainSeconds": {
       "type": "integer",
-      "minimum": 1
+      "minimum": 1,
+      "maximum": 9223372036854775777
     },
     "gpuMemoryMiB": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9223372036854775807
     },
     "engineOverheadMiB": {
       "type": "integer",
-      "minimum": 0
+      "minimum": 0,
+      "maximum": 9223372036854775807
     },
     "priority": {
       "type": "integer",
@@ -355,6 +505,7 @@
     "gateway": {
       "type": "object",
       "additionalProperties": false,
+      "required": ["enabled", "slotWaitSeconds", "headersTimeoutSeconds", "holdSeconds", "drainSeconds"],
       "properties": {
         "enabled": {
           "type": "boolean"
@@ -363,27 +514,32 @@
           "type": "string"
         },
         "resources": {
-          "type": ["object", "null"]
+          "$ref": "#/definitions/resources"
         },
         "idleTimeoutSeconds": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 18446744073709551615
         },
         "slotWaitSeconds": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 18446744073709551615
         },
         "headersTimeoutSeconds": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 18446744073709551615
         },
         "holdSeconds": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 18446744073709551615
         },
         "drainSeconds": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 9223372036854775797
         },
         "connectionsPerSource": {
           "type": "integer",
@@ -431,7 +587,7 @@
               "type": "string"
             },
             "resources": {
-              "type": ["object", "null"]
+              "$ref": "#/definitions/resources"
             }
           }
         },
@@ -447,8 +603,7 @@
             "approvedFor": {
               "type": ["array", "null"],
               "items": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9._:/-]+$"
+                "$ref": "#/definitions/tag"
               }
             },
             "runSeconds": {
@@ -467,7 +622,7 @@
               "maximum": 64
             },
             "resources": {
-              "type": ["object", "null"]
+              "$ref": "#/definitions/resources"
             },
             "sandbox": {
               "type": "object",
@@ -480,7 +635,7 @@
                   "type": "string"
                 },
                 "resources": {
-                  "type": ["object", "null"]
+                  "$ref": "#/definitions/resources"
                 }
               }
             }
@@ -502,7 +657,7 @@
               "type": "string"
             },
             "resources": {
-              "type": ["object", "null"]
+              "$ref": "#/definitions/resources"
             },
             "proxy": {
               "type": "object",
@@ -512,7 +667,7 @@
                   "type": "string"
                 },
                 "resources": {
-                  "type": ["object", "null"]
+                  "$ref": "#/definitions/resources"
                 }
               }
             }
@@ -612,7 +767,8 @@
       "properties": {
         "maxLifetimeDays": {
           "type": "integer",
-          "minimum": 1
+          "minimum": 1,
+          "maximum": 18446744073709551615
         }
       }
     },
@@ -623,14 +779,16 @@
       "type": ["object", "null"],
       "additionalProperties": {
         "type": ["integer", "null"],
-        "minimum": 0
+        "minimum": 0,
+        "maximum": 9223372036854775807
       }
     },
     "deviceGroups": {
       "type": ["array", "null"],
       "items": {
         "type": "integer",
-        "minimum": 0
+        "minimum": 0,
+        "maximum": 4294967295
       }
     },
     "service": {
@@ -678,10 +836,13 @@
       }
     },
     "resources": {
-      "type": ["object", "null"]
+      "$ref": "#/definitions/resources"
     },
     "nodeSelector": {
-      "type": ["object", "null"]
+      "type": ["object", "null"],
+      "additionalProperties": {
+        "type": "string"
+      }
     },
     "tolerations": {
       "type": ["array", "null"]
@@ -694,8 +855,7 @@
       "additionalProperties": false,
       "properties": {
         "size": {
-          "type": "string",
-          "pattern": "^(\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\\+|-)?(([0-9]+(\\.[0-9]*)?)|(\\.[0-9]+))))?$"
+          "$ref": "#/definitions/quantity"
         },
         "className": {
           "type": "string"
@@ -705,6 +865,7 @@
     "metrics": {
       "type": "object",
       "additionalProperties": false,
+      "required": ["podMonitor", "prometheusLabels"],
       "properties": {
         "podMonitor": {
           "type": "object",

@@ -102,17 +102,6 @@ tests:
           kind: Node
           metadata: {name: host-c, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: halo}}
     asserts: *labelled
-  - it: renders the ROCm build Job among the objects it labels, so their check isn't empty
-    values:
-      - hosts-values.yaml
-    set: *rocm
-    kubernetesProvider: *rocmCluster
-    asserts:
-      - containsDocument:
-          kind: Job
-          apiVersion: batch/v1
-          name: lemonade-build-rocm-gfx1151
-        documentSelector: {path: metadata.name, value: lemonade-build-rocm-gfx1151}
   - it: labels every object without the gateway
     set:
       deviceGroups: [992]

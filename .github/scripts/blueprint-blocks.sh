@@ -15,46 +15,46 @@ mkdir -p "$out"
   python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/README.md "## Build a blueprint's image" "$out/load-bash" --language bash --containing 'kind load image-archive' --count 1
   case $name in
     chat) ;;
-    *) python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/README.md "## Remove a blueprint" "$out/remove-bash" --language bash --count 1 ;;
+    *) python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/README.md "## Remove a blueprint" "$out/remove-bash" --language bash --containing 'kubectl delete namespace' --count 1 ;;
   esac
   case $name in
     agentic-rag)
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/agentic-rag.md "## Install it" "$out/install-bash" --language bash --count 3
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/agentic-rag.md "## Install it" "$out/install-powershell" --language powershell --count 2
+      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/agentic-rag.md "## Install it" "$out/install-powershell" --language powershell --count 1
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/agentic-rag.md "## Ask a question" "$out/run-bash" --language bash --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/agentic-rag.md "## Ask a question" "$out/run-powershell" --language powershell --count 1
       ;;
     agentic-testing)
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/agentic-testing.md "## Install it" "$out/install-bash" --language bash --count 4
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/agentic-testing.md "## Install it" "$out/install-powershell" --language powershell --count 3
+      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/agentic-testing.md "## Install it" "$out/install-powershell" --language powershell --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/agentic-testing.md "## Run a test" "$out/run-bash" --language bash --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/agentic-testing.md "## Run a test" "$out/run-powershell" --language powershell --count 1
       ;;
     agentic-translation)
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/agentic-translation.md "## Install it" "$out/install-bash" --language bash --count 4
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/agentic-translation.md "## Install it" "$out/install-powershell" --language powershell --count 3
+      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/agentic-translation.md "## Install it" "$out/install-powershell" --language powershell --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/agentic-translation.md "## Translate a text" "$out/run-bash" --language bash --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/agentic-translation.md "## Translate a text" "$out/run-powershell" --language powershell --count 1
       ;;
     ai-report-generator)
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/ai-report-generator.md "## Install it" "$out/install-bash" --language bash --count 3
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/ai-report-generator.md "## Install it" "$out/install-powershell" --language powershell --count 2
+      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/ai-report-generator.md "## Install it" "$out/install-powershell" --language powershell --count 1
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/ai-report-generator.md "## Write a report" "$out/run-bash" --language bash --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/ai-report-generator.md "## Write a report" "$out/run-powershell" --language powershell --count 1
       ;;
     autogen-studio)
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/autogen-studio.md "## Install it" "$out/install-bash" --language bash --count 4
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/autogen-studio.md "## Install it" "$out/install-powershell" --language powershell --count 3
+      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/autogen-studio.md "## Install it" "$out/install-powershell" --language powershell --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/autogen-studio.md "## Run a team" "$out/run-bash" --language bash --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/autogen-studio.md "## Run a team" "$out/run-powershell" --language powershell --count 1
       ;;
     chat)
       # The job gives the first password and keeps the key, in place of a person typing and reading them.
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Install it" "$out/install-bash" --language bash --count 6
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Install it" "$out/install-powershell" --language powershell --count 3
+      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Install it" "$out/install-powershell" --language powershell --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Add people" "$out/run1-bash" --language bash --count 1 --replace "read -rsp \"alice's first password: \" password && echo" 'password=$CHAT_PASSWORD'
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Add people" "$out/run1-powershell" --language powershell --count 1 --replace "[Net.NetworkCredential]::new(\"\", (Read-Host \"alice's first password\" -AsSecureString)).Password" '$env:CHAT_PASSWORD'
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Give each person their key" "$out/run2-bash" --language bash --count 1 --replace 'l8s key create --user alice --label finance --expires 30d' 'key=$(l8s key create --user alice --label finance --expires 30d)'
+      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Give each person their key" "$out/run2-bash" --language bash --count 1 --replace 'l8s key create --user alice --label finance --expires 30d --print' 'key=$(l8s key create --user alice --label finance --expires 30d --print)'
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Reach it" "$out/run3-bash" --language bash --containing 'port-forward' --count 1
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Check it from the shell" "$out/run4-bash" --language bash --count 1
       # Replacing the certificate restarts Envoy, which ends the port-forward, so it runs after the check.
@@ -62,8 +62,8 @@ mkdir -p "$out"
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/chat.md "## Remove it" "$out/remove-bash" --language bash --count 1
       ;;
     clinical-diagnostic-assistant)
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/clinical-diagnostic-assistant.md "## Install it" "$out/install-bash" --language bash --count 5
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/clinical-diagnostic-assistant.md "## Install it" "$out/install-powershell" --language powershell --count 3
+      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/clinical-diagnostic-assistant.md "## Install it" "$out/install-bash" --language bash --count 6
+      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/clinical-diagnostic-assistant.md "## Install it" "$out/install-powershell" --language powershell --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/clinical-diagnostic-assistant.md "## Analyze a note" "$out/run-bash" --language bash --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/clinical-diagnostic-assistant.md "## Analyze a note" "$out/run-powershell" --language powershell --count 1
       ;;
@@ -75,25 +75,25 @@ mkdir -p "$out"
       ;;
     financial-stock-intelligence)
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/financial-stock-intelligence.md "## Install it" "$out/install-bash" --language bash --count 4
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/financial-stock-intelligence.md "## Install it" "$out/install-powershell" --language powershell --count 3
+      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/financial-stock-intelligence.md "## Install it" "$out/install-powershell" --language powershell --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/financial-stock-intelligence.md "## Run an analysis" "$out/run-bash" --language bash --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/financial-stock-intelligence.md "## Run an analysis" "$out/run-powershell" --language powershell --count 1
       ;;
     mri-analysis)
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/mri-analysis.md "## Install it" "$out/install-bash" --language bash --count 3
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/mri-analysis.md "## Install it" "$out/install-powershell" --language powershell --count 2
+      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/mri-analysis.md "## Install it" "$out/install-powershell" --language powershell --count 1
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/mri-analysis.md "## Analyze a scan" "$out/run-bash" --language bash --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/mri-analysis.md "## Analyze a scan" "$out/run-powershell" --language powershell --count 1
       ;;
     pdf-to-podcast)
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/pdf-to-podcast.md "## Install it" "$out/install-bash" --language bash --count 5
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/pdf-to-podcast.md "## Install it" "$out/install-powershell" --language powershell --count 3
+      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/pdf-to-podcast.md "## Install it" "$out/install-powershell" --language powershell --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/pdf-to-podcast.md "## Make a podcast" "$out/run-bash" --language bash --count 3
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/pdf-to-podcast.md "## Make a podcast" "$out/run-powershell" --language powershell --count 1
       ;;
     preventative-healthcare)
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/preventative-healthcare.md "## Install it" "$out/install-bash" --language bash --count 3
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/preventative-healthcare.md "## Install it" "$out/install-powershell" --language powershell --count 2
+      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/preventative-healthcare.md "## Install it" "$out/install-powershell" --language powershell --count 1
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/preventative-healthcare.md "## Run a campaign" "$out/run-bash" --language bash --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/preventative-healthcare.md "## Run a campaign" "$out/run-powershell" --language powershell --count 1
       ;;

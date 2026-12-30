@@ -93,7 +93,7 @@ spec:
               for build in {{ $installs | join " " }}; do
                 lemonade backends install "$build" || { echo "l8s: Lemonade didn't install $build on {{ $lemonade.node }}"; exit 1; }
               done
-              {{- include "l8s.pack" (list . (printf "build-%s.txt" $lemonade.build)) | nindent 14 }}
+              {{- include "l8s.script" (list . "pack.sh" (dict "L8S_LIST" (printf "build-%s.txt" $lemonade.build))) | nindent 14 }}
           env:
             - name: HOME
               value: /var/lib/lemonade
@@ -126,6 +126,8 @@ spec:
         - name: run
           emptyDir: {}
         - name: tmp
+          emptyDir: {}
+        - name: push-tmp
           emptyDir: {}
         {{- /* Not zot's Secret, which also holds its key, nor the server's push password: a host's node reads
         the Secrets its pods mount. */}}

@@ -4,7 +4,7 @@
 
 mod common;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use common::{
@@ -12,24 +12,28 @@ use common::{
     World, code, denial, deployment, endpoint_slice, key_hash, model, name, node, put, remove,
     session, user, user_with_uid,
 };
-use control::crd::{EngineKind, HOST_KIND_LABEL, ModelDeployment, ServiceRef, User};
+use control::crd::{Class, EngineKind, HOST_KIND_LABEL, ModelDeployment, ServiceRef, User};
+use control::policy::Denial;
 use control::{
-    Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, MemoryRefusal, STALE_AFTER,
+    Answer, Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, STALE_AFTER, TraceId,
 };
-use k8s_openapi::api::core::v1::Node;
 use k8s_openapi::api::discovery::v1::EndpointPort;
-use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
 use kube::runtime::watcher;
 use kube::{Config, Resource, ResourceExt};
-use policy::{Denial, Label};
 
 /// Opens a request for `key` and starts it on `deployment`.
 fn started(world: &World, key: &str, deployment: &str) -> u64 {
     let request = world
         .control
-        .open_request(&key_hash(key), Some(&name(MODEL)), None)
+        .open_request(
+            &key_hash(key),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            None,
+            Class::default(),
+        )
         .unwrap()
         .request;
     world
@@ -44,7 +48,13 @@ async fn a_key_acts_only_on_its_own_sessions_requests() {
     let world = World::new();
     let alices = world
         .control
-        .open_request(&key_hash("key-a"), None, None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            None,
+            None,
+            Class::default(),
+        )
         .unwrap()
         .request;
 
@@ -62,11 +72,13 @@ async fn a_key_acts_only_on_its_own_sessions_requests() {
         assert_eq!(denial(refused), Denial::UnknownRequest);
     }
     assert_eq!(
-        code(
-            world
-                .control
-                .open_request(&key_hash("key-nobody"), None, None)
-        ),
+        code(world.control.open_request(
+            &key_hash("key-nobody"),
+            TraceId::random(),
+            None,
+            None,
+            Class::default()
+        )),
         ErrorCode::InvalidApiKey
     );
 }
@@ -76,7 +88,13 @@ async fn a_request_starts_once_and_completes_only_once_started() {
     let world = World::new();
     let request = world
         .control
-        .open_request(&key_hash("key-a"), None, None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            None,
+            None,
+            Class::default(),
+        )
         .unwrap()
         .request;
 
@@ -120,7 +138,13 @@ async fn a_request_belongs_to_the_session_object_it_was_opened_under() {
     let mut world = World::new();
     let request = world
         .control
-        .open_request(&key_hash("key-b"), None, None)
+        .open_request(
+            &key_hash("key-b"),
+            TraceId::random(),
+            None,
+            None,
+            Class::default(),
+        )
         .unwrap()
         .request;
 
@@ -157,7 +181,13 @@ async fn a_request_for_a_model_starts_only_where_that_model_is_served() {
 
     let named = world
         .control
-        .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            None,
+            Class::default(),
+        )
         .unwrap()
         .request;
     assert_eq!(
@@ -172,7 +202,13 @@ async fn a_request_for_a_model_starts_only_where_that_model_is_served() {
     );
     let routed = world
         .control
-        .open_request(&key_hash("key-a"), None, None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            None,
+            None,
+            Class::default(),
+        )
         .unwrap()
         .request;
     world
@@ -181,108 +217,341 @@ async fn a_request_for_a_model_starts_only_where_that_model_is_served() {
         .unwrap();
 }
 
-#[tokio::test]
-async fn a_narrowed_clearance_refuses_the_session_and_its_started_requests() {
-    let mut world = World::new();
-    let alice = user("alice", &["finance", "legal"]);
-    put(&mut world.sessions, session("key-l", &alice, &["legal"]));
-    put(
-        &mut world.deployments,
-        deployment(DEPLOYMENT, NODE, &["legal"]),
-    );
-    let legal = started(&world, "key-l", DEPLOYMENT);
-    let finance = started(&world, "key-a", OTHER_DEPLOYMENT);
-
-    put(&mut world.users, user("alice", &["finance"]));
-
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-l"), legal, Answer::Held)
-        ),
-        Denial::LabelExceedsClearance {
-            requested: Label::new(["legal"]),
-            clearance: Label::new(["finance"]),
-        }
-    );
-    assert!(matches!(
-        denial(world.control.open_request(&key_hash("key-l"), None, None)),
-        Denial::LabelExceedsClearance { .. }
-    ));
-    world
+/// What a key's next request on `deployment` comes to: "ok", its denial's reason, or its code.
+fn next_on(world: &World, key: &str, deployment: &str) -> String {
+    let dispatched = world
         .control
-        .complete_request(&key_hash("key-a"), finance, Answer::Held)
-        .unwrap();
+        .open_request(
+            &key_hash(key),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            None,
+            Class::default(),
+        )
+        .and_then(|opened| {
+            world
+                .control
+                .dispatch(&key_hash(key), opened.request, &name(deployment))
+        });
+    outcome(dispatched)
 }
 
-#[tokio::test]
-async fn deleting_a_user_refuses_their_keys_and_started_requests_for_good() {
-    let mut world = World::new();
-    let bobs = started(&world, "key-b", DEPLOYMENT);
-
-    remove(&mut world.users, user("bob", &["finance"]));
-
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
-        ),
-        Denial::UserRevoked
-    );
-    assert_eq!(
-        code(world.control.check_key(&key_hash("key-b"))),
-        ErrorCode::InvalidApiKey
-    );
-    put(
-        &mut world.users,
-        user_with_uid("bob", "uid-bob-again", &["finance"]),
-    );
-    assert_eq!(
-        code(world.control.check_key(&key_hash("key-b"))),
-        ErrorCode::InvalidApiKey,
-        "a User created again is someone new"
-    );
-    world.control.check_key(&key_hash("key-a")).unwrap();
-}
-
-#[tokio::test]
-async fn a_user_or_session_being_deleted_is_refused_with_its_started_requests() {
-    let mut world = World::new();
-    let alices = started(&world, "key-a", DEPLOYMENT);
-    let bobs = started(&world, "key-b", DEPLOYMENT);
-    let terminating = Some(Time(Timestamp::now()));
-
-    let mut alice = user("alice", &["finance", "legal"]);
-    alice.meta_mut().deletion_timestamp.clone_from(&terminating);
-    put(&mut world.users, alice);
-    let mut bobs_session = session("key-b", &user("bob", &["finance"]), &["finance"]);
-    bobs_session.meta_mut().deletion_timestamp = terminating;
-    put(&mut world.sessions, bobs_session);
-
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-a"), alices, Answer::Held)
-        ),
-        Denial::UserRevoked
-    );
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
-        ),
-        Denial::SessionClosed
-    );
-    for key in ["key-a", "key-b"] {
-        assert_eq!(
-            code(world.control.check_key(&key_hash(key))),
-            ErrorCode::InvalidApiKey
-        );
+fn outcome<T>(result: Result<T, ErrorReply>) -> String {
+    match result {
+        Ok(_) => "ok".to_owned(),
+        Err(ErrorReply {
+            denial: Some(denial),
+            ..
+        }) => denial.reason().to_owned(),
+        Err(reply) => format!("{:?}", reply.code),
     }
+}
+
+#[tokio::test]
+#[expect(clippy::too_many_lines, reason = "one change a row")]
+async fn each_change_is_checked_at_a_started_requests_end_and_at_the_keys_next_request() {
+    type Change = Box<dyn Fn(&mut World)>;
+    // What's done before the requests start, the change after, and bob's end, bob's next, and alice's end.
+    type Row = (
+        &'static str,
+        Option<Change>,
+        Change,
+        &'static str,
+        &'static str,
+        &'static str,
+    );
+    let bob = || user("bob", &["finance"]);
+    let bobs = |change: Box<dyn Fn(&mut control::crd::Session)>| -> Change {
+        Box::new(move |world: &mut World| {
+            let mut changed = session("key-b", &bob(), &["finance"]);
+            change(&mut changed);
+            put(&mut world.sessions, changed);
+        })
+    };
+    let maximum = SignedDuration::try_from(DEFAULT_MAX_SESSION_LIFETIME).unwrap();
+    // Bob's request runs on engine-test on node-a, and alice's on engine-other on node-b.
+    let rows: Vec<Row> = vec![
+        (
+            "bob's User deleted",
+            None,
+            Box::new(move |w| remove(&mut w.users, bob())),
+            "user_revoked",
+            "InvalidApiKey",
+            "ok",
+        ),
+        (
+            "bob's User being deleted",
+            None,
+            Box::new(move |w| {
+                let mut going = bob();
+                going.meta_mut().deletion_timestamp = Some(Time(Timestamp::now()));
+                put(&mut w.users, going);
+            }),
+            "user_revoked",
+            "InvalidApiKey",
+            "ok",
+        ),
+        (
+            "bob's User made again",
+            None,
+            Box::new(|w| {
+                put(
+                    &mut w.users,
+                    user_with_uid("bob", "uid-bob-again", &["finance"]),
+                );
+            }),
+            "user_revoked",
+            "InvalidApiKey",
+            "ok",
+        ),
+        (
+            "bob's clearance narrowed",
+            None,
+            Box::new(|w| put(&mut w.users, user("bob", &[]))),
+            "label_exceeds_clearance",
+            "label_exceeds_clearance",
+            "ok",
+        ),
+        (
+            "bob's Session being deleted",
+            None,
+            bobs(Box::new(|s| {
+                s.meta_mut().deletion_timestamp = Some(Time(Timestamp::now()));
+            })),
+            "session_closed",
+            "InvalidApiKey",
+            "ok",
+        ),
+        (
+            "bob's Session made again",
+            None,
+            bobs(Box::new(|s| {
+                s.meta_mut().uid = Some("session-key-b-again".to_owned());
+            })),
+            "session_closed",
+            "ok",
+            "ok",
+        ),
+        (
+            "bob's Session expired",
+            None,
+            bobs(Box::new(|s| {
+                s.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_secs(1));
+            })),
+            "session_expired",
+            "session_expired",
+            "ok",
+        ),
+        (
+            "bob's Session past the maximum lifetime",
+            None,
+            bobs(Box::new(move |s| {
+                let created = s.creation_timestamp().unwrap().0;
+                s.spec.expires_at = Time(created + maximum + SignedDuration::from_hours(1));
+            })),
+            "expiry_beyond_maximum",
+            "expiry_beyond_maximum",
+            "ok",
+        ),
+        (
+            "bob's engine retagged",
+            None,
+            Box::new(|w| {
+                put(
+                    &mut w.deployments,
+                    deployment(DEPLOYMENT, NODE, &["finance", "legal"]),
+                );
+            }),
+            "deployment_serves_other_label",
+            "deployment_serves_other_label",
+            "ok",
+        ),
+        (
+            "bob's engine made again at its label",
+            None,
+            Box::new(|w| {
+                let mut again = deployment(DEPLOYMENT, NODE, &["finance"]);
+                again.meta_mut().uid = Some("uid-engine-test-again".to_owned());
+                put(&mut w.deployments, again);
+            }),
+            "ok",
+            "ok",
+            "ok",
+        ),
+        (
+            "bob's engine made again at another label",
+            None,
+            Box::new(|w| {
+                let mut again = deployment(DEPLOYMENT, NODE, &["finance", "legal"]);
+                again.meta_mut().uid = Some("uid-engine-test-again".to_owned());
+                put(&mut w.deployments, again);
+            }),
+            "request_cut",
+            "deployment_serves_other_label",
+            "ok",
+        ),
+        (
+            "bob's engine deleted",
+            None,
+            Box::new(|w| {
+                remove(
+                    &mut w.deployments,
+                    deployment(DEPLOYMENT, NODE, &["finance"]),
+                );
+            }),
+            "ok",
+            "unknown_deployment",
+            "ok",
+        ),
+        (
+            "bob's node not ready",
+            None,
+            Box::new(|w| put(&mut w.nodes, node(NODE, "uid-node-a", false, false))),
+            "ok",
+            "node_not_ready",
+            "ok",
+        ),
+        (
+            "bob's node cordoned",
+            None,
+            Box::new(|w| put(&mut w.nodes, node(NODE, "uid-node-a", true, true))),
+            "ok",
+            "node_not_ready",
+            "ok",
+        ),
+        (
+            "bob's node deleted",
+            None,
+            Box::new(|w| remove(&mut w.nodes, node(NODE, "uid-node-a", true, false))),
+            "ok",
+            "node_not_ready",
+            "ok",
+        ),
+        // Without a host kind, a Node's identity carries no trust, and its deletion ends its pods.
+        (
+            "bob's node made again",
+            None,
+            Box::new(|w| put(&mut w.nodes, node(NODE, "uid-node-a-again", true, false))),
+            "ok",
+            "ok",
+            "ok",
+        ),
+        (
+            "the model made again",
+            None,
+            Box::new(|w| {
+                let mut again = model("qwen3", MODEL, &["finance", "legal"]);
+                again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
+                put(&mut w.models, again);
+            }),
+            "ok",
+            "ok",
+            "ok",
+        ),
+        (
+            "the model made again with narrower approvals",
+            None,
+            Box::new(|w| {
+                let mut again = model("qwen3", MODEL, &["legal"]);
+                again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
+                put(&mut w.models, again);
+            }),
+            "deployment_serves_other_label",
+            "no_deployment_for_label",
+            "deployment_serves_other_label",
+        ),
+        (
+            "the model deleted",
+            None,
+            Box::new(|w| remove(&mut w.models, model("qwen3", MODEL, &["finance", "legal"]))),
+            "ok",
+            "no_deployment_for_label",
+            "ok",
+        ),
+        (
+            "the model made again narrower, behind an older Model of its served name",
+            None,
+            Box::new(|w| {
+                let at = |s: i64| Some(Time(Timestamp::from_second(s).unwrap()));
+                let mut copy = model("qwen3-copy", MODEL, &["finance", "legal"]);
+                copy.meta_mut().creation_timestamp = at(2_000);
+                put(&mut w.models, copy);
+                let mut again = model("qwen3", MODEL, &["legal"]);
+                again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
+                again.meta_mut().creation_timestamp = at(3_000);
+                put(&mut w.models, again);
+            }),
+            "deployment_serves_other_label",
+            "no_deployment_for_label",
+            "deployment_serves_other_label",
+        ),
+        (
+            "bob's engine deleted, then the model made again narrower",
+            None,
+            Box::new(|w| {
+                remove(
+                    &mut w.deployments,
+                    deployment(DEPLOYMENT, NODE, &["finance"]),
+                );
+                let mut again = model("qwen3", MODEL, &["legal"]);
+                again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
+                put(&mut w.models, again);
+            }),
+            "deployment_serves_other_label",
+            "no_deployment_for_label",
+            "deployment_serves_other_label",
+        ),
+        (
+            "bob's host-kind node made again by its kubelet, without its labels",
+            Some(Box::new(|w| {
+                let mut placed = deployment(DEPLOYMENT, NODE, &["finance"]);
+                placed.spec.host_kind = Some("cpu".to_owned());
+                put(&mut w.deployments, placed);
+                put(
+                    &mut w.nodes,
+                    labeled(&[(HOST_KIND_LABEL, "cpu"), FINANCE_TAG]),
+                );
+            })),
+            Box::new(|w| {
+                remove(
+                    &mut w.nodes,
+                    labeled(&[(HOST_KIND_LABEL, "cpu"), FINANCE_TAG]),
+                );
+                put(&mut w.nodes, node(NODE, "uid-node-a-again", true, false));
+            }),
+            "node_not_trusted",
+            "node_not_trusted",
+            "ok",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (what, before, change, bobs_end, bobs_next, alices_end) in rows {
+        let mut world = World::new();
+        if let Some(before) = before {
+            before(&mut world);
+        }
+        let bobs_request = started(&world, "key-b", DEPLOYMENT);
+        let alices_request = started(&world, "key-a", OTHER_DEPLOYMENT);
+        change(&mut world);
+        let end = |key: &str, request| {
+            outcome(
+                world
+                    .control
+                    .complete_request(&key_hash(key), request, Answer::Held),
+            )
+        };
+        let got = [
+            end("key-b", bobs_request),
+            next_on(&world, "key-b", DEPLOYMENT),
+            end("key-a", alices_request),
+        ];
+        if got != [bobs_end, bobs_next, alices_end] {
+            wrong.push(format!(
+                "{what}: bob's end, bob's next, and alice's end were {got:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[tokio::test]
@@ -311,73 +580,6 @@ async fn a_session_has_exactly_one_owner_and_it_is_a_user() {
 }
 
 #[tokio::test]
-async fn an_expired_session_is_refused_with_its_started_requests() {
-    let mut world = World::new();
-    let bobs = started(&world, "key-b", DEPLOYMENT);
-
-    let mut expired = session("key-b", &user("bob", &["finance"]), &["finance"]);
-    expired.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_secs(1));
-    put(&mut world.sessions, expired);
-
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
-        ),
-        Denial::SessionExpired
-    );
-    let refused = world.control.check_key(&key_hash("key-b"));
-    assert_eq!(refused.clone().unwrap_err().code, ErrorCode::InvalidApiKey);
-    assert_eq!(denial(refused), Denial::SessionExpired);
-    world.control.check_key(&key_hash("key-a")).unwrap();
-}
-
-#[tokio::test]
-async fn a_session_however_created_is_refused_past_the_maximum_lifetime() {
-    let mut world = World::new();
-    let bobs = started(&world, "key-b", DEPLOYMENT);
-    let maximum = SignedDuration::try_from(DEFAULT_MAX_SESSION_LIFETIME).unwrap();
-
-    let mut over = session("key-b", &user("bob", &["finance"]), &["finance"]);
-    let created = over.creation_timestamp().unwrap().0;
-    over.spec.expires_at = Time(created + maximum + SignedDuration::from_hours(1));
-    put(&mut world.sessions, over);
-
-    assert!(matches!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
-        ),
-        Denial::ExpiryBeyondMaximum { .. }
-    ));
-    assert!(matches!(
-        denial(world.control.check_key(&key_hash("key-b"))),
-        Denial::ExpiryBeyondMaximum { .. }
-    ));
-}
-
-#[tokio::test]
-async fn a_session_replaced_under_the_same_key_refuses_the_old_ones_requests() {
-    let mut world = World::new();
-    let bobs = started(&world, "key-b", DEPLOYMENT);
-
-    let mut again = session("key-b", &user("bob", &["finance"]), &["finance"]);
-    again.meta_mut().uid = Some("session-key-b-again".to_owned());
-    put(&mut world.sessions, again);
-
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
-        ),
-        Denial::SessionClosed
-    );
-}
-
-#[tokio::test]
 async fn an_engines_label_is_its_trusted_tags_within_its_models_approval() {
     let mut world = World::new();
     let alice = user("alice", &["finance", "legal"]);
@@ -399,18 +601,26 @@ async fn an_engines_label_is_its_trusted_tags_within_its_models_approval() {
         Denial::DeploymentServesOtherLabel
     );
     assert_eq!(
-        denial(
-            world
-                .control
-                .open_request(&key_hash("key-l"), Some(&name(MODEL)), None)
-        ),
+        denial(world.control.open_request(
+            &key_hash("key-l"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            None,
+            Class::default()
+        )),
         Denial::NoDeploymentForLabel {
             model: MODEL.to_owned()
         }
     );
     let request = world
         .control
-        .open_request(&key_hash("key-l"), None, None)
+        .open_request(
+            &key_hash("key-l"),
+            TraceId::random(),
+            None,
+            None,
+            Class::default(),
+        )
         .unwrap();
     assert_eq!(
         (request.candidates.as_slice(), request.unready.as_slice()),
@@ -449,7 +659,13 @@ async fn a_session_goes_only_to_an_engine_of_exactly_its_label() {
     let candidates = |key: &str| -> Vec<String> {
         let opened = world
             .control
-            .open_request(&key_hash(key), None, None)
+            .open_request(
+                &key_hash(key),
+                TraceId::random(),
+                None,
+                None,
+                Class::default(),
+            )
             .unwrap();
         opened
             .candidates
@@ -466,7 +682,13 @@ async fn a_session_goes_only_to_an_engine_of_exactly_its_label() {
     ] {
         let request = world
             .control
-            .open_request(&key_hash(key), None, None)
+            .open_request(
+                &key_hash(key),
+                TraceId::random(),
+                None,
+                None,
+                Class::default(),
+            )
             .unwrap()
             .request;
         assert_eq!(
@@ -483,31 +705,12 @@ async fn a_session_goes_only_to_an_engine_of_exactly_its_label() {
 }
 
 #[tokio::test]
-async fn a_request_is_refused_when_its_engine_comes_to_serve_another_label() {
-    let mut world = World::new();
-    let finance = started(&world, "key-a", DEPLOYMENT);
-
-    put(
-        &mut world.deployments,
-        deployment(DEPLOYMENT, NODE, &["finance", "legal"]),
-    );
-
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-a"), finance, Answer::Held)
-        ),
-        Denial::DeploymentServesOtherLabel
-    );
-}
-
-#[tokio::test]
 async fn an_engine_takes_work_only_with_a_ready_endpoint_on_its_own_node() {
     let mut world = World::new();
-    let mut no_service = deployment(OTHER_DEPLOYMENT, OTHER_NODE, &["finance"]);
-    no_service.spec.engine_service = None;
-    put(&mut world.deployments, no_service);
+    remove(
+        &mut world.endpoint_slices,
+        endpoint_slice(OTHER_DEPLOYMENT, OTHER_NODE, true),
+    );
 
     for slice in [
         endpoint_slice(DEPLOYMENT, NODE, false),
@@ -516,13 +719,25 @@ async fn an_engine_takes_work_only_with_a_ready_endpoint_on_its_own_node() {
         put(&mut world.endpoint_slices, slice);
         let refused = world
             .control
-            .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
+            .open_request(
+                &key_hash("key-a"),
+                TraceId::random(),
+                Some(&name(MODEL)),
+                None,
+                Class::default(),
+            )
             .unwrap_err();
         assert_eq!(refused.code, ErrorCode::NotReady);
         assert_eq!(refused.unready, [OTHER_DEPLOYMENT, DEPLOYMENT]);
         let request = world
             .control
-            .open_request(&key_hash("key-a"), None, None)
+            .open_request(
+                &key_hash("key-a"),
+                TraceId::random(),
+                None,
+                None,
+                Class::default(),
+            )
             .unwrap();
         assert_eq!(request.candidates, []);
         assert_eq!(
@@ -549,7 +764,13 @@ async fn an_engine_takes_work_only_with_a_ready_endpoint_on_its_own_node() {
     );
     let candidates: Vec<(String, String)> = world
         .control
-        .open_request(&key_hash("key-a"), None, None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            None,
+            None,
+            Class::default(),
+        )
         .unwrap()
         .candidates
         .into_iter()
@@ -562,17 +783,16 @@ async fn an_engine_takes_work_only_with_a_ready_endpoint_on_its_own_node() {
 }
 
 #[tokio::test]
-async fn the_gateway_dials_the_endpoints_port_named_http_or_its_only_port() {
+async fn the_gateway_dials_the_endpoints_port_named_http() {
     let mut world = World::new();
     let endpoint = |world: &World| {
         world
             .control
-            .open_request(&key_hash("key-a"), None, None)
+            .engine_endpoints()
             .unwrap()
-            .candidates
             .into_iter()
-            .find(|c| c.deployment == DEPLOYMENT)
-            .map(|c| c.endpoint)
+            .find(|(engine, _)| engine == DEPLOYMENT)
+            .map(|(_, endpoint)| endpoint)
     };
     let port = |name: Option<&str>, port| EndpointPort {
         name: name.map(str::to_owned),
@@ -586,12 +806,7 @@ async fn the_gateway_dials_the_endpoints_port_named_http_or_its_only_port() {
             "10.42.0.17",
             Some("10.42.0.17:13305"),
         ),
-        (
-            vec![port(None, 8080)],
-            "IPv4",
-            "10.42.0.17",
-            Some("10.42.0.17:8080"),
-        ),
+        (vec![port(None, 8080)], "IPv4", "10.42.0.17", None),
         (
             vec![port(Some("http"), 13305)],
             "IPv6",
@@ -614,9 +829,6 @@ async fn the_gateway_dials_the_endpoints_port_named_http_or_its_only_port() {
             e.addresses = vec![address.to_owned()];
         }
         put(&mut world.endpoint_slices, slice);
-        world.control.registrations(
-            expected.map(|e| (e.to_owned(), Some(BTreeSet::from([DEPLOYMENT.to_owned()])))),
-        );
         assert_eq!(endpoint(&world).as_deref(), expected, "{family} {address}");
     }
 }
@@ -630,11 +842,28 @@ async fn an_engine_whose_service_also_reaches_another_node_takes_no_work() {
     );
     let opened = world
         .control
-        .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            None,
+            Class::default(),
+        )
         .unwrap();
+    // Another writer's slice, whose endpoint's readiness is unset, as kube-proxy routes over it.
     let mut elsewhere = endpoint_slice(DEPLOYMENT, OTHER_NODE, true);
     elsewhere.metadata.name = Some(format!("{DEPLOYMENT}-fghij"));
+    for endpoint in elsewhere.endpoints.iter_mut().flatten() {
+        endpoint.conditions = None;
+    }
     put(&mut world.endpoint_slices, elsewhere.clone());
+    assert_eq!(
+        world
+            .control
+            .conditions(&deployment(DEPLOYMENT, NODE, &["finance"]))[1]
+            .2,
+        "EndpointOnOtherNode"
+    );
 
     assert_eq!(
         denial(
@@ -648,7 +877,13 @@ async fn an_engine_whose_service_also_reaches_another_node_takes_no_work() {
     );
     let refused = world
         .control
-        .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            None,
+            Class::default(),
+        )
         .unwrap_err();
     assert_eq!(refused.code, ErrorCode::NotReady);
     assert_eq!(refused.unready, [DEPLOYMENT]);
@@ -656,7 +891,13 @@ async fn an_engine_whose_service_also_reaches_another_node_takes_no_work() {
     remove(&mut world.endpoint_slices, elsewhere);
     let candidates = world
         .control
-        .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            None,
+            Class::default(),
+        )
         .unwrap()
         .candidates;
     assert_eq!(candidates.len(), 1);
@@ -674,7 +915,13 @@ async fn an_endpoint_whose_readiness_is_unset_counts_as_ready() {
 
     let opened = world
         .control
-        .open_request(&key_hash("key-a"), None, None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            None,
+            None,
+            Class::default(),
+        )
         .unwrap();
     assert_eq!(opened.unready, [DEPLOYMENT]);
 }
@@ -684,7 +931,13 @@ async fn dispatch_returns_the_endpoint_it_authorized_not_the_one_seen_at_opening
     let mut world = World::new();
     let opened = world
         .control
-        .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            None,
+            Class::default(),
+        )
         .unwrap();
     let seen = opened
         .candidates
@@ -694,9 +947,9 @@ async fn dispatch_returns_the_endpoint_it_authorized_not_the_one_seen_at_opening
 
     let mut moved = deployment(DEPLOYMENT, NODE, &["finance"]);
     moved.metadata.uid = Some("uid-engine-test-again".to_owned());
-    moved.spec.engine_service = Some(ServiceRef {
+    moved.spec.engine_service = ServiceRef {
         name: "engine-moved".to_owned(),
-    });
+    };
     put(&mut world.deployments, moved);
     let mut slice = endpoint_slice("engine-moved", NODE, true);
     for e in slice.endpoints.iter_mut().flatten() {
@@ -715,65 +968,7 @@ async fn dispatch_returns_the_endpoint_it_authorized_not_the_one_seen_at_opening
     assert_eq!(authorized.endpoint, "10.42.1.9:13305");
 }
 
-#[tokio::test]
-async fn a_cordoned_or_unready_node_takes_no_new_work_but_lets_started_streams_finish() {
-    for (ready, cordoned) in [(false, false), (true, true)] {
-        let mut world = World::new();
-        let request = started(&world, "key-a", DEPLOYMENT);
-
-        put(&mut world.nodes, node(NODE, "uid-node-a", ready, cordoned));
-
-        let next = world
-            .control
-            .open_request(&key_hash("key-a"), None, None)
-            .unwrap()
-            .request;
-        let refused = world
-            .control
-            .dispatch(&key_hash("key-a"), next, &name(DEPLOYMENT));
-        assert_eq!(refused.clone().unwrap_err().code, ErrorCode::NotReady);
-        assert_eq!(
-            denial(refused),
-            Denial::NodeNotReady {
-                node: NODE.to_owned()
-            }
-        );
-        world
-            .control
-            .complete_request(&key_hash("key-a"), request, Answer::Held)
-            .unwrap();
-    }
-}
-
-#[tokio::test]
-async fn a_node_deleted_or_joined_again_refuses_its_requests() {
-    let mut world = World::new();
-    let deleted = started(&world, "key-a", DEPLOYMENT);
-    let rejoined = started(&world, "key-b", OTHER_DEPLOYMENT);
-
-    remove(&mut world.nodes, node(NODE, "uid-node-a", true, false));
-    put(
-        &mut world.nodes,
-        node(OTHER_NODE, "uid-node-b-again", true, false),
-    );
-
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-a"), deleted, Answer::Held)
-        ),
-        Denial::RequestCut
-    );
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), rejoined, Answer::Held)
-        ),
-        Denial::RequestCut
-    );
-}
+const FINANCE_TAG: (&str, &str) = ("node-restriction.kubernetes.io/l8s-tag-finance", "true");
 
 /// Node-a, Ready, with `labels`.
 fn labeled(labels: &[(&str, &str)]) -> k8s_openapi::api::core::v1::Node {
@@ -798,7 +993,13 @@ async fn an_engine_placed_by_host_labels_serves_only_while_its_node_carries_them
     let candidates = |world: &World| -> Vec<String> {
         world
             .control
-            .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
+            .open_request(
+                &key_hash("key-a"),
+                TraceId::random(),
+                Some(&name(MODEL)),
+                None,
+                Class::default(),
+            )
             .unwrap()
             .candidates
             .into_iter()
@@ -827,7 +1028,13 @@ async fn an_engine_placed_by_host_labels_serves_only_while_its_node_carries_them
     assert_eq!(candidates(&world), [OTHER_DEPLOYMENT]);
     let next = world
         .control
-        .open_request(&key_hash("key-a"), None, None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            None,
+            None,
+            Class::default(),
+        )
         .unwrap()
         .request;
     let refused = world
@@ -891,114 +1098,6 @@ async fn an_engine_not_placed_by_host_labels_ignores_its_nodes_labels() {
 }
 
 #[tokio::test]
-async fn an_engine_takes_work_only_on_a_node_with_an_identity() {
-    let mut world = World::new();
-    let mut nameless = node(NODE, "unused", true, false);
-    nameless.meta_mut().uid = None;
-    put(&mut world.nodes, nameless);
-
-    let opened = world
-        .control
-        .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
-        .unwrap();
-    let candidates: Vec<&str> = opened
-        .candidates
-        .iter()
-        .map(|c| c.deployment.as_str())
-        .collect();
-    assert_eq!(candidates, [OTHER_DEPLOYMENT]);
-    assert_eq!(
-        denial(
-            world
-                .control
-                .dispatch(&key_hash("key-a"), opened.request, &name(DEPLOYMENT))
-        ),
-        Denial::NodeNotReady {
-            node: NODE.to_owned()
-        },
-        "a stream with no node UID to compare could outlive its node"
-    );
-}
-
-#[tokio::test]
-async fn a_model_created_again_refuses_its_requests() {
-    let mut world = World::new();
-    let request = started(&world, "key-b", OTHER_DEPLOYMENT);
-    let mut again = model("qwen3", MODEL, &["finance", "legal"]);
-    again.meta_mut().uid = Some("uid-qwen3-again".to_owned());
-    put(&mut world.models, again);
-    assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), request, Answer::Held)
-        ),
-        Denial::RequestCut
-    );
-}
-
-#[tokio::test]
-async fn a_deployment_created_again_cuts_its_requests_only_at_another_label() {
-    for (tags, refused) in [
-        (&["finance"][..], None),
-        (&["finance", "legal"][..], Some(Denial::RequestCut)),
-    ] {
-        let mut world = World::new();
-        let request = started(&world, "key-a", DEPLOYMENT);
-        let mut again = deployment(DEPLOYMENT, NODE, tags);
-        again.meta_mut().uid = Some("uid-engine-test-again".to_owned());
-        put(&mut world.deployments, again);
-        assert_eq!(
-            world
-                .control
-                .complete_request(&key_hash("key-a"), request, Answer::Held)
-                .map_err(|e| e.denial.unwrap())
-                .err(),
-            refused,
-            "created again at {tags:?}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn a_deleted_deployment_or_model_takes_no_new_request_but_lets_open_ones_finish() {
-    let mut world = World::new();
-    let on_deleted = started(&world, "key-a", DEPLOYMENT);
-    let unstarted = world
-        .control
-        .open_request(&key_hash("key-a"), None, None)
-        .unwrap()
-        .request;
-    let on_other = started(&world, "key-b", OTHER_DEPLOYMENT);
-
-    remove(
-        &mut world.deployments,
-        deployment(DEPLOYMENT, NODE, &["finance"]),
-    );
-    assert_eq!(
-        denial(
-            world
-                .control
-                .dispatch(&key_hash("key-a"), unstarted, &name(DEPLOYMENT))
-        ),
-        Denial::UnknownDeployment
-    );
-    world
-        .control
-        .complete_request(&key_hash("key-a"), on_deleted, Answer::Held)
-        .unwrap();
-
-    remove(
-        &mut world.models,
-        model("qwen3", MODEL, &["finance", "legal"]),
-    );
-    world
-        .control
-        .complete_request(&key_hash("key-b"), on_other, Answer::Held)
-        .unwrap();
-}
-
-#[tokio::test]
 async fn only_the_oldest_model_of_a_name_is_served() {
     let mut world = World::new();
     put(
@@ -1015,7 +1114,13 @@ async fn only_the_oldest_model_of_a_name_is_served() {
 
     let request = world
         .control
-        .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            None,
+            Class::default(),
+        )
         .unwrap();
     let candidates: Vec<&str> = request
         .candidates
@@ -1048,8 +1153,14 @@ async fn listing_models_reads_eligibility() {
     let alice = user("alice", &["finance", "legal"]);
     put(&mut world.sessions, session("key-l", &alice, &["legal"]));
 
-    let finance = world.control.list_models(&key_hash("key-a")).unwrap();
-    let legal = world.control.list_models(&key_hash("key-l")).unwrap();
+    let finance = world
+        .control
+        .list_models(&key_hash("key-a"), TraceId::random())
+        .unwrap();
+    let legal = world
+        .control
+        .list_models(&key_hash("key-l"), TraceId::random())
+        .unwrap();
 
     assert_eq!(
         finance
@@ -1095,7 +1206,13 @@ async fn a_request_ends_whatever_has_become_of_its_session() {
     let completing = started(&world, "key-a", DEPLOYMENT);
     let failing = world
         .control
-        .open_request(&key_hash("key-a"), None, None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            None,
+            None,
+            Class::default(),
+        )
         .unwrap()
         .request;
     let mut expired = session("key-a", &user("alice", &["finance", "legal"]), &["finance"]);
@@ -1129,7 +1246,13 @@ async fn a_request_ends_while_a_watch_is_stale() {
     let completing = started(&world, "key-a", DEPLOYMENT);
     let failing = world
         .control
-        .open_request(&key_hash("key-b"), None, None)
+        .open_request(
+            &key_hash("key-b"),
+            TraceId::random(),
+            None,
+            None,
+            Class::default(),
+        )
         .unwrap()
         .request;
 
@@ -1211,15 +1334,27 @@ async fn lists_that_keep_failing_keep_the_first_failures_clock() {
 #[tokio::test]
 async fn nothing_is_decided_before_every_cache_has_listed() {
     let unreachable = Config::new("http://127.0.0.1:1".parse().unwrap());
-    let (control, _running) =
-        Control::start(unreachable, NAMESPACE, DEFAULT_MAX_SESSION_LIFETIME, None).unwrap();
+    let (control, _running) = Control::start(
+        unreachable,
+        NAMESPACE,
+        DEFAULT_MAX_SESSION_LIFETIME,
+        None,
+        None,
+    )
+    .unwrap();
 
     assert_eq!(
         code(control.check_key(&key_hash("key-a"))),
         ErrorCode::Unavailable
     );
     assert_eq!(
-        code(control.open_request(&key_hash("key-a"), None, None)),
+        code(control.open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            None,
+            None,
+            Class::default()
+        )),
         ErrorCode::Unavailable
     );
     assert_eq!((control.users(), control.sessions()), (None, None));
@@ -1229,7 +1364,13 @@ async fn nothing_is_decided_before_every_cache_has_listed() {
 fn engines_for(world: &World) -> (Vec<String>, Vec<String>) {
     let opened = world
         .control
-        .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            None,
+            Class::default(),
+        )
         .unwrap();
     let mut candidates: Vec<String> = opened
         .candidates
@@ -1265,22 +1406,9 @@ async fn an_engine_its_lemonade_hasnt_loaded_waits_while_the_pod_is_short_of_mem
     assert_eq!(unready, Vec::<String>::new());
 }
 
-/// Node `NODE`, Ready, with `memory` allocatable, as the kubelet reports it.
-fn node_with_memory(memory: &str) -> Node {
-    let mut found = node(NODE, &format!("uid-{NODE}"), true, false);
-    if let Some(status) = found.status.as_mut() {
-        status.allocatable = Some(BTreeMap::from([(
-            "memory".to_owned(),
-            Quantity(memory.to_owned()),
-        )]));
-    }
-    found
-}
-
 #[tokio::test]
-async fn an_engine_whose_pod_kubernetes_wont_resize_past_its_node_says_how_much_it_needs() {
-    let mut world = World::new();
-    put(&mut world.nodes, node_with_memory("17179869Ki"));
+async fn an_engine_whose_pod_kubernetes_wont_resize_says_why_until_a_resize_is_done() {
+    let world = World::new();
     let listed = BTreeSet::from([DEPLOYMENT.to_owned(), OTHER_DEPLOYMENT.to_owned()]);
     world.control.loads([(
         ENDPOINT.to_owned(),
@@ -1290,22 +1418,19 @@ async fn an_engine_whose_pod_kubernetes_wont_resize_past_its_node_says_how_much_
     let engine = deployment(DEPLOYMENT, NODE, &["finance"]);
     assert_eq!(world.control.conditions(&engine)[1].2, "WaitingForMemory");
 
-    world.control.resize_refused(
-        ENDPOINT_ADDRESS,
-        17_391,
-        Some(MemoryRefusal {
-            needed_mib: 17_423,
-            allocatable_mib: 16_777,
-        }),
-    );
+    // As Kubernetes 1.37 refused agent-0's resize on a 16 GB runner.
+    let refusal = "pods \"lemonade-a\" is forbidden: node didn't have enough allocatable resources: memory, requested: 41976594432, allocatable: 17592185856";
+    world
+        .control
+        .resize_refused(ENDPOINT_ADDRESS, Some(refusal.to_owned()));
     assert_eq!(
         world.control.conditions(&engine)[1],
         (
             "Ready",
             false,
-            "MemoryPastNode",
+            "ResizeRefused",
             format!(
-                "the Lemonade at {ENDPOINT} needs its pod to request 17423 MiB of memory for its engines, which Kubernetes refuses as past its Node's allocatable 16777 MiB, so it starts none it hasn't loaded: serve fewer engines on {NODE}, give them a smaller ctxSize, or lower engineParallel"
+                "Kubernetes refused the Lemonade at {ENDPOINT} the memory its engines need, so it starts none it hasn't loaded: serve fewer engines on {NODE}, give them a smaller ctxSize, or lower engineParallel. It said: {refusal}"
             )
         )
     );
@@ -1317,67 +1442,24 @@ async fn an_engine_whose_pod_kubernetes_wont_resize_past_its_node_says_how_much_
         ),
         "the engine already loaded still takes work"
     );
-
     // A new pod's registrar registers an engine only once the pod has the memory.
     world.register(&[OTHER_DEPLOYMENT]);
-    assert_eq!(world.control.conditions(&engine)[1].2, "MemoryPastNode");
+    assert_eq!(world.control.conditions(&engine)[1].2, "ResizeRefused");
 
-    // A smaller need, resized.
-    world.control.resize_refused(ENDPOINT_ADDRESS, 15_303, None);
+    world.control.resize_refused(ENDPOINT_ADDRESS, None);
     assert_eq!(world.control.conditions(&engine)[1].2, "NotRegistered");
     world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT]);
     world.control.memory_short(ENDPOINT_ADDRESS, false, &listed);
     assert_eq!(world.control.conditions(&engine)[1].2, "EngineReady");
-}
-
-#[tokio::test]
-async fn control_asks_again_for_a_refused_resize_only_once_the_need_or_the_node_changes() {
-    let mut world = World::new();
-    put(&mut world.nodes, node_with_memory("17179869Ki"));
-    let refusal = MemoryRefusal {
-        needed_mib: 17_423,
-        allocatable_mib: 16_777,
-    };
-    assert!(world.control.may_resize(ENDPOINT_ADDRESS, NODE, 17_391));
-    world
-        .control
-        .resize_refused(ENDPOINT_ADDRESS, 17_391, Some(refusal));
-    assert!(
-        !world.control.may_resize(ENDPOINT_ADDRESS, NODE, 17_391),
-        "the same resize, to the same Node"
-    );
-    assert!(world.control.may_resize(ENDPOINT_ADDRESS, NODE, 15_303));
-    put(&mut world.nodes, node_with_memory("33554432Ki"));
-    assert!(world.control.may_resize(ENDPOINT_ADDRESS, NODE, 17_391));
 
     // A pod gone forgets its refusal.
-    world.control.resize_refused(
-        ENDPOINT_ADDRESS,
-        40_000,
-        Some(MemoryRefusal {
-            needed_mib: 40_032,
-            allocatable_mib: 32_768,
-        }),
-    );
-    assert!(!world.control.may_resize(ENDPOINT_ADDRESS, NODE, 40_000));
+    world
+        .control
+        .resize_refused(ENDPOINT_ADDRESS, Some(refusal.to_owned()));
+    world.control.memory_short(ENDPOINT_ADDRESS, true, &listed);
+    assert_eq!(world.control.conditions(&engine)[1].2, "ResizeRefused");
     world.control.lemonade_pods(BTreeSet::new());
-    assert!(world.control.may_resize(ENDPOINT_ADDRESS, NODE, 40_000));
-}
-
-#[tokio::test]
-async fn a_refusal_counts_the_nodes_memory_it_names_not_the_memory_seen_when_it_returns() {
-    let mut world = World::new();
-    // The Node grew while the refused resize was in flight: 16,777 MiB then, 32,768 now.
-    put(&mut world.nodes, node_with_memory("33554432Ki"));
-    world.control.resize_refused(
-        ENDPOINT_ADDRESS,
-        17_391,
-        Some(MemoryRefusal {
-            needed_mib: 17_423,
-            allocatable_mib: 16_777,
-        }),
-    );
-    assert!(world.control.may_resize(ENDPOINT_ADDRESS, NODE, 17_391));
+    assert_eq!(world.control.conditions(&engine)[1].2, "EngineReady");
 }
 
 #[tokio::test]
@@ -1416,11 +1498,13 @@ async fn an_engine_held_until_the_gateway_reads_its_lemonade_takes_work_as_soon_
     // A new Lemonade pod with the memory its engines need, which the gateway hasn't read yet.
     assert!(world.control.memory_short(ENDPOINT_ADDRESS, false, &listed));
     assert_eq!(
-        code(
-            world
-                .control
-                .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
-        ),
+        code(world.control.open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            None,
+            Class::default()
+        )),
         ErrorCode::NotReady
     );
     // The gateway reads it, with nothing loaded; nothing else happens to the pod.
@@ -1585,7 +1669,13 @@ async fn an_engine_takes_work_only_once_its_lemonade_has_registered_it() {
     world.register(&[OTHER_DEPLOYMENT]);
     let opened = world
         .control
-        .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            None,
+            Class::default(),
+        )
         .unwrap();
     let candidates: Vec<&str> = opened
         .candidates
@@ -1609,7 +1699,13 @@ async fn an_engine_takes_work_only_once_its_lemonade_has_registered_it() {
     assert_eq!(
         world
             .control
-            .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
+            .open_request(
+                &key_hash("key-a"),
+                TraceId::random(),
+                Some(&name(MODEL)),
+                None,
+                Class::default()
+            )
             .unwrap()
             .unready,
         [DEPLOYMENT],
@@ -1617,11 +1713,13 @@ async fn an_engine_takes_work_only_once_its_lemonade_has_registered_it() {
     );
     world.control.registrations([]);
     assert_eq!(
-        code(
-            world
-                .control
-                .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
-        ),
+        code(world.control.open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            None,
+            Class::default()
+        )),
         ErrorCode::NotReady,
         "an endpoint left out is forgotten"
     );
@@ -1629,7 +1727,13 @@ async fn an_engine_takes_work_only_once_its_lemonade_has_registered_it() {
     assert_eq!(
         world
             .control
-            .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
+            .open_request(
+                &key_hash("key-a"),
+                TraceId::random(),
+                Some(&name(MODEL)),
+                None,
+                Class::default()
+            )
             .unwrap()
             .unready,
         Vec::<String>::new()
@@ -1683,9 +1787,9 @@ async fn a_retagged_engine_cuts_its_open_answers_and_any_other_change_lets_them_
     let mut model = replacement();
     model.spec.model = "other".to_owned();
     let mut service = replacement();
-    service.spec.engine_service = Some(ServiceRef {
+    service.spec.engine_service = ServiceRef {
         name: "engine-elsewhere".to_owned(),
-    });
+    };
     let mut deleting = replacement();
     deleting.spec.trusted_for = vec!["legal".to_owned()];
     deleting.meta_mut().deletion_timestamp = Some(Time(Timestamp::now()));
@@ -1727,6 +1831,21 @@ fn with_replica(world: &mut World) {
     );
 }
 
+/// The candidates a request of `key` for `model` opens with.
+fn engines_for_key(world: &World, key: &str, model: &str) -> Vec<control::Candidate> {
+    world
+        .control
+        .open_request(
+            &key_hash(key),
+            TraceId::random(),
+            Some(&name(model)),
+            None,
+            Class::default(),
+        )
+        .unwrap()
+        .candidates
+}
+
 #[tokio::test]
 async fn a_replica_engine_is_ready_by_its_endpoint_alone_and_no_lemonade_is_asked_of_it() {
     let mut world = World::new();
@@ -1734,7 +1853,13 @@ async fn a_replica_engine_is_ready_by_its_endpoint_alone_and_no_lemonade_is_aske
     // No Lemonade has registered it, and none ever will.
     let opened = world
         .control
-        .open_request(&key_hash("key-a"), Some(&name("Qwen3-0.6B-Replica")), None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name("Qwen3-0.6B-Replica")),
+            None,
+            Class::default(),
+        )
         .unwrap();
     let ready: Vec<_> = opened
         .candidates
@@ -1794,20 +1919,13 @@ async fn a_replica_engine_is_ready_by_its_endpoint_alone_and_no_lemonade_is_aske
     assert_eq!(
         code(world.control.open_request(
             &key_hash("key-a"),
+            TraceId::random(),
             Some(&name("Qwen3-0.6B-Replica")),
-            None
+            None,
+            Class::default()
         )),
         ErrorCode::NotReady
     );
-}
-
-/// The candidates a request of `key` for `model` opens with.
-fn engines_for_key(world: &World, key: &str, model: &str) -> Vec<control::Candidate> {
-    world
-        .control
-        .open_request(&key_hash(key), Some(&name(model)), None)
-        .unwrap()
-        .candidates
 }
 
 #[tokio::test]
@@ -1820,18 +1938,22 @@ async fn a_route_a_replica_model_s_engines_don_t_serve_is_refused_ready_or_not()
             .control
             .open_request(
                 &key_hash("key-a"),
+                TraceId::random(),
                 Some(&replica),
                 Some("/v1/chat/completions"),
+                Class::default(),
             )
             .map(|opened| opened.candidates.len())
     };
     assert_eq!(served(), Ok(1));
     let refused = || {
-        denial(
-            world
-                .control
-                .open_request(&key_hash("key-a"), Some(&replica), Some("/v1/messages")),
-        )
+        denial(world.control.open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&replica),
+            Some("/v1/messages"),
+            Class::default(),
+        ))
     };
     let expected = Denial::RouteNotServed {
         model: "Qwen3-0.6B-Replica".to_owned(),
@@ -1849,7 +1971,13 @@ async fn a_route_a_replica_model_s_engines_don_t_serve_is_refused_ready_or_not()
     assert!(
         world
             .control
-            .open_request(&key_hash("key-a"), Some(&name(MODEL)), Some("/v1/messages"))
+            .open_request(
+                &key_hash("key-a"),
+                TraceId::random(),
+                Some(&name(MODEL)),
+                Some("/v1/messages"),
+                Class::default()
+            )
             .is_ok()
     );
 }
@@ -1863,8 +1991,10 @@ async fn a_request_waiting_for_a_replica_whose_model_stops_serving_its_route_is_
         .control
         .open_request(
             &key_hash("key-a"),
+            TraceId::random(),
             Some(&name("Qwen3-0.6B-Replica")),
             Some("/v1/chat/completions"),
+            Class::default(),
         )
         .unwrap();
     // An upgrade changes the model's routes while the request waits for a slot.

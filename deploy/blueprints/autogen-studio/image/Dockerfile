@@ -8,12 +8,12 @@
 FROM mcr.microsoft.com/playwright:v1.61.0-noble@sha256:57b65fdc9ceabe0ef613124c7bbe2babcf9362c4d85e382fe3b03604e84b428a AS playwright
 
 # The slim image, since the chart's python:3.12-bookworm holds compilers and kernel headers that nothing here runs.
-FROM docker.io/library/python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+FROM docker.io/library/python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 ENV PYTHONDONTWRITEBYTECODE=1
 # Packages come from one Debian snapshot, newer than the base's, with its security fixes, so a rebuild installs the
 # same versions, and apt checks the snapshot's signature. Move the date when a scan finds a fixed vulnerability.
-RUN sed -i -E 's|^URIs: http://deb.debian.org/(debian(-security)?)$|URIs: http://snapshot.debian.org/archive/\1/20261216T000000Z|' \
+RUN sed -i -E 's|^URIs: http://deb.debian.org/(debian(-security)?)$|URIs: http://snapshot.debian.org/archive/\1/20261228T000000Z|' \
       /etc/apt/sources.list.d/debian.sources \
   && echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot
 COPY requirements.txt /tmp/requirements.txt

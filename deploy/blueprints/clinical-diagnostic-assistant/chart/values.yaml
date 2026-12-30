@@ -4,7 +4,7 @@ images:
   ui:
     tag: "0.2.3@sha256:5466815b6b337472528c940157f4c7d65338c2451bb96410594affe31e8b3fb5"
 pipeline:
-  llmModel: Gemma-3-4b-it-GGUF
+  llmModel: MedGemma-4b-it-GGUF
   llmTimeout: "900"
 medgemma:
   enabled: false

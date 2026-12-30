@@ -33,37 +33,23 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::Semaphore;
 use tokio_rustls::TlsAcceptor;
 use tracing_appender::non_blocking::NonBlockingBuilder;
+use tracing_subscriber::util::SubscriberInitExt;
 
-use gateway::server::{self, Gateway, HEADERS_TIMEOUT, HOLD, SLOT_WAIT};
-use gateway::sources::Sources;
-use gateway::tls;
-use gateway::{HEADER_TIMEOUT, run_to_end, serve_tls};
+use gateway::run_to_end;
+use gateway::transport::{self, HEADER_TIMEOUT, Sources, serve_tls};
+use gateway::{Config, Gateway, routes};
 
 const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13308);
 /// Kubelet's liveness probe, in plain HTTP, apart from the TLS port's connections.
 const HEALTH: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13309);
 /// Prometheus's scrapes, in plain HTTP, which the chart admits only from Prometheus's pods.
 const METRICS: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::UNSPECIFIED), 13310);
-/// Connections each plain HTTP port serves at once.
 const PLAIN_CONNECTIONS: usize = 4;
 const CERTIFICATE: &str = "/etc/l8s/tls/tls.crt";
 const KEY: &str = "/etc/l8s/tls/tls.key";
 const MAX_CONNECTIONS: usize = 512;
-/// Connections one address may hold, before any key is checked, unless the chart sets another.
-const CONNECTIONS_PER_SOURCE: usize = 64;
-/// Requests each engine works on at once, unless the chart sets another: Lemonade's llama-server
-/// has as many slots.
-const ENGINE_PARALLEL: usize = 4;
-/// Bytes of request bodies held at once, well under the gateway's memory limit: each counts
-/// twice while it's read and checked, then as sent on, and is never parsed into more.
+/// Well under the gateway's memory limit.
 const BODY_BUDGET: u32 = 128 << 20;
-/// Lemonade sends `: ping` every second while a chat completions or Responses stream is open,
-/// prefill included, so a minute of silence means it's gone; a client that reads nothing for as
-/// long loses its connection.
-const IDLE_TIMEOUT_SECONDS: u64 = 60;
-/// How long answers in flight get to finish after Kubernetes asks the gateway to stop, unless the
-/// chart sets another: as long as an answer that isn't streamed may take.
-const DRAIN_SECONDS: u64 = 600;
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 fn main() -> ExitCode {
@@ -76,11 +62,7 @@ fn main() -> ExitCode {
     let (writer, flush) = NonBlockingBuilder::default()
         .lossy(false)
         .finish(std::io::stdout());
-    tracing_subscriber::fmt()
-        .json()
-        .with_current_span(false)
-        .with_writer(writer)
-        .init();
+    gateway::log(writer).init();
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -102,57 +84,55 @@ fn main() -> ExitCode {
     })
 }
 
-/// A setting the chart passes in the environment, or `default` without one or with an empty one, as
-/// a chart renders a value missing from an upgrade's `--reuse-values`.
-fn setting<T>(name: &str, default: Option<T>) -> Result<T, String>
+fn setting<T>(name: &str) -> Result<T, String>
 where
     T: std::str::FromStr,
     T::Err: std::fmt::Display,
 {
     match std::env::var(name) {
         Ok(text) if !text.is_empty() => text.parse().map_err(|e| format!("{name}: {e}")),
-        _ => default.ok_or_else(|| format!("{name} is unset")),
+        _ => Err(format!("{name} is unset")),
     }
 }
 
-/// What the chart passes the gateway in its environment.
 struct Settings {
-    lemonade_key: Option<String>,
+    gateway: Config,
     max_session: Duration,
-    idle: Duration,
     per_source: usize,
-    engine_parallel: usize,
-    headers: Duration,
-    slot_wait: Duration,
-    hold: Duration,
     drain: Duration,
+    pod: String,
 }
 
 impl Settings {
     fn from_env() -> Result<Self, String> {
-        let seconds = |name, default: u64| setting(name, Some(default)).map(Duration::from_secs);
-        let max_days: u64 = setting("L8S_MAX_SESSION_DAYS", None)?;
+        let seconds = |name| setting(name).map(Duration::from_secs);
+        let max_days: u64 = setting("L8S_MAX_SESSION_DAYS")?;
         Ok(Self {
-            lemonade_key: std::env::var("LEMONADE_API_KEY").ok(),
+            gateway: Config {
+                lemonade_key: std::env::var("LEMONADE_API_KEY")
+                    .ok()
+                    .filter(|key| !key.is_empty()),
+                body_budget: BODY_BUDGET,
+                idle_timeout: seconds("L8S_IDLE_TIMEOUT_SECONDS")?,
+                headers_timeout: seconds("L8S_HEADERS_TIMEOUT_SECONDS")?,
+                slot_wait: seconds("L8S_SLOT_WAIT_SECONDS")?,
+                hold: seconds("L8S_HOLD_SECONDS")?,
+                engine_parallel: setting("L8S_ENGINE_PARALLEL")?,
+                tools: std::env::var("L8S_AGENTGATEWAY_URL").ok(),
+            },
             max_session: Duration::from_secs(max_days.saturating_mul(86_400)),
-            idle: seconds("L8S_IDLE_TIMEOUT_SECONDS", IDLE_TIMEOUT_SECONDS)?,
-            per_source: setting("L8S_CONNECTIONS_PER_SOURCE", Some(CONNECTIONS_PER_SOURCE))?,
-            engine_parallel: setting("L8S_ENGINE_PARALLEL", Some(ENGINE_PARALLEL))?,
-            headers: seconds("L8S_HEADERS_TIMEOUT_SECONDS", HEADERS_TIMEOUT.as_secs())?,
-            slot_wait: seconds("L8S_SLOT_WAIT_SECONDS", SLOT_WAIT.as_secs())?,
-            hold: seconds("L8S_HOLD_SECONDS", HOLD.as_secs())?,
-            drain: seconds("L8S_DRAIN_SECONDS", DRAIN_SECONDS)?,
+            per_source: setting("L8S_CONNECTIONS_PER_SOURCE")?,
+            drain: seconds("L8S_DRAIN_SECONDS")?,
+            pod: setting("L8S_POD_NAME")?,
         })
     }
 }
 
-/// Where control writes agentgateway's configuration, with tools on: `L8S_TOOLS_CONFIGMAP`, and
-/// `L8S_CLUSTER_DOMAIN`, which its tools' Services are named under.
 fn agentgateway() -> Result<Option<Agentgateway>, String> {
     std::env::var("L8S_TOOLS_CONFIGMAP")
         .ok()
         .map(|config_map| {
-            setting("L8S_CLUSTER_DOMAIN", None).map(|cluster_domain| Agentgateway {
+            setting("L8S_CLUSTER_DOMAIN").map(|cluster_domain| Agentgateway {
                 config_map,
                 cluster_domain,
             })
@@ -162,7 +142,7 @@ fn agentgateway() -> Result<Option<Agentgateway>, String> {
 
 async fn run() -> Result<(), String> {
     let settings = Settings::from_env()?;
-    let certificate = tls::Reloading::new(PathBuf::from(CERTIFICATE), PathBuf::from(KEY))?;
+    let certificate = transport::Reloading::new(PathBuf::from(CERTIFICATE), PathBuf::from(KEY))?;
     let acceptor = TlsAcceptor::from(certificate.server_config().map_err(|e| e.to_string())?);
     let kube_config = kube::Config::infer().await.map_err(|e| e.to_string())?;
     let namespace = kube_config.default_namespace.clone();
@@ -171,20 +151,12 @@ async fn run() -> Result<(), String> {
         &namespace,
         settings.max_session,
         agentgateway()?,
+        Some(settings.pod),
     )
     .map_err(|e| e.to_string())?;
-    let gateway = Arc::new(
-        Gateway::new(
-            control,
-            settings.lemonade_key,
-            BODY_BUDGET,
-            settings.idle,
-            settings.engine_parallel,
-        )
-        .with_waits(settings.headers, settings.slot_wait)
-        .with_hold(settings.hold)
-        .with_tools(std::env::var("L8S_AGENTGATEWAY_URL").ok()),
-    );
+    let writer = control.clone();
+    let idle = settings.gateway.idle_timeout;
+    let gateway = Arc::new(Gateway::new(control, settings.gateway));
     tokio::spawn(certificate.clone().watch());
     tokio::spawn(gateway.clone().preload());
     let listener = TcpListener::bind(LISTEN)
@@ -197,7 +169,7 @@ async fn run() -> Result<(), String> {
         .await
         .map_err(|e| format!("{METRICS}: {e}"))?;
     tokio::spawn(serve_plain(health, |request| {
-        std::future::ready(server::live(&request))
+        std::future::ready(routes::live(&request))
     }));
     let scraped = gateway.clone();
     tokio::spawn(serve_plain(metrics, move |request| {
@@ -222,27 +194,25 @@ async fn run() -> Result<(), String> {
                     continue;
                 };
                 let Some(admitted) = sources.admit(peer.ip()) else {
-                    tracing::debug!(source = %peer.ip(), "closed a connection past its source's share");
                     continue;
                 };
-                if let Err(error) = stream.set_nodelay(true) {
-                    tracing::debug!(%error, "kept Nagle's algorithm on a connection");
-                }
+                _ = stream.set_nodelay(true);
                 let acceptor = acceptor.clone();
                 let gateway = gateway.clone();
                 let watcher = graceful.watcher();
                 tokio::spawn(async move {
                     let _held = (permit, admitted);
-                    serve_tls(stream, settings.idle, &acceptor, gateway, watcher).await;
+                    serve_tls(stream, idle, &acceptor, gateway, watcher).await;
                 });
             }
             ended = control_tasks.join_next() => {
-                return Err(format!("a watch of control's stopped ({ended:?}), so the gateway exits to be restarted"));
+                return Err(format!("a control watch stopped ({ended:?}); exiting so Kubernetes restarts the gateway"));
             }
             _ = terminate.recv() => break,
         }
     }
     drop(listener);
+    writer.stop_writing();
     if tokio::time::timeout(settings.drain, graceful.shutdown())
         .await
         .is_err()
@@ -252,12 +222,12 @@ async fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// Answers plain HTTP on `listener` with `respond`, with connections of its own: a TLS port whose
-/// every connection is taken stays live and scraped, and a stuck runtime doesn't.
+/// Connections of its own, so a TLS port whose every connection is taken stays live and scraped,
+/// and a stuck runtime doesn't.
 async fn serve_plain<F, A>(listener: TcpListener, respond: F)
 where
     F: Fn(Request<Incoming>) -> A + Clone + Send + Sync + 'static,
-    A: Future<Output = Response<server::Body>> + Send + 'static,
+    A: Future<Output = Response<gateway::Body>> + Send + 'static,
 {
     let connections = Arc::new(Semaphore::new(PLAIN_CONNECTIONS));
     loop {
@@ -280,9 +250,7 @@ where
                 .header_read_timeout(HEADER_TIMEOUT)
                 .keep_alive(false)
                 .serve_connection(TokioIo::new(stream), service);
-            if let Err(error) = connection.await {
-                tracing::debug!(%error, "a plain HTTP connection ended with an error");
-            }
+            _ = connection.await;
         });
     }
 }
@@ -299,7 +267,7 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         tokio::spawn(serve_plain(listener, |request| {
-            std::future::ready(server::live(&request))
+            std::future::ready(routes::live(&request))
         }));
         for _ in 0..PLAIN_CONNECTIONS * 2 {
             let mut probe = TcpStream::connect(address).await.unwrap();

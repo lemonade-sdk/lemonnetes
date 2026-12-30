@@ -16,10 +16,16 @@ busybox=$(grep -om1 'docker.io/library/busybox:[^ ]*' "$(dirname "$0")/../pins/D
 redis=public.ecr.aws/docker/library/redis:8.10.1-alpine@sha256:ef216d85ec44f4fdf7c0e6df2d1757a4734ed32fbb278cabd3181b5a27353b79
 work=$(mktemp -d)
 
-curl -fsSL --retry 5 --retry-all-errors -o "$work/argo-cd.yaml" "$manifest"
-echo "$manifest_sha256  $work/argo-cd.yaml" | sha256sum -c -
-sed -i -e "s#image: ${argocd%@*}\$#image: $argocd#" -e "s#image: ${redis%@*}\$#image: $redis#" "$work/argo-cd.yaml"
+bash "$(dirname "$0")/fetch.sh" "$manifest" "$manifest_sha256" "$work/argo-cd.yaml"
+# Redis is the one image the install pulls with imagePullPolicy Always, from public.ecr.aws. Each node pulls it first,
+# where a failed or throttled pull shows its error and tries again, and the pod takes it as present.
+sed -i -e "s#image: ${argocd%@*}\$#image: $argocd#" -e "s#image: ${redis%@*}\$#image: $redis#" \
+  -e "\#image: $redis\$#{n;s#imagePullPolicy: Always\$#imagePullPolicy: IfNotPresent#}" "$work/argo-cd.yaml"
 [ "$(grep -c '^ *image: .*@sha256:' "$work/argo-cd.yaml")" = "$(grep -c '^ *image: ' "$work/argo-cd.yaml")" ]
+grep -A1 "image: $redis\$" "$work/argo-cd.yaml" | grep -q 'imagePullPolicy: IfNotPresent$'
+for node in $(kind get nodes --name l8s); do
+  bash "$(dirname "$0")/retry.sh" docker exec "$node" crictl pull "$redis" > /dev/null
+done
 kubectl create namespace argocd
 kubectl -n argocd apply --server-side -f "$work/argo-cd.yaml" >/dev/null
 # Until the API server sets a CRD's conditions, kubectl wait --for=condition fails on it rather than waiting.

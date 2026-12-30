@@ -7,6 +7,10 @@ HSA_USE_UDMABUF = "HSA_USE_UDMABUF"
 mke2fs = "mke2fs"
 certifi = "certifi"
 
+[default.extend-words]
+# Erythema migrans, Lyme disease's rash, a diagnosis the clinical playbook's Measured section names.
+migrans = "migrans"
+
 [files]
 # Third-party license texts, kept verbatim, and the fuzz targets' seeds, the tests' requests.
 extend-exclude = ["crates/about.hbs", "crates/gateway/fuzz/seeds"]

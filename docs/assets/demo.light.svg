@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 420" width="840" height="420" role="img" aria-labelledby="t d">
+  <title id="t">The demo's pieces</title>
+  <desc id="d">alice's browser opens Open WebUI and the Coder workspace with Claude Code; both call the gateway with alice's key, which has no tags, on /v1 and /mcp. The gateway sends chats to the qwen engine on each GPU host, the K3s server and host-2, and tool calls through agentgateway to the code runner, which runs each call in a sandbox with no network, and the docs fetcher, which reads only kubernetes.io, helm.sh, and docs.github.com. Prometheus reads the hosts and the gateway, and the Perses dashboard draws them.</desc>
+  <defs>
+    <marker id="m-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <marker id="m-key" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#1F2328" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <marker id="m-public" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#3B7A28" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <symbol id="k" viewBox="0 0 20 12"><circle cx="5" cy="6" r="3.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.6 6 H18 M15 6 V9.5 M18 6 V9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#1F2328">
+    <rect width="840" height="420" rx="18" fill="#FFFDF5"/>
+    <rect x="16" y="126" width="140" height="84" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="28" y="147" font-size="14" font-weight="700">alice</text>
+    <text x="28" y="164" fill="#57606A">in a browser</text>
+    <rect x="28" y="176" width="83" height="20" rx="10" fill="#3B7A28" stroke="#3B7A28" stroke-width="0"/>
+    <use href="#k" x="35" y="180" width="20" height="12" color="#FFFFFF"/>
+    <text x="58" y="190.5" font-size="12.5" font-weight="700" fill="#FFFFFF">no tags</text>
+    <rect x="190" y="52" width="164" height="64" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="202" y="73" font-size="14" font-weight="700">Open WebUI</text>
+    <text x="202" y="90" fill="#57606A">alice's chat</text>
+    <rect x="190" y="150" width="164" height="84" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="202" y="171" font-size="14" font-weight="700">Coder workspace</text>
+    <text x="202" y="188" fill="#57606A">Claude Code, in</text>
+    <text x="202" y="205" fill="#57606A">the workspace demo</text>
+    <path d="M156 168 H170 Q174 168 174 164 V88 Q174 84 178 84 H186" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M156 168 H170 Q174 168 174 172 V188 Q174 192 178 192 H186" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="414" y="40" width="160" height="194" rx="12" fill="#FFD43B" stroke="#1F2328" stroke-width="2.5"/>
+    <text x="426" y="61" font-size="14" font-weight="700" fill="#1F2328">Gateway</text>
+    <text x="426" y="78" fill="#1F2328">checks each key</text>
+    <text x="426" y="95" fill="#1F2328">and routes by</text>
+    <text x="426" y="112" fill="#1F2328">its tags</text>
+    <path d="M354 84 H410" fill="none" stroke="#1F2328" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
+    <path d="M354 192 H410" fill="none" stroke="#1F2328" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
+    <text x="384" y="134" font-size="12" text-anchor="middle" fill="#57606A">/v1</text>
+    <text x="384" y="149" font-size="12" text-anchor="middle" fill="#57606A">/mcp</text>
+    <rect x="620" y="40" width="204" height="78" rx="12" fill="#FFF3C4" stroke="#B07A12" stroke-width="2"/>
+    <text x="632" y="61" font-size="14" font-weight="700">K3s server</text>
+    <text x="632" y="78" fill="#57606A">Lemonade: the qwen</text>
+    <text x="632" y="95" fill="#57606A">engine, on its GPU</text>
+    <rect x="620" y="138" width="204" height="78" rx="12" fill="#FFF3C4" stroke="#B07A12" stroke-width="2"/>
+    <text x="632" y="159" font-size="14" font-weight="700">host-2</text>
+    <text x="632" y="176" fill="#57606A">Lemonade: the qwen</text>
+    <text x="632" y="193" fill="#57606A">engine, on its GPU</text>
+    <path d="M574 79 H616" fill="none" stroke="#3B7A28" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-public)"/>
+    <path d="M574 177 H616" fill="none" stroke="#3B7A28" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-public)"/>
+    <rect x="414" y="286" width="160" height="60" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="426" y="307" font-size="14" font-weight="700">agentgateway</text>
+    <text x="426" y="324" fill="#57606A">passes each call</text>
+    <path d="M494 234 V282" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <text x="502" y="264" font-size="12" fill="#57606A">/mcp</text>
+    <rect x="620" y="250" width="204" height="76" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="632" y="271" font-size="14" font-weight="700">Code runner</text>
+    <text x="632" y="288" fill="#57606A">a sandbox per call,</text>
+    <text x="632" y="305" fill="#57606A">with no network</text>
+    <rect x="620" y="336" width="204" height="76" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="632" y="357" font-size="14" font-weight="700">Docs fetcher</text>
+    <text x="632" y="374" fill="#57606A">kubernetes.io, helm.sh,</text>
+    <text x="632" y="391" fill="#57606A">docs.github.com only</text>
+    <path d="M574 306 H590 Q596 306 596 300 V294 Q596 288 602 288 H616" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M574 326 H590 Q596 326 596 332 V368 Q596 374 602 374 H616" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="16" y="300" width="150" height="76" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="28" y="321" font-size="14" font-weight="700">Prometheus</text>
+    <text x="28" y="338" fill="#57606A">reads the hosts</text>
+    <text x="28" y="355" fill="#57606A">and the gateway</text>
+    <rect x="204" y="300" width="150" height="76" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
+    <text x="216" y="321" font-size="14" font-weight="700">Perses</text>
+    <text x="216" y="338" fill="#57606A">the dashboard</text>
+    <path d="M166 338 H200" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+  </g>
+</svg>

@@ -188,9 +188,7 @@ async fn volume_makes_the_claim_once_then_finds_it_there_and_fails_on_a_refusal(
     let error = jobs::volume(client.clone(), &namespace, &refused)
         .await
         .unwrap_err();
-    assert!(
-        error.starts_with("the API server answered 422 for lemonade-other: "),
-        "{error}"
-    );
+    let said = r#"the API server answered 422 for lemonade-other: PersistentVolumeClaim "lemonade-other" is invalid"#;
+    assert!(error.starts_with(said), "{error}");
     delete(client, &namespace).await;
 }

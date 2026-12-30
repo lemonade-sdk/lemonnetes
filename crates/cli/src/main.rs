@@ -14,47 +14,58 @@
     )
 )]
 
-mod checks;
+/// Prints to standard output, as `print!` does, without its panic: a reader that stops early, as
+/// `head` does, has what it wanted, so l8s ends there; any other failure is an error.
+macro_rules! out {
+    ($($arg:tt)*) => {
+        $crate::write_out(format_args!($($arg)*))?
+    };
+}
+
+/// `out!`, then a new line.
+macro_rules! outln {
+    () => {
+        $crate::write_out(format_args!("\n"))?
+    };
+    ($($arg:tt)*) => {
+        $crate::write_out(format_args!("{}\n", format_args!($($arg)*)))?
+    };
+}
+
+mod cluster;
+mod cmd;
 mod config;
-mod connect;
-mod fits;
-mod grow;
-mod hardware;
-mod install;
-mod join;
-mod kinds;
-mod live;
-mod models;
-mod node;
-mod people;
+mod host;
 mod plan;
 mod progress;
-mod redact;
-mod registry;
-mod status;
 #[cfg(test)]
 mod test_support;
-mod uninstall;
 
+use control::crd::Class;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use clap::{Args, CommandFactory, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
+use control::KeyHash;
+use control::crd::{Model, ModelDeployment, Session, User};
 use k8s_openapi::jiff::SignedDuration;
 use kube::ResourceExt;
 
+use crate::cmd::install::{Options, Os, SeveralHosts};
+use crate::cmd::people::KeySecret;
+use crate::cmd::status::Shell;
+use crate::cmd::{chat, connect, join, models, node, people, status, uninstall, watch};
 use crate::config::{Flags, Settings};
-use crate::install::{GpuIsolation, Options, Os, Panic, SeveralHosts};
-use crate::people::KeySecret;
-use crate::status::Shell;
+use crate::host::gpu::GpuIsolation;
+use crate::host::k3s::Panic;
 
 #[derive(Parser)]
 #[command(
     name = "l8s",
     version = config::RELEASE_VERSION.unwrap_or(env!("CARGO_PKG_VERSION")),
     about = "Install Lemonnetes, join hosts, and manage its models, people, and keys",
-    after_help = "Each flag overrides its variable, which overrides l8s's config.json, which l8s install writes. L8S_KEY holds the key l8s env prints."
+    after_help = "Each flag overrides its variable, which overrides l8s's config.json, which l8s install writes. l8s env prints L8S_KEY's key, else one l8s key create saved. Set L8S_HELM to use your own Helm 4, for example an approved or offline one."
 )]
 struct Cli {
     #[command(flatten)]
@@ -94,9 +105,6 @@ struct Global {
     /// Print what would change, and change nothing.
     #[arg(long, global = true, display_order = 100)]
     dry_run: bool,
-    /// Show nothing while l8s waits; steps, results, and errors still print.
-    #[arg(long, short = 'q', global = true, display_order = 100)]
-    quiet: bool,
 }
 
 #[derive(Args)]
@@ -109,19 +117,22 @@ struct ChartArgs {
     /// else this l8s's release's].
     #[arg(long, env = "L8S_CHART_VERSION")]
     version: Option<String>,
-    /// Helm [default: config.json's, or helm].
-    #[arg(long, env = "L8S_HELM")]
-    helm: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Install K3s, AMD's GPU device plugin, and Lemonnetes on Linux, or Lemonnetes in Rancher
-    /// Desktop on Windows.
+    /// Install Lemonnetes, with K3s on Linux or Rancher Desktop's Kubernetes on Windows.
+    ///
+    /// On Linux, installs K3s, AMD's GPU device plugin, and Lemonnetes; on Windows, Lemonnetes in
+    /// Rancher Desktop.
+    #[command(
+        after_help = "Examples:\n  l8s install                                  the default model, on the GPU\n  l8s install --cpu --model Qwen3-0.6B-GGUF    a small model, on the CPU\n  l8s install --model Qwen3-0.6B-GGUF --no-k3s on the cluster your kubeconfig reaches"
+    )]
     Install {
         #[command(flatten)]
         chart: ChartArgs,
-        /// A model from the chart's catalog to serve; give it again for more.
+        /// A model from the chart's catalog to serve; give it again for more [default, on a first
+        /// install of K3s or Rancher Desktop with no --values: Qwen3-4B-Instruct-2507-GGUF].
         #[arg(long = "model", value_name = "NAME")]
         models: Vec<String>,
         /// Run on the CPU, without the GPU or its device plugin.
@@ -140,10 +151,6 @@ enum Command {
         /// save.
         #[arg(long)]
         image_archive: Option<PathBuf>,
-        /// A group that may open the GPU's device files on the node; give it again for more
-        /// [default: this host's render group, when l8s installs K3s here].
-        #[arg(long = "device-group", value_name = "GID")]
-        device_groups: Vec<u32>,
         /// A values file for the chart, as Helm's -f; give it again for more. On an existing
         /// release, l8s only upgrades it with these files, keeping its other settings.
         #[arg(long = "values", value_name = "FILE")]
@@ -152,13 +159,9 @@ enum Command {
         /// this host's address on its default route].
         #[arg(long, value_name = "HOST")]
         registry_host: Option<String>,
-        /// The host kind this K3s server takes when values first add hosts to a one-host install
-        /// [default: hostKinds' one kind].
-        #[arg(long, value_name = "KIND")]
-        server_kind: Option<String>,
         /// Run as several hosts from the start, this host the first, so hosts join later with no
         /// pause in serving. It costs: a second copy of the models, in the registry, the
-        /// registry's memory, its port, 30500, open to the LAN, and its certificate, which lasts
+        /// registry's memory, its port, 30050, open to the LAN, and its certificate, which lasts
         /// 825 days, for the CA l8s keeps here to sign again. On an install that runs on one host,
         /// it switches now, with two pauses in serving, after asking.
         #[arg(long)]
@@ -178,9 +181,12 @@ enum Command {
         #[arg(long, value_name = "DAYS", value_parser = clap::value_parser!(u32).range(1..=3650))]
         audit_days: Option<u32>,
     },
-    /// Uninstall Lemonnetes, keeping its models, its Users and keys, and the gateway's certificate
-    /// for a reinstall; and on Linux, where l8s install or l8s join set up K3s, K3s, with all it
-    /// stored, and the files l8s wrote for it, with the kernel's settings as they were before.
+    /// Uninstall Lemonnetes; on Linux, also the K3s l8s set up, with its models, Users, and keys.
+    ///
+    /// On a cluster l8s didn't install, or with --keep-k3s, keeps the models, the Users and keys,
+    /// and the gateway's certificate for a reinstall. On Linux, where l8s install or l8s join set
+    /// up K3s, removes K3s, with all it stored, and the files l8s wrote for it, and puts the
+    /// kernel's settings back as they were.
     Uninstall(Uninstall),
     /// On the K3s server, add hosts, trust them for tags, or make join tokens for them.
     #[command(subcommand)]
@@ -191,12 +197,15 @@ enum Command {
     /// Every host's Lemonade takes the same two keys, so root on this host will hold the keys to
     /// every host's Lemonade: join only hosts whose owners you'd trust with every label.
     Join(Join),
-    /// Show the hosts and their GPU memory, Lemonade, the gateway, the download, and each engine
-    /// with its requests, and why any isn't ready, and when the gateway's certificate expires;
-    /// then each problem found, with its fix. Exits 1 unless all are ready, or with an expired
-    /// certificate.
+    /// Show what runs, what isn't ready, and how to fix it.
+    ///
+    /// Shows the hosts and their GPU memory, Lemonade, the gateway, the download, and each engine
+    /// with its requests, and why any isn't ready, and when the gateway's certificate expires; then
+    /// each problem found, with its fix, `failing:` first where it fails the status. Exits 0 when
+    /// all are ready, 1 when one isn't or the certificate has expired, and 2 when it can't read the
+    /// cluster.
     Status,
-    /// Browse the chart's catalog, and add, list, load, and unload models.
+    /// Browse the chart's catalog, and add and list models.
     #[command(subcommand)]
     Models(ModelsCommand),
     /// Add, list, and remove the people who get keys, with each person's clearance.
@@ -215,16 +224,39 @@ enum Command {
         #[command(flatten)]
         operator: Operator,
     },
+    /// Ask a model through the gateway, with a key l8s key create saved, and print its answer.
+    Chat {
+        /// What to ask.
+        text: Option<String>,
+        /// The model [default: the first the key reaches].
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(
+            long,
+            help = "Whose key, of those l8s key create saved [default: L8S_KEY's, else the one saved]"
+        )]
+        user: Option<String>,
+        /// List the models the key reaches, and ask nothing.
+        #[arg(long, conflicts_with_all = ["text", "model"])]
+        list: bool,
+        /// The gateway's URL [default: its Service's].
+        #[arg(long, env = "L8S_GATEWAY_URL")]
+        gateway_url: Option<String>,
+    },
     #[command(
-        about = "Print OPENAI_BASE_URL, L8S_MCP_URL, OPENAI_API_KEY, and the certificate to trust, for apps"
+        about = "Print OPENAI_BASE_URL, L8S_MCP_URL, OPENAI_API_KEY, and the certificate to trust, for apps",
+        after_help = "Examples:\n  eval \"$(l8s env --user alice)\"            in bash, for apps started from it\n  l8s env --user alice | Invoke-Expression    in PowerShell"
     )]
     Env {
         /// The shell to print for [default: powershell on Windows, sh elsewhere].
         #[arg(long, value_enum)]
         shell: Option<Shell>,
-        #[arg(long, help = "A file holding the key [default: the key in L8S_KEY]")]
-        key_file: Option<PathBuf>,
-        /// The gateway's URL [default: config.json's, or its Service's].
+        #[arg(
+            long,
+            help = "Whose key, of those l8s key create saved [default: L8S_KEY's, else the one saved]"
+        )]
+        user: Option<String>,
+        /// The gateway's URL [default: its Service's].
         #[arg(long, env = "L8S_GATEWAY_URL")]
         gateway_url: Option<String>,
         #[arg(
@@ -241,6 +273,15 @@ enum Command {
     },
     /// Print a log: Lemonade's, the gateway's, the model download's, or a replica engine's server's.
     Logs(status::Logs),
+    /// Watch requests through the gateway, engines' slots, and hosts' GPUs, live.
+    ///
+    /// Shows each request as it starts and ends, from the gateway's audit log, with each engine's
+    /// slots, busy and free, and speed, and each host's GPU use and memory.
+    ///
+    /// Full-screen in a terminal, and compact in one smaller than 100 by 30: f, l, and h show one
+    /// person's, label's, or host's requests, p pauses, and q quits. Without a terminal, or with
+    /// --plain, prints a line per request as it ends.
+    Watch(Watch),
 }
 
 /// What a kernel panic does to the host `l8s install` or `l8s join` sets up, and whether its GPUs
@@ -253,7 +294,7 @@ struct HostFlags {
     no_panic_reboot: bool,
     #[arg(
         long,
-        help = "Leave amdgpu's process isolation off on this host's GPUs: engines running at once are faster, but a ROCm engine's GPU local memory reaches other GPU programs running beside it, and Lemonade won't start engines of more than one label here. Removes the udev rule an earlier l8s install or join wrote"
+        help = "Leave amdgpu's process isolation off on this host's GPUs: engines running at once are faster, but a ROCm engine's GPU local memory reaches other GPU programs running beside it, and a Lemonade given a GPU won't start engines of more than one label here. Removes the udev rule an earlier l8s install or join wrote"
     )]
     no_gpu_isolation: bool,
 }
@@ -279,13 +320,17 @@ impl HostFlags {
 // Printed from l8s's own commands before reading settings, so a broken config.json can't stop it.
 #[derive(Subcommand)]
 enum Text {
-    /// Print a shell's completions for l8s, which the .deb and .rpm install for bash, zsh, and
-    /// fish; in PowerShell, l8s completions powershell | Out-String | Invoke-Expression loads them.
+    /// Print shell completions.
+    ///
+    /// The .deb and .rpm install them for bash, zsh, and fish; in PowerShell, l8s completions
+    /// powershell | Out-String | Invoke-Expression loads them.
     Completions {
         #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
-    /// Print l8s's manual page, in roff, which the .deb and .rpm install as man l8s.
+    /// Print the manual page.
+    ///
+    /// In roff, which the .deb and .rpm install as man l8s.
     Man,
 }
 
@@ -295,17 +340,56 @@ impl Text {
         let mut text = Vec::new();
         match self {
             Text::Completions { shell } => {
-                clap_complete::generate(shell, &mut Cli::command(), "l8s", &mut text);
+                clap_complete::generate(shell, &mut command(), "l8s", &mut text);
             }
-            Text::Man => clap_mangen::Man::new(Cli::command())
-                .render(&mut text)
-                .map_err(|e| format!("writing the manual page: {e}"))?,
+            Text::Man => {
+                let mut page = Vec::new();
+                clap_mangen::Man::new(command())
+                    .render(&mut page)
+                    .map_err(|e| format!("writing the manual page: {e}"))?;
+                // Each command is in l8s(1) and its --help; no page of its own is installed.
+                for line in String::from_utf8_lossy(&page).lines() {
+                    let named = line
+                        .strip_prefix("l8s\\-")
+                        .and_then(|rest| rest.strip_suffix("(1)"));
+                    let line =
+                        named.map_or_else(|| line.to_owned(), |name| format!("\\fBl8s {name}\\fR"));
+                    text.extend_from_slice(line.as_bytes());
+                    text.push(b'\n');
+                }
+            }
         }
-        match std::io::stdout().write_all(&text) {
-            // A reader that stops early, as head does, has what it wanted.
-            Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
-            written => written.map_err(|e| format!("printing to standard output: {e}")),
-        }
+        write_out(format_args!("{}", String::from_utf8_lossy(&text)))
+    }
+}
+
+/// Writes `text` to standard output, and flushes it, for `out!`.
+fn write_out(text: std::fmt::Arguments) -> Result<(), String> {
+    let mut stdout = std::io::stdout().lock();
+    match stdout.write_fmt(text).and_then(|()| stdout.flush()) {
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => std::process::exit(0),
+        written => written.map_err(|e| format!("printing to standard output: {e}")),
+    }
+}
+
+#[derive(Args)]
+struct Watch {
+    /// Print a line per request as it ends, rather than the full screen.
+    #[arg(long, conflicts_with = "compact")]
+    plain: bool,
+    /// Draw the compact screen, for a corner of a video, at any size.
+    #[arg(long)]
+    compact: bool,
+}
+
+impl Watch {
+    async fn run(self, settings: &Settings) -> Result<(), String> {
+        let look = match (self.plain, self.compact) {
+            (true, _) => watch::Look::Plain,
+            (false, true) => watch::Look::Compact,
+            (false, false) => watch::Look::Screen,
+        };
+        watch::watch(settings.client(false).await?, settings, look).await
     }
 }
 
@@ -317,9 +401,6 @@ struct Join {
     /// A file holding the join token [default: standard input].
     #[arg(long, value_name = "FILE")]
     token_file: Option<PathBuf>,
-    /// A time server for this host's timesyncd, such as one on the K3s server.
-    #[arg(long, value_name = "HOST")]
-    time_server: Option<String>,
     #[command(flatten)]
     host: HostFlags,
 }
@@ -339,11 +420,6 @@ enum NodeCommand {
         #[arg(long, default_value = "30m", value_parser = join::ttl)]
         ttl: SignedDuration,
     },
-    /// Trust a host for a tag's data, and place that tag's engines there.
-    Trust { name: String, tag: String },
-    /// Stop trusting a host for a tag's data: the gateway stops sending it that tag's requests at
-    /// once, and the upgrade after removes those engines.
-    Untrust { name: String, tag: String },
     /// Stop serving on a host: the gateway sends it no request from then on, and the upgrade after
     /// removes its Lemonade; its K3s agent stays, for you to remove.
     Remove { name: String },
@@ -366,9 +442,6 @@ enum ModelsCommand {
     Catalog {
         #[command(flatten)]
         chart: ChartArgs,
-        /// Only models of this Lemonade recipe, such as llamacpp or whispercpp.
-        #[arg(long)]
-        recipe: Option<String>,
         /// Only models with this label, one of Lemonade's model labels, such as vision,
         /// tool-calling, or embeddings; comma-separated for several, which models must all have.
         #[arg(long, value_delimiter = ',')]
@@ -396,24 +469,6 @@ enum ModelsCommand {
         /// The tags of the keys the new engines serve, comma-separated. None: keys with no tags.
         #[arg(long, value_delimiter = ',')]
         label: Vec<String>,
-    },
-    /// Load a model in Lemonade, with Lemonade's own options after its name: on each host whose
-    /// engines serve it, or every host if none does.
-    Load {
-        /// Only on the Lemonade on this Node; give it before the model's name.
-        #[arg(long, value_name = "NODE")]
-        host: Option<String>,
-        name: String,
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        options: Vec<String>,
-    },
-    /// Unload a model from Lemonade: on each host whose engines serve it, or every host if none
-    /// does.
-    Unload {
-        /// Only on the Lemonade on this Node.
-        #[arg(long, value_name = "NODE")]
-        host: Option<String>,
-        name: String,
     },
 }
 
@@ -450,13 +505,6 @@ struct UninstallK3s {
     /// else runs on it.
     #[arg(long)]
     keep_k3s: bool,
-    /// With --keep-k3s, restart K3s, so it reads registries.yaml without l8s's entries now.
-    #[arg(long, requires = "keep_k3s")]
-    restart_k3s: bool,
-    /// Remove K3s, with all it stored, even where l8s install found it already running, which
-    /// l8s uninstall otherwise keeps.
-    #[arg(long, conflicts_with = "keep_k3s")]
-    remove_k3s: bool,
 }
 
 /// What `l8s uninstall` removes beyond what it always does.
@@ -469,7 +517,7 @@ struct Removed {
     /// every User and key on the cluster, every install's, after asking.
     #[arg(long)]
     remove_keys: bool,
-    /// Don't ask before --remove-keys.
+    /// Don't ask before removing K3s or, with --remove-keys, every User and key.
     #[arg(long)]
     yes: bool,
 }
@@ -486,13 +534,20 @@ struct Key {
 #[derive(Args)]
 struct Operator {
     /// The user to act as [default: config.json's, which l8s install records].
-    #[arg(long = "as", global = true, value_name = "USER", env = "L8S_AS")]
+    #[arg(
+        long = "as",
+        global = true,
+        value_name = "USER",
+        env = "L8S_AS",
+        display_order = 90
+    )]
     as_user: Option<String>,
     /// A group to act in, such as l8s:operators; give it again for more [default:
     /// config.json's, which l8s install records].
     #[arg(
         long = "as-group",
         global = true,
+        display_order = 90,
         value_name = "GROUP",
         env = "L8S_AS_GROUPS",
         value_delimiter = ','
@@ -502,8 +557,11 @@ struct Operator {
 
 #[derive(Subcommand)]
 enum KeyCommand {
-    /// Issue a key to a User, and print it once, or write it into a Secret: Lemonnetes keeps only
-    /// its SHA-256.
+    #[command(
+        after_help = "Examples:\n  l8s key create --user alice                 saved for l8s env and l8s chat\n  l8s key create --user alice --label legal   for legal's engines alone\n  l8s key create --user alice --print         printed once, for a script"
+    )]
+    /// Issue a key to a User, and save it for l8s env, readable only by you, print it once, or write
+    /// it into a Secret: Lemonnetes keeps only its SHA-256.
     Create {
         /// The User's name.
         #[arg(long)]
@@ -512,6 +570,10 @@ enum KeyCommand {
         /// None: public.
         #[arg(long, value_delimiter = ',')]
         label: Vec<String>,
+        /// What its requests are for, from the first served to the last: interactive, completion,
+        /// agent, or background.
+        #[arg(long, default_value = "interactive")]
+        class: Class,
         /// How long the key works, such as 8h or 30d, up to the install's maximum.
         #[arg(long, default_value = "30d", value_parser = people::lifetime)]
         expires: SignedDuration,
@@ -519,10 +581,13 @@ enum KeyCommand {
         /// live key.
         #[arg(long, value_name = "NAMESPACE/NAME")]
         secret: Option<KeySecret>,
+        /// Print the key once, saving nothing, as for a script or another person's computer.
+        #[arg(long, conflicts_with = "secret")]
+        print: bool,
     },
     /// List the keys issued, by ID.
     List,
-    /// Replace a Secret's live key with a new one for the same User and label, then close the old
+    /// Replace a Secret's live key with a new one for the same User, label, and class, then close the old
     /// key.
     ///
     /// Pods that read the old key as they started need a restart.
@@ -534,14 +599,46 @@ enum KeyCommand {
         #[arg(long, default_value = "30d", value_parser = people::lifetime)]
         expires: SignedDuration,
     },
-    /// Close a key: give its ID from l8s key list, or the key on standard input, never as an
-    /// argument.
+    /// Close a key: give its ID from l8s key list, or its first 8 characters or more, or the key on
+    /// standard input, never as an argument.
     Close { id: Option<String> },
+}
+
+/// l8s's command line, with each global flag shown only where it acts: none on the text commands,
+/// no cluster's on join, and no `--dry-run` on commands that only read. clap skips a global flag
+/// for a subcommand that has its own of that name, so each gets a hidden copy.
+fn command() -> clap::Command {
+    let root = Cli::command();
+    let hidden = |names: &[&str]| -> Vec<clap::Arg> {
+        root.get_arguments()
+            .filter(|arg| names.contains(&arg.get_id().as_str()))
+            .map(|arg| arg.clone().hide(true))
+            .collect()
+    };
+    let all = hidden(&["namespace", "release", "kubeconfig", "context", "dry_run"]);
+    let join = hidden(&["namespace", "release", "context"]);
+    let reads = hidden(&["dry_run"]);
+    let only_reads = |command: clap::Command, names: &[&str]| {
+        names.iter().fold(command, |command, name| {
+            command.mut_subcommand(name, |leaf| leaf.args(reads.clone()))
+        })
+    };
+    let root = root
+        .mut_subcommand("completions", |c| c.args(all.clone()))
+        .mut_subcommand("man", |c| c.args(all))
+        .mut_subcommand("join", |c| c.args(join));
+    let root = only_reads(root, &["status", "chat", "logs", "watch"]);
+    root.mut_subcommand("models", |c| only_reads(c, &["catalog", "show", "list"]))
+        .mut_subcommand("user", |c| only_reads(c, &["list"]))
+        .mut_subcommand("key", |c| only_reads(c, &["list"]))
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = match Cli::from_arg_matches(&command().get_matches()) {
+        Ok(cli) => cli,
+        Err(e) => e.exit(),
+    };
     match run(cli).await {
         Ok(code) => code,
         Err(error) => {
@@ -562,9 +659,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         kubeconfig,
         context,
         dry_run,
-        quiet,
     } = cli.global;
-    progress::QUIET.store(quiet, std::sync::atomic::Ordering::Relaxed);
     let base = Flags {
         kubeconfig,
         context,
@@ -581,10 +676,8 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             gateway_image,
             lemonade_image,
             image_archive,
-            device_groups,
             values,
             registry_host,
-            server_kind,
             several_hosts,
             yes,
             host,
@@ -599,10 +692,8 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 gateway_image,
                 lemonade_image,
                 image_archive,
-                device_groups,
                 values,
                 registry_host,
-                server_kind,
                 several_hosts: SeveralHosts::of(several_hosts, yes),
                 panic: host.panic(),
                 gpu_isolation: host.gpu_isolation(),
@@ -615,33 +706,30 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         Command::Uninstall(args) => args.run(&settings, dry_run).await?,
         Command::Node(command) => command.run(&settings, dry_run).await?,
         Command::Join(args) => args.run(&settings, dry_run).await?,
-        Command::Status => {
-            let (text, ready) = status::status(settings.client(false).await?, &settings).await?;
-            print!("{text}");
-            if !ready {
-                return Ok(ExitCode::FAILURE);
-            }
-        }
+        Command::Status => return status::status(&settings).await,
         Command::Models(command) => command.run(&settings, dry_run).await?,
         Command::User(command) => command.run(&settings, dry_run).await?,
         Command::Key(key) => key.command.run(&settings, dry_run).await?,
-        Command::Connect { request, .. } => print!("{}", request.run(&settings, dry_run).await?),
-        Command::Env {
-            shell, key_file, ..
-        } => {
+        Command::Connect { request, .. } => out!("{}", request.run(&settings, dry_run).await?),
+        Command::Chat {
+            text,
+            model,
+            user,
+            list,
+            ..
+        } => chat::chat(&settings, user.as_deref(), model, list, text).await?,
+        Command::Env { shell, user, .. } => {
             let shell = shell.unwrap_or(Shell::default_for(Os::this()));
-            print!(
-                "{}",
-                status::env(&settings, shell, key_file, dry_run).await?
-            );
+            out!("{}", status::env(&settings, shell, user, dry_run).await?);
         }
         Command::Forward { port } => {
-            status::forward(settings.client(false).await?, &settings, port, dry_run).await?;
+            status::forward(&settings, port, dry_run).await?;
         }
         Command::Logs(logs) => {
             let client = settings.client(false).await?;
             status::logs(client, &settings, &logs).await?;
         }
+        Command::Watch(args) => args.run(&settings).await?,
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -659,7 +747,6 @@ impl Command {
             ) => {
                 flags.chart.clone_from(&chart.chart);
                 flags.chart_version.clone_from(&chart.version);
-                flags.helm.clone_from(&chart.helm);
             }
             Command::Env {
                 gateway_url, ca, ..
@@ -667,6 +754,7 @@ impl Command {
                 flags.gateway_url.clone_from(gateway_url);
                 flags.ca.clone_from(ca);
             }
+            Command::Chat { gateway_url, .. } => flags.gateway_url.clone_from(gateway_url),
             Command::Key(Key { operator, .. }) | Command::Connect { operator, .. } => {
                 flags.as_user.clone_from(&operator.as_user);
                 flags.as_groups.clone_from(&operator.as_groups);
@@ -681,18 +769,14 @@ impl Uninstall {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         uninstall::Options {
             remove_models: self.removed.remove_models,
-            keep_k3s: match (self.k3s.keep_k3s, self.k3s.restart_k3s) {
-                (false, _) => uninstall::KeepK3s::No,
-                (true, false) => uninstall::KeepK3s::Yes,
-                (true, true) => uninstall::KeepK3s::Restarted,
-            },
-            remove_k3s: self.k3s.remove_k3s,
+            keep_k3s: self.k3s.keep_k3s,
             force_agents: self.force_agents,
-            keys: match (self.removed.remove_keys, self.removed.yes) {
-                (false, _) => uninstall::Keys::Keep,
-                (true, false) => uninstall::Keys::Remove,
-                (true, true) => uninstall::Keys::RemoveUnasked,
+            keys: if self.removed.remove_keys {
+                uninstall::Keys::Remove
+            } else {
+                uninstall::Keys::Keep
             },
+            yes: self.removed.yes,
         }
         .run(settings, dry_run)
         .await
@@ -704,12 +788,6 @@ impl NodeCommand {
         match self {
             NodeCommand::Add { name, trust, ttl } => {
                 node::add(settings, &name, &trust, ttl, dry_run).await
-            }
-            NodeCommand::Trust { name, tag } => {
-                node::trust(settings, &name, &tag, false, dry_run).await
-            }
-            NodeCommand::Untrust { name, tag } => {
-                node::trust(settings, &name, &tag, true, dry_run).await
             }
             NodeCommand::Remove { name } => node::remove(settings, &name, dry_run).await,
             NodeCommand::Admit { name } => node::admit_joined(settings, &name, dry_run).await,
@@ -724,7 +802,6 @@ impl Join {
             settings,
             &self.name,
             self.token_file,
-            self.time_server.as_deref(),
             (self.host.panic(), self.host.gpu_isolation()),
             dry_run,
         )
@@ -735,49 +812,35 @@ impl Join {
 impl ModelsCommand {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         match self {
-            ModelsCommand::Catalog {
-                recipe,
-                lemonade_label,
-                ..
-            } => print!(
+            ModelsCommand::Catalog { lemonade_label, .. } => out!(
                 "{}",
-                models::catalog_table(
-                    &models::catalog(settings)?,
-                    recipe.as_deref(),
-                    &lemonade_label
-                )
+                models::catalog_table(&models::catalog(settings)?, &lemonade_label)
             ),
             ModelsCommand::Show { name, .. } => {
-                print!("{}", models::show(&models::catalog(settings)?, &name)?);
+                out!("{}", models::show(&models::catalog(settings)?, &name)?);
             }
-            ModelsCommand::List { .. } => print!("{}", models::list(settings).await?),
+            ModelsCommand::List { .. } => {
+                let client = settings.client(false).await?;
+                out!(
+                    "{}\n{}",
+                    models::declared_line(&models::release_values(settings)?),
+                    people::printed::<Model>(client.clone(), &settings.namespace).await?
+                );
+                out!(
+                    "\n{}",
+                    people::printed::<ModelDeployment>(client, &settings.namespace).await?
+                );
+            }
             ModelsCommand::Add { names, label, .. } => {
                 let (plan, note) = models::add_plan(settings, &names, &label)?;
                 if let Some(note) = note {
                     eprintln!("l8s: {note}");
                 }
                 if dry_run {
-                    print!("{plan}");
+                    out!("{plan}");
                 } else {
                     plan.run(settings).await?;
                 }
-            }
-            ModelsCommand::Load {
-                host,
-                name,
-                options,
-            } => {
-                models::check_load(&name, &options)?;
-                models::check_engine_load_live(settings, &name, &options).await?;
-                let args = ["load".to_owned(), name.clone()]
-                    .into_iter()
-                    .chain(models::cache_off(options))
-                    .collect();
-                models::lemonade(settings, &name, args, host.as_deref(), dry_run).await?;
-            }
-            ModelsCommand::Unload { host, name } => {
-                let args = vec!["unload".to_owned(), name.clone()];
-                models::lemonade(settings, &name, args, host.as_deref(), dry_run).await?;
             }
         }
         Ok(())
@@ -793,11 +856,12 @@ impl UserCommand {
                 people::add_user(client, namespace, &name, clearance, dry_run).await
             }
             UserCommand::List => {
-                print!("{}", people::list_users(client, namespace).await?);
+                out!("{}", people::printed::<User>(client, namespace).await?);
                 Ok(())
             }
             UserCommand::Remove { name } => {
-                people::remove_user(client, namespace, &name, dry_run).await
+                let saved = settings.keys();
+                people::remove_user(client, namespace, &saved, &name, dry_run).await
             }
         }
     }
@@ -805,14 +869,22 @@ impl UserCommand {
 
 impl KeyCommand {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
+        // Asked before l8s reaches the cluster, so the question comes at once.
+        let close = match &self {
+            KeyCommand::Close { id: Some(id) } => Some(id.clone()),
+            KeyCommand::Close { id: None } => Some(people::key_to_close()?),
+            _ => None,
+        };
         let client = settings.client(true).await?;
         let namespace = &settings.namespace;
         match self {
             KeyCommand::Create {
                 user,
                 label,
+                class,
                 expires,
                 secret: Some(target),
+                ..
             } => {
                 let issuer = people::Issuer {
                     operator: client,
@@ -829,28 +901,46 @@ impl KeyCommand {
                     ));
                 }
                 issuer
-                    .write(&target, held.secret, &user, label, expires)
+                    .write(&target, held.secret, &user, label, class, expires)
                     .await
                     .map(drop)
             }
             KeyCommand::Create {
                 user,
                 label,
+                class,
                 expires,
                 secret: None,
+                print,
             } => {
                 let issued =
-                    people::create_key(client, namespace, &user, label, expires, dry_run).await?;
+                    people::create_key(client, namespace, &user, label, class, expires, dry_run)
+                        .await?;
                 let expires_at = issued.expires_at;
                 if dry_run {
                     eprintln!(
                         "Would issue a key to {user}, expiring at {expires_at}; the dry run issued none."
                     );
-                } else {
+                } else if print {
                     eprintln!(
                         "Issued a key to {user}, expiring at {expires_at}. It's shown only once:"
                     );
-                    println!("{}", issued.key);
+                    outln!("{}", issued.key);
+                } else {
+                    let saved = settings.keys();
+                    let id = String::from(KeyHash::of(&issued.key));
+                    let replaced = people::save_key(&saved, &user, &issued.key).map_err(|e| {
+                        format!("{e}: the key {id} was issued, and l8s key close {id} closes it")
+                    })?;
+                    eprintln!(
+                        "Issued a key to {user}, expiring at {expires_at}, saved for l8s env in {}, readable only by you.",
+                        saved.join(&user).display()
+                    );
+                    if let Some(old) = replaced {
+                        eprintln!(
+                            "It replaces {user}'s saved key {old}, which works until it expires or l8s key close {old} closes it."
+                        );
+                    }
                 }
                 Ok(())
             }
@@ -867,10 +957,14 @@ impl KeyCommand {
                 issuer.rotate(&target, expires).await
             }
             KeyCommand::List => {
-                print!("{}", people::list_keys(client, namespace).await?);
+                out!("{}", people::printed::<Session>(client, namespace).await?);
                 Ok(())
             }
-            KeyCommand::Close { id } => people::close_key(client, namespace, id, dry_run).await,
+            KeyCommand::Close { .. } => {
+                let saved = settings.keys();
+                let id = close.ok_or("no key to close")?;
+                people::close_key(client, namespace, &saved, id, dry_run).await
+            }
         }
     }
 }

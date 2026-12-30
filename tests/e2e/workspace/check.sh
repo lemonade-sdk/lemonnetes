@@ -20,8 +20,13 @@ stream=$(printf 'Authorization: Bearer %s\n' "$ANTHROPIC_AUTH_TOKEN" |
   -H "anthropic-version: 2023-06-01" -H "Content-Type: application/json" -d "$request" "$ANTHROPIC_BASE_URL/v1/messages")
 summary=$(printf '%s\n' "$stream" | sed -n 's/^data: //p' | jq -s -c '{
   text: map(select(.type == "content_block_delta" and .delta.type == "text_delta") | .delta.text) | join(""),
+  blocks: map(select(.type == "content_block_start") | .content_block.type),
+  model: map(select(.type == "message_start") | .message.model) | first,
   stop_reason: map(select(.type == "message_delta") | .delta.stop_reason) | last,
   events: map(.type) | unique
 }')
 echo "$summary"
-printf '%s' "$summary" | jq -e '(.text | ascii_downcase | gsub("[^a-z]"; "")) == "pong" and any(.events[]; . == "message_stop")' >/dev/null
+# Any text or tool call passes, in the gateway's name for the model: what a small model says isn't this check's.
+# Lemonade's Messages API reports 0 output tokens, so the count proves nothing.
+printf '%s' "$summary" | jq -e --arg model "$ANTHROPIC_MODEL" '((.text | test("\\S")) or any(.blocks[]; . == "tool_use"))
+  and .model == $model and any(.events[]; . == "message_stop")' >/dev/null

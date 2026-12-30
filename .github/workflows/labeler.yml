@@ -1,7 +1,9 @@
 name: Labels
 
+# Not pull_request_target, which GitHub turns off on public repositories by default; a fork's pull request gets a
+# token that can't label, so it goes unlabeled.
 on:
-  pull_request_target: # zizmor: ignore[dangerous-triggers] the labeler reads only the changed paths and never checks out or runs the pull request's code
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions: {}
@@ -13,6 +15,7 @@ concurrency:
 jobs:
   label:
     name: Label by changed paths
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

@@ -31,13 +31,30 @@ set:
       tags: []
       ctxSize: 8192
 tests:
-  - it: makes nothing without the gateway
+  - it: without the gateway, asks Lemonade's own Service for its liveness and, with its key, its models
     set:
       gateway.enabled: false
       engines: []
     asserts:
       - hasDocuments:
-          count: 0
+          count: 2
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - podSelector:
+                  matchLabels: {app.kubernetes.io/name: l8s, app.kubernetes.io/instance: lemonade, app.kubernetes.io/component: lemonade}
+            ports:
+              - port: http
+        documentIndex: 0
+      - contains:
+          path: spec.containers[0].env
+          content: {name: LEMONADE, value: "http://lemonade.lemonade.svc:13308"}
+        documentIndex: 1
+      - equal:
+          path: spec.volumes[1].secret
+          value: {secretName: lemonade-api-key, items: [{key: api-key, path: key}]}
+        documentIndex: 1
   - it: runs as helm test, under restricted Pod Security, reaching only DNS and the gateway
     asserts:
       - hasDocuments:
@@ -45,44 +62,38 @@ tests:
       - equal:
           path: metadata.annotations["helm.sh/hook"]
           value: test
-      - isKind:
-          of: NetworkPolicy
-        documentIndex: 0
       - equal:
           path: metadata.annotations["helm.sh/hook-delete-policy"]
           value: before-hook-creation
-        documentIndex: 0
+        documentSelector: {path: kind, value: NetworkPolicy}
       - equal:
           path: spec.egress[1].to[0].podSelector.matchLabels["app.kubernetes.io/component"]
           value: gateway
-        documentIndex: 0
+        documentSelector: {path: kind, value: NetworkPolicy}
       - equal:
           path: spec.egress[1].ports
           value: [{port: https}]
-        documentIndex: 0
-      - isKind:
-          of: Pod
-        documentIndex: 1
+        documentSelector: {path: kind, value: NetworkPolicy}
       - equal:
           path: metadata.annotations["helm.sh/hook-delete-policy"]
           value: before-hook-creation
-        documentIndex: 1
+        documentSelector: {path: kind, value: Pod}
       - equal:
           path: spec.automountServiceAccountToken
           value: false
-        documentIndex: 1
+        documentSelector: {path: kind, value: Pod}
       - equal:
           path: spec.securityContext.runAsNonRoot
           value: true
-        documentIndex: 1
+        documentSelector: {path: kind, value: Pod}
       - equal:
           path: spec.containers[0].securityContext.allowPrivilegeEscalation
           value: false
-        documentIndex: 1
+        documentSelector: {path: kind, value: Pod}
       - equal:
           path: spec.containers[0].securityContext.capabilities.drop
           value: [ALL]
-        documentIndex: 1
+        documentSelector: {path: kind, value: Pod}
   - it: asks the gateway at its Service name, with the CA in its TLS Secret, and offers the chat models alone
     documentIndex: 1
     asserts:

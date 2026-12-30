@@ -9,7 +9,7 @@ import urllib.request
 from collections.abc import Iterator
 
 import pytest
-from conftest import Lemonade, gateway_metrics, kubectl, pinned
+from cluster import Lemonade, gateway_metrics, kubectl, pinned
 
 MODEL = "Qwen3-0.6B-Replica"
 # Long enough that an answer is still streaming while a test acts on its engine.

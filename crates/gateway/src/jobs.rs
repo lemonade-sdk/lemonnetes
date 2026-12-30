@@ -1,6 +1,4 @@
-//! The chart's hook Jobs that hold Kubernetes rights, run from the gateway's image with no shell:
-//! `stop` and `start` scale Lemonade's Deployments, and `volume` makes the models' volume before an
-//! install's download.
+//! The chart's hook Jobs that hold Kubernetes rights, run from the gateway's image with no shell.
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -13,8 +11,6 @@ use serde_json::json;
 
 const POLL: Duration = Duration::from_secs(1);
 
-/// Runs `command` with `args` where the pod's service account reaches, printing its `l8s:` lines,
-/// and fails on any error.
 pub fn run(command: &str, args: &[String]) -> ExitCode {
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -53,8 +49,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
     }
 }
 
-/// Scales each of the Deployments `names` to none, then waits until none of its pods is left,
-/// terminating ones included, which the status counts only with the
+/// Waits for terminating pods too, which the status counts only with the
 /// `DeploymentReplicaSetTerminatingReplicas` feature gate. A Deployment that isn't there yet, as for
 /// a host an upgrade adds or a tool that runs Helm's hooks before its resources, has nothing to stop.
 pub async fn stop(
@@ -108,7 +103,6 @@ pub async fn stop(
     Ok(lines)
 }
 
-/// Scales each of the Deployments `names` to one.
 pub async fn start(
     client: Client,
     namespace: &str,
@@ -128,7 +122,6 @@ pub async fn start(
     Ok(vec!["Lemonade started again".to_owned()])
 }
 
-/// Makes the volume `claim`, a `PersistentVolumeClaim` as JSON, unless it's there already.
 pub async fn volume(client: Client, namespace: &str, claim: &str) -> Result<Vec<String>, String> {
     let claim: PersistentVolumeClaim =
         serde_json::from_str(claim).map_err(|e| format!("CLAIM: {e}"))?;
@@ -139,7 +132,6 @@ pub async fn volume(client: Client, namespace: &str, claim: &str) -> Result<Vec<
     Ok(vec![made_or_there(&name, made.map(drop))?])
 }
 
-/// The labels the pods of `deployment` carry, as a label selector.
 fn selector(deployment: &Deployment) -> Result<String, String> {
     let labels = deployment
         .spec
@@ -155,7 +147,6 @@ fn selector(deployment: &Deployment) -> Result<String, String> {
         .join(","))
 }
 
-/// Whether `deployment`'s controller has seen its latest spec and runs no replica of it.
 fn scaled_down(deployment: &Deployment) -> bool {
     let Some(status) = &deployment.status else {
         return false;
@@ -164,7 +155,6 @@ fn scaled_down(deployment: &Deployment) -> bool {
         && status.replicas.unwrap_or(0) == 0
 }
 
-/// What creating the volume `name` came to: made, there already, or the API server's refusal.
 fn made_or_there(name: &str, made: Result<(), kube::Error>) -> Result<String, String> {
     match made {
         Ok(()) => Ok(format!("made the volume {name}")),
@@ -180,91 +170,4 @@ fn made_or_there(name: &str, made: Result<(), kube::Error>) -> Result<String, St
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use k8s_openapi::api::apps::v1::{DeploymentSpec, DeploymentStatus};
-    use k8s_openapi::apimachinery::pkg::apis::meta::v1::{LabelSelector, ObjectMeta};
-    use kube::core::Status;
-
-    use super::*;
-
-    fn deployment(generation: i64, observed: i64, replicas: Option<i32>) -> Deployment {
-        Deployment {
-            metadata: ObjectMeta {
-                generation: Some(generation),
-                ..ObjectMeta::default()
-            },
-            spec: DeploymentSpec {
-                selector: LabelSelector {
-                    match_labels: Some(BTreeMap::from([
-                        ("app.kubernetes.io/name".to_owned(), "l8s".to_owned()),
-                        ("l8s.lemonade-server.ai/host".to_owned(), "a".to_owned()),
-                    ])),
-                    ..LabelSelector::default()
-                },
-                ..DeploymentSpec::default()
-            },
-            status: Some(DeploymentStatus {
-                observed_generation: Some(observed),
-                replicas,
-                ..DeploymentStatus::default()
-            }),
-        }
-    }
-
-    #[test]
-    fn a_deployment_is_scaled_down_once_its_controller_saw_the_scale_and_runs_no_replica() {
-        assert!(scaled_down(&deployment(3, 3, None)));
-        assert!(scaled_down(&deployment(3, 3, Some(0))));
-        assert!(scaled_down(&deployment(3, 4, Some(0))));
-        // The controller hasn't seen the scale yet, so its count is the old spec's.
-        assert!(!scaled_down(&deployment(4, 3, Some(0))));
-        assert!(!scaled_down(&deployment(3, 3, Some(1))));
-        assert!(!scaled_down(&Deployment {
-            status: None,
-            ..deployment(3, 3, None)
-        }));
-    }
-
-    #[test]
-    fn pods_are_found_by_the_deployment_s_own_selector() {
-        assert_eq!(
-            selector(&deployment(1, 1, None)).unwrap(),
-            "app.kubernetes.io/name=l8s,l8s.lemonade-server.ai/host=a"
-        );
-        let unselected = Deployment {
-            spec: DeploymentSpec::default(),
-            ..deployment(1, 1, None)
-        };
-        assert!(selector(&unselected).is_err());
-    }
-
-    fn refused(code: u16, message: &str) -> Result<(), kube::Error> {
-        Err(kube::Error::Api(Box::new(Status {
-            code,
-            message: message.to_owned(),
-            ..Status::default()
-        })))
-    }
-
-    #[test]
-    fn a_volume_made_or_there_already_succeeds_and_any_other_answer_fails_with_it() {
-        assert_eq!(
-            made_or_there("lemonade-models", Ok(())).unwrap(),
-            "made the volume lemonade-models"
-        );
-        assert_eq!(
-            made_or_there("lemonade-models", refused(409, "already exists")).unwrap(),
-            "the volume lemonade-models is there already"
-        );
-        assert_eq!(
-            made_or_there(
-                "lemonade-models",
-                refused(403, "the volume Job makes only lemonade-models, at 100Gi")
-            )
-            .unwrap_err(),
-            "the API server answered 403 for lemonade-models: the volume Job makes only lemonade-models, at 100Gi"
-        );
-    }
-}
+mod tests;

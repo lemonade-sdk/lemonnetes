@@ -31,19 +31,6 @@ else
   grep -qxF "$upgrade" "$RUNNER_TEMP/dashboards.sh"
   PATH="$RUNNER_TEMP/bin:$PATH" L8S_CHART=deploy/chart/lemonnetes bash -e "$RUNNER_TEMP/dashboards.sh"
 fi
-# The playbook's upgrade starts a new Lemonade, whose own metrics start empty until its next answer: one short chat
-# completion on each engine fills them, as a person's first request would.
-kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
-key=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
-kubectl -n lemonade port-forward deploy/lemonade 13398:13305 >"$RUNNER_TEMP/port-forward-lemonade.log" 2>&1 &
-forward=$!
-curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:13398/live
-for engine in $(kubectl -n lemonade get modeldeployments -o jsonpath='{.items[*].metadata.name}'); do
-  printf 'Authorization: Bearer %s\n' "$key" | curl -fsS -o /dev/null --max-time 600 -H @- -H 'Content-Type: application/json' \
-    -d "{\"model\": \"user.$engine\", \"max_tokens\": 8, \"messages\": [{\"role\": \"user\", \"content\": \"Say hi.\"}]}" \
-    http://localhost:13398/v1/chat/completions
-done
-kill "$forward"
 kubectl -n monitoring wait --for=create statefulset/prometheus-kube-prometheus-stack-prometheus --timeout=3m
 kubectl -n monitoring rollout status statefulset/prometheus-kube-prometheus-stack-prometheus --timeout=5m
 kubectl -n monitoring rollout status statefulset/perses --timeout=5m
@@ -57,9 +44,16 @@ for _ in $(seq 60); do
   curl -fs -o "$RUNNER_TEMP/dashboard.json" "$perses/api/v1/projects/lemonnetes/dashboards/lemonnetes" && break
   sleep 5
 done
+for _ in $(seq 60); do
+  curl -fs -o "$RUNNER_TEMP/demo.json" "$perses/api/v1/projects/lemonnetes/dashboards/demo" && break
+  sleep 5
+done
+# The demo shows the dashboard's own panels, so the checks below cover its queries.
+jq -e --slurpfile main "$RUNNER_TEMP/dashboard.json" \
+  '(.spec.panels | length > 0) and (.spec.panels | to_entries | all(.value == $main[0].spec.panels[.key]))' "$RUNNER_TEMP/demo.json" >/dev/null
 jq -r '.spec.panels | to_entries[] | .key as $panel | .value.spec.plugin.kind as $kind | .value.spec.queries[] | "\($panel)\t\($kind)\t\(.spec.plugin.spec.query)"' \
   "$RUNNER_TEMP/dashboard.json" | tr -d '\r' > "$RUNNER_TEMP/queries.tsv"
-[ "$(grep -c . "$RUNNER_TEMP/queries.tsv")" = "$(grep -c '^ *query:' deploy/chart/lemonnetes/files/dashboard.yaml)" ]
+[ "$(grep -c . "$RUNNER_TEMP/queries.tsv")" = "$(grep -cE '^ *(- )?query:' deploy/chart/lemonnetes/files/dashboard.yaml)" ]
 # A query that reads the View is checked once for each of its values.
 jq -r '.spec.variables[] | select(.spec.name == "view") | .spec.plugin.spec.values[].value' "$RUNNER_TEMP/dashboard.json" |
   tr -d '\r' > "$RUNNER_TEMP/views.txt"
@@ -74,6 +68,30 @@ while IFS=$'\t' read -r panel kind query; do
   fi
 done < "$RUNNER_TEMP/queries.tsv" > "$RUNNER_TEMP/checks.tsv"
 prometheus=$perses/proxy/globaldatasources/prometheus/api/v1
+
+# The playbook's upgrade starts a new Lemonade, whose own metrics start empty until its next answer: one short chat
+# completion on each engine fills them, as a person's first request would. A second, once Prometheus holds llama.cpp's
+# counters, makes them rise, which the speed panels' rates need.
+kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
+key=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
+kubectl -n lemonade port-forward deploy/lemonade 13398:13305 >"$RUNNER_TEMP/port-forward-lemonade.log" 2>&1 &
+forward=$!
+curl -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:13398/live
+for prompt in hi bye; do
+  if [ "$prompt" = bye ]; then
+    for _ in $(seq 60); do
+      curl -fsS --data-urlencode 'query=count(lemonade_llamacpp_prompt_tokens_total)' "$prometheus/query" |
+        jq -e '.data.result | length == 1' >/dev/null && break
+      sleep 5
+    done
+  fi
+  for engine in $(kubectl -n lemonade get modeldeployments -o jsonpath='{.items[*].metadata.name}'); do
+    printf 'Authorization: Bearer %s\n' "$key" | curl -fsS -o /dev/null --max-time 600 -H @- -H 'Content-Type: application/json' \
+      -d "{\"model\": \"user.$engine\", \"max_tokens\": 8, \"messages\": [{\"role\": \"user\", \"content\": \"Say $prompt.\"}]}" \
+      http://localhost:13398/v1/chat/completions
+  done
+done
+kill "$forward"
 
 # The tables of what's wrong hold one row reading None on a healthy cluster, as CI's is once the stack is up.
 healthy='^(nodes-not-ready|engines-not-ready|pods-not-ready)$'
@@ -154,13 +172,13 @@ for check in 'container_memory_working_set_bytes{scope=""} unless on (uid) l8s:p
 done
 # In the namespaces whose names can name a person, every stored series carries only these labels: no pod, owner, or
 # Job name.
-allowed='__name__ namespace uid scope node job instance endpoint service container label_app_kubernetes_io_name label_app_kubernetes_io_component label_l8s_lemonade_server_ai_caller_kind'
+allowed='__name__ namespace uid scope node job instance endpoint service container label_app_kubernetes_io_name label_app_kubernetes_io_component label_l8s_lemonade_server_ai_claimed'
 names=$(curl -fsS -G --data-urlencode 'match[]={namespace=~"agents|lemonade-sandboxes|open-webui.*"}' \
   --data-urlencode "start=$(($(date +%s) - 3600))" "$prometheus/series" | jq -r '[.data[] | keys[]] | unique | .[]' | tr -d '\r')
 for name in $names; do
   [[ " $allowed " == *" $name "* ]] || { echo "a series in a person's namespace has the label $name"; exit 1; }
 done
-# The agents playbook's demo, which runs first, leaves its workspace running.
+# A pod in agents, the agents playbook's demo's workspace or, in a job without the demo, a stand-in, counts as agents' work.
 [ -n "$(kubectl -n agents get pods -o name)" ]
 for _ in $(seq 60); do
   answer=$(curl -fsS --data-urlencode 'query=count(container_memory_working_set_bytes{namespace="agents", scope="agents-supervised"})' "$prometheus/query") || answer='{}'
@@ -169,11 +187,11 @@ for _ in $(seq 60); do
 done
 jq -e '.data.result | length == 1' <<< "$answer" >/dev/null || { echo "no workspace counted as agents' work"; exit 1; }
 
-# What each graph shows's port-forward reaches Prometheus, which lists exactly the alerts its table names.
+# What each graph shows's port-forward reaches Prometheus, which lists exactly the alerts its list names.
 python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## What each graph shows" "$RUNNER_TEMP/alerts" --language bash --count 1
 bash "$RUNNER_TEMP/alerts/1.sh" >"$RUNNER_TEMP/port-forward-prometheus.log" 2>&1 &
 prometheus_forward=$!
-documented=$(tr -d '\r' < docs/playbooks/dashboards.md | sed -n 's/^| .\(L8s[A-Za-z]*\). |.*/\1/p' | sort)
+documented=$(tr -d '\r' < docs/playbooks/dashboards.md | sed -n 's/^- \*\*.\(L8s[A-Za-z]*\).:\*\*.*/\1/p' | sort)
 listed=$(curl -fsS --retry 30 --retry-delay 2 --retry-all-errors 'http://localhost:9090/api/v1/rules?type=alert' |
   jq -r '.data.groups[].rules[].name' | tr -d '\r' | grep '^L8s' | sort -u)
 echo "Prometheus lists these alerts: $(tr "\n" " " <<< "$listed")"

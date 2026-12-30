@@ -5,22 +5,34 @@
 mod common;
 
 use common::{
-    Captured, DEPLOYMENT, MODEL, NODE, World, denial, key_hash, name, remove, session, user,
+    Captured, DEPLOYMENT, MODEL, NODE, World, denial, key_hash, name, put, remove, session, user,
 };
-use control::Answer;
+use control::crd::Class;
+use control::policy::Denial;
+use control::{Answer, TraceId};
 use kube::ResourceExt;
-use policy::Denial;
 
 #[tokio::test]
 async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
     let mut world = World::new();
     let (captured, _guard) = Captured::install();
 
-    let opened = world
-        .control
-        .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
-        .unwrap();
+    let open = |key: &str, model: Option<&str>, class| {
+        let model = model.map(name);
+        world.control.open_request(
+            &key_hash(key),
+            TraceId::random(),
+            model.as_ref(),
+            None,
+            class,
+        )
+    };
+    let opened = open("key-a", Some(MODEL), Class::Agent).unwrap();
     let after_open = captured.audit();
+    assert_eq!(
+        after_open[0]["l8s.class"], "agent",
+        "the class it's served as"
+    );
     world
         .control
         .dispatch(&key_hash("key-a"), opened.request, &name(DEPLOYMENT))
@@ -31,16 +43,9 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
         .complete_request(&key_hash("key-a"), opened.request, Answer::Held)
         .unwrap();
     let after_complete = captured.audit();
-    let refused =
-        world
-            .control
-            .open_request(&key_hash("key-b"), Some(&name("unknown-model")), None);
+    let refused = open("key-b", Some("unknown-model"), Class::default());
     let after_refusal = captured.audit();
-    let bobs = world
-        .control
-        .open_request(&key_hash("key-b"), None, None)
-        .unwrap()
-        .request;
+    let bobs = open("key-b", None, Class::default()).unwrap().request;
     world
         .control
         .dispatch(&key_hash("key-b"), bobs, &name(DEPLOYMENT))
@@ -108,6 +113,7 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
     assert_eq!(ended["l8s.request"], bobs);
 
     a_sent_answer_ending_after_its_session_closed_is_audited_as_delivered(&mut world, &captured);
+    a_label_is_audited_as_its_tags_sorted_and_joined_by_commas(&mut world, &captured);
 
     for who in ["alice", "bob"] {
         assert!(!captured.text().contains(who), "{}", captured.text());
@@ -122,7 +128,13 @@ fn a_sent_answer_ending_after_its_session_closed_is_audited_as_delivered(
 ) {
     let streamed = world
         .control
-        .open_request(&key_hash("key-a"), Some(&name(MODEL)), None)
+        .open_request(
+            &key_hash("key-a"),
+            TraceId::random(),
+            Some(&name(MODEL)),
+            None,
+            Class::default(),
+        )
         .unwrap()
         .request;
     world
@@ -150,4 +162,24 @@ fn a_sent_answer_ending_after_its_session_closed_is_audited_as_delivered(
     ] {
         assert_eq!(sent[field], value, "{field} in {sent}");
     }
+}
+
+fn a_label_is_audited_as_its_tags_sorted_and_joined_by_commas(
+    world: &mut World,
+    captured: &Captured,
+) {
+    let alice = user("alice", &["finance", "legal"]);
+    put(
+        &mut world.sessions,
+        session("key-c", &alice, &["legal", "finance"]),
+    );
+    let _refused = world.control.open_request(
+        &key_hash("key-c"),
+        TraceId::random(),
+        Some(&name(MODEL)),
+        None,
+        Class::default(),
+    );
+    let line = captured.audit().pop().unwrap();
+    assert_eq!(line["l8s.label"], "finance,legal", "{line}");
 }

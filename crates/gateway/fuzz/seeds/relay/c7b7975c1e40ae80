@@ -1,0 +1,4 @@
+# TYPE lemonade_model_loaded gauge
+lemonade_model_loaded{model_name="a",model_name="b",checkpoint="x/one"} 1
+lemonade_model_loaded{model_name="a",checkpoint="x/two"} 0
+lemonade_model_loaded{model_name="c"} 1

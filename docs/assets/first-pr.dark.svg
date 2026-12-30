@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 236" width="840" height="236" role="img" aria-labelledby="t d">
+  <title id="t">Your first pull request, in six steps</title>
+  <desc id="d">1: pick an issue labeled good first issue. 2: fork the repository and make a branch. 3: make the change, and run it from a clone to try it on a cluster. 4: run the checks that cover what you changed. 5: open the pull request against main. 6: a maintainer approves the checks before they start, reviews, and merges it once the tests pass.</desc>
+  <defs>
+    <marker id="m-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#E6EDF3">
+    <rect width="840" height="236" rx="18" fill="#10151C"/>
+    <rect x="16" y="24" width="256" height="80" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="52" y="45" font-size="13.5" font-weight="700">Pick an issue</text>
+    <text x="28" y="62" fill="#A1ABB6">labeled good first issue,</text>
+    <text x="28" y="79" fill="#A1ABB6">and say you're taking it</text>
+    <circle cx="36" cy="40" r="10.5" fill="#7AA2F2"/>
+    <text x="36" y="44.3" font-size="12" font-weight="700" text-anchor="middle" fill="#10151C">1</text>
+    <rect x="296" y="24" width="256" height="80" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="332" y="45" font-size="13.5" font-weight="700">Fork and branch</text>
+    <text x="308" y="62" fill="#A1ABB6">fork on GitHub, clone</text>
+    <text x="308" y="79" fill="#A1ABB6">your fork, make a branch</text>
+    <circle cx="316" cy="40" r="10.5" fill="#7AA2F2"/>
+    <text x="316" y="44.3" font-size="12" font-weight="700" text-anchor="middle" fill="#10151C">2</text>
+    <path d="M274 64.0 H292" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="576" y="24" width="256" height="80" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="612" y="45" font-size="13.5" font-weight="700">Make the change</text>
+    <text x="588" y="62" fill="#A1ABB6">try it on a cluster:</text>
+    <text x="588" y="79" fill="#A1ABB6">run it from a clone</text>
+    <circle cx="596" cy="40" r="10.5" fill="#7AA2F2"/>
+    <text x="596" y="44.3" font-size="12" font-weight="700" text-anchor="middle" fill="#10151C">3</text>
+    <path d="M554 64.0 H572" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="16" y="152" width="256" height="80" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="52" y="173" font-size="13.5" font-weight="700">Run the checks</text>
+    <text x="28" y="190" fill="#A1ABB6">the ones that cover</text>
+    <text x="28" y="207" fill="#A1ABB6">what you changed</text>
+    <circle cx="36" cy="168" r="10.5" fill="#7AA2F2"/>
+    <text x="36" y="172.3" font-size="12" font-weight="700" text-anchor="middle" fill="#10151C">4</text>
+    <rect x="296" y="152" width="256" height="80" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="332" y="173" font-size="13.5" font-weight="700">Open the PR</text>
+    <text x="308" y="190" fill="#A1ABB6">against main, with the</text>
+    <text x="308" y="207" fill="#A1ABB6">issue it closes</text>
+    <circle cx="316" cy="168" r="10.5" fill="#7AA2F2"/>
+    <text x="316" y="172.3" font-size="12" font-weight="700" text-anchor="middle" fill="#10151C">5</text>
+    <path d="M274 192.0 H292" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="576" y="152" width="256" height="80" rx="12" fill="#2B2412" stroke="#F2B51E" stroke-width="2"/>
+    <text x="612" y="173" font-size="13.5" font-weight="700">Get it reviewed</text>
+    <text x="588" y="190" fill="#A1ABB6">a maintainer approves the</text>
+    <text x="588" y="207" fill="#A1ABB6">checks, reviews, merges</text>
+    <circle cx="596" cy="168" r="10.5" fill="#7AA2F2"/>
+    <text x="596" y="172.3" font-size="12" font-weight="700" text-anchor="middle" fill="#10151C">6</text>
+    <path d="M554 192.0 H572" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M704.0 104 V118 Q704.0 128 694.0 128 H154.0 Q144.0 128 144.0 138 V148" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+  </g>
+</svg>

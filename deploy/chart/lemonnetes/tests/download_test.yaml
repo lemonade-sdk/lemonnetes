@@ -1,4 +1,16 @@
 suite: the download Job, which takes turns with Lemonade, and Lemonade offline
+x-qwen: &qwen
+  name: Qwen3-0.6B
+  recipe: llamacpp
+  weightsMiB: 365
+  kvCacheKiBPerToken: 112
+  computeKiBPerToken: 57
+  kvCacheMiBPerSlot: 0
+  checkpoints:
+    main:
+      checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+      files:
+        Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 templates:
   - download.yaml
   - scale.yaml
@@ -16,28 +28,16 @@ set:
   gateway.apiServer.cidrs: [192.0.2.1/32]
   gateway.apiServer.ports: [6443]
   models:
-    - name: Qwen3-0.6B
-      recipe: llamacpp
-      weightsMiB: 365
-      kvCacheKiBPerToken: 112
-      computeKiBPerToken: 57
-      kvCacheMiBPerSlot: 0
-      checkpoints:
-        main:
-          checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-          files:
-            Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    - *qwen
 tests:
   - it: downloads before an install's resources, and before an upgrade or rollback, with Lemonade's image and its own settings
     template: download.yaml
-    documentIndex: 2
+    documentSelector: {path: kind, value: Job}
     release:
       revision: 3
     set:
       slimImage: example.com/l8s-lemonade:test
     asserts:
-      - isKind:
-          of: Job
       - equal:
           path: metadata.name
           value: lemonade-download
@@ -99,7 +99,7 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: "pinned_sums\\(\\) \\{\\n *pinned_list=\\$1\\n *shift\\n *pinned_odd=\\$\\(sed 's/\\^\\[0-9a-f\\]\\*  //' \"\\$pinned_list\" \\| while IFS= read -r pinned_file; do\\n *\\[ ! -e \"\\$pinned_file\" \\] \\|\\| \\[ -f \"\\$pinned_file\" \\] \\|\\| printf '%s: FAILED\\\\n' \"\\$pinned_file\"\\n"
+          pattern: "pinned_sums\\(\\) \\{\\n *pinned_list=\\$1\\n *shift\\n *pinned_odd=\\$\\(sed 's/\\^\\[0-9a-f\\]\\*  //' \"\\$pinned_list\" \\| while IFS= read -r pinned_file; do\\n *\\[ ! -e \"\\$pinned_file\" \\] \\|\\| \\[ -f \"\\$pinned_file\" \\] \\|\\| printf '%s\\\\n' \"\\$pinned_file\"\\n(.*\\n){7} *\\[ -z \"\\$pinned_rest\" \\] \\|\\| printf '%s\\\\n' \"\\$pinned_rest\" \\| sha256sum \"\\$@\" -c - \\|\\| pinned_status=\\$\\?\\n"
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\(cd "\$root" && pinned_sums "/etc/lemonade/\$pins" --strict --quiet --ignore-missing 2>&1\)'
@@ -162,17 +162,7 @@ tests:
       # No engines, so the models need no sizes for a CPU memory request.
       gateway.enabled: false
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - *qwen
         - name: Qwen3-0.6B-vLLM
           recipe: vllm
           weightsMiB: 1434
@@ -283,17 +273,7 @@ tests:
       gateway.enabled: false
       backend: vulkan
       models:
-        - name: Qwen3-0.6B
-          recipe: llamacpp
-          weightsMiB: 365
-          kvCacheKiBPerToken: 112
-          computeKiBPerToken: 57
-          kvCacheMiBPerSlot: 0
-          checkpoints:
-            main:
-              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
-              files:
-                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - *qwen
         - name: Qwen3-0.6B-CPU
           recipe: llamacpp
           weightsMiB: 365
@@ -366,6 +346,7 @@ tests:
           path: spec.template.spec.containers[0].resources
           value:
             requests:
+              cpu: 250m
               memory: 4Gi
             limits:
               amd.com/gpu: 1
@@ -409,23 +390,27 @@ tests:
           value: {kubernetes.io/arch: amd64}
 
   - it: gives the download Job alone a Hugging Face token, as a file from the Secret huggingFace.existingSecret names
-    template: download.yaml
-    documentIndex: 2
     set:
       huggingFace.existingSecret: hf
     asserts:
-      - contains:
+      - documentIndex: 2
+        template: download.yaml
+        contains:
           path: spec.template.spec.containers[0].env
           content:
             name: HF_TOKEN_PATH
             value: /etc/l8s-huggingface/token
-      - contains:
+      - documentIndex: 2
+        template: download.yaml
+        contains:
           path: spec.template.spec.containers[0].volumeMounts
           content:
             name: huggingface
             mountPath: /etc/l8s-huggingface
             readOnly: true
-      - contains:
+      - documentIndex: 2
+        template: download.yaml
+        contains:
           path: spec.template.spec.volumes
           content:
             name: huggingface
@@ -434,6 +419,16 @@ tests:
               items:
                 - key: token
                   path: token
+      # keeps the Hugging Face token out of Lemonade's pod, which never reaches the internet
+      - template: deployment.yaml
+        notExists:
+          path: spec.template.spec.volumes[?(@.name == "huggingface")]
+      - template: deployment.yaml
+        notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: HF_TOKEN_PATH
+            value: /etc/l8s-huggingface/token
 
   - it: sends no Hugging Face token without huggingFace.existingSecret
     template: download.yaml
@@ -446,19 +441,6 @@ tests:
             value: /etc/l8s-huggingface/token
       - notExists:
           path: spec.template.spec.volumes[?(@.name == "huggingface")]
-
-  - it: keeps the Hugging Face token out of Lemonade's pod, which never reaches the internet
-    template: deployment.yaml
-    set:
-      huggingFace.existingSecret: hf
-    asserts:
-      - notExists:
-          path: spec.template.spec.volumes[?(@.name == "huggingface")]
-      - notContains:
-          path: spec.template.spec.containers[0].env
-          content:
-            name: HF_TOKEN_PATH
-            value: /etc/l8s-huggingface/token
 
   - it: runs on Lemonade's node, with its node selector, tolerations, and affinity
     template: download.yaml
@@ -488,10 +470,8 @@ tests:
 
   - it: reads the models from a ConfigMap made with it, since the release's own still holds the old ones before an upgrade
     template: download.yaml
-    documentIndex: 0
+    documentSelector: {path: kind, value: ConfigMap}
     asserts:
-      - isKind:
-          of: ConfigMap
       - equal:
           path: metadata.annotations["helm.sh/hook-weight"]
           value: "-5"
@@ -499,6 +479,7 @@ tests:
           path: data["download.json"]
           value: |
             {
+              "disable_model_filtering": true,
               "llamacpp": {
                 "backend": "auto"
               },
@@ -516,10 +497,8 @@ tests:
 
   - it: reaches only cluster DNS, and HTTPS outside the LAN and the cluster, since the Jobs run code their downloads bring
     template: download.yaml
-    documentIndex: 1
+    documentSelector: {path: kind, value: NetworkPolicy}
     asserts:
-      - isKind:
-          of: NetworkPolicy
       - equal:
           path: metadata.annotations["helm.sh/hook-weight"]
           value: "-5"
@@ -608,7 +587,7 @@ tests:
             - name: no_proxy
               value: localhost,127.0.0.1,::1,.svc,.cluster.local,mirror.corp.example
             - name: LEMONADE_CACHE_DIR
-              value: /var/lib/lemonade/builds/4d06e4786bf8af4b
+              value: /var/lib/lemonade/builds/4d57eb5f30a89a7e
 
   - it: behind a proxy with a password, takes its URL from proxy.existingSecret, so the password stays out of the values and the Job
     template: download.yaml
@@ -630,22 +609,6 @@ tests:
       - notContains:
           path: spec.template.spec.containers[0].env
           content: {name: HTTPS_PROXY, value: http://10.1.2.3:3128}
-
-  - it: refuses a password in proxy.https, which belongs in proxy.existingSecret's Secret
-    template: download.yaml
-    set:
-      proxy.https: http://alice:s3cret@10.1.2.3:3128
-    asserts:
-      - failedTemplate:
-          errorMessage: "proxy.https: keep the proxy's user, password, or token out of the chart's values, in the Secret proxy.existingSecret names, under url"
-
-  - it: refuses a token in proxy.https's user, with no password, too
-    template: download.yaml
-    set:
-      proxy.https: http://TOKEN@10.1.2.3:3128
-    asserts:
-      - failedTemplate:
-          errorMessage: "proxy.https: keep the proxy's user, password, or token out of the chart's values, in the Secret proxy.existingSecret names, under url"
 
   - it: behind a proxy, reaches the internet only through it, at its address and port
     template: download.yaml
@@ -680,35 +643,10 @@ tests:
             ports:
               - {port: 443, protocol: TCP}
 
-  - it: refuses a proxy named by its host name without its addresses, which the NetworkPolicy needs
-    template: download.yaml
-    set:
-      proxy.https: http://proxy.corp.example:8080
-    asserts:
-      - failedTemplate:
-          errorMessage: "proxy.cidrs: list proxy.corp.example's addresses, which the download Job's NetworkPolicy lets it reach"
-
-  - it: refuses a proxy that isn't an http or https URL
-    template: download.yaml
-    set:
-      proxy.https: socks5://10.1.2.3:1080
-    asserts:
-      - failedTemplate: {}
-
-  - it: has no value that removes the default ranges
-    template: download.yaml
-    set:
-      egress.excludedCIDRs: []
-    asserts:
-      - failedTemplate:
-          errorPattern: "additional properties 'excludedCIDRs' not allowed"
-
   - it: stops Lemonade before an upgrade's or a rollback's download, and waits for its pod to go; an install's download runs before Lemonade exists
     template: scale.yaml
-    documentIndex: 4
+    documentSelector: {path: metadata.name, value: lemonade-stop}
     asserts:
-      - isKind:
-          of: Job
       - equal:
           path: metadata.name
           value: lemonade-stop
@@ -801,10 +739,8 @@ tests:
 
   - it: may only scale Lemonade's own Deployment, read it, and list pods
     template: scale.yaml
-    documentIndex: 1
+    documentSelector: {path: kind, value: Role}
     asserts:
-      - isKind:
-          of: Role
       - equal:
           path: rules
           value:
@@ -822,10 +758,8 @@ tests:
 
   - it: lets the Jobs that stop and start Lemonade reach only the API server
     template: scale.yaml
-    documentIndex: 3
+    documentSelector: {path: kind, value: NetworkPolicy}
     asserts:
-      - isKind:
-          of: NetworkPolicy
       - equal:
           path: spec.policyTypes
           value: [Ingress, Egress]
@@ -837,14 +771,6 @@ tests:
               ports:
                 - {port: 6443, protocol: TCP}
 
-  - it: needs the API server's address where Helm can't read it
-    template: scale.yaml
-    set:
-      gateway.apiServer.cidrs: []
-    asserts:
-      - failedTemplate:
-          errorPattern: "set gateway.apiServer.cidrs and gateway.apiServer.ports"
-
   - it: makes no download or turn-taking Jobs without models
     set:
       models: []
@@ -855,6 +781,16 @@ tests:
       - hasDocuments:
           count: 0
         template: scale.yaml
+      # lets Lemonade reach nothing, with or without models
+      - documentIndex: 0
+        template: networkpolicy.yaml
+        equal:
+          path: spec.policyTypes
+          value: [Ingress, Egress]
+      - documentIndex: 0
+        template: networkpolicy.yaml
+        notExists:
+          path: spec.egress
 
   - it: sets one replica on an install with models, whose pod waits for the download the Jobs stop and start it around
     template: deployment.yaml
@@ -883,18 +819,6 @@ tests:
           path: spec.replicas
           value: 1
 
-  - it: lets Lemonade reach nothing, with or without models
-    template: networkpolicy.yaml
-    documentIndex: 0
-    set:
-      models: []
-    asserts:
-      - equal:
-          path: spec.policyTypes
-          value: [Ingress, Egress]
-      - notExists:
-          path: spec.egress
-
   - it: runs Lemonade offline, with the pins its pod checks before it registers each model
     template: configmap.yaml
     asserts:
@@ -922,13 +846,21 @@ tests:
           path: data["download.json"]
 
   - it: without the gateway, puts a failed pin check's last lines in its container's terminated message
-    template: deployment.yaml
     set:
       gateway.enabled: false
     asserts:
-      - equal:
+      - template: deployment.yaml
+        equal:
           path: spec.template.spec.initContainers[0].terminationMessagePolicy
           value: FallbackToLogsOnError
+      # makes no cluster-scoped object without the gateway, so a namespace admin installs with gateway.enabled=false alone
+      - template: pvc.yaml
+        hasDocuments:
+          count: 4
+      - template: pvc.yaml
+        notMatchRegex:
+          path: kind
+          pattern: AdmissionPolicy
 
   - it: starts each Lemonade of its pod with settings from values alone, on an emptyDir
     asserts:
@@ -947,8 +879,8 @@ tests:
                 echo "l8s: set kernel.yama.ptrace_scope to 1 or more on the host, with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it; at 0, one engine can read another's memory through ptrace"
                 exit 1
               fi
-              [ -e /var/lib/lemonade/builds/4d06e4786bf8af4b/l8s-installed ] ||
-                { echo "l8s: this revision's engine builds, key 4d06e4786bf8af4b, aren't on the models' volume; l8s logs download says why"; exit 1; }
+              [ -e /var/lib/lemonade/builds/4d57eb5f30a89a7e/l8s-installed ] ||
+                { echo "l8s: this revision's engine builds, key 4d57eb5f30a89a7e, aren't on the models' volume; l8s logs download says why"; exit 1; }
               exec lemond --host 0.0.0.0 --no-broadcast
         template: deployment.yaml
       - contains:
@@ -963,8 +895,9 @@ tests:
       deviceGroups: [992]
       backend: vulkan
     asserts:
-      - notExists:
+      - equal:
           path: spec.template.spec.containers[0].resources
+          value: {requests: {cpu: 250m, memory: 512Mi}}
         template: download.yaml
         documentIndex: 2
       - matchRegex:
@@ -1004,7 +937,7 @@ tests:
       devices: {amd.com/gpu: 1}
       deviceGroups: [992]
     kubernetesProvider: &running
-      scheme:
+      scheme: &nodeDeploymentScheme
         "v1/Node":
           gvr: {version: v1, resource: nodes}
           namespaced: false
@@ -1023,8 +956,9 @@ tests:
               metadata:
                 annotations: {checksum/builds: 078febcd74933751}
     asserts:
-      - notExists:
+      - equal:
           path: spec.template.spec.containers[0].resources
+          value: {requests: {cpu: 250m, memory: 512Mi}}
         template: download.yaml
         documentIndex: 2
       - notExists:
@@ -1043,17 +977,10 @@ tests:
           path: rules[2]
         template: scale.yaml
         documentIndex: 1
-
-  - it: on one host, fails a run rendered with Lemonade on its builds, as a rollback reuses, once those builds are gone, rather than leave Lemonade without them
-    template: download.yaml
-    documentIndex: 2
-    set:
-      image: example.com/lemonade-server:test
-      devices: {amd.com/gpu: 1}
-      deviceGroups: [992]
-    kubernetesProvider: *running
-    asserts:
-      - matchRegex:
+      # on one host, fails a run rendered with Lemonade on its builds, as a rollback reuses, once those builds are gone, rather than leave Lemonade without them
+      - documentIndex: 2
+        template: download.yaml
+        matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\nif \[ ! -e "\$LEMONADE_CACHE_DIR/l8s-installed" \]; then\n *echo "l8s: this revision''s engine builds, key 078febcd74933751, are no longer on the models'' volume, [^"]*Upgrade with this revision''s values instead, which installs them again\."\n *exit 1\nfi\n'
 
@@ -1080,30 +1007,22 @@ tests:
           value: lemonade-stop
         template: scale.yaml
         documentIndex: 4
-
-  - it: on one host, keeps the builds Lemonade's pod runs, and the newest other key whose download finished, and deletes the rest
-    template: download.yaml
-    documentIndex: 2
-    set:
-      image: example.com/lemonade-server:test
-      devices: {amd.com/gpu: 1}
-      deviceGroups: [992]
-      settings: {llamacpp: {vulkan_bin: b6500}}
-    kubernetesProvider: *running
-    asserts:
-      - matchRegex:
+      # on one host, keeps the builds Lemonade's pod runs, and the newest other key whose download finished, and deletes the rest
+      - documentIndex: 2
+        template: download.yaml
+        matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\nfinished=\$\( \{ ls -t /var/lib/lemonade/builds/\*/l8s-downloaded 2>/dev/null \| sed ''s\|/l8s-downloaded\$\|\|; s\|\.\*/\|\|''; ls -t /var/lib/lemonade/builds 2>/dev/null; \} \|\n  grep -vxF [0-9a-f]{16} \| head -n 1\)\nls /var/lib/lemonade/builds 2>/dev/null \| grep -vxF -e [0-9a-f]{16} -e 078febcd74933751 -e "\$finished" \|\n  while read -r old; do rm -rf "/var/lib/lemonade/builds/\$old"; done\n'
 
-  - it: labels the download Job with the revision whose hook it is, which l8s reads a failed upgrade's download by
+  - it: leaves the download Job's memory to a limit that's set, as Kubernetes makes it the request
     template: download.yaml
     documentIndex: 2
-    release:
-      revision: 7
+    set:
+      resources: {limits: {memory: 256Mi}}
     asserts:
       - equal:
-          path: metadata.labels["l8s.lemonade-server.ai/revision"]
-          value: "7"
+          path: spec.template.spec.containers[0].resources
+          value: {requests: {cpu: 250m}, limits: {memory: 256Mi}}
 
   - it: asks for no device in the download Job either with an empty devices map, which values in a custom resource keep where they drop a null
     template: download.yaml
@@ -1124,13 +1043,7 @@ tests:
       devices: {amd.com/gpu: 1}
       deviceGroups: [992]
     kubernetesProvider:
-      scheme:
-        "v1/Node":
-          gvr: {version: v1, resource: nodes}
-          namespaced: false
-        "apps/v1/Deployment":
-          gvr: {group: apps, version: v1, resource: deployments}
-          namespaced: true
+      scheme: *nodeDeploymentScheme
       objects:
         - kind: Node
           apiVersion: v1
@@ -1174,23 +1087,9 @@ tests:
           path: spec.template.metadata.annotations["checksum/builds"]
           value: 078febcd74933751
 
-  - it: makes no cluster-scoped object without the gateway, so a namespace admin installs with gateway.enabled=false alone
-    template: pvc.yaml
-    set:
-      gateway.enabled: false
-    asserts:
-      - hasDocuments:
-          count: 4
-      - notMatchRegex:
-          path: kind
-          pattern: AdmissionPolicy
-
   - it: on one host, makes the models' volume before an install's download, with the release's labels, which Helm then takes it over by, and with rights that go after the install's first hooks
     template: pvc.yaml
     asserts:
-      - isKind:
-          of: PersistentVolumeClaim
-        documentIndex: 0
       - equal:
           path: rules
           value:
@@ -1274,3 +1173,18 @@ tests:
           content:
             name: HOME
             value: /var/lib/lemonade
+
+  - it: without the gateway, lets helm test's pod alone reach Lemonade, on its port
+    template: networkpolicy.yaml
+    set:
+      gateway.enabled: false
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - podSelector:
+                    matchLabels: {app.kubernetes.io/name: l8s, app.kubernetes.io/instance: lemonade, app.kubernetes.io/component: test}
+              ports:
+                - port: http
+        documentSelector: {path: metadata.name, value: lemonade}

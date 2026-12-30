@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 262" width="840" height="262" role="img" aria-labelledby="t d">
+  <title id="t">What an install or upgrade does, on one host</title>
+  <desc id="d">An install or upgrade runs five steps. 1: Lemonade stops, draining its answers, only for new auto, rocm, cuda, or flm builds. 2: the download Job, fetching from the internet, downloads the models the volume lacks, installs new builds beside the running ones, and checks the pins. 3: Helm applies the release. 4: Lemonade restarts once, after a drain, if builds changed. 5: with the gateway, Lemonade's register container checks each model's pins, then registers it. On a first install with Helm 3, or with several hosts, the Job runs after Helm applies.</desc>
+  <defs>
+    <marker id="m-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#E6EDF3">
+    <rect width="840" height="262" rx="18" fill="#10151C"/>
+    <rect x="16" y="16" width="160" height="30" rx="15" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="96" y="36" font-weight="700" text-anchor="middle">install or upgrade</text>
+    <path d="M60 46 V84" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="200" y="16" width="176" height="48" rx="12" fill="#262D38" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="212" y="37" font-size="14" font-weight="700">The internet</text>
+    <text x="212" y="54" fill="#A1ABB6">Hugging Face, builds</text>
+    <rect x="16" y="88" width="152" height="110" rx="12" fill="#241B12" stroke="#F7A957" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="52" y="109" font-weight="700">Lemonade stops</text>
+    <text x="28" y="126" fill="#A1ABB6">only for new auto,</text>
+    <text x="28" y="143" fill="#A1ABB6">rocm, cuda, or flm</text>
+    <text x="28" y="160" fill="#A1ABB6">builds</text>
+    <circle cx="36" cy="104" r="10" fill="#7AA2F2"/>
+    <text x="36" y="108.5" font-size="12.5" font-weight="700" text-anchor="middle" fill="#10151C">1</text>
+    <rect x="179" y="88" width="152" height="110" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="215" y="109" font-weight="700">Download Job</text>
+    <text x="191" y="126" fill="#A1ABB6">missing models,</text>
+    <text x="191" y="143" fill="#A1ABB6">builds beside the</text>
+    <text x="191" y="160" fill="#A1ABB6">running ones, pins</text>
+    <circle cx="199" cy="104" r="10" fill="#7AA2F2"/>
+    <text x="199" y="108.5" font-size="12.5" font-weight="700" text-anchor="middle" fill="#10151C">2</text>
+    <path d="M168 143 H176" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="342" y="88" width="152" height="110" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="378" y="109" font-weight="700">Helm applies</text>
+    <text x="354" y="126" fill="#A1ABB6">the release</text>
+    <circle cx="362" cy="104" r="10" fill="#7AA2F2"/>
+    <text x="362" y="108.5" font-size="12.5" font-weight="700" text-anchor="middle" fill="#10151C">3</text>
+    <path d="M331 143 H339" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="505" y="88" width="152" height="110" rx="12" fill="#241B12" stroke="#F7A957" stroke-width="2" stroke-dasharray="5 4"/>
+    <text x="541" y="109" font-weight="700">Restart</text>
+    <text x="517" y="126" fill="#A1ABB6">Lemonade, once,</text>
+    <text x="517" y="143" fill="#A1ABB6">after a drain, if</text>
+    <text x="517" y="160" fill="#A1ABB6">builds changed</text>
+    <circle cx="525" cy="104" r="10" fill="#7AA2F2"/>
+    <text x="525" y="108.5" font-size="12.5" font-weight="700" text-anchor="middle" fill="#10151C">4</text>
+    <path d="M494 143 H502" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="668" y="88" width="152" height="110" rx="12" fill="#2B2412" stroke="#F2B51E" stroke-width="2"/>
+    <text x="704" y="109" font-weight="700">Register</text>
+    <text x="680" y="126" fill="#A1ABB6">checks each model's</text>
+    <text x="680" y="143" fill="#A1ABB6">pins, then registers</text>
+    <text x="680" y="160" fill="#A1ABB6">its engines</text>
+    <circle cx="688" cy="104" r="10" fill="#7AA2F2"/>
+    <text x="688" y="108.5" font-size="12.5" font-weight="700" text-anchor="middle" fill="#10151C">5</text>
+    <path d="M657 143 H665" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M253 64 V84" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="16" y="214" width="20" height="14" rx="4" fill="#241B12" stroke="#F7A957" stroke-width="1.5" stroke-dasharray="4 3"/>
+    <text x="44" y="226" font-size="12.5" fill="#A1ABB6">only when its condition holds</text>
+    <text x="16" y="250" font-size="12.5" fill="#A1ABB6">On a first install with Helm 3, or with several hosts, the Job runs after Helm applies.</text>
+  </g>
+</svg>

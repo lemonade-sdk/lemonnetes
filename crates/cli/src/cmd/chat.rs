@@ -1,0 +1,289 @@
+//! `l8s chat`: one question to a model through the gateway, with a saved key, as an app asks it.
+
+use std::sync::Arc;
+
+use http_body_util::{BodyExt, Full};
+use hyper::body::Bytes;
+use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HOST};
+use hyper::{Method, Request, Uri};
+use hyper_util::rt::TokioIo;
+use rustls_pki_types::ServerName;
+use serde_json::{Value, json};
+
+use crate::cmd::status::{app_url, gateway_certificates, saved_key, tls_config};
+use crate::config::Settings;
+
+/// The gateway at its URL, with the certificate to trust and a key.
+struct Gateway {
+    url: Uri,
+    ca: Vec<u8>,
+    key: String,
+}
+
+impl Gateway {
+    async fn of(settings: &Settings, user: Option<&str>) -> Result<Self, String> {
+        let key = saved_key(settings, user)?
+            .ok_or("no key to ask with: l8s key create --user <name> saves one, or set L8S_KEY")?;
+        let (url, forwarded) = app_url(settings).await?;
+        let ca = match &settings.ca {
+            Some(path) => std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?,
+            None => {
+                gateway_certificates(settings.client(false).await?, settings)
+                    .await?
+                    .0
+            }
+        };
+        let url: Uri = url.parse().map_err(|e| format!("{url}: {e}"))?;
+        if forwarded {
+            eprintln!("l8s: asking the gateway at {url}, which l8s forward serves");
+        }
+        Ok(Self { url, ca, key })
+    }
+
+    /// Sends `body`, or a GET without one, to `path` under the gateway's URL, and returns its
+    /// answer, refusing one that isn't a success with what the gateway said.
+    async fn send(
+        &self,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<hyper::Response<hyper::body::Incoming>, String> {
+        let host = self.url.host().ok_or("the gateway's URL has no host")?;
+        let port = self.url.port_u16().unwrap_or(443);
+        // An IPv6 address, as a URL holds it in brackets.
+        let address = host.trim_matches(['[', ']']);
+        let name = ServerName::try_from(address.to_owned()).map_err(|e| e.to_string())?;
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(tls_config(&self.ca)?));
+        let connected = async {
+            let tcp = tokio::net::TcpStream::connect((address, port)).await?;
+            connector.connect(name, tcp).await
+        };
+        let tls = tokio::time::timeout(std::time::Duration::from_secs(10), connected)
+            .await
+            .map_err(|_| format!("connecting to {}: no answer in 10 s", self.url))?
+            .map_err(|e| format!("connecting to {}: {e}", self.url))?;
+        let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(tls))
+            .await
+            .map_err(|e| e.to_string())?;
+        tokio::spawn(connection);
+        let request = Request::builder()
+            .method(if body.is_some() {
+                Method::POST
+            } else {
+                Method::GET
+            })
+            .uri(format!("{}{path}", self.url.path().trim_end_matches('/')))
+            .header(HOST, self.url.authority().map_or(host, |a| a.as_str()))
+            .header(AUTHORIZATION, format!("Bearer {}", self.key))
+            .header(CONTENT_TYPE, "application/json")
+            .body(Full::new(Bytes::from(
+                body.map_or_else(String::new, Value::to_string),
+            )))
+            .map_err(|e| e.to_string())?;
+        let answer = sender
+            .send_request(request)
+            .await
+            .map_err(|e| format!("asking {}{path}: {e}", self.url))?;
+        if answer.status().is_success() {
+            return Ok(answer);
+        }
+        let status = answer.status();
+        let said = answer
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| e.to_string())?;
+        Err(format!(
+            "the gateway answered {status}: {}",
+            String::from_utf8_lossy(&said.to_bytes()).trim()
+        ))
+    }
+
+    /// The models the key reaches, as the gateway lists them.
+    async fn models(&self) -> Result<Vec<String>, String> {
+        let answer = self.send("/models", None).await?;
+        let listed = answer
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| e.to_string())?;
+        let listed: Value =
+            serde_json::from_slice(&listed.to_bytes()).map_err(|e| e.to_string())?;
+        Ok(listed
+            .get("data")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|model| model.get("id").and_then(Value::as_str).map(str::to_owned))
+            .collect())
+    }
+}
+
+/// The server-sent events of a streamed answer, as its frames come.
+#[derive(Default)]
+struct Events {
+    pending: Vec<u8>,
+}
+
+impl Events {
+    /// The answer's text in `data`'s complete events, and the error one of them sent, if any.
+    fn take(&mut self, data: &[u8]) -> (String, Option<String>) {
+        let mut text = String::new();
+        self.pending.extend_from_slice(data);
+        while let Some(end) = self.pending.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = self.pending.drain(..=end).collect();
+            let Some(event) = String::from_utf8_lossy(&line)
+                .trim()
+                .strip_prefix("data:")
+                .and_then(|event| serde_json::from_str::<Value>(event.trim()).ok())
+            else {
+                continue;
+            };
+            if let Some(error) = event.get("error").filter(|error| !error.is_null()) {
+                let said = error.get("message").and_then(Value::as_str);
+                let said = said.map_or_else(|| error.to_string(), str::to_owned);
+                return (
+                    text,
+                    Some(format!("the model's answer ended in an error: {said}")),
+                );
+            }
+            if let Some(piece) = event
+                .pointer("/choices/0/delta/content")
+                .and_then(Value::as_str)
+            {
+                text.push_str(piece);
+            }
+        }
+        (text, None)
+    }
+}
+
+/// Prints the models `user`'s key reaches with `list`, or asks `model`, else the first the key
+/// reaches, `text`, and prints the answer as it streams.
+pub async fn chat(
+    settings: &Settings,
+    user: Option<&str>,
+    model: Option<String>,
+    list: bool,
+    text: Option<String>,
+) -> Result<(), String> {
+    let gateway = Gateway::of(settings, user).await?;
+    if list {
+        for model in gateway.models().await? {
+            outln!("{model}");
+        }
+        return Ok(());
+    }
+    let text = text.ok_or("say what to ask, such as l8s chat \"Hello\"")?;
+    let model = match model {
+        Some(model) => model,
+        None => gateway.models().await?.into_iter().next().ok_or(
+            "this key reaches no model yet: l8s status says which engines serve which tags",
+        )?,
+    };
+    let body =
+        json!({"model": model, "stream": true, "messages": [{"role": "user", "content": text}]});
+    let mut answer = gateway
+        .send("/chat/completions", Some(&body))
+        .await?
+        .into_body();
+    let mut events = Events::default();
+    while let Some(frame) = answer.frame().await {
+        let frame = frame.map_err(|e| e.to_string())?;
+        if let Some(data) = frame.data_ref() {
+            let (text, error) = events.take(data);
+            out!("{text}");
+            if let Some(error) = error {
+                outln!();
+                return Err(error);
+            }
+        }
+    }
+    outln!();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_gateway_that_takes_the_connection_but_never_answers_tls_is_named_within_seconds() {
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Takes each connection and holds it open, saying nothing.
+        let silent = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((tcp, _)) = listener.accept().await {
+                held.push(tcp);
+            }
+        });
+        let gateway = Gateway {
+            url: format!("https://127.0.0.1:{port}/v1").parse().unwrap(),
+            ca: include_bytes!("../../tests/fixtures/gateway.pem").to_vec(),
+            key: "l8s-example".to_owned(),
+        };
+        let asked = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            gateway.send("/models", None),
+        )
+        .await;
+        silent.abort();
+        let Ok(Err(refused)) = asked else {
+            panic!("reached it, or still waiting after 30 s");
+        };
+        assert!(refused.contains("no answer in 10 s"), "{refused}");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_gateway_at_an_ipv6_address_is_reached_there() {
+        let Ok(listener) = tokio::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)).await
+        else {
+            return;
+        };
+        let port = listener.local_addr().unwrap().port();
+        let gateway = Gateway {
+            url: format!("https://[::1]:{port}/v1").parse().unwrap(),
+            ca: include_bytes!("../../tests/fixtures/gateway.pem").to_vec(),
+            key: "l8s-example".to_owned(),
+        };
+        // The gateway's half: take the connection, then close it, which fails the TLS handshake.
+        let accepted = tokio::spawn(async move { listener.accept().await.is_ok() });
+        let asked = gateway.send("/models", None).await;
+        assert!(asked.is_err());
+        let reached = tokio::time::timeout(std::time::Duration::from_secs(5), accepted).await;
+        assert!(matches!(reached, Ok(Ok(true))), "{:?}", asked.err());
+    }
+
+    #[test]
+    fn a_character_split_across_two_frames_prints_whole() {
+        let line = "data: {\"choices\":[{\"delta\":{\"content\":\"na\u{ef}ve \u{1f34b}\"}}]}\n\n";
+        let bytes = line.as_bytes();
+        let split = line.find('\u{ef}').unwrap() + 1;
+        let mut events = Events::default();
+        let (mut printed, _) = events.take(&bytes[..split]);
+        printed.push_str(&events.take(&bytes[split..]).0);
+        assert_eq!(printed, "na\u{ef}ve \u{1f34b}");
+    }
+
+    #[test]
+    fn a_chunk_whose_error_is_null_is_part_of_the_answer() {
+        let mut events = Events::default();
+        let answer = "data: {\"error\":null,\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\n";
+        assert_eq!(events.take(answer.as_bytes()), ("4".to_owned(), None));
+    }
+
+    #[test]
+    fn an_error_the_stream_sends_after_a_200_fails_the_chat_with_its_message() {
+        let mut events = Events::default();
+        let answer = "data: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\ndata: {\"error\":{\"code\":503,\"message\":\"server is shutting down\",\"type\":\"unavailable_error\"}}\n\ndata: [DONE]\n\n";
+        assert_eq!(
+            events.take(answer.as_bytes()),
+            (
+                "4".to_owned(),
+                Some("the model's answer ended in an error: server is shutting down".to_owned())
+            )
+        );
+    }
+}
