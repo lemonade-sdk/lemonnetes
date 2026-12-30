@@ -1076,15 +1076,15 @@ impl Removals {
         let upgrade = plan
             .upgrade()
             .ok_or("the plan has no one helm upgrade of the release")?;
-        let (program, args) = upgrade.argv.split_first().ok_or("no helm")?;
+        let dry_run = Fits::before(upgrade, None).dry_run;
+        let (program, args) = dry_run.argv.split_first().ok_or("no helm")?;
         let output = Command::new(program)
             .args(args)
-            .args(["--dry-run=server", "--output", "json"])
             .output()
             .map_err(|e| format!("{program}: {e}"))?;
         if !output.status.success() {
             return Err(format!(
-                "{upgrade} --dry-run=server failed: {}",
+                "{dry_run} failed: {}",
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
         }

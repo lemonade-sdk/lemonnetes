@@ -337,7 +337,8 @@
       "type": "boolean"
     },
     "toolsReplacedByL8s": {
-      "type": "boolean"
+      "type": "boolean",
+      "default": false
     },
     "hostKinds": {
       "type": ["object", "null"],
