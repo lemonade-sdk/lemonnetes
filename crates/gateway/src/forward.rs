@@ -341,7 +341,7 @@ impl Gateway {
             Refusal::new(StatusCode::BAD_GATEWAY, code, message).audited()
         };
         let failed = |_| unreachable("engine_unreachable", "the model's engine didn't answer");
-        let late = |_| Refusal {
+        let late = || Refusal {
             status: StatusCode::GATEWAY_TIMEOUT,
             ..unreachable("engine_timeout", "the model's engine didn't answer in time")
         };
@@ -349,7 +349,7 @@ impl Gateway {
         if !engine.replica {
             let response = tokio::time::timeout(self.config.headers_timeout, asked)
                 .await
-                .map_err(late)?
+                .map_err(|_| late())?
                 .map_err(failed)?;
             return Ok((response.map(BodyExt::boxed), Some(slot)));
         }
@@ -360,8 +360,8 @@ impl Gateway {
             let _slot = slot;
             let (parts, mut incoming) = match tokio::time::timeout(headers, asked).await {
                 Ok(Ok(response)) => response.into_parts(),
-                Ok(Err(error)) => return drop(told.send(Err(error))),
-                Err(_) => return,
+                Ok(Err(error)) => return drop(told.send(Err(Some(error)))),
+                Err(_) => return drop(told.send(Err(None))),
             };
             // A replica cancels a stream whose connection closes, but goes on with an answer it isn't streaming.
             let streamed = parts
@@ -372,12 +372,22 @@ impl Gateway {
             let (frames, mut read) = tokio::sync::mpsc::channel(1);
             let body = http_body_util::StreamBody::new(futures::stream::poll_fn(move |cx| read.poll_recv(cx)));
             drop(told.send(Ok(Response::from_parts(parts, body.boxed()))));
+            // While its client reads, the client's own idle timeout cuts a silent answer, so it ends
+            // as cut, not whole; once no one reads, this task's ends it.
+            let mut silent = tokio::time::Instant::now() + idle;
             loop {
                 let frame = tokio::select! {
-                    frame = tokio::time::timeout(idle, incoming.frame()) => frame,
-                    () = frames.closed(), if streamed => return,
+                    frame = incoming.frame() => frame,
+                    () = frames.closed(), if !frames.is_closed() => {
+                        if streamed {
+                            return;
+                        }
+                        continue;
+                    }
+                    () = tokio::time::sleep_until(silent), if frames.is_closed() => return,
                 };
-                let Ok(Some(frame)) = frame else { return };
+                let Some(frame) = frame else { return };
+                silent = tokio::time::Instant::now() + idle;
                 let failed = frame.is_err();
                 if !frames.is_closed() {
                     drop(frames.send(frame).await);
@@ -387,11 +397,12 @@ impl Gateway {
                 }
             }
         });
-        let response = tokio::time::timeout(self.config.headers_timeout, answer)
+        // The task says whether the headers timeout ended it, so the refusal never depends on
+        // which of two clocks fired first.
+        let response = answer
             .await
-            .map_err(late)?
             .map_err(|_| unreachable("engine_unreachable", "the model's engine didn't answer"))?
-            .map_err(failed)?;
+            .map_err(|error| error.map_or_else(late, failed))?;
         Ok((response, None))
     }
 }

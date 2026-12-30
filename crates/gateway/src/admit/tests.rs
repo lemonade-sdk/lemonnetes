@@ -1047,6 +1047,28 @@ async fn a_replica_silent_mid_answer_not_streamed_gives_its_slot_back_at_the_idl
 }
 
 #[tokio::test]
+async fn a_replica_answer_cut_by_the_idle_timeout_is_refused_as_cut_not_passed_on_as_whole() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(Config {
+        idle_timeout: Duration::from_millis(200),
+        ..config()
+    });
+    let call = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let mut stalled = engine.take().await;
+    let head = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+        ANSWER.len()
+    );
+    stalled.socket.write_all(head.as_bytes()).await.unwrap();
+    stalled.socket.write_all(&ANSWER.as_bytes()[..10]).await.unwrap();
+    let response = call.await.unwrap().unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(refusal_code(response).await, "engine_answer_truncated");
+    drop(stalled);
+}
+
+#[tokio::test]
 async fn a_replica_silent_mid_answer_gives_its_slot_back_at_the_idle_timeout() {
     let (mut world, engine) = World::alice();
     as_replica(&mut world, &engine, 1, &[PATH]);
