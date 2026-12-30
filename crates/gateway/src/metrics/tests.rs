@@ -274,3 +274,37 @@ fn an_engine_gone_with_its_leases_stops_reporting_them() {
         "{after}"
     );
 }
+
+#[test]
+fn scrapes_at_once_each_report_every_engines_leases() {
+    let metrics = Metrics::default();
+    let leased = EngineLoad {
+        name: "engine-finance",
+        tags: None,
+        slots: Some(PARALLEL),
+        running: 0,
+        waiting: 0,
+        leases: 1,
+        longest_wait: Duration::ZERO,
+    };
+    let sample = r#"l8s_gateway_engine_leases{engine="engine-finance"} 1"#;
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for _ in 0..500 {
+                    let text = metrics.encode(&Scrape {
+                        engines: std::slice::from_ref(&leased),
+                        engines_known: true,
+                        users: Some(0),
+                        sessions: Some(0),
+                        control_current: true,
+                        certificate_expires: None,
+                        bodies_held: 0,
+                        body_budget: 0,
+                    });
+                    assert!(text.lines().any(|line| line == sample), "{text}");
+                }
+            });
+        }
+    });
+}

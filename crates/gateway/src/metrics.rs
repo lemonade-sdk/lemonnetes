@@ -118,6 +118,8 @@ pub struct Metrics {
     engine_requests: Family<Engine, Gauge>,
     engine_slots: Family<EngineName, Gauge>,
     engine_leases: Family<EngineName, Gauge>,
+    /// Held while a scrape updates and encodes, as each clears the leases' family first.
+    scraping: Mutex<()>,
     reprefills: Family<EngineName, Counter>,
     /// The engines `engine_slots` reports.
     slotted: Mutex<BTreeSet<String>>,
@@ -149,6 +151,7 @@ impl Default for Metrics {
             engine_requests: Family::default(),
             engine_slots: Family::default(),
             engine_leases: Family::default(),
+            scraping: Mutex::default(),
             reprefills: Family::default(),
             slotted: Mutex::default(),
             engine_wait: Family::new_with_constructor(|| Histogram::new(ENGINE_WAIT_BUCKETS)),
@@ -360,6 +363,7 @@ impl Metrics {
             bodies_held,
             body_budget,
         } = *scrape;
+        let _scraping = self.scraping.lock();
         for route in Route::ALL {
             drop(self.duration.get_or_create(&RouteName { route: route.as_str() }));
         }
