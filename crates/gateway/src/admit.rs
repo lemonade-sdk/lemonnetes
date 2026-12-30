@@ -55,10 +55,7 @@ impl Sticky {
             let Some((oldest, at)) = self.uses.pop_front() else {
                 break;
             };
-            if self
-                .engines
-                .get(&oldest)
-                .is_some_and(|(_, last)| *last == at)
+            if self.engines.get(&oldest).is_some_and(|(_, last)| *last == at)
                 && let Some((deployment, _)) = self.engines.remove(&oldest)
             {
                 self.leave(&deployment);
@@ -100,10 +97,7 @@ impl Waits {
     }
 
     pub(crate) fn longest(&self, now: Instant) -> Duration {
-        self.waiting
-            .keys()
-            .next()
-            .map_or(Duration::ZERO, |began| now - *began)
+        self.waiting.keys().next().map_or(Duration::ZERO, |began| now - *began)
     }
 }
 
@@ -125,11 +119,7 @@ impl<'a> Waiting<'a> {
             .waiting
             .entry(began)
             .or_default() += 1;
-        Self {
-            gateway,
-            engine,
-            began,
-        }
+        Self { gateway, engine, began }
     }
 }
 
@@ -138,9 +128,7 @@ impl Drop for Waiting<'_> {
         if let Some(waits) = self.gateway.waits.lock().get_mut(self.engine) {
             waits.end(self.began);
         }
-        self.gateway
-            .metrics
-            .engine_wait(self.engine, self.began.elapsed());
+        self.gateway.metrics.engine_wait(self.engine, self.began.elapsed());
     }
 }
 
@@ -183,15 +171,11 @@ impl Gateway {
                 sticky.engine(session).cloned(),
                 candidates
                     .iter()
-                    .filter_map(|c| {
-                        Some((c.deployment.as_str(), *sticky.sessions.get(&c.deployment)?))
-                    })
+                    .filter_map(|c| Some((c.deployment.as_str(), *sticky.sessions.get(&c.deployment)?)))
                     .collect(),
             )
         };
-        let room = self
-            .queue
-            .room(candidates.iter().map(|c| c.deployment.as_str()), class);
+        let room = self.queue.room(candidates.iter().map(|c| c.deployment.as_str()), class);
         let room = |deployment: &str| room.get(deployment).copied().unwrap_or_default();
         let none_free = candidates.iter().all(|c| room(&c.deployment).0 == 0);
         candidates
@@ -217,13 +201,7 @@ impl Gateway {
     /// A ticket for a slot of the session's last engine if `choose` picks it and it still has room
     /// as the request joins, or else of any of `candidates`, preferred in the order it picks them,
     /// at `turn` if the request had one.
-    fn admit(
-        &self,
-        session: &str,
-        class: Class,
-        candidates: &[Candidate],
-        turn: Option<Turn>,
-    ) -> Placed {
+    fn admit(&self, session: &str, class: Class, candidates: &[Candidate], turn: Option<Turn>) -> Placed {
         if candidates.is_empty() {
             return Placed::Nowhere;
         }
@@ -246,9 +224,7 @@ impl Gateway {
     }
 
     pub(crate) fn remember(&self, session: String, deployment: String) {
-        self.sticky
-            .lock()
-            .remember(session, deployment, STICKY_SESSIONS);
+        self.sticky.lock().remember(session, deployment, STICKY_SESSIONS);
     }
 
     pub(crate) async fn open_held(
@@ -279,12 +255,7 @@ impl Gateway {
             // First, so its engine's replacement goes to whoever waited longest; but not for a
             // refusal of this key alone, as for its closed key, which says nothing of the engines.
             if let Ok(ready) = &read {
-                ticket.serve(
-                    &ready
-                        .iter()
-                        .map(|c| c.deployment.as_str())
-                        .collect::<Vec<_>>(),
-                );
+                ticket.serve(&ready.iter().map(|c| c.deployment.as_str()).collect::<Vec<_>>());
             }
             let ready = read.unwrap_or_default();
             if !ready.iter().any(|c| c.deployment == ticket.home()) {
@@ -326,12 +297,7 @@ impl Gateway {
         }
     }
 
-    async fn reread(
-        &self,
-        key: &KeyHash,
-        model: &Name,
-        until: Instant,
-    ) -> Result<Vec<Candidate>, Refusal> {
+    async fn reread(&self, key: &KeyHash, model: &Name, until: Instant) -> Result<Vec<Candidate>, Refusal> {
         match tokio::time::timeout_at(until, self.ready_held(key, model)).await {
             Ok(Ok(ready)) => Ok(ready),
             Ok(Err(reply)) => Err(reply.into()),
@@ -363,8 +329,7 @@ impl Gateway {
         opened: &mut RequestOpened,
         guard: Opened,
     ) -> Result<Dispatched, Refusal> {
-        let busy =
-            |message: String| Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "engine_busy", message);
+        let busy = |message: String| Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "engine_busy", message);
         let until = Instant::now() + self.config.slot_wait;
         let mut room = None;
         let mut turn = None;
@@ -375,12 +340,7 @@ impl Gateway {
             }
             // Before the candidates are read, so no change after they are goes unseen.
             let changes = self.control.updates();
-            let mut ticket = match self.admit(
-                &opened.session,
-                caller.class,
-                &opened.candidates,
-                turn,
-            ) {
+            let mut ticket = match self.admit(&opened.session, caller.class, &opened.candidates, turn) {
                 Placed::Nowhere => return Err(guard.refuse(Refusal::not_ready())),
                 Placed::Busy => {
                     return Err(guard.refuse(busy(format!(
@@ -399,7 +359,9 @@ impl Gateway {
                 if room.is_none() {
                     room = self.waiting_room(caller.tags, bytes);
                     if room.is_none() {
-                        return Err(guard.refuse(busy("too many requests are queued for this label's engines; try again shortly".to_owned())));
+                        return Err(guard.refuse(busy(
+                            "too many requests are queued for this label's engines; try again shortly".to_owned(),
+                        )));
                     }
                 }
                 self.slot(key, model, &mut ticket, until, changes).await
@@ -423,15 +385,10 @@ impl Gateway {
             // The engine as dispatch authorized it, which may have changed since the request opened.
             match self.control.dispatch(key, guard.request, &deployment) {
                 Ok(engine) => {
-                    return Ok(Dispatched {
-                        guard,
-                        engine,
-                        slot,
-                    });
+                    return Ok(Dispatched { guard, engine, slot });
                 }
                 Err(ErrorReply {
-                    denial: Some(denial),
-                    ..
+                    denial: Some(denial), ..
                 }) if denial.engine_unavailable() => {
                     drop(slot);
                     opened.candidates = match self.reread(key, model, until).await {

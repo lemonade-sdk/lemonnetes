@@ -59,14 +59,9 @@ fn main() -> ExitCode {
     }
     // Lossless: a stalled log pipe makes writers wait once the buffer is full, but drops no audit
     // line; until then, workers never block on it while control holds its lock.
-    let (writer, flush) = NonBlockingBuilder::default()
-        .lossy(false)
-        .finish(std::io::stdout());
+    let (writer, flush) = NonBlockingBuilder::default().lossy(false).finish(std::io::stdout());
     gateway::log(writer).init();
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
+    let runtime = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {
             tracing::error!(%error, "the gateway couldn't start");
@@ -157,12 +152,8 @@ async fn run() -> Result<(), String> {
     let gateway = Arc::new(Gateway::new(control, settings.gateway));
     tokio::spawn(certificate.clone().watch());
     tokio::spawn(gateway.clone().preload());
-    let listener = TcpListener::bind(LISTEN)
-        .await
-        .map_err(|e| format!("{LISTEN}: {e}"))?;
-    let health = TcpListener::bind(HEALTH)
-        .await
-        .map_err(|e| format!("{HEALTH}: {e}"))?;
+    let listener = TcpListener::bind(LISTEN).await.map_err(|e| format!("{LISTEN}: {e}"))?;
+    let health = TcpListener::bind(HEALTH).await.map_err(|e| format!("{HEALTH}: {e}"))?;
     let metrics = TcpListener::bind(METRICS)
         .await
         .map_err(|e| format!("{METRICS}: {e}"))?;
@@ -211,10 +202,7 @@ async fn run() -> Result<(), String> {
     }
     drop(listener);
     writer.stop_writing();
-    if tokio::time::timeout(settings.drain, graceful.shutdown())
-        .await
-        .is_err()
-    {
+    if tokio::time::timeout(settings.drain, graceful.shutdown()).await.is_err() {
         tracing::warn!("stopped with answers still streaming");
     }
     Ok(())

@@ -4,9 +4,7 @@
 
 mod common;
 
-use common::{
-    Captured, DEPLOYMENT, MODEL, NODE, World, denial, key_hash, name, put, remove, session, user,
-};
+use common::{Captured, DEPLOYMENT, MODEL, NODE, World, denial, key_hash, name, put, remove, session, user};
 use control::crd::Class;
 use control::policy::Denial;
 use control::{Answer, TraceId};
@@ -25,10 +23,7 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
     };
     let opened = open("key-a", Some(MODEL), Class::Agent).unwrap();
     let after_open = captured.audit();
-    assert_eq!(
-        after_open[0]["l8s.class"], "agent",
-        "the class it's served as"
-    );
+    assert_eq!(after_open[0]["l8s.class"], "agent", "the class it's served as");
     world
         .control
         .dispatch(&key_hash("key-a"), opened.request, &name(DEPLOYMENT))
@@ -49,11 +44,7 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
     let bob = user("bob", &["finance"]);
     remove(&mut world.sessions, session("key-b", &bob, &["finance"]));
     assert_eq!(
-        denial(
-            world
-                .control
-                .complete_request(&key_hash("key-b"), bobs, Answer::Held)
-        ),
+        denial(world.control.complete_request(&key_hash("key-b"), bobs, Answer::Held)),
         Denial::SessionClosed
     );
     let after_end = captured.audit();
@@ -66,11 +57,7 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
         &after_end,
     ]
     .map(Vec::len);
-    assert_eq!(
-        counts,
-        [1, 2, 3, 4, 7],
-        "each line is written before its reply"
-    );
+    assert_eq!(counts, [1, 2, 3, 4, 7], "each line is written before its reply");
     let granted = &after_complete[1];
     let alice = user("alice", &[]).uid().unwrap();
     for (field, value) in [
@@ -89,10 +76,7 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
     assert_eq!(granted["l8s.request"], opened.request);
     assert_eq!(after_complete[2]["l8s.action"], "request_completed");
     assert_eq!(after_complete[2]["l8s.answer"], "delivered");
-    assert!(matches!(
-        denial(refused),
-        Denial::NoDeploymentForLabel { .. }
-    ));
+    assert!(matches!(denial(refused), Denial::NoDeploymentForLabel { .. }));
     assert_eq!(after_refusal[3]["l8s.decision"], "forbid");
     assert_eq!(after_refusal[3]["l8s.reason"], "no_deployment_for_label");
     let ended = &after_end[6];
@@ -118,10 +102,7 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
 
 /// An answer sent as it came, as a stream's is, whose session closed before its end: refused, but
 /// delivered.
-fn a_sent_answer_ending_after_its_session_closed_is_audited_as_delivered(
-    world: &mut World,
-    captured: &Captured,
-) {
+fn a_sent_answer_ending_after_its_session_closed_is_audited_as_delivered(world: &mut World, captured: &Captured) {
     let streamed = world
         .control
         .open_request(
@@ -159,15 +140,9 @@ fn a_sent_answer_ending_after_its_session_closed_is_audited_as_delivered(
     }
 }
 
-fn a_label_is_audited_as_its_tags_sorted_and_joined_by_commas(
-    world: &mut World,
-    captured: &Captured,
-) {
+fn a_label_is_audited_as_its_tags_sorted_and_joined_by_commas(world: &mut World, captured: &Captured) {
     let alice = user("alice", &["finance", "legal"]);
-    put(
-        &mut world.sessions,
-        session("key-c", &alice, &["legal", "finance"]),
-    );
+    put(&mut world.sessions, session("key-c", &alice, &["legal", "finance"]));
     let _refused = world.control.open_request(
         &key_hash("key-c"),
         TraceId::random(),

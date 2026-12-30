@@ -3,15 +3,8 @@
 use std::process::{Command, Stdio};
 
 fn l8s(args: &[&str]) -> String {
-    let output = Command::new(env!("CARGO_BIN_EXE_l8s"))
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let output = Command::new(env!("CARGO_BIN_EXE_l8s")).args(args).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap()
 }
 
@@ -28,8 +21,7 @@ fn each_shell_completes_the_subcommands() {
 #[cfg(unix)]
 #[test]
 fn bash_parses_its_completions() {
-    let script =
-        std::env::temp_dir().join(format!("l8s-test-completions-{}.bash", std::process::id()));
+    let script = std::env::temp_dir().join(format!("l8s-test-completions-{}.bash", std::process::id()));
     std::fs::write(&script, l8s(&["completions", "bash"])).unwrap();
     let output = Command::new("bash")
         .arg("-c")
@@ -39,11 +31,7 @@ fn bash_parses_its_completions() {
         .output()
         .unwrap();
     std::fs::remove_file(&script).unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert!(String::from_utf8_lossy(&output.stdout).ends_with(" l8s\n"));
 }
 
@@ -108,16 +96,8 @@ fn a_closed_pipe_ends_the_completions_quietly() {
 #[test]
 fn each_command_shows_the_global_flags_that_act_there() {
     for (args, shown, hidden) in [
-        (
-            &["completions"][..],
-            &[][..],
-            &["--namespace", "--dry-run"][..],
-        ),
-        (
-            &["join"],
-            &["--kubeconfig", "--dry-run"],
-            &["--namespace", "--context"],
-        ),
+        (&["completions"][..], &[][..], &["--namespace", "--dry-run"][..]),
+        (&["join"], &["--kubeconfig", "--dry-run"], &["--namespace", "--context"]),
         (&["status"], &["--namespace"], &["--dry-run"]),
         (&["models", "catalog"], &["--namespace"], &["--dry-run"]),
         (&["key", "list"], &["--namespace"], &["--dry-run"]),
@@ -136,16 +116,10 @@ fn each_command_shows_the_global_flags_that_act_there() {
 #[test]
 fn a_typo_gets_the_command_or_flag_it_meant() {
     for (args, tip) in [
-        (
-            &["install", "--modl", "x"][..],
-            "a similar argument exists: '--model'",
-        ),
+        (&["install", "--modl", "x"][..], "a similar argument exists: '--model'"),
         (&["key", "closs"], "a similar subcommand exists: 'close'"),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_l8s"))
-            .args(args)
-            .output()
-            .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_l8s")).args(args).output().unwrap();
         let said = String::from_utf8_lossy(&output.stderr);
         assert!(said.contains(tip), "{args:?}: {said}");
     }
@@ -154,10 +128,7 @@ fn a_typo_gets_the_command_or_flag_it_meant() {
 #[test]
 fn uninstall_s_summary_says_what_it_removes_on_linux() {
     let help = l8s(&["--help"]);
-    let line = help
-        .lines()
-        .find(|l| l.trim_start().starts_with("uninstall "))
-        .unwrap();
+    let line = help.lines().find(|l| l.trim_start().starts_with("uninstall ")).unwrap();
     assert!(
         line.contains("on Linux, also the K3s l8s set up, with its models, Users, and keys"),
         "{line}"
@@ -166,18 +137,13 @@ fn uninstall_s_summary_says_what_it_removes_on_linux() {
 
 #[test]
 fn a_closed_pipe_or_a_full_disk_ends_without_a_panic() {
-    let chart =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
+    let chart = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
     let catalog = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_l8s"));
         command.args(["models", "catalog", "--chart", chart.to_str().unwrap()]);
         command
     };
-    let mut child = catalog()
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
+    let mut child = catalog().stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     drop(child.stdout.take());
     let closed = child.wait_with_output().unwrap();
     let stderr = String::from_utf8_lossy(&closed.stderr);
@@ -190,20 +156,14 @@ fn a_closed_pipe_or_a_full_disk_ends_without_a_panic() {
             .unwrap();
         let stderr = String::from_utf8_lossy(&full.stderr);
         assert_eq!(full.status.code(), Some(1), "{stderr}");
-        assert!(
-            stderr.starts_with("l8s: printing to standard output: "),
-            "{stderr}"
-        );
+        assert!(stderr.starts_with("l8s: printing to standard output: "), "{stderr}");
     }
 }
 
 #[test]
 fn help_leads_newcomers_with_examples_and_the_person_before_the_operator() {
     for (args, example) in [
-        (
-            &["install", "--help"][..],
-            "l8s install --model Qwen3-0.6B-GGUF",
-        ),
+        (&["install", "--help"][..], "l8s install --model Qwen3-0.6B-GGUF"),
         (
             &["key", "create", "--help"],
             "l8s key create --user alice --label legal",
@@ -211,14 +171,8 @@ fn help_leads_newcomers_with_examples_and_the_person_before_the_operator() {
         (&["env", "--help"], r#"eval "$(l8s env --user alice)""#),
     ] {
         let help = l8s(args);
-        assert!(
-            help.contains("Examples:") && help.contains(example),
-            "{args:?}: {help}"
-        );
+        assert!(help.contains("Examples:") && help.contains(example), "{args:?}: {help}");
     }
     let help = l8s(&["key", "create", "--help"]);
-    assert!(
-        help.find("--user").unwrap() < help.find("--as ").unwrap(),
-        "{help}"
-    );
+    assert!(help.find("--user").unwrap() < help.find("--as ").unwrap(), "{help}");
 }

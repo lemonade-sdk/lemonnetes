@@ -62,11 +62,7 @@ fn dry_run(dir: &Path, args: &[&str], proxy: Option<&str>) -> String {
         command.env("HTTPS_PROXY", proxy);
     }
     let output = command.output().unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap()
 }
 
@@ -103,13 +99,7 @@ fn join(dir: &Path, flags: &[&str], proxy: Option<&str>) -> String {
         .to_string(),
     )
     .unwrap();
-    let mut args = vec![
-        "join",
-        "--name",
-        "host-2",
-        "--token-file",
-        token.to_str().unwrap(),
-    ];
+    let mut args = vec!["join", "--name", "host-2", "--token-file", token.to_str().unwrap()];
     args.extend(flags);
     dry_run(dir, &args, proxy)
 }
@@ -203,13 +193,7 @@ fn join_takes_no_panic_reboot() {
 fn install_takes_no_gpu_isolation() {
     let dir = scratch("install-gpu-isolation");
     let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
-    let args = [
-        "install",
-        "--no-k3s",
-        "--cpu",
-        "--chart",
-        chart.to_str().unwrap(),
-    ];
+    let args = ["install", "--no-k3s", "--cpu", "--chart", chart.to_str().unwrap()];
     dry_run(&dir, &args, None);
     let refused = Command::new(env!("CARGO_BIN_EXE_l8s"))
         .args(args)
@@ -236,11 +220,7 @@ fn install_passes_the_shell_s_proxy_to_k3s_and_the_chart() {
     assert_chart_proxied(&plan);
     if runs_here("systemd", Path::new(SYSTEMD).exists()) {
         // The registry's host, which K3s reaches directly, as a joined host does the server.
-        let plan = install(
-            &dir,
-            &["--registry-host", "server.example.lan"],
-            Some(PROXY),
-        );
+        let plan = install(&dir, &["--registry-host", "server.example.lan"], Some(PROXY));
         assert_k3s_proxied(&plan, &format!("{PROXY_SHOWN},server.example.lan"));
         assert_chart_proxied(&plan);
         let plan = install(&dir, &[], None);
@@ -273,11 +253,7 @@ fn a_first_install_with_no_model_serves_the_default() {
     }
     let dir = scratch("install-default");
     let chart = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/chart/lemonnetes");
-    let plan = dry_run(
-        &dir,
-        &["install", "--cpu", "--chart", chart.to_str().unwrap()],
-        None,
-    );
+    let plan = dry_run(&dir, &["install", "--cpu", "--chart", chart.to_str().unwrap()], None);
     assert!(
         plan.contains(r#"--set-json 'models=["Qwen3-4B-Instruct-2507-GGUF"]'"#),
         "{plan}"

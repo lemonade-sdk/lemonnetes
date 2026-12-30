@@ -12,10 +12,7 @@ use serde_json::json;
 const POLL: Duration = Duration::from_secs(1);
 
 pub fn run(command: &str, args: &[String]) -> ExitCode {
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime,
         Err(error) => {
             println!("l8s: {command} couldn't start: {error}");
@@ -52,11 +49,7 @@ pub fn run(command: &str, args: &[String]) -> ExitCode {
 /// Waits for terminating pods too, which the status counts only with the
 /// `DeploymentReplicaSetTerminatingReplicas` feature gate. A Deployment that isn't there yet, as for
 /// a host an upgrade adds or a tool that runs Helm's hooks before its resources, has nothing to stop.
-pub async fn stop(
-    client: Client,
-    namespace: &str,
-    names: &[String],
-) -> Result<Vec<String>, String> {
+pub async fn stop(client: Client, namespace: &str, names: &[String]) -> Result<Vec<String>, String> {
     let deployments: Api<Deployment> = Api::namespaced(client.clone(), namespace);
     let pods: Api<Pod> = Api::namespaced(client, namespace);
     let mut lines = Vec::new();
@@ -103,11 +96,7 @@ pub async fn stop(
     Ok(lines)
 }
 
-pub async fn start(
-    client: Client,
-    namespace: &str,
-    names: &[String],
-) -> Result<Vec<String>, String> {
+pub async fn start(client: Client, namespace: &str, names: &[String]) -> Result<Vec<String>, String> {
     let deployments: Api<Deployment> = Api::namespaced(client, namespace);
     for name in names {
         deployments
@@ -123,8 +112,7 @@ pub async fn start(
 }
 
 pub async fn volume(client: Client, namespace: &str, claim: &str) -> Result<Vec<String>, String> {
-    let claim: PersistentVolumeClaim =
-        serde_json::from_str(claim).map_err(|e| format!("CLAIM: {e}"))?;
+    let claim: PersistentVolumeClaim = serde_json::from_str(claim).map_err(|e| format!("CLAIM: {e}"))?;
     let name = claim.metadata.name.clone().unwrap_or_default();
     let made = Api::<PersistentVolumeClaim>::namespaced(client, namespace)
         .create(&PostParams::default(), &claim)
@@ -158,9 +146,7 @@ fn scaled_down(deployment: &Deployment) -> bool {
 fn made_or_there(name: &str, made: Result<(), kube::Error>) -> Result<String, String> {
     match made {
         Ok(()) => Ok(format!("made the volume {name}")),
-        Err(kube::Error::Api(status)) if status.code == 409 => {
-            Ok(format!("the volume {name} is there already"))
-        }
+        Err(kube::Error::Api(status)) if status.code == 409 => Ok(format!("the volume {name} is there already")),
         Err(kube::Error::Api(status)) => Err(format!(
             "the API server answered {} for {name}: {}",
             status.code, status.message

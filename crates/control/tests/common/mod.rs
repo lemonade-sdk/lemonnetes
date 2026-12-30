@@ -5,13 +5,10 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use control::crd::{
-    Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, ServiceRef, Session,
-    SessionSpec, Tool, User, UserSpec,
+    Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, Session, SessionSpec, Tool, User, UserSpec,
 };
 use control::policy::Denial;
-use control::{
-    Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, KeyHash, Name, Stores,
-};
+use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, ErrorCode, ErrorReply, KeyHash, Name, Stores};
 use k8s_openapi::api::core::v1::{Node, NodeCondition, NodeSpec, NodeStatus};
 use k8s_openapi::api::discovery::v1::{Endpoint, EndpointConditions, EndpointPort, EndpointSlice};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
@@ -74,7 +71,7 @@ pub fn session(key: &str, owner: &User, label: &[&str]) -> Session {
         },
         spec: SessionSpec {
             label: label.iter().map(|c| (*c).to_owned()).collect(),
-            expires_at: Time(Timestamp::now() + SignedDuration::from_hours(24)),
+            expiration_time: Time(Timestamp::now() + SignedDuration::from_hours(24)),
             class: control::crd::Class::default(),
         },
     }
@@ -90,14 +87,12 @@ pub fn model(name: &str, served: &str, approved_for: &[&str]) -> Model {
             recipe_options: None,
             labels: Vec::new(),
             source: "huggingface".to_owned(),
-            checkpoints: BTreeMap::from([(
-                "main".to_owned(),
-                Checkpoint {
-                    checkpoint: "unsloth/Qwen3-0.6B-GGUF:Q4_0".to_owned(),
-                    files: BTreeMap::from([("Qwen3-0.6B-Q4_0.gguf".to_owned(), "ab".repeat(32))]),
-                    revision: None,
-                },
-            )]),
+            checkpoints: vec![Checkpoint {
+                role: "main".to_owned(),
+                checkpoint: "unsloth/Qwen3-0.6B-GGUF:Q4_0".to_owned(),
+                files: BTreeMap::from([("Qwen3-0.6B-Q4_0.gguf".to_owned(), "ab".repeat(32))]),
+                revision: None,
+            }],
             approved_for: approved_for.iter().map(|c| (*c).to_owned()).collect(),
             thinking: None,
             sampling: None,
@@ -112,12 +107,10 @@ pub fn deployment(name: &str, node: &str, trusted_for: &[&str]) -> ModelDeployme
     ModelDeployment {
         metadata: meta(name, &format!("uid-{name}")),
         spec: ModelDeploymentSpec {
-            node: node.to_owned(),
-            model: "qwen3".to_owned(),
+            node_name: node.to_owned(),
+            model_name: "qwen3".to_owned(),
             trusted_for: trusted_for.iter().map(|c| (*c).to_owned()).collect(),
-            engine_service: ServiceRef {
-                name: name.to_owned(),
-            },
+            engine_service_name: name.to_owned(),
             host_kind: None,
         },
         status: None,
@@ -255,10 +248,7 @@ impl World {
         put(&mut world.sessions, session("key-b", &bob, &["finance"]));
         put(&mut world.users, alice);
         put(&mut world.users, bob);
-        put(
-            &mut world.models,
-            model("qwen3", MODEL, &["finance", "legal"]),
-        );
+        put(&mut world.models, model("qwen3", MODEL, &["finance", "legal"]));
         for (deployment_name, node_name) in [(DEPLOYMENT, NODE), (OTHER_DEPLOYMENT, OTHER_NODE)] {
             put(
                 &mut world.deployments,
@@ -291,8 +281,7 @@ impl World {
 pub fn denial<T: std::fmt::Debug>(result: Result<T, ErrorReply>) -> Denial {
     match result {
         Err(ErrorReply {
-            denial: Some(denial),
-            ..
+            denial: Some(denial), ..
         }) => denial,
         other => panic!("expected a denial, got {other:?}"),
     }

@@ -27,8 +27,8 @@ use crate::config::Settings;
 use crate::host::gpu::{AmdGpu, GpuIsolation, GpuRule, gpu_isolation_note};
 use crate::host::hardware::{HARDWARE, Report};
 use crate::host::k3s::{
-    K3S_BINARY, K3S_DATA, Panic, check_panic, check_ptrace_scope, k3s_network, k3s_steps,
-    kernel_before, kernel_record, on_k3s_networks, panic_unit_here, render_gid, root_file, systemd,
+    K3S_BINARY, K3S_DATA, Panic, check_panic, check_ptrace_scope, k3s_network, k3s_steps, kernel_before, kernel_record,
+    on_k3s_networks, panic_unit_here, render_gid, root_file, systemd,
 };
 use crate::host::proxy::Proxy;
 use crate::host::registry::{REGISTRIES, REGISTRY_CA, read_root, registries_steps};
@@ -39,10 +39,7 @@ pub const TOKEN_FILE: &str = "/etc/rancher/k3s/join-token";
 const UFW: &str = "/etc/ufw/ufw.conf";
 /// The flags of `K3S_NETWORKS` naming the pods' and Services' networks, which ufw must let in, as
 /// K3s's requirements say, with each one's ufw comment.
-pub const K3S_RANGES: [(&str, &str); 2] = [
-    ("--cluster-cidr", "K3s pods"),
-    ("--service-cidr", "K3s services"),
-];
+pub const K3S_RANGES: [(&str, &str); 2] = [("--cluster-cidr", "K3s pods"), ("--service-cidr", "K3s services")];
 /// The interfaces those networks' traffic reaches this host on: K3s's bridge, from its own pods,
 /// and flannel's tunnel, from other hosts' pods, decrypted; a packet claiming a pod's address on
 /// any other, such as the LAN's, is forged.
@@ -98,10 +95,7 @@ impl JoinToken {
             .map_err(|e| format!("that isn't a join token from l8s node token: {e}"))?;
         registry_host(&token.registry)?;
         check_k3s_version(&token.k3s)?;
-        let k3s_token = token
-            .token
-            .strip_prefix("K10")
-            .and_then(|t| t.split_once("::"));
+        let k3s_token = token.token.strip_prefix("K10").and_then(|t| t.split_once("::"));
         let only = |text: &str, chars: &[u8]| text.bytes().all(|b| chars.contains(&b));
         let well_formed = k3s_token.is_some_and(|(hash, bootstrap)| {
             hash.len() == 64
@@ -120,10 +114,7 @@ impl JoinToken {
         }
         check_ca(token.registry_ca.as_bytes())?;
         if token.join_id.len() != 32 || !token.join_id.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(
-                "the join token's joinId isn't 32 hex digits, as l8s node token makes it"
-                    .to_owned(),
-            );
+            return Err("the join token's joinId isn't 32 hex digits, as l8s node token makes it".to_owned());
         }
         if let Some(name) = &token.name {
             check_node_name(name)?;
@@ -134,15 +125,13 @@ impl JoinToken {
 
 /// The host of `registry`, a `host:port`, refusing anything else.
 fn registry_host(registry: &str) -> Result<&str, String> {
-    let refused =
-        || format!("{registry} isn't a registry's host:port, such as server.example.lan:30050");
+    let refused = || format!("{registry} isn't a registry's host:port, such as server.example.lan:30050");
     let (host, port) = registry.rsplit_once(':').ok_or_else(refused)?;
     let host_ok = match host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) {
         Some(ip) => ip.parse::<Ipv6Addr>().is_ok(),
         None => is_host_name(host),
     };
-    let port_ok =
-        port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|p| p != 0);
+    let port_ok = port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|p| p != 0);
     if !host_ok || !port_ok {
         return Err(refused());
     }
@@ -246,11 +235,11 @@ struct RegistryTls {
 
 /// The one registry `registries`, a K3s server's registries.yaml, trusts with `REGISTRY_CA`.
 pub fn registry_of(registries: &str) -> Result<String, String> {
-    let parsed: Registries =
-        serde_saphyr::from_str(registries).map_err(|e| format!("{REGISTRIES}: {e}"))?;
-    let mut ours = parsed.configs.into_iter().filter_map(|(registry, config)| {
-        (config?.tls?.ca_file.as_deref() == Some(REGISTRY_CA)).then_some(registry)
-    });
+    let parsed: Registries = serde_saphyr::from_str(registries).map_err(|e| format!("{REGISTRIES}: {e}"))?;
+    let mut ours = parsed
+        .configs
+        .into_iter()
+        .filter_map(|(registry, config)| (config?.tls?.ca_file.as_deref() == Some(REGISTRY_CA)).then_some(registry));
     match (ours.next(), ours.next()) {
         (Some(registry), None) => Ok(registry),
         (None, _) => Err(format!(
@@ -265,14 +254,11 @@ pub fn registry_of(registries: &str) -> Result<String, String> {
 /// The one kubeconfig l8s and `k3s token create` both read: the one `settings` names, else the one
 /// file `kubeconfig_env`, `KUBECONFIG`, names, else `~/.kube/config` in `home`, as l8s reads it.
 /// Left to choose, k3s reads /etc/rancher/k3s/k3s.yaml first.
-fn one_kubeconfig(
-    settings: &Settings,
-    kubeconfig_env: Option<&OsStr>,
-    home: Option<&Path>,
-) -> Result<PathBuf, String> {
+fn one_kubeconfig(settings: &Settings, kubeconfig_env: Option<&OsStr>, home: Option<&Path>) -> Result<PathBuf, String> {
     if settings.context.is_some() {
         return Err(
-            "k3s token create uses the kubeconfig's current context, so run l8s node token without a context".to_owned(),
+            "k3s token create uses the kubeconfig's current context, so run l8s node token without a context"
+                .to_owned(),
         );
     }
     if let Some(path) = &settings.kubeconfig {
@@ -288,9 +274,9 @@ fn one_kubeconfig(
             .map(|home| home.join(".kube").join("config"))
             .ok_or_else(|| "no home directory holds ~/.kube/config: name the kubeconfig with --kubeconfig".to_owned()),
         [path] => Ok(path.clone()),
-        _ => Err(
-            "KUBECONFIG names several files, and k3s token create reads one: name it with --kubeconfig".to_owned(),
-        ),
+        _ => {
+            Err("KUBECONFIG names several files, and k3s token create reads one: name it with --kubeconfig".to_owned())
+        }
     }
 }
 
@@ -322,19 +308,14 @@ pub fn own_network(address: &str) -> Result<String, String> {
         .args(["-j", "-4", "addr", "show"])
         .output()
         .map_err(|e| format!("ip, from iproute2, which l8s reads this host's network with: {e}"))?;
-    let links: Vec<Link> =
-        serde_json::from_slice(&output.stdout).map_err(|e| format!("ip -j -4 addr show: {e}"))?;
+    let links: Vec<Link> = serde_json::from_slice(&output.stdout).map_err(|e| format!("ip -j -4 addr show: {e}"))?;
     let length = links
         .iter()
         .flat_map(|link| &link.addr_info)
         .find(|info| info.local == address)
         .map(|info| info.prefixlen)
         .filter(|length| *length <= 32)
-        .ok_or_else(|| {
-            format!(
-                "no network of this host's holds {address}: set registry.clients in your values"
-            )
-        })?;
+        .ok_or_else(|| format!("no network of this host's holds {address}: set registry.clients in your values"))?;
     let mask = u32::MAX.checked_shl(32 - length).unwrap_or(0);
     Ok(format!("{}/{length}", Ipv4Addr::from(u32::from(ip) & mask)))
 }
@@ -347,9 +328,7 @@ fn lan(server: &str) -> Result<String, String> {
         .to_socket_addrs()
         .map_err(|e| format!("{server}: {e}"))?
         .find(SocketAddr::is_ipv4)
-        .ok_or_else(|| {
-            format!("{server} has no IPv4 address, and l8s join lets only IPv4 through ufw")
-        })?
+        .ok_or_else(|| format!("{server} has no IPv4 address, and l8s join lets only IPv4 through ufw"))?
         .ip();
     let ip = |args: &[&str]| -> Result<String, String> {
         let output = Command::new("ip")
@@ -379,10 +358,7 @@ fn lan(server: &str) -> Result<String, String> {
     }
     let links: Vec<Link> = serde_json::from_str(&ip(&["addr", "show", "dev", &route.dev])?)
         .map_err(|e| format!("ip addr show dev {}: {e}", route.dev))?;
-    let source: Ipv4Addr = route
-        .prefsrc
-        .parse()
-        .map_err(|e| format!("{}: {e}", route.prefsrc))?;
+    let source: Ipv4Addr = route.prefsrc.parse().map_err(|e| format!("{}: {e}", route.prefsrc))?;
     let length = links
         .iter()
         .flat_map(|link| &link.addr_info)
@@ -391,10 +367,7 @@ fn lan(server: &str) -> Result<String, String> {
         .filter(|length| *length <= 32)
         .ok_or_else(|| format!("{} holds no address {}", route.dev, route.prefsrc))?;
     let mask = u32::MAX.checked_shl(32 - length).unwrap_or(0);
-    Ok(format!(
-        "{}/{length}",
-        Ipv4Addr::from(u32::from(source) & mask)
-    ))
+    Ok(format!("{}/{length}", Ipv4Addr::from(u32::from(source) & mask)))
 }
 
 /// `k3s token create`, as you, on the cluster `kubeconfig` reaches, for a token that works for
@@ -416,19 +389,12 @@ fn token_command(kubeconfig: &Path, ttl: SignedDuration) -> Run {
 /// On the K3s server, on a release on one host, switches it to several hosts first, then prints a
 /// join token that works for `ttl`, then on standard error what to do with it, or with `dry_run`,
 /// how l8s would.
-pub async fn node_token(
-    settings: &Settings,
-    ttl: SignedDuration,
-    dry_run: bool,
-) -> Result<(), String> {
+pub async fn node_token(settings: &Settings, ttl: SignedDuration, dry_run: bool) -> Result<(), String> {
     crate::cmd::node::switch_first(settings, "a host", dry_run).await?;
     let Some(token) = issue(settings, ttl, None, dry_run).await? else {
         return Ok(());
     };
-    outln!(
-        "{}",
-        serde_json::to_string(&token).map_err(|e| e.to_string())?
-    );
+    outln!("{}", serde_json::to_string(&token).map_err(|e| e.to_string())?);
     eprintln!(
         "l8s: this join token works for {ttl:#}. Copy it to the new host in a file only you may read, such as join-token, and there run: l8s join --name <node> --token-file join-token. Then delete the file on both hosts."
     );
@@ -447,9 +413,10 @@ pub async fn issue(
         return Err("l8s node token runs on the K3s server, a Linux host".to_owned());
     }
     let read = |path: &str| fs::read_to_string(path).map_err(|e| format!("{path}: {e}"));
-    let registry = registry_of(&crate::host::registry::read_root(REGISTRIES)?.ok_or_else(
-        || format!("{REGISTRIES}: not there: run l8s install on the K3s server first"),
-    )?)?;
+    let registry = registry_of(
+        &crate::host::registry::read_root(REGISTRIES)?
+            .ok_or_else(|| format!("{REGISTRIES}: not there: run l8s install on the K3s server first"))?,
+    )?;
     let registry_ca = read(REGISTRY_CA)?;
     check_ca(registry_ca.as_bytes())?;
     let kubeconfig = one_kubeconfig(
@@ -574,8 +541,7 @@ impl NewHost {
             } else {
                 Found::None
             },
-            ufw: fs::read_to_string(UFW)
-                .is_ok_and(|conf| conf.lines().any(|line| line.trim() == "ENABLED=yes")),
+            ufw: fs::read_to_string(UFW).is_ok_and(|conf| conf.lines().any(|line| line.trim() == "ENABLED=yes")),
             panic_unit: os == Os::Linux && panic_unit_here(),
             gpus: AmdGpu::all(Path::new("/sys")),
             gpu_isolation_rule: if os == Os::Linux {
@@ -583,9 +549,7 @@ impl NewHost {
             } else {
                 GpuRule::Absent
             },
-            kernel_before: (os == Os::Linux)
-                .then(|| kernel_before(Path::new("/")))
-                .flatten(),
+            kernel_before: (os == Os::Linux).then(|| kernel_before(Path::new("/"))).flatten(),
             proxy: Proxy::from_env(),
             report: Report::this(Path::new("/sys"), render_gid().ok()),
             registries: read_root(REGISTRIES)?,
@@ -651,8 +615,7 @@ fn ufw_steps(lan: &str) -> Vec<Step> {
         .collect();
     steps.extend(K3S_PORTS.map(|(port, protocol, comment)| {
         Step::Run(Run::root([
-            "ufw", "allow", "from", lan, "to", "any", "port", port, "proto", protocol, "comment",
-            comment,
+            "ufw", "allow", "from", lan, "to", "any", "port", port, "proto", protocol, "comment", comment,
         ]))
     }));
     steps
@@ -708,15 +671,10 @@ pub fn plan(
         &[
             format!("K3S_URL=https://{server}:6443"),
             format!("K3S_TOKEN_FILE={TOKEN_FILE}"),
-            format!(
-                "INSTALL_K3S_EXEC=agent --node-name={name} {}",
-                panic.kubelet_flags()
-            ),
+            format!("INSTALL_K3S_EXEC=agent --node-name={name} {}", panic.kubelet_flags()),
         ],
         Some((JOIN_DEADLINE, JOIN_STUCK)),
-        host.proxy
-            .as_ref()
-            .map(|proxy| (proxy, std::slice::from_ref(&server))),
+        host.proxy.as_ref().map(|proxy| (proxy, std::slice::from_ref(&server))),
     );
     steps.extend(registered(token, name, &host.report)?);
     Ok(Plan(steps))
@@ -725,9 +683,7 @@ pub fn plan(
 /// The shell that waits for Node `$1` to register, saying why every 30 s itself, since a line l8s
 /// redraws would draw over sudo's password prompt.
 fn registration_wait() -> String {
-    let get = format!(
-        r#"{K3S_BINARY} kubectl --kubeconfig={K3S_DATA}/agent/kubelet.kubeconfig get node "$1""#
-    );
+    let get = format!(r#"{K3S_BINARY} kubectl --kubeconfig={K3S_DATA}/agent/kubelet.kubeconfig get node "$1""#);
     format!(
         r#"start=$(date +%s); n=0; until said=$({get} 2>&1); do [ $((n % 15)) -ne 0 ] || echo "l8s: $(date -u +%Y-%m-%dT%H:%M:%SZ) $(($(date +%s) - start))s waiting for Node $1 to register: $(printf "%s\n" "$said" | tail -n 1)"; n=$((n + 1)); sleep 2; done"#
     )
@@ -800,14 +756,7 @@ pub async fn join(
     } else {
         None
     };
-    let plan = plan(
-        &token,
-        name,
-        lan.as_deref(),
-        (panic, gpu_isolation),
-        &host,
-        settings,
-    )?;
+    let plan = plan(&token, name, lan.as_deref(), (panic, gpu_isolation), &host, settings)?;
     if dry_run {
         out!("{plan}");
         return Ok(());
@@ -888,10 +837,7 @@ mod tests {
         );
         named["name"] = "host-2".into();
         assert_eq!(
-            JoinToken::parse(&named.to_string())
-                .unwrap()
-                .name
-                .as_deref(),
+            JoinToken::parse(&named.to_string()).unwrap().name.as_deref(),
             Some("host-2")
         );
     }
@@ -1083,10 +1029,7 @@ mod tests {
             &alice(Flags::default()),
         )
         .unwrap_err();
-        assert!(
-            refused.contains("198.18.0.0/16 and 198.19.0.0/17"),
-            "{refused}"
-        );
+        assert!(refused.contains("198.18.0.0/16 and 198.19.0.0/17"), "{refused}");
         assert!(
             plan(
                 &other,
@@ -1104,9 +1047,7 @@ mod tests {
     /// reads them from its Node and its `kubernetes` `ServiceCIDR`.
     #[test]
     fn ufw_refuses_a_cluster_upgraded_in_place_on_k3s_s_default_networks() {
-        let node: Node =
-            serde_json::from_value(serde_json::json!({"spec": {"podCIDRs": ["10.42.0.0/24"]}}))
-                .unwrap();
+        let node: Node = serde_json::from_value(serde_json::json!({"spec": {"podCIDRs": ["10.42.0.0/24"]}})).unwrap();
         let services: ServiceCIDR = serde_json::from_value(serde_json::json!({
             "metadata": {"name": "kubernetes"},
             "spec": {"cidrs": ["10.43.0.0/16"]}
@@ -1223,15 +1164,7 @@ mod tests {
 
     #[test]
     fn what_root_would_take_as_it_is_is_refused() {
-        for name in [
-            "Host-2",
-            "host 2",
-            "-host",
-            "host_2",
-            "",
-            "a;b",
-            &"a".repeat(64),
-        ] {
+        for name in ["Host-2", "host 2", "-host", "host_2", "", "a;b", &"a".repeat(64)] {
             assert!(linux().check(name).is_err(), "{name}");
         }
         assert_eq!(linux().check("host-2.lab"), Ok(()));
@@ -1253,11 +1186,7 @@ mod tests {
         ] {
             assert!(with("registry", refused).is_err(), "{refused}");
         }
-        for taken in [
-            "server.example.lan:65535",
-            "192.168.1.10:30050",
-            "[fd00::1]:30050",
-        ] {
+        for taken in ["server.example.lan:65535", "192.168.1.10:30050", "[fd00::1]:30050"] {
             assert!(with("registry", taken).is_ok(), "{taken}");
         }
         assert!(with("k3s", "v1.37.2").is_err());
@@ -1276,12 +1205,7 @@ mod tests {
         }
         assert!(with("registryCa", "not a certificate").is_err());
         let key = format!("{CA}{}", include_str!("../../tests/fixtures/gateway.key"));
-        assert!(
-            with("registryCa", &key)
-                .err()
-                .unwrap()
-                .contains("private key")
-        );
+        assert!(with("registryCa", &key).err().unwrap().contains("private key"));
         assert!(JoinToken::parse("{\"registry\": \"a:1\", \"extra\": 1}").is_err());
     }
 

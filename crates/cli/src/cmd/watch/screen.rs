@@ -79,9 +79,7 @@ impl App {
     pub fn refresh(&mut self, snapshot: Snapshot) {
         for host in &snapshot.hosts {
             let (measure, sample) = match (&host.cards, host.busy) {
-                (Ok(cards), Some(busy)) if !cards.is_empty() => {
-                    (Measure::Busy, busy.round() as u64)
-                }
+                (Ok(cards), Some(busy)) if !cards.is_empty() => (Measure::Busy, busy.round() as u64),
                 (Ok(cards), None) if !cards.is_empty() => (Measure::Memory, memory(cards).0),
                 _ => {
                     let ended = self
@@ -163,18 +161,10 @@ impl App {
     }
 
     fn shows(&self, row: &Row) -> bool {
-        let Filter {
-            person,
-            label,
-            host,
-        } = &self.filter;
-        person
-            .as_ref()
-            .is_none_or(|p| row.person(&self.snapshot.people) == *p)
+        let Filter { person, label, host } = &self.filter;
+        person.as_ref().is_none_or(|p| row.person(&self.snapshot.people) == *p)
             && label.as_deref().is_none_or(|l| row.tags() == Some(l))
-            && host
-                .as_deref()
-                .is_none_or(|h| row.host.as_deref() == Some(h))
+            && host.as_deref().is_none_or(|h| row.host.as_deref() == Some(h))
     }
 
     /// Draws the screen at `now`: as it was paused, if it is; compact when asked, or when the
@@ -220,10 +210,7 @@ impl App {
         let block = Block::bordered()
             .title(Line::from(title).bold())
             .title(Line::from(corner).right_aligned());
-        frame.render_widget(
-            Paragraph::new([engines, problems].concat()).block(block),
-            top_area,
-        );
+        frame.render_widget(Paragraph::new([engines, problems].concat()).block(block), top_area);
         let rows = self.request_lines(
             usize::from(trace_area.height.saturating_sub(2)),
             usize::from(trace_area.width.saturating_sub(2)),
@@ -235,10 +222,7 @@ impl App {
         } else {
             format!(" Requests: {} ", filtered.join(", "))
         };
-        frame.render_widget(
-            Paragraph::new(rows).block(Block::bordered().title(heading)),
-            trace_area,
-        );
+        frame.render_widget(Paragraph::new(rows).block(Block::bordered().title(heading)), trace_area);
         let lines = self.host_lines(usize::from(hosts_area.width.saturating_sub(2)), false);
         frame.render_widget(
             Paragraph::new(lines).block(Block::bordered().title(" Hosts ")),
@@ -271,28 +255,21 @@ impl App {
             count(self.snapshot.engines.len(), "engine")
         );
         let right = format!("{state}{} ", self.clock(now));
-        let gap =
-            usize::from(area.width).saturating_sub(left.chars().count() + right.chars().count());
+        let gap = usize::from(area.width).saturating_sub(left.chars().count() + right.chars().count());
         let bar = Line::from(format!("{left}{:gap$}{right}", ""))
             .black()
             .on_yellow()
             .bold();
         frame.render_widget(Paragraph::new(bar), bar_area);
         frame.render_widget(Paragraph::new(engines), engines_area);
-        let rows = self.request_lines(
-            usize::from(trace_area.height),
-            usize::from(trace_area.width),
-            true,
-        );
+        let rows = self.request_lines(usize::from(trace_area.height), usize::from(trace_area.width), true);
         frame.render_widget(Paragraph::new(rows), trace_area);
         frame.render_widget(Paragraph::new(hosts), hosts_area);
         frame.render_widget(Paragraph::new(self.keys(true)), keys_area);
     }
 
     fn clock(&self, now: Timestamp) -> String {
-        now.to_zoned(self.zone.clone())
-            .strftime("%H:%M:%S %Z")
-            .to_string()
+        now.to_zoned(self.zone.clone()).strftime("%H:%M:%S %Z").to_string()
     }
 
     fn filtered(&self) -> Vec<&str> {
@@ -318,11 +295,7 @@ impl App {
     fn keys(&self, compact: bool) -> Line<'static> {
         let value = |v: &Option<String>| v.clone().unwrap_or_else(|| "all".to_owned());
         let named = |name: &str| {
-            if compact {
-                String::new()
-            } else {
-                format!("{name}: ")
-            }
+            if compact { String::new() } else { format!("{name}: ") }
         };
         Line::from(vec![
             " [f]".bold(),
@@ -348,13 +321,7 @@ impl App {
             .filter(|e| self.filter.host.as_ref().is_none_or(|h| e.host == *h))
             .filter(|e| self.filter.label.as_ref().is_none_or(|l| e.tags == *l))
             .collect();
-        let width = |of: fn(&super::Engine) -> &str| {
-            shown
-                .iter()
-                .map(|e| of(e).chars().count())
-                .max()
-                .unwrap_or(0)
-        };
+        let width = |of: fn(&super::Engine) -> &str| shown.iter().map(|e| of(e).chars().count()).max().unwrap_or(0);
         let (model, host, tags) = (width(|e| &e.model), width(|e| &e.host), width(|e| &e.tags));
         shown
             .iter()
@@ -407,13 +374,7 @@ impl App {
             .take(height)
             .collect();
         shown.reverse();
-        let widest = |of: &dyn Fn(&Row) -> String| {
-            shown
-                .iter()
-                .map(|row| of(row).chars().count())
-                .max()
-                .unwrap_or(0)
-        };
+        let widest = |of: &dyn Fn(&Row) -> String| shown.iter().map(|row| of(row).chars().count()).max().unwrap_or(0);
         let widths = (
             widest(&|row| row.person(&self.snapshot.people)),
             widest(&|row| wire_label(row)),
@@ -427,63 +388,38 @@ impl App {
     /// A request's line: who sent it, with which tags, through the gateway to which engine, and
     /// how it ended, or where it is; its person and its wire's label padded to `widths`, and in
     /// a compact line, its route only by its model, shortened to leave how it ended in `width`.
-    fn request_line(
-        &self,
-        row: &Row,
-        (person, label): (usize, usize),
-        width: usize,
-        compact: bool,
-    ) -> Line<'static> {
+    fn request_line(&self, row: &Row, (person, label): (usize, usize), width: usize, compact: bool) -> Line<'static> {
         let at = row
             .opened
             .or(row.ended.as_ref().map(|(at, _)| *at))
             .map_or_else(String::new, |at| {
-                at.to_zoned(self.zone.clone())
-                    .strftime("%H:%M:%S")
-                    .to_string()
+                at.to_zoned(self.zone.clone()).strftime("%H:%M:%S").to_string()
             });
         let mut spans = vec![
             Span::from(format!(" {at} ")),
             Span::from(format!("{:<person$}", row.person(&self.snapshot.people))).bold(),
         ];
         if compact {
-            spans.push(
-                Span::from(format!(" {:<label$} ", wire_label(row)))
-                    .cyan()
-                    .bold(),
-            );
+            spans.push(Span::from(format!(" {:<label$} ", wire_label(row))).cyan().bold());
         } else {
             let through = match &row.asked {
                 Asked::Tool(tool) => format!("[{tool}]"),
                 _ => "[gateway]".to_owned(),
             };
-            spans.push(
-                Span::from(format!(" ──{:─<label$}──▶ ", wire_label(row)))
-                    .cyan()
-                    .bold(),
-            );
+            spans.push(Span::from(format!(" ──{:─<label$}──▶ ", wire_label(row))).cyan().bold());
             spans.push(Span::from(through));
         }
         let route = match (&row.asked, &row.engine) {
             (Asked::Model(model), Some(engine)) if compact => {
                 let route = format!(" {}", model.as_deref().unwrap_or(engine));
-                let ended = row.ended.as_ref().map_or(0, |_| {
-                    self.progress(row, None, compact)
-                        .iter()
-                        .map(Span::width)
-                        .sum()
-                });
-                let room = width.saturating_sub(
-                    spans.iter().map(Span::width).sum::<usize>() + "━━━▶".chars().count() + ended,
-                );
+                let ended = row
+                    .ended
+                    .as_ref()
+                    .map_or(0, |_| self.progress(row, None, compact).iter().map(Span::width).sum());
+                let room =
+                    width.saturating_sub(spans.iter().map(Span::width).sum::<usize>() + "━━━▶".chars().count() + ended);
                 if route.chars().count() > room {
-                    Some(
-                        route
-                            .chars()
-                            .take(room.saturating_sub(1))
-                            .collect::<String>()
-                            + "…",
-                    )
+                    Some(route.chars().take(room.saturating_sub(1)).collect::<String>() + "…")
                 } else {
                     Some(route)
                 }
@@ -502,14 +438,8 @@ impl App {
     /// Where a request is, moving along its wire to `route` while it runs, or how it ended.
     fn progress(&self, row: &Row, route: Option<&str>, compact: bool) -> Vec<Span<'static>> {
         let mut spans = Vec::new();
-        let wire = if compact {
-            "━━━"
-        } else {
-            " ━━━━━━"
-        };
-        let took = row
-            .took()
-            .map_or_else(String::new, |t| format!(" {}", live::wait(t)));
+        let wire = if compact { "━━━" } else { " ━━━━━━" };
+        let took = row.took().map_or_else(String::new, |t| format!(" {}", live::wait(t)));
         let routed = |spans: &mut Vec<Span<'static>>, wire: Span<'static>| {
             if let Some(route) = route {
                 spans.push(wire);
@@ -518,8 +448,7 @@ impl App {
         };
         match &row.ended {
             None if route.is_some() => {
-                let step = usize::try_from(self.frame).unwrap_or(0)
-                    % wire.chars().filter(|c| *c == '━').count();
+                let step = usize::try_from(self.frame).unwrap_or(0) % wire.chars().filter(|c| *c == '━').count();
                 let mut moving: Vec<char> = wire.chars().collect();
                 let offset = usize::from(wire.starts_with(' '));
                 if let Some(at) = moving.get_mut(step + offset) {
@@ -530,27 +459,17 @@ impl App {
             }
             None => {
                 let dots = ["·  ", "·· ", "···"];
-                let dots = dots
-                    .get(usize::try_from(self.frame % 3).unwrap_or(0))
-                    .unwrap_or(&"");
+                let dots = dots.get(usize::try_from(self.frame % 3).unwrap_or(0)).unwrap_or(&"");
                 let model = match (&row.asked, compact) {
                     (Asked::Model(Some(model)), false) => format!(" for {model}"),
                     _ => String::new(),
                 };
-                spans.push(
-                    Span::from(format!(" {dots} waiting{model}"))
-                        .yellow()
-                        .bold(),
-                );
+                spans.push(Span::from(format!(" {dots} waiting{model}")).yellow().bold());
             }
             Some((_, outcome)) => match outcome {
                 Outcome::Completed => {
                     routed(&mut spans, Span::from(format!("{wire}▶")).green().bold());
-                    spans.push(
-                        Span::from(format!(" ✓{took}"))
-                            .green()
-                            .add_modifier(Modifier::BOLD),
-                    );
+                    spans.push(Span::from(format!(" ✓{took}")).green().add_modifier(Modifier::BOLD));
                 }
                 Outcome::Allowed => spans.push(Span::from(" ✓ allowed").green().bold()),
                 Outcome::Withheld(reason) => {
@@ -564,12 +483,9 @@ impl App {
                 Outcome::Delivered(reason) => {
                     routed(&mut spans, Span::from(format!("{wire}▶")));
                     spans.push(
-                        Span::from(format!(
-                            " ✗ answer sent, then refused: {}",
-                            super::words(reason)
-                        ))
-                        .red()
-                        .bold(),
+                        Span::from(format!(" ✗ answer sent, then refused: {}", super::words(reason)))
+                            .red()
+                            .bold(),
                     );
                 }
                 Outcome::Failed(error) => {
@@ -582,11 +498,7 @@ impl App {
                     spans.push(Span::from(format!(" ✗ {why}")).red().bold());
                 }
                 Outcome::Refused(reason) => {
-                    spans.push(
-                        Span::from(format!(" ✗ {}", super::words(reason)))
-                            .red()
-                            .bold(),
-                    );
+                    spans.push(Span::from(format!(" ✗ {}", super::words(reason))).red().bold());
                 }
                 Outcome::Lost => spans.push(Span::from(" ? its gateway pod stopped").yellow()),
             },
@@ -691,9 +603,7 @@ fn memory(cards: &[Card]) -> (u64, u64) {
                 .flatten()
                 .max_by_key(|pool| pool.total)
         })
-        .fold((0, 0), |(used, total), pool| {
-            (used + pool.used, total + pool.total)
-        })
+        .fold((0, 0), |(used, total), pool| (used + pool.used, total + pool.total))
 }
 
 fn gib(bytes: u64) -> String {
@@ -746,9 +656,7 @@ mod tests {
         let buffer = terminal.backend().buffer();
         (0..buffer.area.height)
             .map(|y| {
-                let line: String = (0..buffer.area.width)
-                    .map(|x| buffer[(x, y)].symbol())
-                    .collect();
+                let line: String = (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect();
                 line.trim_end().to_owned() + "\n"
             })
             .collect()
@@ -758,13 +666,9 @@ mod tests {
     /// speed and GPU use as the gateway relayed its Lemonade's metrics; and a Strix Halo host, its
     /// GPU memory as its Lemonade's pod read it.
     fn snapshot(running: u64) -> Snapshot {
-        let strix_halo = parse_lemonade(include_str!(
-            "../../../tests/fixtures/lemonade-strix-halo.txt"
-        ))
-        .unwrap();
-        let (speeds, busy) = parse_lemonade_metrics(include_str!(
-            "../../../tests/fixtures/gateway-lemonade-metrics.txt"
-        ));
+        let strix_halo = parse_lemonade(include_str!("../../../tests/fixtures/lemonade-strix-halo.txt")).unwrap();
+        let (speeds, busy) =
+            parse_lemonade_metrics(include_str!("../../../tests/fixtures/gateway-lemonade-metrics.txt"));
         let queue = |slots, running| {
             Some(Queue {
                 slots: Some(slots),
@@ -849,10 +753,7 @@ mod tests {
         assert_ne!(shown(&app, at("03:47:22.5")), small);
         app.compact = true;
         let forced = shown_at(&app, at("03:47:22.5"), (110, 32));
-        assert!(
-            forced.starts_with(" Lemonnetes  2 hosts  2 engines"),
-            "{forced}"
-        );
+        assert!(forced.starts_with(" Lemonnetes  2 hosts  2 engines"), "{forced}");
         assert!(!forced.contains('┌'), "{forced}");
     }
 
@@ -872,11 +773,7 @@ mod tests {
             app.trace.take(POD, line);
         }
         app.refresh(snapshot(0));
-        assert!(
-            host(&app).ends_with("no GPU; 1 request ended in 2 s"),
-            "{}",
-            host(&app)
-        );
+        assert!(host(&app).ends_with("no GPU; 1 request ended in 2 s"), "{}", host(&app));
         app.refresh(snapshot(0));
         assert!(
             host(&app).ends_with("no GPU; 0 requests ended in 2 s"),
@@ -900,27 +797,19 @@ mod tests {
             .find(|line| line.starts_with("│ host-1 "))
             .unwrap()
             .to_owned();
-        assert!(
-            host.contains(" ▃ ") && host.contains("GPU 40% busy"),
-            "{host}"
-        );
+        assert!(host.contains(" ▃ ") && host.contains("GPU 40% busy"), "{host}");
     }
 
     #[test]
     fn a_compact_line_shortens_a_long_model_to_keep_how_its_request_ended() {
         let mut app = App::new(snapshot(0), TimeZone::UTC);
         for line in LOG.lines().take(17) {
-            app.trace
-                .take(POD, &line.replace("Qwen3-0.6B", "Qwen3.6-35B-A3B-GGUF"));
+            app.trace.take(POD, &line.replace("Qwen3-0.6B", "Qwen3.6-35B-A3B-GGUF"));
         }
         let small = shown_at(&app, at("03:47:24"), (60, 18));
-        let failed = small
-            .lines()
-            .find(|line| line.contains(" 03:47:21 alice finance ━"));
+        let failed = small.lines().find(|line| line.contains(" 03:47:21 alice finance ━"));
         assert!(
-            failed.is_some_and(
-                |line| line.contains(" Qwen3.6") && line.ends_with(" ✗ failed after 1.4s")
-            ),
+            failed.is_some_and(|line| line.contains(" Qwen3.6") && line.ends_with(" ✗ failed after 1.4s")),
             "{small}"
         );
     }
@@ -948,9 +837,7 @@ mod tests {
         let screen = shown(&app, at("03:48:01"));
         let line = screen.lines().find(|line| line.contains("[runner]"));
         assert!(
-            line.is_some_and(|line| line
-                .trim_end_matches(['│', ' '])
-                .ends_with("[runner] ✓ allowed")),
+            line.is_some_and(|line| line.trim_end_matches(['│', ' ']).ends_with("[runner] ✓ allowed")),
             "{screen}"
         );
     }

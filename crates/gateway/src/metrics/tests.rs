@@ -11,9 +11,7 @@ const EXPIRES: u64 = 4_949_673_406;
 
 /// What `gateway` answers on GET /metrics with its certificate expiring at `expires`.
 async fn scraped(gateway: &Gateway, expires: Option<u64>) -> String {
-    let request = Request::get("/metrics")
-        .body(Empty::<Bytes>::new())
-        .unwrap();
+    let request = Request::get("/metrics").body(Empty::<Bytes>::new()).unwrap();
     let response = gateway.metrics(&request, expires).await;
     assert_eq!(response.status(), StatusCode::OK);
     let body = response.into_body().collect().await.unwrap().to_bytes();
@@ -80,7 +78,8 @@ async fn metrics_count_by_route_tags_outcome_and_engine_and_name_no_person_or_ke
     let (world, engine) = World::alice();
     let gateway = world.gateway(config());
     let streamed = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"user.engine-finance\",\"content\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":1}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"42\"}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{},\"usage\":{\"output_tokens\":7}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
-    let whole = r#"{"model": "user.engine-finance", "choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 3}}"#;
+    let whole =
+        r#"{"model": "user.engine-finance", "choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": 3}}"#;
     let lemonade = tokio::spawn(async move {
         let sent = engine.take().await;
         sent.answer(200, "text/event-stream", streamed).await;
@@ -89,31 +88,15 @@ async fn metrics_count_by_route_tags_outcome_and_engine_and_name_no_person_or_ke
             engine.take().await.answer(status, "text/html", "").await;
         }
     });
-    let agent =
-        r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true, "tools": [{"name": "ls"}]}"#;
+    let agent = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true, "tools": [{"name": "ls"}]}"#;
     let other = r#"{"model": "Other", "messages": []}"#;
     for (path, key, body, status) in [
         ("/v1/messages", KEY, agent, StatusCode::OK),
         ("/v1/chat/completions", KEY, CHAT, StatusCode::OK),
-        (
-            "/v1/chat/completions",
-            "l8s-unknown",
-            "{}",
-            StatusCode::UNAUTHORIZED,
-        ),
+        ("/v1/chat/completions", "l8s-unknown", "{}", StatusCode::UNAUTHORIZED),
         ("/v1/chat/completions", KEY, other, StatusCode::FORBIDDEN),
-        (
-            "/v1/chat/completions",
-            KEY,
-            CHAT,
-            StatusCode::INTERNAL_SERVER_ERROR,
-        ),
-        (
-            "/v1/chat/completions",
-            KEY,
-            CHAT,
-            StatusCode::from_u16(599).unwrap(),
-        ),
+        ("/v1/chat/completions", KEY, CHAT, StatusCode::INTERNAL_SERVER_ERROR),
+        ("/v1/chat/completions", KEY, CHAT, StatusCode::from_u16(599).unwrap()),
     ] {
         let (got, _) = called(&gateway, post(path, key, body)).await;
         assert_eq!(got, status, "{path} {body}");
@@ -169,31 +152,17 @@ async fn a_streamed_answers_first_token_and_duration_link_to_its_request_id_as_e
     let (world, engine) = World::alice();
     let gateway = world.gateway(config());
     let streamed = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
-    let call = tokio::spawn(
-        gateway
-            .clone()
-            .handle(post("/v1/chat/completions", KEY, streamed)),
-    );
+    let call = tokio::spawn(gateway.clone().handle(post("/v1/chat/completions", KEY, streamed)));
     let answer = "data: {\"choices\": [{\"delta\": {\"content\": \"42\"}}]}\n\ndata: [DONE]\n\n";
-    engine
-        .take()
-        .await
-        .answer(200, "text/event-stream", answer)
-        .await;
+    engine.take().await.answer(200, "text/event-stream", answer).await;
     let response = call.await.unwrap().unwrap();
-    let id = response.headers()["x-request-id"]
-        .to_str()
-        .unwrap()
-        .to_owned();
+    let id = response.headers()["x-request-id"].to_str().unwrap().to_owned();
     response.into_body().collect().await.unwrap();
     let text = scraped(&gateway, None).await;
     let exemplar = format!(r#" # {{trace_id="{id}"}} "#);
     // The bucket it fell in, whichever that is.
     for (metric, series) in [
-        (
-            "l8s_gateway_first_token_seconds_bucket{",
-            r#"kind="chat"} 1 "#,
-        ),
+        ("l8s_gateway_first_token_seconds_bucket{", r#"kind="chat"} 1 "#),
         (
             "l8s_gateway_request_duration_seconds_bucket{",
             r#"route="chat_completions"} 1 "#,

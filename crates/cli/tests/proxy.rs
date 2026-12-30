@@ -21,11 +21,7 @@ fn scratch(name: &str) -> PathBuf {
 
 /// A local port nothing listens on.
 fn closed_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
 }
 
 /// `l8s status`'s errors, with the cluster at `server` and `HTTPS_PROXY` at local `proxy`.

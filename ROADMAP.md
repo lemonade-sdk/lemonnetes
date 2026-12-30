@@ -96,6 +96,7 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 - **Rights after their policy,** when the chart can grant them after the policy loads. At an install, Helm creates control's rights to patch pods before the admission policy that limits them to Lemonade's, so for seconds they reach every pod in the namespace.
 - **A DNS allowlist,** with cloud models, or when a review requires it ([#35](https://github.com/lemonade-sdk/lemonnetes/issues/35)).
 - **An outside security review,** before Lemonnetes is more than a prototype.
+- **SLSA Build Level 3,** after v0.1.0-alpha.1: the Release workflow's builds and attestations in a reusable workflow, which [GitHub says](https://docs.github.com/en/actions/concepts/security/artifact-attestations) gives Level 3's isolation. Verify a release's signer workflow changes with it.
 - **Tests and internals,** for contributors: fewer copies and more tests ([#177](https://github.com/lemonade-sdk/lemonnetes/issues/177)).
 
 ## Docs

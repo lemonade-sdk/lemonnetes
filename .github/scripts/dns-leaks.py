@@ -14,9 +14,7 @@ import re
 import subprocess
 import sys
 
-QUERY = re.compile(
-    r'\] (?P<client>[0-9a-f.:\[\]]+):\d+ - \d+ "(?P<type>\S+) IN (?P<name>\S+) '
-)
+QUERY = re.compile(r'\] (?P<client>[0-9a-f.:\[\]]+):\d+ - \d+ "(?P<type>\S+) IN (?P<name>\S+) ')
 NAMESPACE = "kube-system"
 PROBE = "dns-leaks-probe"
 
@@ -31,16 +29,12 @@ def kubectl(*args, stdin=None):
     Returns:
         kubectl's standard output.
     """
-    return subprocess.run(
-        ["kubectl", *args], input=stdin, capture_output=True, text=True, check=True
-    ).stdout
+    return subprocess.run(["kubectl", *args], input=stdin, capture_output=True, text=True, check=True).stdout
 
 
 def log():
     """Turns on CoreDNS's query log and waits for CoreDNS to restart with it."""
-    corefile = json.loads(
-        kubectl("-n", NAMESPACE, "get", "configmap", "coredns", "-o", "json")
-    )["data"]["Corefile"]
+    corefile = json.loads(kubectl("-n", NAMESPACE, "get", "configmap", "coredns", "-o", "json"))["data"]["Corefile"]
     if "import /etc/coredns/custom/*.override" in corefile:
         manifest = kubectl(
             "-n",
@@ -55,13 +49,9 @@ def log():
         )
         kubectl("apply", "-f", "-", stdin=manifest)
     elif not re.search(r"^\s*log\s*$", corefile, re.MULTILINE):
-        logged = re.sub(
-            r"^(\.:53 \{)$", r"\1\n    log", corefile, count=1, flags=re.MULTILINE
-        )
+        logged = re.sub(r"^(\.:53 \{)$", r"\1\n    log", corefile, count=1, flags=re.MULTILINE)
         if logged == corefile:
-            sys.exit(
-                "CoreDNS's Corefile has no .:53 server block to turn the query log on in"
-            )
+            sys.exit("CoreDNS's Corefile has no .:53 server block to turn the query log on in")
         patch = json.dumps({"data": {"Corefile": logged}})
         kubectl(
             "-n",
@@ -143,26 +133,18 @@ def check(image):
     search = search_list(image)
     zone = search[2]
     if search[:2] != [f"default.svc.{zone}", f"svc.{zone}"]:
-        sys.exit(
-            f"A pod's search list doesn't start with its namespace's, .svc's, and the cluster's domains: {search}"
-        )
+        sys.exit(f"A pod's search list doesn't start with its namespace's, .svc's, and the cluster's domains: {search}")
     hosts = search[3:]
     services = json.loads(kubectl("get", "services", "-A", "-o", "json"))["items"]
     names = {service["metadata"]["name"] for service in services}
     namespaces = {service["metadata"]["namespace"] for service in services}
     pods = {
-        pod["status"][
-            "podIP"
-        ]: f"{pod['metadata']['namespace']}/{pod['metadata']['name']}"
+        pod["status"]["podIP"]: f"{pod['metadata']['namespace']}/{pod['metadata']['name']}"
         for pod in json.loads(kubectl("get", "pods", "-A", "-o", "json"))["items"]
         if pod["status"].get("podIP") and not pod["spec"].get("hostNetwork")
     }
-    coredns = kubectl(
-        "-n", NAMESPACE, "get", "pods", "-l", "k8s-app=kube-dns", "-o", "name"
-    ).split()
-    queries = "".join(
-        kubectl("-n", NAMESPACE, "logs", pod, "--tail=-1") for pod in coredns
-    )
+    coredns = kubectl("-n", NAMESPACE, "get", "pods", "-l", "k8s-app=kube-dns", "-o", "name").split()
+    queries = "".join(kubectl("-n", NAMESPACE, "logs", pod, "--tail=-1") for pod in coredns)
     leaks = collections.Counter()
     for line in queries.splitlines():
         query = QUERY.search(line)
@@ -210,9 +192,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("log", help="Turn on CoreDNS's query log")
-    checked = commands.add_parser(
-        "check", help="Fail if a cluster-internal name left the cluster"
-    )
+    checked = commands.add_parser("check", help="Fail if a cluster-internal name left the cluster")
     checked.add_argument(
         "--image",
         required=True,

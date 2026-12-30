@@ -18,7 +18,7 @@ Include what you can:
 
 ## How reports are handled
 
-The maintainers listed in [GOVERNANCE.md](GOVERNANCE.md#maintainers) handle every report, in its private advisory:
+Each report is handled in its private advisory:
 
 1. A maintainer acknowledges the report within 14 days.
 2. They confirm it, reproducing it where they can, and agree its severity with you.

@@ -21,7 +21,7 @@ kind: Issuer
 metadata:
   name: {{ .Release.Name }}-gateway-selfsigned
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 spec:
   selfSigned: {}
 ---
@@ -30,7 +30,7 @@ kind: Certificate
 metadata:
   name: {{ .Release.Name }}-gateway-ca
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
   annotations:
     # Apps trust this CA, so an uninstall keeps it, and its Secret, which cert-manager can make it own.
     helm.sh/resource-policy: keep
@@ -61,7 +61,7 @@ kind: Issuer
 metadata:
   name: {{ .Release.Name }}-gateway-ca
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 spec:
   ca:
     secretName: {{ .Release.Name }}-gateway-ca
@@ -71,7 +71,7 @@ kind: Certificate
 metadata:
   name: {{ .Release.Name }}-gateway-tls
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 spec:
   secretName: {{ .Release.Name }}-gateway-tls
   commonName: {{ $service }}
@@ -105,7 +105,7 @@ kind: Secret
 metadata:
   name: {{ .Release.Name }}-gateway-tls
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
   annotations:
     # Apps trust this certificate itself, so an uninstall keeps it for the next install.
     helm.sh/resource-policy: keep

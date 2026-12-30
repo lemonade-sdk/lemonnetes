@@ -35,9 +35,7 @@ SANDBOXES = "lemonade-sandboxes"
 class Mcp:
     """One MCP session through the gateway, in JSON-RPC over MCP's streamable HTTP."""
 
-    def __init__(
-        self, gateway: Lemonade, key: str, headers: dict[str, str] | None = None
-    ) -> None:
+    def __init__(self, gateway: Lemonade, key: str, headers: dict[str, str] | None = None) -> None:
         self.gateway = gateway
         self.key = key
         self.headers = headers or {}
@@ -67,9 +65,7 @@ class Mcp:
         """Sends one request, and returns the response with its id."""
         id_ = self.next_id
         self.next_id += 1
-        status, _, messages = self.post(
-            {"jsonrpc": "2.0", "id": id_, "method": method, "params": params or {}}
-        )
+        status, _, messages = self.post({"jsonrpc": "2.0", "id": id_, "method": method, "params": params or {}})
         answers = [m for m in messages if m.get("id") == id_]
         assert answers, f"{method}: HTTP {status}, {messages}"
         return answers[0]
@@ -85,9 +81,7 @@ class Mcp:
             },
         )
         assert "result" in initialized, initialized
-        status, _, _ = self.post(
-            {"jsonrpc": "2.0", "method": "notifications/initialized"}
-        )
+        status, _, _ = self.post({"jsonrpc": "2.0", "method": "notifications/initialized"})
         assert status == 202, status
         return self
 
@@ -136,9 +130,7 @@ def test_a_sandbox_runs_in_its_own_user_namespace(gateway, keys):
 
 
 @pytest.mark.parametrize("which", ["legal", "finance_legal"])
-def test_a_key_with_a_tag_the_tool_isnt_approved_for_neither_lists_nor_calls_it(
-    gateway, keys, which
-):
+def test_a_key_with_a_tag_the_tool_isnt_approved_for_neither_lists_nor_calls_it(gateway, keys, which):
     mcp = Mcp(gateway, keys[which]).start()
     assert RUN not in mcp.tools()
 
@@ -162,8 +154,7 @@ def every_log(namespace: str, pods: list[str] | None = None) -> dict[str, str]:
         read = []
         for previous in ["false", "true"]:
             got = subprocess.run(
-                ["kubectl", "-n", namespace, "logs", pod, "--all-containers"]
-                + [f"--previous={previous}"],
+                ["kubectl", "-n", namespace, "logs", pod, "--all-containers"] + [f"--previous={previous}"],
                 check=False,
                 capture_output=True,
                 encoding="utf-8",
@@ -177,9 +168,7 @@ def every_log(namespace: str, pods: list[str] | None = None) -> dict[str, str]:
 
 # Its inference would change the grants and cache metrics the gateway's and hosts' tests read as they run.
 @pytest.mark.alone
-def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
-    gateway, keys, model
-):
+def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(gateway, keys, model):
     canary = secrets.token_hex(16)
     prompt = f"Repeat this code exactly, and nothing else: {canary} /no_think"
     messages = [{"role": "user", "content": prompt}]
@@ -224,9 +213,7 @@ def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
     assert result["stdout"] == f"{canary}\n", result
     refused = Mcp(gateway, keys["legal"]).start().run("python", f"print('{canary}')")
     assert refused["error"]["message"].startswith("tool_serves_other_label"), refused
-    fetch(
-        Mcp(gateway, keys["public"]).start(), f"https://kubernetes.io/docs/?q={canary}"
-    )
+    fetch(Mcp(gateway, keys["public"]).start(), f"https://kubernetes.io/docs/?q={canary}")
 
     hidden = {"canary": canary} | {f"KEY_{n.upper()}": key for n, key in keys.items()}
     # The waiting sandboxes ran nothing, and ones going away would fail the read, so only ours is read.
@@ -249,18 +236,13 @@ def test_no_pods_log_holds_a_prompt_an_answer_a_tool_call_or_a_key(
             f"pod/{pod['metadata']['name']}"
             for pod in pods
             if not pod["metadata"].get("deletionTimestamp")
-            and any(
-                owner["kind"] == "ReplicaSet"
-                for owner in pod["metadata"].get("ownerReferences", [])
-            )
+            and any(owner["kind"] == "ReplicaSet" for owner in pod["metadata"].get("ownerReferences", []))
         ]
         assert named and all(logs.get(pod, "").strip() for pod in named), (
             component,
             named,
         )
-    leaked = masked("\n".join(logs.values()), hidden) + masked(
-        gateway_metrics(), hidden
-    )
+    leaked = masked("\n".join(logs.values()), hidden) + masked(gateway_metrics(), hidden)
     assert not leaked, leaked
 
 
@@ -320,9 +302,7 @@ def test_each_call_runs_in_a_new_sandbox_deleted_after_it(gateway, keys):
         )
         if not claims and not pods & used:
             break
-        assert time.monotonic() < deadline, (
-            f"a sandbox outlived its call: {claims} {pods}"
-        )
+        assert time.monotonic() < deadline, f"a sandbox outlived its call: {claims} {pods}"
         time.sleep(2)
 
 
@@ -331,9 +311,7 @@ def claimed_sandboxes() -> dict[str, str]:
     none."""
     pods = json.loads(kubectl("-n", SANDBOXES, "get", "pods", "-o", "json"))["items"]
     return {
-        pod["metadata"]["name"]: pod["metadata"]["labels"][
-            "l8s.lemonade-server.ai/claimed"
-        ]
+        pod["metadata"]["name"]: pod["metadata"]["labels"]["l8s.lemonade-server.ai/claimed"]
         for pod in pods
         if "l8s.lemonade-server.ai/claimed" in pod["metadata"].get("labels", {})
     }
@@ -421,9 +399,7 @@ def test_a_call_whose_client_leaves_has_its_sandbox_deleted_at_once(gateway, key
     request.add_header("Accept", "application/json, text/event-stream")
     request.add_header("Mcp-Session-Id", mcp.session)
     url = urllib.parse.urlsplit(request.full_url)
-    connection = http.client.HTTPSConnection(
-        url.hostname, url.port, context=gateway.context
-    )
+    connection = http.client.HTTPSConnection(url.hostname, url.port, context=gateway.context)
     with SandboxWatch() as sandboxes:
         connection.request("POST", url.path, request.data, dict(request.header_items()))
         sandboxes.claims(1)
@@ -457,9 +433,7 @@ def test_a_key_runs_at_most_two_tool_calls_at_once(gateway, keys):
         answer
         for answer in answers
         if answer["result"].get("isError")
-        and answer["result"]["structuredContent"]["error"].startswith(
-            "this key already runs 2 tool calls"
-        )
+        and answer["result"]["structuredContent"]["error"].startswith("this key already runs 2 tool calls")
     ]
     assert len(refused) == 1, answers
     assert [ran(answer)["exitCode"] for answer in answers if answer not in refused] == [
@@ -489,15 +463,9 @@ def test_a_program_that_exits_before_reading_all_its_code_reports_its_exit(
         ("python", "import time\nprint('started')\ntime.sleep({seconds})"),
     ],
 )
-def test_a_program_out_of_time_returns_what_it_wrote_until_then(
-    gateway, keys, language, code
-):
+def test_a_program_out_of_time_returns_what_it_wrote_until_then(gateway, keys, language, code):
     runs_for = run_seconds()
-    response = (
-        Mcp(gateway, keys["finance"])
-        .start()
-        .run(language, code.format(seconds=runs_for + 20))
-    )
+    response = Mcp(gateway, keys["finance"]).start().run(language, code.format(seconds=runs_for + 20))
 
     result = response["result"]
     assert result["isError"], result
@@ -506,20 +474,14 @@ def test_a_program_out_of_time_returns_what_it_wrote_until_then(
 
 
 def test_a_sandbox_cant_write_past_its_64_mib_tmp(gateway, keys):
-    result = ran(
-        Mcp(gateway, keys["finance"])
-        .start()
-        .run("shell", "dd if=/dev/zero of=/tmp/fill bs=1M count=100")
-    )
+    result = ran(Mcp(gateway, keys["finance"]).start().run("shell", "dd if=/dev/zero of=/tmp/fill bs=1M count=100"))
 
     assert result["exitCode"] != 0, result
     assert "No space left on device" in result["stderr"], result
 
 
 def test_output_is_cut_to_its_first_64_kib_and_counted(gateway, keys):
-    result = ran(
-        Mcp(gateway, keys["finance"]).start().run("python", "print('x' * 100000)")
-    )
+    result = ran(Mcp(gateway, keys["finance"]).start().run("python", "print('x' * 100000)"))
 
     assert len(result["stdout"]) == 64 << 10, len(result["stdout"])
     assert result["stdoutBytes"] == 100001, result["stdoutBytes"]
@@ -572,9 +534,7 @@ def project_now(tool: str, served: bool) -> None:
         ]
         if (tool in targets) == served:
             break
-        assert time.monotonic() < deadline, (
-            "control never rewrote agentgateway's config"
-        )
+        assert time.monotonic() < deadline, "control never rewrote agentgateway's config"
         time.sleep(0.5)
     project()
 
@@ -598,9 +558,7 @@ def until_listed(gateway: Lemonade, key: str, tool: str, served: bool) -> list[s
     deadline = time.monotonic() + 180
     projected = time.monotonic()
     while (tool in (names := listed(gateway, key))) != served:
-        assert time.monotonic() < deadline, (
-            f"agentgateway's list never {'gained' if served else 'lost'} {tool}"
-        )
+        assert time.monotonic() < deadline, f"agentgateway's list never {'gained' if served else 'lost'} {tool}"
         if time.monotonic() - projected >= 10:
             project()
             projected = time.monotonic()
@@ -609,9 +567,7 @@ def until_listed(gateway: Lemonade, key: str, tool: str, served: bool) -> list[s
 
 
 @pytest.mark.alone
-def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway_reloads(
-    gateway, keys
-):
+def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway_reloads(gateway, keys):
     mcp = Mcp(gateway, keys["finance"]).start()
     saved = json.loads(kubectl("get", "tool", "code-runner", "-o", "json"))
     kubectl("delete", "tool", "code-runner")
@@ -639,9 +595,7 @@ def test_a_deleted_tool_is_refused_at_once_and_leaves_the_list_once_agentgateway
 
 def apply_tool(name: str, tools: list[str]) -> None:
     """Creates public Tool `name` on the code runner's server, which offers only run, naming the server's `tools`."""
-    server = json.loads(kubectl("get", "tool", "code-runner", "-o", "json"))["spec"][
-        "server"
-    ]
+    server = json.loads(kubectl("get", "tool", "code-runner", "-o", "json"))["spec"]["server"]
     tool = {
         "apiVersion": "l8s.lemonade-server.ai/v1alpha1",
         "kind": "Tool",
@@ -650,7 +604,7 @@ def apply_tool(name: str, tools: list[str]) -> None:
             "server": server,
             "capabilities": {"internet": False},
             "approvedFor": [],
-            "isolation": "perCall",
+            "isolation": "PerCall",
             "tools": [
                 {
                     "name": t,
@@ -667,9 +621,7 @@ def apply_tool(name: str, tools: list[str]) -> None:
 
 
 @pytest.mark.alone
-def test_a_tool_its_server_offers_but_the_tool_doesnt_name_is_neither_listed_nor_called(
-    gateway, keys
-):
+def test_a_tool_its_server_offers_but_the_tool_doesnt_name_is_neither_listed_nor_called(gateway, keys):
     # other names only a tool the server lacks, so the server's run is one it doesn't approve.
     # shown, created once agentgateway's configuration holds other, lists shown_run once
     # agentgateway has loaded a configuration with both.
@@ -745,10 +697,10 @@ uvicorn.run(server.streamable_http_app(host="0.0.0.0"), host="0.0.0.0", port=808
         "kind": "Tool",
         "metadata": {"name": "canary"},
         "spec": {
-            "server": {"service": {"name": "lemonade-canary"}, "port": 8080},
+            "server": {"serviceName": "lemonade-canary", "port": 8080},
             "capabilities": {"internet": False},
             "approvedFor": [],
-            "isolation": "perCall",
+            "isolation": "PerCall",
             "tools": [
                 {
                     "name": "echo",
@@ -820,13 +772,10 @@ def test_a_public_key_fetches_a_listed_page_as_untrusted_text(gateway, keys):
     assert all(set(t) == fields for t in listed), listed
     [described] = [t["description"] for t in listed if t["name"] == FETCH]
     assert described.startswith(
-        "Fetches a web page over HTTPS from these sites only: "
-        "kubernetes.default.svc.cluster.local and kubernetes.io. "
+        "Fetches a web page over HTTPS from these sites only: kubernetes.default.svc.cluster.local and kubernetes.io. "
     ), described
 
-    page, headers = fetch(
-        mcp, "https://kubernetes.io/docs/concepts/services-networking/network-policies/"
-    )
+    page, headers = fetch(mcp, "https://kubernetes.io/docs/concepts/services-networking/network-policies/")
     assert "result" in page and not page["result"].get("isError"), page
     assert "NetworkPolicy" in page["result"]["content"][0]["text"], page
     assert json.loads(headers["l8s-label"]) == {
@@ -908,10 +857,7 @@ def test_a_pod_with_the_docs_fetchers_labels_reaches_only_listed_hosts_through_t
         assert curl("-x", PROXY, "https://kubernetes.io:8443/") == "403 000"
         assert curl("-x", PROXY, "http://kubernetes.io/") == "000 403"
         # Listed, but it resolves to the API server: the proxy's NetworkPolicy refuses the connection.
-        assert (
-            curl("-x", PROXY, "https://kubernetes.default.svc.cluster.local/")
-            == "503 000"
-        )
+        assert curl("-x", PROXY, "https://kubernetes.default.svc.cluster.local/") == "503 000"
         assert curl("https://kubernetes.io/") == "000 000"
         assert curl("https://example.com/") == "000 000"
     finally:

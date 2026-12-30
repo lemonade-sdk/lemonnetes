@@ -85,12 +85,6 @@ mkdir -p "$out"
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/mri-analysis.md "## Analyze a scan" "$out/run-bash" --language bash --count 2
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/mri-analysis.md "## Analyze a scan" "$out/run-powershell" --language powershell --count 1
       ;;
-    pdf-to-podcast)
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/pdf-to-podcast.md "## Install it" "$out/install-bash" --language bash --count 5
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/pdf-to-podcast.md "## Install it" "$out/install-powershell" --language powershell --count 2
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/pdf-to-podcast.md "## Make a podcast" "$out/run-bash" --language bash --count 3
-      python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/pdf-to-podcast.md "## Make a podcast" "$out/run-powershell" --language powershell --count 1
-      ;;
     preventative-healthcare)
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/preventative-healthcare.md "## Install it" "$out/install-bash" --language bash --count 3
       python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/preventative-healthcare.md "## Install it" "$out/install-powershell" --language powershell --count 1

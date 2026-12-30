@@ -23,8 +23,14 @@ sed -i -e "s#image: ${argocd%@*}\$#image: $argocd#" -e "s#image: ${redis%@*}\$#i
   -e "\#image: $redis\$#{n;s#imagePullPolicy: Always\$#imagePullPolicy: IfNotPresent#}" "$work/argo-cd.yaml"
 [ "$(grep -c '^ *image: .*@sha256:' "$work/argo-cd.yaml")" = "$(grep -c '^ *image: ' "$work/argo-cd.yaml")" ]
 grep -A1 "image: $redis\$" "$work/argo-cd.yaml" | grep -q 'imagePullPolicy: IfNotPresent$'
+# When public.ecr.aws fails every try, as it does for whole runs at times, Google's Docker Hub mirror serves the same
+# digest, which ctr then names as the manifest does.
+mirror=mirror.gcr.io/library/redis@${redis#*@}
 for node in $(kind get nodes --name l8s); do
-  bash "$(dirname "$0")/retry.sh" docker exec "$node" crictl pull "$redis" > /dev/null
+  bash "$(dirname "$0")/retry.sh" docker exec "$node" crictl pull "$redis" > /dev/null || {
+    bash "$(dirname "$0")/retry.sh" docker exec "$node" crictl pull "$mirror" > /dev/null
+    for name in "${redis%%:*}@${redis#*@}" "${redis%@*}"; do docker exec "$node" ctr -n k8s.io images tag "$mirror" "$name" > /dev/null; done
+  }
 done
 kubectl create namespace argocd
 kubectl -n argocd apply --server-side -f "$work/argo-cd.yaml" >/dev/null

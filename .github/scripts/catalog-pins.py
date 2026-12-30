@@ -36,9 +36,7 @@ class Pin:
     """A file's pin in the record: its repository, path, size, SHA-256, and the commit it was
     listed at."""
 
-    def __init__(
-        self, repo: str, path: str, size: int, sha256: str, revision: str | None
-    ) -> None:
+    def __init__(self, repo: str, path: str, size: int, sha256: str, revision: str | None) -> None:
         self.repo = repo
         self.path = path
         self.size = size
@@ -48,9 +46,7 @@ class Pin:
     def __str__(self) -> str:
         return f"{self.repo}:{self.path}"
 
-    def refusal(
-        self, headers: dict[str, str], read: collections.abc.Callable[[], bytes]
-    ) -> str | None:
+    def refusal(self, headers: dict[str, str], read: collections.abc.Callable[[], bytes]) -> str | None:
         """Why Hugging Face's answer for this file at its commit doesn't match the pin, if it
         doesn't. A file in LFS is checked by the size and SHA-256 its headers give, without
         reading it; one outside LFS, whose headers give its git blob's SHA-1, by its bytes.
@@ -78,9 +74,7 @@ class Pin:
         if size != self.size:
             return f"{self}: {size} bytes at {self.revision}, but pinned at {self.size}"
         if sha256 != self.sha256:
-            return (
-                f"{self}: SHA-256 {sha256} at {self.revision}, but pinned {self.sha256}"
-            )
+            return f"{self}: SHA-256 {sha256} at {self.revision}, but pinned {self.sha256}"
         return None
 
 
@@ -103,9 +97,7 @@ def pins(record: dict) -> dict[tuple[str, str], Pin]:
     }
 
 
-def changes(
-    base: dict[tuple[str, str], Pin], head: dict[tuple[str, str], Pin]
-) -> list[tuple[Pin | None, Pin]]:
+def changes(base: dict[tuple[str, str], Pin], head: dict[tuple[str, str], Pin]) -> list[tuple[Pin | None, Pin]]:
     """The pins `head` adds, or changes from `base` in size, SHA-256, or recorded commit.
 
     Args:
@@ -119,14 +111,11 @@ def changes(
         (base.get(key), pin)
         for key, pin in head.items()
         if key not in base
-        or (base[key].size, base[key].sha256, base[key].revision)
-        != (pin.size, pin.sha256, pin.revision)
+        or (base[key].size, base[key].sha256, base[key].revision) != (pin.size, pin.sha256, pin.revision)
     ]
 
 
-def reuploads(
-    changed: list[tuple[Pin | None, Pin]], allowed: str
-) -> list[tuple[Pin, Pin]]:
+def reuploads(changed: list[tuple[Pin | None, Pin]], allowed: str) -> list[tuple[Pin, Pin]]:
     """The changed pins that give a file a new SHA-256 under the path it had, which the allow
     file doesn't list.
 
@@ -146,9 +135,7 @@ def reuploads(
     return [
         (old, new)
         for old, new in changed
-        if old is not None
-        and old.sha256 != new.sha256
-        and (str(new), new.sha256) not in listed
+        if old is not None and old.sha256 != new.sha256 and (str(new), new.sha256) not in listed
     ]
 
 
@@ -159,9 +146,7 @@ class HuggingFace:
         self.unredirected = urllib.request.build_opener(Unredirected())
         self.redirected = urllib.request.build_opener()
 
-    def answer(
-        self, url: str, method: str, follow: bool, limit: int | None = None
-    ) -> tuple[dict[str, str], bytes]:
+    def answer(self, url: str, method: str, follow: bool, limit: int | None = None) -> tuple[dict[str, str], bytes]:
         """The headers, by lowercase name, and body of the answer at `url`.
 
         Args:
@@ -178,9 +163,7 @@ class HuggingFace:
         for wait in (1, 2, 4, 8, 16, 0):
             try:
                 with opener.open(request, timeout=60) as answer:
-                    return {
-                        k.lower(): v for k, v in answer.headers.items()
-                    }, answer.read(limit)
+                    return {k.lower(): v for k, v in answer.headers.items()}, answer.read(limit)
             except urllib.error.HTTPError as error:
                 if 300 <= error.code < 400:
                     return {k.lower(): v for k, v in error.headers.items()}, b""
@@ -203,9 +186,7 @@ class HuggingFace:
         """
         if pin.revision is None:
             return f"{pin}: the record names no commit for {pin.repo}"
-        url = FILE.format(
-            repo=pin.repo, revision=pin.revision, path=urllib.parse.quote(pin.path)
-        )
+        url = FILE.format(repo=pin.repo, revision=pin.revision, path=urllib.parse.quote(pin.path))
         for _ in range(3):
             headers, _ = self.answer(url, "HEAD", follow=False)
             location = headers.get("location", "")
@@ -213,9 +194,7 @@ class HuggingFace:
             if "x-repo-commit" in headers or not location.startswith("/"):
                 break
             url = urllib.parse.urljoin(url, location)
-        return pin.refusal(
-            headers, lambda: self.answer(url, "GET", True, MAX_READ + 1)[1]
-        )
+        return pin.refusal(headers, lambda: self.answer(url, "GET", True, MAX_READ + 1)[1])
 
     def commit(self, repo: str, revision: str) -> str:
         """A commit's title, authors, and date, for the reviewer.
@@ -266,11 +245,7 @@ def main() -> None:
     if args.base:
         summary = []
         for old, new in changed:
-            was = (
-                f"{old.sha256} at {old.revision or 'an unrecorded commit'}"
-                if old
-                else "new"
-            )
+            was = f"{old.sha256} at {old.revision or 'an unrecorded commit'}" if old else "new"
             line = (
                 f"{new}: {was}, now {new.sha256} at {new.revision}, "
                 f"{hugging_face.commit(new.repo, new.revision)}: "

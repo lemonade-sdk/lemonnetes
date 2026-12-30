@@ -20,14 +20,10 @@ const WAIT: Duration = Duration::from_secs(120);
 
 /// A client of the test cluster, and a new namespace of its own.
 async fn namespace() -> (Client, String) {
-    let path = std::env::var("L8S_KUBECONFIG")
-        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-    let config = Config::from_custom_kubeconfig(
-        Kubeconfig::read_from(&path).unwrap(),
-        &KubeConfigOptions::default(),
-    )
-    .await
-    .unwrap();
+    let path = std::env::var("L8S_KUBECONFIG").expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+    let config = Config::from_custom_kubeconfig(Kubeconfig::read_from(&path).unwrap(), &KubeConfigOptions::default())
+        .await
+        .unwrap();
     let client = Client::try_from(config).unwrap();
     let mut bytes = [0u8; 4];
     SystemRandom::new().fill(&mut bytes).unwrap();
@@ -51,12 +47,10 @@ async fn delete(client: Client, namespace: &str) {
 
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
-async fn stop_scales_lemonade_to_none_and_returns_once_its_last_pod_is_gone_and_start_scales_it_back()
- {
+async fn stop_scales_lemonade_to_none_and_returns_once_its_last_pod_is_gone_and_start_scales_it_back() {
     let (client, namespace) = namespace().await;
     let deployments: Api<Deployment> = Api::namespaced(client.clone(), &namespace);
-    let labels =
-        json!({"app.kubernetes.io/name": "l8s", "app.kubernetes.io/component": "lemonade"});
+    let labels = json!({"app.kubernetes.io/name": "l8s", "app.kubernetes.io/component": "lemonade"});
     deployments
         .create(
             &PostParams::default(),
@@ -87,9 +81,7 @@ async fn stop_scales_lemonade_to_none_and_returns_once_its_last_pod_is_gone_and_
     tokio::time::timeout(
         WAIT,
         await_condition(deployments.clone(), "lemonade", |d: Option<&Deployment>| {
-            d.and_then(|d| d.status.as_ref())
-                .and_then(|s| s.ready_replicas)
-                == Some(1)
+            d.and_then(|d| d.status.as_ref()).and_then(|s| s.ready_replicas) == Some(1)
         }),
     )
     .await
@@ -113,18 +105,10 @@ async fn stop_scales_lemonade_to_none_and_returns_once_its_last_pod_is_gone_and_
         .unwrap()
         .items;
     assert!(left.is_empty(), "{left:?}");
-    assert_eq!(
-        deployments.get("lemonade").await.unwrap().spec.replicas,
-        Some(0)
-    );
-    let started = jobs::start(client.clone(), &namespace, &names[..1])
-        .await
-        .unwrap();
+    assert_eq!(deployments.get("lemonade").await.unwrap().spec.replicas, Some(0));
+    let started = jobs::start(client.clone(), &namespace, &names[..1]).await.unwrap();
     assert_eq!(started, ["Lemonade started again"]);
-    assert_eq!(
-        deployments.get("lemonade").await.unwrap().spec.replicas,
-        Some(1)
-    );
+    assert_eq!(deployments.get("lemonade").await.unwrap().spec.replicas, Some(1));
     delete(client, &namespace).await;
 }
 
@@ -154,15 +138,11 @@ async fn volume_makes_the_claim_once_then_finds_it_there_and_fails_on_a_refusal(
     })
     .to_string();
     assert_eq!(
-        jobs::volume(client.clone(), &namespace, &claim)
-            .await
-            .unwrap(),
+        jobs::volume(client.clone(), &namespace, &claim).await.unwrap(),
         ["made the volume lemonade-models"]
     );
     assert_eq!(
-        jobs::volume(client.clone(), &namespace, &claim)
-            .await
-            .unwrap(),
+        jobs::volume(client.clone(), &namespace, &claim).await.unwrap(),
         ["the volume lemonade-models is there already"]
     );
     let made = Api::<PersistentVolumeClaim>::namespaced(client.clone(), &namespace)
@@ -185,9 +165,7 @@ async fn volume_makes_the_claim_once_then_finds_it_there_and_fails_on_a_refusal(
         "spec": {"accessModes": ["ReadWriteOnce"], "resources": {"requests": {"storage": "-1Gi"}}},
     })
     .to_string();
-    let error = jobs::volume(client.clone(), &namespace, &refused)
-        .await
-        .unwrap_err();
+    let error = jobs::volume(client.clone(), &namespace, &refused).await.unwrap_err();
     let said = r#"the API server answered 422 for lemonade-other: PersistentVolumeClaim "lemonade-other" is invalid"#;
     assert!(error.starts_with(said), "{error}");
     delete(client, &namespace).await;

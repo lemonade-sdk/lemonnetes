@@ -12,18 +12,15 @@ use tokio::io::AsyncWriteExt;
 use super::*;
 use crate::Config;
 use crate::harness::{
-    Engine, KEY, OTHER_KEY, Stalled, World, called, config, forbade_once, logged, meta, put,
-    refusal_code, session,
+    Engine, KEY, OTHER_KEY, Stalled, World, called, config, forbade_once, logged, meta, put, refusal_code, session,
 };
 
 /// A key at `{finance, legal}`, above alice's clearance since it narrowed to finance.
 const NARROWED_KEY: &str = "l8s-test-narrowed";
 const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
 const RUN: &str = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"runner_run","arguments":{}}}"#;
-const SEARCH: &str =
-    r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search_run"}}"#;
-const ABSENT: &str =
-    r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"absent_tool"}}"#;
+const SEARCH: &str = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"search_run"}}"#;
+const ABSENT: &str = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"absent_tool"}}"#;
 const BATCH: &str = r#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#;
 const READ: &str = r#"{"jsonrpc":"2.0","id":1,"method":"resources/read"}"#;
 const UNVERSIONED: &str = r#"{"id":1,"method":"ping"}"#;
@@ -52,10 +49,10 @@ fn control() -> Control {
         let tool: Tool = serde_json::from_value(json!({
             "metadata": meta(name),
             "spec": {
-                "server": {"service": {"name": name}, "port": 8080},
+                "server": {"serviceName": name, "port": 8080},
                 "capabilities": {"internet": internet},
                 "approvedFor": ["finance"],
-                "isolation": "perCall",
+                "isolation": "PerCall",
                 "tools": [{"name": "run", "description": "Runs code.", "inputSchema": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}}],
             },
         }))
@@ -84,9 +81,7 @@ async fn gateway(status: StatusCode) -> (Arc<Gateway>, Received) {
                 async move {
                     let (parts, body) = request.into_parts();
                     let body = body.collect().await.unwrap().to_bytes();
-                    seen.lock()
-                        .unwrap()
-                        .push((parts.method, parts.headers, body));
+                    seen.lock().unwrap().push((parts.method, parts.headers, body));
                     Response::builder()
                         .status(status)
                         .header(CONTENT_TYPE, "application/json")
@@ -132,13 +127,7 @@ async fn tags_that_are_no_header_value_are_refused_not_sent_as_public() {
     let label = Label::new(["fin\nance"]);
     let request = mcp(KEY, None, INITIALIZE);
     let response = gateway
-        .call_tools(
-            KeyHash::of(KEY),
-            TraceId::random(),
-            "uid-alice",
-            &label,
-            request,
-        )
+        .call_tools(KeyHash::of(KEY), TraceId::random(), "uid-alice", &label, request)
         .await;
     let (status, refused) = answer(response).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
@@ -175,10 +164,7 @@ fn one_message_of_the_methods_tools_need_passes_and_a_call_names_its_tool() {
         (Err("batch_not_served"), vec![BATCH]),
         (
             Err("method_not_served"),
-            vec![
-                READ,
-                r#"{"jsonrpc":"2.0","id":1,"method":"sampling/createMessage"}"#,
-            ],
+            vec![READ, r#"{"jsonrpc":"2.0","id":1,"method":"sampling/createMessage"}"#],
         ),
         (
             Err("invalid_message"),
@@ -234,8 +220,7 @@ async fn a_call_goes_on_with_the_sessions_tags_and_none_of_the_clients_label_hea
 #[tokio::test]
 async fn a_call_of_a_tool_the_session_may_not_use_is_answered_with_an_error_and_never_sent() {
     let (gateway, received) = gateway(StatusCode::OK).await;
-    let export =
-        r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"runner_export"}}"#;
+    let export = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"runner_export"}}"#;
     for (body, code) in [
         (SEARCH, "internet_tool_public_only"),
         (export, "unknown_tool"),
@@ -270,13 +255,7 @@ fn every_refusal_on_mcp_after_the_key_check_writes_one_audit_line_naming_its_cod
             (KEY, None, UNVERSIONED, 400, "invalid_message"),
             (KEY, Some("session-9"), INITIALIZE, 404, "session_not_found"),
             (OTHER_KEY, begun, INITIALIZE, 403, "session_of_another_key"),
-            (
-                NARROWED_KEY,
-                None,
-                INITIALIZE,
-                403,
-                "label_exceeds_clearance",
-            ),
+            (NARROWED_KEY, None, INITIALIZE, 403, "label_exceeds_clearance"),
             (NARROWED_KEY, None, LIST, 403, "label_exceeds_clearance"),
         ] {
             let response = gateway.clone().handle(mcp(key, session, body)).await;
@@ -291,11 +270,7 @@ fn every_refusal_on_mcp_after_the_key_check_writes_one_audit_line_naming_its_cod
         let refusal = busy.extensions().get::<Refusal>().map(|r| r.code);
         assert_eq!(refusal, Some("too_many_tool_calls"));
         forbade_once(&log, &mut at, "too_many_tool_calls");
-        assert_eq!(
-            received.lock().unwrap().len(),
-            1,
-            "only the first initialize"
-        );
+        assert_eq!(received.lock().unwrap().len(), 1, "only the first initialize");
     });
 }
 
@@ -306,12 +281,7 @@ fn a_tool_calls_audit_line_carries_its_request_id_allowed_or_refused() {
         let (gateway, _received) = gateway(StatusCode::OK).await;
         for body in [RUN, SEARCH] {
             let response = gateway.clone().handle(mcp(KEY, None, body)).await.unwrap();
-            sent.push(
-                response.headers()["x-request-id"]
-                    .to_str()
-                    .unwrap()
-                    .to_owned(),
-            );
+            sent.push(response.headers()["x-request-id"].to_str().unwrap().to_owned());
         }
     });
     let traced: Vec<(String, String)> = log
@@ -531,10 +501,7 @@ async fn prompts_and_resources_are_listed_empty_by_the_gateway() {
     let (gateway, received) = gateway(StatusCode::OK).await;
     called(&gateway, mcp(KEY, None, INITIALIZE)).await;
     for (body, list) in [
-        (
-            r#"{"jsonrpc":"2.0","id":3,"method":"prompts/list"}"#,
-            "prompts",
-        ),
+        (r#"{"jsonrpc":"2.0","id":3,"method":"prompts/list"}"#, "prompts"),
         (
             r#"{"jsonrpc":"2.0","id":3,"method":"resources/list","params":{}}"#,
             "resources",
@@ -577,15 +544,10 @@ fn a_message_with_an_origin_is_forbidden_with_an_error_without_an_id_and_never_s
     logged(|log| async move {
         let (gateway, received) = gateway(StatusCode::OK).await;
         let mut at = 0;
-        for (method, origin) in [
-            (Method::POST, "https://attacker.example"),
-            (Method::DELETE, "null"),
-        ] {
+        for (method, origin) in [(Method::POST, "https://attacker.example"), (Method::DELETE, "null")] {
             let mut request = mcp(KEY, Some("session-1"), PING);
             *request.method_mut() = method.clone();
-            request
-                .headers_mut()
-                .insert(ORIGIN, HeaderValue::from_static(origin));
+            request.headers_mut().insert(ORIGIN, HeaderValue::from_static(origin));
             let (status, error) = answer(gateway.clone().handle(request).await.unwrap()).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{method}");
             assert_eq!(error["jsonrpc"], "2.0", "{error}");

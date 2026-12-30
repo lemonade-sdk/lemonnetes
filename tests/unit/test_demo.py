@@ -13,16 +13,12 @@ NOWHERE = {
     "kind": "Config",
     "clusters": [{"name": "nowhere", "cluster": {"server": "https://127.0.0.1:1"}}],
     "users": [{"name": "nobody", "user": {"token": "nobody"}}],
-    "contexts": [
-        {"name": "nowhere", "context": {"cluster": "nowhere", "user": "nobody"}}
-    ],
+    "contexts": [{"name": "nowhere", "context": {"cluster": "nowhere", "user": "nobody"}}],
     "current-context": "nowhere",
 }
 
 
-def test_an_unreachable_cluster_stops_the_demo_before_it_changes_anything(
-    tmp_path, monkeypatch
-):
+def test_an_unreachable_cluster_stops_the_demo_before_it_changes_anything(tmp_path, monkeypatch):
     config = tmp_path / "kubeconfig"
     config.write_text(json.dumps(NOWHERE))
     monkeypatch.setenv("KUBECONFIG", str(config))
@@ -39,9 +35,6 @@ def test_an_unreachable_cluster_stops_the_demo_before_it_changes_anything(
         check=False,
     )
     assert ran.returncode == 2, ran.stderr
-    assert (
-        "Helm couldn't tell whether release lemonade in namespace lemonade is there"
-        in ran.stderr
-    ), ran.stderr
+    assert "Helm couldn't tell whether release lemonade in namespace lemonade is there" in ran.stderr, ran.stderr
     assert "127.0.0.1:1" in ran.stderr, ran.stderr
     assert not (tmp_path / ".demo").exists()

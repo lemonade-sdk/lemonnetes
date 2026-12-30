@@ -96,6 +96,9 @@ pub(crate) struct Lemonades {
     pub(crate) memory: BTreeMap<String, (bool, BTreeSet<String>)>,
     /// By pod address, the API server's refusal of the resize of its memory request.
     pub(crate) refused: BTreeMap<String, String>,
+    /// By pod address, the kubelet's deferral of the resize of its memory request, which control
+    /// took back.
+    pub(crate) deferred: BTreeMap<String, String>,
     /// The endpoint of every Lemonade pod, a stopping one's included.
     pub(crate) pods: BTreeSet<String>,
 }
@@ -132,9 +135,9 @@ pub fn api_failure(error: &kube::Error) -> String {
 /// A failed watch, told as `api_failure` tells a failed call.
 pub(crate) fn watch_failure(error: &watcher::Error) -> String {
     match error {
-        watcher::Error::InitialListFailed(e)
-        | watcher::Error::WatchStartFailed(e)
-        | watcher::Error::WatchFailed(e) => api_failure(e),
+        watcher::Error::InitialListFailed(e) | watcher::Error::WatchStartFailed(e) | watcher::Error::WatchFailed(e) => {
+            api_failure(e)
+        }
         watcher::Error::WatchError(e) => format!("{} {}", e.code, e.reason),
         other @ watcher::Error::NoResourceVersion => other.to_string(),
     }
@@ -159,8 +162,7 @@ pub(crate) async fn mirror<K>(
     probing.spawn(probe(api.clone(), control.clone()));
     let mut backoff = watcher::DefaultBackoff::default();
     loop {
-        let events = watcher(api.clone(), config.clone())
-            .modify(|object| object.managed_fields_mut().clear());
+        let events = watcher(api.clone(), config.clone()).modify(|object| object.managed_fields_mut().clear());
         let mut events = pin!(events);
         while let Some(event) = events.next().await {
             if let Ok(event) = &event {
@@ -180,10 +182,7 @@ pub(crate) async fn mirror<K>(
                         { l8s.kind = %K::kind(&()), error.r#type = watch_failure(error) },
                         "a watch failed"
                     );
-                    if matches!(
-                        error,
-                        watcher::Error::InitialListFailed(kube::Error::SerdeError(_))
-                    ) {
+                    if matches!(error, watcher::Error::InitialListFailed(kube::Error::SerdeError(_))) {
                         unreadable(&api).await;
                     }
                     break;
@@ -202,8 +201,7 @@ async fn unreadable<K>(api: &Api<K>)
 where
     K: Resource<DynamicType = ()> + Clone + DeserializeOwned + Debug + Send + Sync + 'static,
 {
-    let Ok(request) = kube::core::Request::new(api.resource_url()).list(&ListParams::default())
-    else {
+    let Ok(request) = kube::core::Request::new(api.resource_url()).list(&ListParams::default()) else {
         return;
     };
     let client = api.clone().into_client();
@@ -234,17 +232,13 @@ where
 {
     let kind = K::kind(&());
     let offset = RandomState::new().hash_one(kind.as_ref()) % (PROBE_INTERVAL.as_secs() * 1000);
-    let mut every = tokio::time::interval_at(
-        Instant::now() + Duration::from_millis(offset),
-        PROBE_INTERVAL,
-    );
+    let mut every = tokio::time::interval_at(Instant::now() + Duration::from_millis(offset), PROBE_INTERVAL);
     every.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         every.tick().await;
         let params = ListParams::default().limit(1);
         let mut listed = pin!(api.list_metadata(&params));
-        let answered = if let Ok(answered) = tokio::time::timeout(PROBE_TIMEOUT, &mut listed).await
-        {
+        let answered = if let Ok(answered) = tokio::time::timeout(PROBE_TIMEOUT, &mut listed).await {
             answered
         } else {
             tracing::event!(
@@ -273,12 +267,7 @@ impl Control {
     /// Control over `stores`, deleting expired sessions through `sessions`; no session lives past
     /// `max_session_lifetime` from its creation. A caller that fills `stores` itself passes each
     /// event to `observe`, as `start`'s watches do.
-    pub fn new(
-        stores: Stores,
-        sessions: Api<Session>,
-        namespace: &str,
-        max_session_lifetime: Duration,
-    ) -> Self {
+    pub fn new(stores: Stores, sessions: Api<Session>, namespace: &str, max_session_lifetime: Duration) -> Self {
         Self {
             inner: Arc::new(Inner {
                 namespace: namespace.to_owned(),
@@ -327,10 +316,7 @@ impl Control {
             }
             Ok(watcher::Event::Delete(_) | watcher::Event::Apply(_)) => {}
         }
-        self.inner
-            .failing
-            .lock()
-            .remove(&(kind.to_string(), Shown::Watch));
+        self.inner.failing.lock().remove(&(kind.to_string(), Shown::Watch));
         self.inner.updates.send_modify(|count| *count += 1);
     }
 
@@ -346,10 +332,7 @@ impl Control {
 
     /// Records that a round-trip for `kind` was answered, so the API server works for it again.
     pub(crate) fn answered(&self, kind: &str) {
-        self.inner
-            .failing
-            .lock()
-            .remove(&(kind.to_owned(), Shown::RoundTrip));
+        self.inner.failing.lock().remove(&(kind.to_owned(), Shown::RoundTrip));
     }
 
     /// Waits until every cache holds a complete list, which a decision needs: until then, a
@@ -406,10 +389,7 @@ impl Control {
 
     /// Records the engines each endpoint's Lemonade has registered: `None` for one that didn't
     /// say, which keeps what it last said. Endpoints left out are forgotten.
-    pub fn registrations(
-        &self,
-        answers: impl IntoIterator<Item = (String, Option<BTreeSet<String>>)>,
-    ) {
+    pub fn registrations(&self, answers: impl IntoIterator<Item = (String, Option<BTreeSet<String>>)>) {
         self.read_lemonades(|lemonades| {
             lemonades.registered = answers
                 .into_iter()
@@ -451,12 +431,9 @@ impl Control {
             .map(|endpoint| endpoint.ip().to_string())
             .collect();
         self.read_lemonades(|lemonades| {
-            lemonades
-                .memory
-                .retain(|address, _| hosts.contains(address));
-            lemonades
-                .refused
-                .retain(|address, _| hosts.contains(address));
+            lemonades.memory.retain(|address, _| hosts.contains(address));
+            lemonades.refused.retain(|address, _| hosts.contains(address));
+            lemonades.deferred.retain(|address, _| hosts.contains(address));
             lemonades.pods = endpoints;
         });
     }
@@ -481,9 +458,7 @@ impl Control {
     /// gateway has read what it holds, as after the gateway starts.
     pub fn memory_short(&self, address: &str, short: bool, listed: &BTreeSet<String>) -> bool {
         self.read_lemonades(|lemonades| {
-            lemonades
-                .memory
-                .insert(address.to_owned(), (short, listed.clone()));
+            lemonades.memory.insert(address.to_owned(), (short, listed.clone()));
         });
         self.draining(&self.inner.lemonades.borrow(), address, listed)
     }
@@ -502,14 +477,23 @@ impl Control {
         });
     }
 
+    /// Records the kubelet's deferral of the resize of the memory request of the Lemonade pod at
+    /// `address`, in its own words, which control took back, or `None` once it asks again. A
+    /// deferral keeps each engine the pod hasn't loaded from work, saying why.
+    pub fn resize_deferred(&self, address: &str, deferral: Option<String>) {
+        self.read_lemonades(|lemonades| match deferral {
+            Some(why) => {
+                lemonades.deferred.insert(address.to_owned(), why);
+            }
+            None => {
+                lemonades.deferred.remove(address);
+            }
+        });
+    }
+
     /// Whether the Lemonade pod at `address` may hold an engine `listed` doesn't name: it holds
     /// one, as the gateway last read, or the gateway hasn't read it yet.
-    pub(crate) fn draining(
-        &self,
-        lemonades: &Lemonades,
-        address: &str,
-        listed: &BTreeSet<String>,
-    ) -> bool {
+    pub(crate) fn draining(&self, lemonades: &Lemonades, address: &str, listed: &BTreeSet<String>) -> bool {
         // A model's own registration, loaded by a request made to Lemonade directly, is no engine
         // the registrar drains, and Lemonade evicts it for one that needs its place.
         let models: BTreeSet<String> = self

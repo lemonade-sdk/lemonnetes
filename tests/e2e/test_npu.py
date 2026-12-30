@@ -14,17 +14,13 @@ def npu_model(pytestconfig: pytest.Config) -> str:
     if name is None:
         pytest.skip("run with --npu-model, an flm model the install declares")
     nodes = json.loads(kubectl("get", "nodes", "-o", "json"))["items"]
-    if not any(
-        int(node["status"].get("allocatable", {}).get(NPU, "0")) for node in nodes
-    ):
+    if not any(int(node["status"].get("allocatable", {}).get(NPU, "0")) for node in nodes):
         pytest.skip(f"no Node offers {NPU}")
     return name
 
 
 @pytest.mark.npu
-def test_an_flm_model_runs_on_the_npu_and_answers(
-    lemonade: Lemonade, npu_model: str
-) -> None:
+def test_an_flm_model_runs_on_the_npu_and_answers(lemonade: Lemonade, npu_model: str) -> None:
     status, body, _ = lemonade.call("load", {"model_name": npu_model}, timeout=1800)
     assert status == 200, body
     status, health, _ = lemonade.call("health")

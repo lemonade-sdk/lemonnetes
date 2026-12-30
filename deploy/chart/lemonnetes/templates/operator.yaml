@@ -7,7 +7,7 @@ kind: Role
 metadata:
   name: {{ .Release.Name }}-operator
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 rules:
   - apiGroups: ["l8s.lemonade-server.ai"]
     resources: ["sessions"]
@@ -24,7 +24,7 @@ kind: RoleBinding
 metadata:
   name: {{ .Release.Name }}-operator
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role

@@ -85,13 +85,7 @@ enum Invocation {
 #[derive(Args)]
 struct Global {
     /// The install's namespace [default: config.json's, or lemonade].
-    #[arg(
-        long,
-        short = 'n',
-        global = true,
-        display_order = 100,
-        env = "L8S_NAMESPACE"
-    )]
+    #[arg(long, short = 'n', global = true, display_order = 100, env = "L8S_NAMESPACE")]
     namespace: Option<String>,
     /// The install's Helm release [default: config.json's, or lemonade].
     #[arg(long, global = true, display_order = 100, env = "L8S_RELEASE")]
@@ -385,11 +379,8 @@ impl Text {
                     .map_err(|e| format!("writing the manual page: {e}"))?;
                 // Each command is in l8s(1) and its --help; no page of its own is installed.
                 for line in String::from_utf8_lossy(&page).lines() {
-                    let named = line
-                        .strip_prefix("l8s\\-")
-                        .and_then(|rest| rest.strip_suffix("(1)"));
-                    let line =
-                        named.map_or_else(|| line.to_owned(), |name| format!("\\fBl8s {name}\\fR"));
+                    let named = line.strip_prefix("l8s\\-").and_then(|rest| rest.strip_suffix("(1)"));
+                    let line = named.map_or_else(|| line.to_owned(), |name| format!("\\fBl8s {name}\\fR"));
                     text.extend_from_slice(line.as_bytes());
                     text.push(b'\n');
                 }
@@ -570,13 +561,7 @@ struct Key {
 #[derive(Args)]
 struct Operator {
     /// The user to act as [default: config.json's, which l8s install records].
-    #[arg(
-        long = "as",
-        global = true,
-        value_name = "USER",
-        env = "L8S_AS",
-        display_order = 90
-    )]
+    #[arg(long = "as", global = true, value_name = "USER", env = "L8S_AS", display_order = 90)]
     as_user: Option<String>,
     /// A group to act in, such as l8s:operators; give it again for more [default:
     /// config.json's, which l8s install records].
@@ -769,16 +754,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             host,
         } => {
             let client = settings.client(false).await?;
-            status::logs(
-                client,
-                &settings,
-                part,
-                follow,
-                tail,
-                previous,
-                host.as_deref(),
-            )
-            .await?;
+            status::logs(client, &settings, part, follow, tail, previous, host.as_deref()).await?;
         }
         Command::Watch(args) => args.run(&settings).await?,
     }
@@ -799,9 +775,7 @@ impl Command {
                 flags.chart.clone_from(&chart.chart);
                 flags.chart_version.clone_from(&chart.version);
             }
-            Command::Env {
-                gateway_url, ca, ..
-            } => {
+            Command::Env { gateway_url, ca, .. } => {
                 flags.gateway_url.clone_from(gateway_url);
                 flags.ca.clone_from(ca);
             }
@@ -837,9 +811,7 @@ impl Uninstall {
 impl NodeCommand {
     async fn run(self, settings: &Settings, dry_run: bool) -> Result<(), String> {
         match self {
-            NodeCommand::Add { name, trust, ttl } => {
-                node::add(settings, &name, &trust, ttl, dry_run).await
-            }
+            NodeCommand::Add { name, trust, ttl } => node::add(settings, &name, &trust, ttl, dry_run).await,
             NodeCommand::Remove { name } => node::remove(settings, &name, dry_run).await,
             NodeCommand::Admit { name } => node::admit_joined(settings, &name, dry_run).await,
             NodeCommand::Token { ttl } => join::node_token(settings, ttl, dry_run).await,
@@ -964,25 +936,18 @@ impl KeyCommand {
                 secret: None,
                 print,
             } => {
-                let issued =
-                    people::create_key(client, namespace, &user, label, class, expires, dry_run)
-                        .await?;
+                let issued = people::create_key(client, namespace, &user, label, class, expires, dry_run).await?;
                 let expires_at = issued.expires_at;
                 if dry_run {
-                    eprintln!(
-                        "Would issue a key to {user}, expiring at {expires_at}; the dry run issued none."
-                    );
+                    eprintln!("Would issue a key to {user}, expiring at {expires_at}; the dry run issued none.");
                 } else if print {
-                    eprintln!(
-                        "Issued a key to {user}, expiring at {expires_at}. It's shown only once:"
-                    );
+                    eprintln!("Issued a key to {user}, expiring at {expires_at}. It's shown only once:");
                     outln!("{}", issued.key);
                 } else {
                     let saved = settings.keys();
                     let id = String::from(KeyHash::of(&issued.key));
-                    let replaced = people::save_key(&saved, &user, &issued.key).map_err(|e| {
-                        format!("{e}: the key {id} was issued, and l8s key close {id} closes it")
-                    })?;
+                    let replaced = people::save_key(&saved, &user, &issued.key)
+                        .map_err(|e| format!("{e}: the key {id} was issued, and l8s key close {id} closes it"))?;
                     eprintln!(
                         "Issued a key to {user}, expiring at {expires_at}, saved for l8s env in {}, readable only by you.",
                         saved.join(&user).display()

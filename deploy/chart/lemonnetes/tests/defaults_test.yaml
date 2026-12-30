@@ -34,7 +34,7 @@ tests:
       - hasDocuments:
           count: 2
       - equal:
-          path: spec.node
+          path: spec.nodeName
           value: node-b
         documentIndex: 1
       - equal:

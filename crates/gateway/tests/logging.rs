@@ -60,8 +60,7 @@ async fn a_list_control_cant_read_reaches_the_log_by_uid_alone() {
     let logged = Captured::default();
     let _logging = tracing::subscriber::set_default(gateway::log(logged.clone()));
     let config = kube::Config::new(url.parse().unwrap());
-    let (_control, _tasks) =
-        Control::start(config, "lemonade", DEFAULT_MAX_SESSION_LIFETIME, None, None).unwrap();
+    let (_control, _tasks) = Control::start(config, "lemonade", DEFAULT_MAX_SESSION_LIFETIME, None, None).unwrap();
     let text = || String::from_utf8(logged.0.lock().unwrap().clone()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), async {
         let named = |line: &str| line.contains(r#""level":"ERROR""#) && line.contains("uid-unread");

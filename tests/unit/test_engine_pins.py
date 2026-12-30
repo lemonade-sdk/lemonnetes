@@ -24,21 +24,15 @@ from conftest import ROOT
 
 IMAGE = os.environ.get("L8S_LEMONADE_IMAGE", "")
 REPO = "ggml-org/llama.cpp"
-image = pytest.mark.skipif(
-    not IMAGE, reason="set L8S_LEMONADE_IMAGE to a slim Lemonade image"
-)
+image = pytest.mark.skipif(not IMAGE, reason="set L8S_LEMONADE_IMAGE to a slim Lemonade image")
 # engine-pins.py is a script, by its hyphenated name, so it loads from its path.
-SPEC = importlib.util.spec_from_file_location(
-    "engine_pins", ROOT / ".github" / "scripts" / "engine-pins.py"
-)
+SPEC = importlib.util.spec_from_file_location("engine_pins", ROOT / ".github" / "scripts" / "engine-pins.py")
 engine_pins = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(engine_pins)
 
 ROCM = "10.2.0"
 TARBALL = f"therock-dist-linux-gfx1151-{ROCM}.tar.gz"
-VERSIONS = {
-    "therock": {"version": ROCM, "architectures": ["gfx1151"], "url_mapping": {}}
-}
+VERSIONS = {"therock": {"version": ROCM, "architectures": ["gfx1151"], "url_mapping": {}}}
 for build in engine_pins.BUILDS:
     recipe, backend = build.split(".")
     VERSIONS.setdefault(recipe, {})[backend] = "b1"
@@ -54,10 +48,7 @@ PINS = {
     "lemonade": "v1",
     "builds": engine_pins.BUILDS,
     "checksums": {
-        "github": {
-            repo: {release: dict(assets)}
-            for (repo, release), assets in LISTINGS.items()
-        },
+        "github": {repo: {release: dict(assets)} for (repo, release), assets in LISTINGS.items()},
         "therock": {ROCM: {TARBALL: "sha256:" + "c" * 64}},
     },
     "heads": HEADS,
@@ -79,9 +70,7 @@ def test_pins_that_match_github_and_amd_pass():
 
 
 def test_a_pinned_asset_github_no_longer_lists_fails():
-    gone = LISTINGS | {
-        (REPO, "b1"): {"llama-b1-bin-ubuntu-x64.tar.gz": "sha256:" + "a" * 64}
-    }
+    gone = LISTINGS | {(REPO, "b1"): {"llama-b1-bin-ubuntu-x64.tar.gz": "sha256:" + "a" * 64}}
     assert check(gone, HEADS) == [
         f"{REPO}@b1/llama-b1-bin-ubuntu-vulkan-x64.tar.gz is pinned, but GitHub no longer lists it"
     ]
@@ -92,13 +81,8 @@ def test_an_empty_listing_fails_for_every_pinned_asset():
 
 
 def test_a_release_with_an_empty_set_of_pins_fails():
-    pins = PINS | {
-        "checksums": PINS["checksums"]
-        | {"github": PINS["checksums"]["github"] | {REPO: {"b1": {}}}}
-    }
-    assert check(LISTINGS | {(REPO, "b1"): {}}, HEADS, pins) == [
-        f"{REPO}@b1, which Lemonade v1 installs, has no pins"
-    ]
+    pins = PINS | {"checksums": PINS["checksums"] | {"github": PINS["checksums"]["github"] | {REPO: {"b1": {}}}}}
+    assert check(LISTINGS | {(REPO, "b1"): {}}, HEADS, pins) == [f"{REPO}@b1, which Lemonade v1 installs, has no pins"]
 
 
 def test_a_pinned_tarball_amd_no_longer_serves_fails_even_without_its_headers():
@@ -108,9 +92,7 @@ def test_a_pinned_tarball_amd_no_longer_serves_fails_even_without_its_headers():
 
 
 def docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        ["docker", *args], capture_output=True, text=True, check=check
-    )
+    return subprocess.run(["docker", *args], capture_output=True, text=True, check=check)
 
 
 class Release(http.server.BaseHTTPRequestHandler):
@@ -121,9 +103,7 @@ class Release(http.server.BaseHTTPRequestHandler):
         host = self.headers.get("Host", "").split(":")[0]
         if host == "github.com" and self.path.endswith(f"/{name}"):
             kind = "application/octet-stream"
-        elif host == "api.github.com" and self.path.startswith(
-            f"/repos/{REPO}/releases/tags/"
-        ):
+        elif host == "api.github.com" and self.path.startswith(f"/repos/{REPO}/releases/tags/"):
             digest = "sha256:" + hashlib.sha256(body).hexdigest()
             body = json.dumps({"assets": [{"name": name, "digest": digest}]}).encode()
             kind = "application/json"
@@ -203,9 +183,7 @@ def authority(
         "-out",
         "host.csr",
     )
-    (folder / "san.ext").write_text(
-        "subjectAltName=DNS:github.com,DNS:api.github.com\n"
-    )
+    (folder / "san.ext").write_text("subjectAltName=DNS:github.com,DNS:api.github.com\n")
     openssl(
         "x509",
         "-req",
@@ -261,9 +239,7 @@ def build() -> tuple[str, bytes, str | None]:
     )
     tag = versions["llamacpp"]["cpu"]
     name = f"llama-{tag}-bin-ubuntu-x64.tar.gz"
-    with urllib.request.urlopen(
-        f"https://github.com/{REPO}/releases/download/{tag}/{name}", timeout=300
-    ) as answer:
+    with urllib.request.urlopen(f"https://github.com/{REPO}/releases/download/{tag}/{name}", timeout=300) as answer:
         body = answer.read()
     return (
         name,
@@ -308,9 +284,7 @@ def install(
             "http://127.0.0.1:13305/live",
             check=False,
         ).returncode:
-            assert time.monotonic() < deadline, docker(
-                "logs", container, check=False
-            ).stderr
+            assert time.monotonic() < deadline, docker("logs", container, check=False).stderr
             time.sleep(1)
         installed = docker(
             "exec",
@@ -336,18 +310,13 @@ def install(
 
 
 @image
-def test_a_build_whose_bytes_and_published_digest_both_changed_is_refused(
-    proxy, authority, build
-):
+def test_a_build_whose_bytes_and_published_digest_both_changed_is_refused(proxy, authority, build):
     name, body, _ = build
     tampered = body + b"\0"
     installed, left, log = install(proxy, authority[1], tampered, name)
     assert installed.returncode != 0, installed.stdout + installed.stderr + log
     assert not left, left
-    assert (
-        hashlib.sha256(tampered).hexdigest()
-        in installed.stdout + installed.stderr + log
-    )
+    assert hashlib.sha256(tampered).hexdigest() in installed.stdout + installed.stderr + log
 
 
 @image

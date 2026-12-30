@@ -32,11 +32,7 @@ fn l8s(config: &Path, args: &[&str], key: Option<&str>) -> Output {
 }
 
 fn stdout(output: Output) -> String {
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8(output.stdout).unwrap()
 }
 
@@ -68,10 +64,7 @@ fn env_takes_the_named_person_s_saved_key_else_l8s_key_else_the_only_one_saved()
     // l8s's directory for the cluster it reaches, by its kubeconfig, whose context and server it can't read.
     let named = format!("{}\n\n", dir.join("kubeconfig").display());
     let cluster = hex::encode(digest(&SHA256, named.as_bytes()));
-    let saved = dir
-        .join("l8s/clusters")
-        .join(&cluster[..16])
-        .join("keys/lemonade");
+    let saved = dir.join("l8s/clusters").join(&cluster[..16]).join("keys/lemonade");
     fs::create_dir_all(&saved).unwrap();
     fs::write(saved.join("alice"), "l8s-alice\n").unwrap();
     let key = |args: &[&str], env: Option<&str>| {
@@ -83,10 +76,7 @@ fn env_takes_the_named_person_s_saved_key_else_l8s_key_else_the_only_one_saved()
     assert_eq!(key(&[], None).as_deref(), Some("'l8s-alice'"));
     assert_eq!(key(&[], Some("l8s-own")).as_deref(), Some("'l8s-own'"));
     fs::write(saved.join("bob"), "l8s-bob\n").unwrap();
-    assert_eq!(
-        key(&["--user", "bob"], Some("l8s-own")).as_deref(),
-        Some("'l8s-bob'")
-    );
+    assert_eq!(key(&["--user", "bob"], Some("l8s-own")).as_deref(), Some("'l8s-bob'"));
     let several = l8s(&dir, &["--shell", "sh"], None);
     assert!(!several.status.success());
     assert_eq!(

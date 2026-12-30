@@ -47,10 +47,7 @@ pub fn registered(answer: &[u8]) -> Option<BTreeSet<String>> {
         listed
             .data
             .into_iter()
-            .map(|m| {
-                m.id.strip_prefix("user.")
-                    .map_or_else(|| m.id.clone(), str::to_owned)
-            })
+            .map(|m| m.id.strip_prefix("user.").map_or_else(|| m.id.clone(), str::to_owned))
             .collect(),
     )
 }
@@ -58,13 +55,7 @@ pub fn registered(answer: &[u8]) -> Option<BTreeSet<String>> {
 /// The models a Lemonade's `/api/v1/health` answer says it has loaded.
 pub fn loaded(answer: &[u8]) -> Option<HashSet<String>> {
     let health: Health = serde_json::from_slice(answer).ok()?;
-    Some(
-        health
-            .all_models_loaded
-            .into_iter()
-            .map(|m| m.model_name)
-            .collect(),
-    )
+    Some(health.all_models_loaded.into_iter().map(|m| m.model_name).collect())
 }
 
 impl Gateway {
@@ -90,10 +81,7 @@ impl Gateway {
             let names: Option<BTreeSet<String>> = self.loaded_at(&endpoint).await.map(|names| {
                 names
                     .into_iter()
-                    .map(|n| {
-                        n.strip_prefix("user.")
-                            .map_or_else(|| n.clone(), str::to_owned)
-                    })
+                    .map(|n| n.strip_prefix("user.").map_or_else(|| n.clone(), str::to_owned))
                     .collect()
             });
             if let Some(names) = &names {
@@ -119,9 +107,7 @@ impl Gateway {
             };
             let mut asked = self.load_asked.lock();
             for engine in engines {
-                if !names.contains(engine)
-                    && asked.get(engine).map(String::as_str) != Some(endpoint)
-                {
+                if !names.contains(engine) && asked.get(engine).map(String::as_str) != Some(endpoint) {
                     asked.insert(engine.to_owned(), endpoint.to_owned());
                     tokio::spawn(Arc::clone(self).load(engine.to_owned(), endpoint.to_owned()));
                 }
@@ -143,10 +129,7 @@ impl Gateway {
 
     pub(super) async fn ask(&self, endpoint: &str, path: &str) -> Option<Bytes> {
         let request = Request::get(format!("http://{endpoint}{path}"))
-            .header(
-                AUTHORIZATION,
-                format!("Bearer {}", self.config.lemonade_key),
-            )
+            .header(AUTHORIZATION, format!("Bearer {}", self.config.lemonade_key))
             .body(Empty::new().boxed())
             .ok()?;
         let response = tokio::time::timeout(ASK_TIMEOUT, async {
@@ -154,10 +137,7 @@ impl Gateway {
             if !response.status().is_success() {
                 return None;
             }
-            Limited::new(response.into_body(), MAX_ANSWER)
-                .collect()
-                .await
-                .ok()
+            Limited::new(response.into_body(), MAX_ANSWER).collect().await.ok()
         })
         .await
         .ok()??;
@@ -167,18 +147,14 @@ impl Gateway {
     async fn load(self: Arc<Self>, engine: String, endpoint: String) {
         let body = json!({"model_name": format!("user.{engine}")}).to_string();
         let Ok(request) = Request::post(format!("http://{endpoint}/api/v1/load"))
-            .header(
-                AUTHORIZATION,
-                format!("Bearer {}", self.config.lemonade_key),
-            )
+            .header(AUTHORIZATION, format!("Bearer {}", self.config.lemonade_key))
             .header(CONTENT_TYPE, "application/json")
             .body(Full::new(Bytes::from(body)).boxed())
         else {
             return;
         };
         let started = tokio::time::Instant::now();
-        match tokio::time::timeout(self.config.headers_timeout, self.client.request(request)).await
-        {
+        match tokio::time::timeout(self.config.headers_timeout, self.client.request(request)).await {
             Ok(Ok(response)) if response.status().is_success() => {
                 tracing::info!(
                     deployment = engine,

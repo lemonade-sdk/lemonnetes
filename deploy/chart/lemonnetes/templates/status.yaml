@@ -12,8 +12,7 @@ kind: ServiceAccount
 metadata:
   name: {{ .Release.Name }}-registry-status
   labels:
-    {{- include "l8s.statusSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "registry-status") | nindent 4 }}
   annotations:
     helm.sh/hook: post-install,post-upgrade,post-rollback
     helm.sh/hook-weight: "-20"
@@ -25,8 +24,7 @@ kind: Role
 metadata:
   name: {{ .Release.Name }}-registry-status
   labels:
-    {{- include "l8s.statusSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "registry-status") | nindent 4 }}
   annotations:
     helm.sh/hook: post-install,post-upgrade,post-rollback
     helm.sh/hook-weight: "-20"
@@ -42,8 +40,7 @@ kind: RoleBinding
 metadata:
   name: {{ .Release.Name }}-registry-status
   labels:
-    {{- include "l8s.statusSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "registry-status") | nindent 4 }}
   annotations:
     helm.sh/hook: post-install,post-upgrade,post-rollback
     helm.sh/hook-weight: "-20"
@@ -62,8 +59,7 @@ kind: NetworkPolicy
 metadata:
   name: {{ .Release.Name }}-registry-status
   labels:
-    {{- include "l8s.statusSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "registry-status") | nindent 4 }}
   annotations:
     helm.sh/hook: post-install,post-upgrade,post-rollback
     helm.sh/hook-weight: "-20"
@@ -71,7 +67,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      {{- include "l8s.statusSelectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "registry-status") | nindent 6 }}
   policyTypes:
     - Ingress
     - Egress
@@ -92,8 +88,7 @@ kind: Job
 metadata:
   name: {{ .Release.Name }}-registry-status
   labels:
-    {{- include "l8s.statusSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "registry-status") | nindent 4 }}
   annotations:
     helm.sh/hook: post-install,post-upgrade,post-rollback
     helm.sh/hook-weight: "6"
@@ -103,7 +98,7 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "l8s.statusSelectorLabels" . | nindent 8 }}
+        {{- include "l8s.podLabels" (list . "registry-status") | nindent 8 }}
     spec:
       restartPolicy: Never
       serviceAccountName: {{ .Release.Name }}-registry-status
