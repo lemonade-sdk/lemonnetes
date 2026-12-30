@@ -2270,6 +2270,28 @@ jobs:
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/lemonade.tar"
           bash .github/scripts/package-ci-chart.sh -d "$work"
           build=$(cygpath -w "$RUNNER_TEMP/build/l8s.exe")
+          # Python's truststore, as GAIA and pip use on Windows, which takes a CA file only if it holds a CA.
+          echo 'truststore==0.10.5 --hash=sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c' > "$work/truststore.txt"
+          cat > "$work/truststore-check.py" <<'EOF'
+          import os
+          import ssl
+          import sys
+          import urllib.request
+
+          import truststore
+
+          context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+          context.load_verify_locations(cafile=os.environ["L8S_CA"])
+          request = urllib.request.Request(
+              os.environ["OPENAI_BASE_URL"] + "/models", headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"]}
+          )
+          try:
+              with urllib.request.urlopen(request, context=context, timeout=30) as answer:
+                  print(f"truststore reached the gateway: {answer.status}")
+          except OSError as error:
+              print(f"truststore refused the gateway: {error}")
+              sys.exit(1)
+          EOF
           {
             cat <<'EOF'
           $ErrorActionPreference = 'Stop'
@@ -2290,13 +2312,19 @@ jobs:
               "if ('$BASE' -eq '0.1.0-alpha.1') { l8s install --chart 'base\\lemonnetes-$BASE.tgz' } else { l8s install }" \
               'l8s user add alice' \
               'l8s key create --user alice' \
+              'python -m pip install --quiet --require-hashes -r truststore.txt' \
+              'l8s env | Invoke-Expression' \
+              'python truststore-check.py; $refused = $LASTEXITCODE; $LASTEXITCODE = 0' \
+              'if (-not $refused) { throw "truststore took the base release certificate, so this check proves nothing" }' \
               '$before = kubectl -n lemonade get secret lemonade-gateway-tls -o json | ConvertFrom-Json' \
               "\$env:L8S_CHART = 'lemonnetes-$version.tgz'" \
               "Copy-Item '$build' \"\$env:LOCALAPPDATA\\Programs\\l8s\\l8s.exe\"" \
               "$upgrade" \
               "$load" \
               '$after = kubectl -n lemonade get secret lemonade-gateway-tls -o json | ConvertFrom-Json' \
-              'if (-not $after.data."ca.crt" -or $after.data."ca.crt" -eq $after.data."tls.crt" -or $after.data."tls.crt" -eq $before.data."tls.crt") { throw "the upgrade kept the old certificate, or made one that is its own CA" }' \
+              '$ownCA = -not $before.data."ca.crt" -or $before.data."ca.crt" -eq $before.data."tls.crt"' \
+              'if (-not $after.data."ca.crt" -or $after.data."ca.crt" -eq $after.data."tls.crt" -or ($ownCA -and $after.data."tls.crt" -eq $before.data."tls.crt")) { throw "the upgrade kept a certificate that is its own CA, or made one" }' \
+              'python truststore-check.py' \
               'l8s key list' \
               "Set-Content hello.json '{\"model\": \"Qwen3-4B-Instruct-2507-GGUF\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}]}'" \
               "curl.exe --ssl-revoke-best-effort --fail-with-body --cacert \$env:L8S_CA \"\$env:OPENAI_BASE_URL/chat/completions\" --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' -H \"Content-Type: application/json\" --data-binary \"@hello.json\"" |
