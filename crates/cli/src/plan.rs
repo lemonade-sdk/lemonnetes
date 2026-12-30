@@ -871,10 +871,14 @@ impl Plan {
             eprintln!("l8s: [{}] {step}", step.tag());
             match step {
                 Step::Helm(run) | Step::HelmUpgrade(run) if step.upgrades(&settings.release) => {
+                    // An upgrade with --rollback-on-failure, whose rollback Helm may not finish, goes
+                    // back to the revision serving before it.
+                    let before = matches!(step, Step::HelmUpgrade(_))
+                        .then(|| serving(&history(settings)))
+                        .flatten();
                     if let Err(failed) = helm_upgrade(run, settings, client.clone()).await {
-                        // An upgrade with --rollback-on-failure, whose rollback Helm may not have finished.
-                        let again = match (step, &client) {
-                            (Step::HelmUpgrade(_), Some(client)) => roll_back_again(client.clone(), settings)
+                        let again = match (before, &client) {
+                            (Some(revision), Some(client)) => roll_back_again(client.clone(), settings, revision)
                                 .await
                                 .unwrap_or_else(|e| format!("\n{e}")),
                             _ => String::new(),
@@ -1858,35 +1862,33 @@ pub async fn replace_tools(client: Client, namespace: &str, dry_run: &Run) -> Re
     delete_changed_tools(client, namespace, &manifests, "the upgrade").await
 }
 
-/// The revision to roll back to when Helm's own rollback, after a failed upgrade, couldn't finish,
-/// from the release's `history`, oldest first: the newest that deployed and whose install, upgrade,
-/// or rollback didn't fail, unless the newest revision deployed, as when Helm's rollback did. Helm
-/// marks a failed upgrade, and a rollback that failed, superseded once it tries again, so their
-/// descriptions tell them apart.
-fn rollback_target(history: &[Value]) -> Option<i64> {
-    if history.last()?["status"] == "deployed" {
-        return None;
-    }
-    history
-        .iter()
-        .rev()
-        .filter(|r| r["status"] == "deployed" || r["status"] == "superseded")
-        .find(|r| !r["description"].as_str().is_some_and(|d| d.contains(" failed: ")))?["revision"]
-        .as_i64()
+/// The release's `history`, oldest first, as `helm history` lists it, or none if it can't.
+fn history(settings: &Settings) -> Vec<Value> {
+    helm_output(settings, &["history", &settings.release, "-o", "json"])
+        .ok()
+        .and_then(|history| serde_json::from_str(&history).ok())
+        .unwrap_or_default()
+}
+
+/// The revision `history` says serves, the newest deployed, read before an upgrade.
+fn serving(history: &[Value]) -> Option<i64> {
+    history.iter().rev().find(|r| r["status"] == "deployed")?["revision"].as_i64()
+}
+
+/// Whether `history`, read after a failed upgrade, shows Helm's own rollback unfinished: its
+/// newest revision didn't deploy.
+fn rollback_failed(history: &[Value]) -> bool {
+    history.last().is_some_and(|r| r["status"] != "deployed")
 }
 
 /// After an upgrade that failed and whose rollback Helm couldn't finish, as when the upgrade
 /// recreated a Tool with fixed fields the rollback can't change in place: deletes each such Tool,
-/// rolls back to the last revision that served, and says what it did.
-async fn roll_back_again(client: Client, settings: &Settings) -> Result<String, String> {
+/// rolls back to `revision`, the one serving before the upgrade, and says what it did.
+async fn roll_back_again(client: Client, settings: &Settings, revision: i64) -> Result<String, String> {
     let release = &settings.release;
-    let history: Vec<Value> = helm_output(settings, &["history", release, "-o", "json"])
-        .ok()
-        .and_then(|history| serde_json::from_str(&history).ok())
-        .unwrap_or_default();
-    let Some(revision) = rollback_target(&history) else {
+    if !rollback_failed(&history(settings)) {
         return Ok(String::new());
-    };
+    }
     let manifest = helm_output(
         settings,
         &["get", "manifest", release, "--revision", &revision.to_string()],
@@ -1900,7 +1902,7 @@ async fn roll_back_again(client: Client, settings: &Settings) -> Result<String, 
     )
     .map_err(|e| format!("rolling back to revision {revision} after Helm's own rollback failed: {e}"))?;
     Ok(format!(
-        "\nHelm's rollback couldn't finish, so l8s rolled {release} back to revision {revision}, the last that served"
+        "\nHelm's rollback couldn't finish, so l8s rolled {release} back to revision {revision}, the one serving before the upgrade"
     ))
 }
 
@@ -2062,7 +2064,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rollback_helm_couldn_t_finish_goes_to_the_last_revision_that_served() {
+    fn a_rollback_helm_couldn_t_finish_goes_back_to_the_revision_that_served_before_the_upgrade() {
         let history = |statuses: &[&str]| -> Vec<Value> {
             statuses
                 .iter()
@@ -2070,28 +2072,21 @@ mod tests {
                 .map(|(status, revision)| json!({"revision": revision, "status": status}))
                 .collect()
         };
-        // Helm's own rollback finished, or nothing was changed: nothing for l8s to do.
-        assert_eq!(rollback_target(&history(&["superseded", "failed", "deployed"])), None);
-        assert_eq!(rollback_target(&history(&["superseded", "deployed"])), None);
-        // The upgrade, revision 3, failed, and so did Helm's rollback, revision 4.
-        assert_eq!(
-            rollback_target(&history(&["superseded", "deployed", "failed", "failed"])),
-            Some(2)
-        );
-        assert_eq!(rollback_target(&history(&["deployed", "failed"])), Some(1));
-        assert_eq!(rollback_target(&history(&["failed"])), None);
-        // Helm marks the failed upgrade, and its failed rollback, superseded once it tries again.
-        let described: Vec<Value> = [
-            ("deployed", "Install complete"),
-            ("superseded", "Upgrade \"lemonade\" failed: User \"zz-fault\" is invalid"),
-            ("superseded", "Rollback \"lemonade\" failed: Tool \"code-runner\" is invalid"),
-            ("failed", "Rollback \"lemonade\" failed: User \"zz-fault\" is invalid"),
-        ]
-        .iter()
-        .zip(1..)
-        .map(|((status, description), revision)| json!({"revision": revision, "status": status, "description": description}))
-        .collect();
-        assert_eq!(rollback_target(&described), Some(1));
+        // Read before the upgrade: the revision serving then.
+        assert_eq!(serving(&history(&["superseded", "deployed"])), Some(2));
+        assert_eq!(serving(&history(&["deployed"])), Some(1));
+        assert_eq!(serving(&history(&["failed"])), None);
+        // Read after a failed upgrade: Helm's own rollback finished, or nothing changed.
+        assert!(!rollback_failed(&history(&["superseded", "failed", "deployed"])));
+        assert!(!rollback_failed(&history(&["deployed"])));
+        // release-prep's K3s history: Helm marks the failed upgrade, and its failed rollback,
+        // superseded once it tries again, so only the revision read before names the one to go to.
+        assert!(rollback_failed(&history(&[
+            "deployed",
+            "superseded",
+            "superseded",
+            "failed"
+        ])));
     }
 
     #[test]
