@@ -87,10 +87,10 @@
 "--from-file=token=" = "Needs a Hugging Face token from an account that accepted a gated repository's terms"
 
 ["docs/playbooks/gaia.md"."## Point GAIA at the gateway"]
-"gaia init --remote --yes --skip-models" = "A manual GAIA trial (research/gaia-trial-2026-12-29.md and this branch's re-verification); no job installs GAIA yet"
+"gaia init --remote --yes --skip-models" = "Run by hand against a CPU install; no job installs GAIA yet"
 
 ["docs/playbooks/gaia.md"."## Chat"]
-"gaia -p \"Say hello in five words\"" = "Same manual GAIA trial; no job installs GAIA yet"
+"gaia -p \"Say hello in five words\"" = "Run by hand against a CPU install; no job installs GAIA yet"
 
 ["docs/playbooks/gaia.md"."## An agent with tool calls"]
-"gaia -p \"List the files in the current directory" = "Same manual GAIA trial; no job installs GAIA yet"
+"gaia -p \"List the files in the current directory" = "Run by hand against a CPU install; no job installs GAIA yet"

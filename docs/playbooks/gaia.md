@@ -1,11 +1,10 @@
 # Use GAIA with Lemonnetes
 
 [GAIA](https://github.com/amd/gaia) is AMD's agent framework, normally pointed at a Lemonade Server it runs
-itself. This page is what actually ran against Lemonnetes's gateway, on the `gaia` branch
-(`8829621026b5dcd536b35144c15d648bc4696ea0`, [draft PR #205](https://github.com/lemonade-sdk/lemonnetes/pull/205)),
-which adds a keyed `/v1/health` (and `/api/v1/health`) the gateway answers with the key's models. Checked with
-`amd-gaia` 0.28.2 (PyPI) and `gaiacpp` 0.28.2, on a CPU-only install (`l8s install --cpu`). Everything below is
-from a real run; anything not run is marked so.
+itself. It reads Lemonade's `/health` before anything else, which the gateway answers with a key: the status,
+Lemonade's version, and the models the key may use, each with its engine's window. Checked with `amd-gaia`
+0.28.2 (PyPI) and `gaiacpp` 0.28.2, on a CPU-only install (`l8s install --cpu`). Everything below ran for real;
+anything not run is marked so.
 
 ## Point GAIA at the gateway
 
@@ -82,31 +81,21 @@ was not tried.
 
 ## What was not reached, or still fails
 
-- **`gaia llm` and GAIA's background daemon** (not `gaia -p`): before a chat completion, this path checks the
-  loaded model's context size from `/health`'s `all_models_loaded`, which doesn't carry a `ctx_size` field. GAIA
-  reads that as `ctx=0`, decides the model needs reloading at its own expected size, and calls a model-load
-  route the gateway doesn't serve:
+- **`gaia llm` and GAIA's background daemon** (not `gaia -p`): not yet run against the current `/health`. Before
+  a chat completion, this path reads the loaded model's window from `/health`'s `all_models_loaded`. Without one,
+  it read the window as 0 and asked a model-load route the gateway doesn't serve:
 
   ```text
   Model 'Qwen3-0.6B-GGUF' loaded at ctx=0 but GAIA expects ctx=4096; reloading.
   Failed to load Qwen3-0.6B-GGUF: Request failed with status 404: {"error":{"code":"route_not_served", ...
   ```
 
-  Not tried: whether a `ctx_size` field in `/health`'s `all_models_loaded` entries would stop GAIA from asking
-  for a reload; the health route's shape only carries `model_name` and `id` today.
-- **MCP** (`gaia mcp`): unchanged from before this branch. GAIA's MCP client only connects to a `command` it runs
-  itself (stdio transport); the gateway's `/mcp` is an HTTP endpoint behind TLS and a bearer key, which has no
-  config shape GAIA's client accepts. Not re-run on this branch, since nothing here touches `/mcp` or GAIA's MCP
-  client.
-- **RAG / `--index`:** not re-run. In the prior trial, `pip install amd-gaia` alone lacked the agent package
-  `--index` needs, before reaching any gateway call.
+  Each entry now carries `recipe_options.ctx_size` and `parallel`, as Lemonade's own `/health` does, which
+  should stop the reload.
+- **MCP** (`gaia mcp`): GAIA's MCP client only connects to a `command` it runs itself (stdio transport); the
+  gateway's `/mcp` is an HTTP endpoint behind TLS and a bearer key, which has no config shape GAIA's client
+  accepts.
+- **RAG / `--index`:** not yet run: `pip install amd-gaia` alone lacked the agent package `--index` needs, before
+  any call reached the gateway.
 - **`/stats`:** not reached in any run here; GAIA calls it only with `--stats`/`--show-stats`, and every run with
   that flag failed earlier, at the reload above.
-
-## Versions
-
-- GAIA: `amd-gaia` 0.28.2 (PyPI), `gaiacpp` 0.28.2
-- Lemonnetes: branch `gaia` at `8829621026b5dcd536b35144c15d648bc4696ea0` (on `main`
-  `3a5e066a727c80ae5576dce74307f17171b40664`), gateway image built with `docker build -t l8s-gateway crates`,
-  chart `deploy/chart/lemonnetes` from the same commit, Lemonade engine image `slim=false` (the chart's own slim
-  image was not rebuilt for this branch)
