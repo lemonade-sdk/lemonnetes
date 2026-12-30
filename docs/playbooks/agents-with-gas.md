@@ -2,7 +2,7 @@
 
 [GAS](https://github.com/silogen/GAS), Silo AI's Governed Agentic Stack, runs a coding agent on one Linux host and treats it as untrusted: Claude Code runs in a Firecracker microVM with no network device, every tool call runs in an [AXIS](https://github.com/ROCm/axis) sandbox under a lease, and GAS records each call and model call in a hash-chained ledger. Lemonnetes serves the agent's models and tools: GAS sends its model calls to the gateway with a key, and offers the gateway's tools to the agent as its own. Each call then shows up twice: in GAS's ledger, as what the agent did, and in the gateway's audit, as which key used which engine.
 
-This is a proof of concept: it runs GAS as its own README installs it, for one person on one host, in GAS's development profile.
+This is a first step: GAS runs beside Lemonnetes on a host, as its own README installs it, for one person, in GAS's development profile. Lemonnetes's chart is to deploy GAS as part of Lemonnetes's agent hosting, with each session's microVM sized and scheduled beside engines and tools. Either way, a GAS-run agent uses the gateway's models and `/mcp` under its session's key and label, like any agent Lemonnetes hosts.
 
 **Linux only.** GAS's Windows preview runs its microVM on the Windows Hypervisor Platform and expects Lemonade on `127.0.0.1:13305` or an Anthropic-compatible endpoint; it hasn't been tried with Lemonnetes.
 
@@ -83,4 +83,4 @@ Each model call has a `granted` line naming the engine's deployment, and the cod
 - **GAS's local tier through a key sidecar,** in place of the frontier tier: GAS would then record the calls as local, and send the turn classifier's calls to the gateway too.
 - **GAS's production profile,** with its own system accounts, a TPM-signed ledger, and an approver, which its `install_service_accounts.sh` sets up with `sudo`.
 - **GAS's Windows preview.**
-- **GAS in the cluster:** GAS's components as Lemonnetes workloads, with each session's microVM scheduled and sized beside engines and tools.
+- **GAS deployed by Lemonnetes's chart,** each session a pod with its own sized microVM.
