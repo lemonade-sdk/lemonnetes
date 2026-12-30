@@ -11,7 +11,7 @@ sources:
 keywords: [lemonade, llm, inference, llama.cpp, gpu, amd, gateway]
 dependencies:
   - name: zot
-    version: 0.1.136
+    version: 0.2.3
     repository: https://zotregistry.dev/helm-charts
     condition: zot.enabled
 annotations:

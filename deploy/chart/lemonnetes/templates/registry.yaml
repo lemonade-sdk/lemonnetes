@@ -46,7 +46,7 @@ metadata:
 data:
   htpasswd: {{ printf "%s\n" $htpasswd | b64enc }}
 ---
-# zot's own chart can't turn off its ServiceAccount's token, so this one, which zot uses, does.
+# zot's ServiceAccount, without a token. zot's chart can make one without a token too, but not with this chart's labels.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
