@@ -974,7 +974,8 @@ fn chart_steps(
         set("devices", json!({"amd.com/gpu": 0, NPU_RESOURCE: 1}));
         set("backend", json!("cpu"));
     } else if cpu {
-        set("devices", json!({"amd.com/gpu": 0}));
+        // --reset-then-reuse-values merges this map into the release's, so an earlier --npu's NPU needs its own 0.
+        set("devices", json!({"amd.com/gpu": 0, NPU_RESOURCE: 0}));
         set("backend", json!("cpu"));
     }
     // A file, not --set-json, so the values files given after it can still set engineParallel; one
@@ -3679,7 +3680,7 @@ mod tests {
             .0
             .to_string();
         assert!(
-            planned.contains(r#"--set-json 'devices={"amd.com/gpu":0}'"#),
+            planned.contains(r#"--set-json 'devices={"amd.com/gpu":0,"devic.es/npu":0}'"#),
             "{planned}"
         );
         assert!(!planned.contains("amd-gpu-"), "{planned}");
@@ -3869,7 +3870,7 @@ mod tests {
             .0
             .to_string();
         assert!(
-            cpu.contains(r#"--set-json 'devices={"amd.com/gpu":0}'"#),
+            cpu.contains(r#"--set-json 'devices={"amd.com/gpu":0,"devic.es/npu":0}'"#),
             "{cpu}"
         );
     }
