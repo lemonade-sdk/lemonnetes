@@ -39,14 +39,20 @@ python .github/scripts/docs-blocks.py blocks docs/playbooks/dashboards.md "## Op
 bash "$RUNNER_TEMP/open-it/1.sh" >"$RUNNER_TEMP/port-forward-perses.log" 2>&1 &
 perses_forward=$!
 perses=http://localhost:8081
+# Each wait for Perses stops at once if its port-forward ended, which no retry brings back.
+wait_for_perses() {
+  kill -0 "$perses_forward" 2>/dev/null ||
+    { echo "Perses's port-forward ended, so nothing answers on $perses:"; cat "$RUNNER_TEMP/port-forward-perses.log"; exit 1; }
+  sleep 5
+}
 
 for _ in $(seq 60); do
   curl -fs -o "$RUNNER_TEMP/dashboard.json" "$perses/api/v1/projects/lemonnetes/dashboards/lemonnetes" && break
-  sleep 5
+  wait_for_perses
 done
 for _ in $(seq 60); do
   curl -fs -o "$RUNNER_TEMP/demo.json" "$perses/api/v1/projects/lemonnetes/dashboards/demo" && break
-  sleep 5
+  wait_for_perses
 done
 # The demo shows the dashboard's own panels, so the checks below cover its queries.
 jq -e --slurpfile main "$RUNNER_TEMP/dashboard.json" \
@@ -82,7 +88,7 @@ for prompt in hi bye; do
     for _ in $(seq 60); do
       curl -fsS --data-urlencode 'query=count(lemonade_llamacpp_prompt_tokens_total)' "$prometheus/query" |
         jq -e '.data.result | length == 1' >/dev/null && break
-      sleep 5
+      wait_for_perses
     done
   fi
   for engine in $(kubectl -n lemonade get modeldeployments -o jsonpath='{.items[*].metadata.name}'); do
@@ -119,7 +125,7 @@ while IFS=$'\t' read -r panel kind query; do
           known=true
         fi
         [ "$known" = true ] && break
-        sleep 5
+        wait_for_perses
       done
       if [ "$known" != true ]; then
         echo "$panel: Prometheus knows no metric $metric"
@@ -143,7 +149,7 @@ while IFS=$'\t' read -r panel kind query; do
       fi
       [ "$answered" = true ] && break
     fi
-    sleep 5
+    wait_for_perses
   done
   if [ "$answered" != true ]; then
     echo "$panel: ${found:-no} series, not the shape its panel needs, for $query"
@@ -157,7 +163,7 @@ done < "$RUNNER_TEMP/checks.tsv"
 for _ in $(seq 60); do
   answer=$(curl -fsS --data-urlencode 'query=count(container_memory_working_set_bytes{namespace="monitoring"})' "$prometheus/query") || answer='{}'
   jq -e '.data.result | length == 1' <<< "$answer" >/dev/null && break
-  sleep 5
+  wait_for_perses
 done
 jq -e '.data.result | length == 1' <<< "$answer" >/dev/null || { echo "no pod's memory from cAdvisor"; exit 1; }
 for check in 'container_memory_working_set_bytes{scope=""} unless on (uid) l8s:pod_scope' \
@@ -165,7 +171,7 @@ for check in 'container_memory_working_set_bytes{scope=""} unless on (uid) l8s:p
   for _ in $(seq 60); do
     answer=$(curl -fsS --data-urlencode "query=$check" "$prometheus/query") || answer='{}'
     jq -e '.status == "success" and (.data.result | length == 0)' <<< "$answer" >/dev/null && break
-    sleep 5
+    wait_for_perses
   done
   jq -e '.status == "success" and (.data.result | length == 0)' <<< "$answer" >/dev/null ||
     { echo "$(jq '.data.result | length' <<< "$answer") series for $check"; exit 1; }
@@ -183,7 +189,7 @@ done
 for _ in $(seq 60); do
   answer=$(curl -fsS --data-urlencode 'query=count(container_memory_working_set_bytes{namespace="agents", scope="agents-supervised"})' "$prometheus/query") || answer='{}'
   jq -e '.data.result | length == 1' <<< "$answer" >/dev/null && break
-  sleep 5
+  wait_for_perses
 done
 jq -e '.data.result | length == 1' <<< "$answer" >/dev/null || { echo "no workspace counted as agents' work"; exit 1; }
 
