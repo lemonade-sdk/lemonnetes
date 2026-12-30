@@ -259,6 +259,7 @@ impl State {
                 unattended,
                 session: waiter.claim.session.clone(),
                 lease,
+                forfeit: false,
                 queue: Some(queue.clone()),
             };
             match waiter.grant.send(slot) {
@@ -347,12 +348,12 @@ impl Queue {
             .collect()
     }
 
-    /// Ends the leases of the sessions whose key `revoked` says no longer opens, so others take
+    /// Ends the leases that `revoked` says no longer open, by key and Session UID, so others take
     /// their places at once.
-    pub fn revoke(&self, revoked: impl Fn(&KeyHash) -> bool) {
+    pub fn revoke(&self, revoked: impl Fn(&KeyHash, &str) -> bool) {
         let mut state = self.0.lock();
         for leases in state.leases.values_mut() {
-            leases.retain(|_, l| !revoked(&l.key));
+            leases.retain(|session, l| !revoked(&l.key, session));
         }
         state.grant(self, Instant::now());
     }
@@ -501,12 +502,19 @@ pub struct Slot {
     session: String,
     /// The id of the lease it runs under; people's requests run under none.
     lease: Option<u64>,
+    /// Whether its lease ends with it, rather than idling, if no other request runs under it.
+    forfeit: bool,
     queue: Option<Queue>,
 }
 
 impl Slot {
     pub fn engine(&self) -> &str {
         &self.engine
+    }
+
+    /// Gives the slot back, and its lease too, for a request refused once it had them.
+    pub fn forfeit(mut self) {
+        self.forfeit = true;
     }
 }
 
@@ -524,14 +532,14 @@ impl Drop for Slot {
             }
         }
         let now = Instant::now();
-        if let Some(lease) = state
-            .leases
-            .get_mut(&self.engine)
-            .and_then(|leases| leases.get_mut(&self.session))
-            .filter(|l| Some(l.id) == self.lease)
+        if let Some(leases) = state.leases.get_mut(&self.engine)
+            && let Some(lease) = leases.get_mut(&self.session).filter(|l| Some(l.id) == self.lease)
         {
             lease.running -= 1;
             lease.idle_since = now;
+            if self.forfeit && lease.running == 0 {
+                leases.remove(&self.session);
+            }
         }
         state.grant(&queue, now);
     }

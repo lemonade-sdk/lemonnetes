@@ -250,7 +250,11 @@ impl Gateway {
         let mut changes = self.control.updates();
         while changes.changed().await.is_ok() {
             if self.control.current().is_ok() {
-                self.queue.revoke(|key| self.control.check_key(key).is_err());
+                self.queue.revoke(|key, session| {
+                    self.control
+                        .check_key(key)
+                        .map_or(true, |holder| holder.session != session)
+                });
             }
         }
     }
@@ -434,7 +438,10 @@ impl Gateway {
                         Err(refusal) => return Err(guard.refuse(refusal)),
                     };
                 }
-                Err(reply) => return Err(reply.into()),
+                Err(reply) => {
+                    slot.forfeit();
+                    return Err(reply.into());
+                }
             }
         }
     }

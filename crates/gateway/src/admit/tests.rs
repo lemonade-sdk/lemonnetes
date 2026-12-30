@@ -296,27 +296,59 @@ async fn a_request_under_an_agents_key_waits_behind_a_persons_that_came_later() 
 }
 
 #[tokio::test]
-async fn a_revoked_sessions_lease_ends_at_the_next_change_so_another_session_runs_at_once() {
+async fn a_revoked_or_replaced_sessions_lease_ends_at_the_next_change_so_another_session_runs_at_once() {
+    for replaced in [false, true] {
+        let (mut world, engine) = World::alice();
+        let mut other = session(&objects(0).0, OTHER_KEY, "finance");
+        other.spec.class = Class::Agent;
+        let mut agent = objects(0).1;
+        agent.spec.class = Class::Agent;
+        put(&mut world.sessions, other.clone());
+        put(&mut world.sessions, agent);
+        let gateway = world.gateway(Config {
+            engine_parallel: 1,
+            ..config()
+        });
+        tokio::spawn(gateway.clone().revoke_leases());
+        let call = tokio::spawn(gateway.clone().handle(post(PATH, OTHER_KEY, CHAT)));
+        ok(call, engine.take().await).await;
+        let waits = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+        waits_at(&gateway, ENGINES[0]).await;
+        let changed = if replaced {
+            other.metadata.uid = Some("uid-recreated".to_owned());
+            watcher::Event::Apply(other)
+        } else {
+            watcher::Event::Delete(other)
+        };
+        world.sessions.apply_watcher_event(&changed);
+        world.control.observe::<control::crd::Session>(&Ok(changed));
+        let sent = tokio::time::timeout(Duration::from_secs(5), engine.take()).await;
+        ok(waits, sent.unwrap_or_else(|_| panic!("replaced: {replaced}"))).await;
+    }
+}
+
+#[tokio::test]
+async fn a_request_refused_once_granted_a_slot_leaves_no_lease_behind() {
     let (mut world, engine) = World::alice();
-    let mut other = session(&objects(0).0, OTHER_KEY, "finance");
-    other.spec.class = Class::Agent;
+    let mut batch = session(&objects(0).0, OTHER_KEY, "finance");
+    batch.spec.class = Class::Background;
     let mut agent = objects(0).1;
     agent.spec.class = Class::Agent;
-    put(&mut world.sessions, other.clone());
-    put(&mut world.sessions, agent);
+    put(&mut world.sessions, batch);
+    put(&mut world.sessions, agent.clone());
     let gateway = world.gateway(Config {
         engine_parallel: 1,
         ..config()
     });
-    tokio::spawn(gateway.clone().revoke_leases());
-    let call = tokio::spawn(gateway.clone().handle(post(PATH, OTHER_KEY, CHAT)));
-    ok(call, engine.take().await).await;
-    let waits = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let (first, streaming) = stream(&gateway, &engine, OTHER_KEY).await;
+    let refused = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
     waits_at(&gateway, ENGINES[0]).await;
-    let revoked = watcher::Event::Delete(other);
-    world.sessions.apply_watcher_event(&revoked);
-    world.control.observe::<control::crd::Session>(&Ok(revoked));
-    ok(waits, engine.take().await).await;
+    // Gone before control's update reaches the waiting request.
+    world.sessions.apply_watcher_event(&watcher::Event::Delete(agent));
+    end(first, streaming).await;
+    let response = refused.await.unwrap().unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(gateway.queue.leases().is_empty(), "{:?}", gateway.queue.leases());
 }
 
 #[tokio::test]

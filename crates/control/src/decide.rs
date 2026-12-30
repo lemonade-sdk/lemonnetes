@@ -496,6 +496,7 @@ impl Control {
     pub fn check_key(&self, key: &KeyHash) -> Result<KeyHolder, ErrorReply> {
         self.holder(key).map(|holder| KeyHolder {
             user: holder.user.uid().unwrap_or_default(),
+            session: holder.session.uid().unwrap_or_default(),
             label: holder.label,
             class: holder.session.spec.class,
         })
