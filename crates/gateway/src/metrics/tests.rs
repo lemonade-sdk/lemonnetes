@@ -56,6 +56,7 @@ async fn before_any_request_every_known_series_is_listed_at_zero_and_what_isnt_k
             assert_eq!(found, listed, "{sample}\n{text}");
         }
         assert_eq!(text.contains("l8s_users "), listed, "{text}");
+        assert!(!text.contains("l8s_gateway_engine_reprefills_total{"), "{text}");
         let expiry = "l8s_gateway_certificate_expiration_timestamp_seconds ";
         let shown = text.lines().find_map(|line| line.strip_prefix(expiry));
         assert_eq!(shown, expires.map(|_| "4949673406"), "{text}");
@@ -132,6 +133,40 @@ async fn metrics_count_by_route_tags_outcome_and_engine_and_name_no_person_or_ke
     ] {
         assert!(text.lines().any(|line| line == sample), "{sample}\n{text}");
     }
+}
+
+#[tokio::test]
+async fn a_request_whose_engine_read_under_half_its_sessions_last_prompt_from_cache_counts_as_read_again() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
+    let timed = |cached: u32, read: u32| format!(r#""timings":{{"cache_n":{cached},"prompt_n":{read}}}"#);
+    let whole = |cached, read| {
+        format!(
+            r#"{{"model":"user.engine-finance","choices":[],{}}}"#,
+            timed(cached, read)
+        )
+    };
+    // Read whole, read again on a stream with 100 of its 2,000 tokens cached, then cached.
+    let (first, last) = (whole(0, 2000), whole(1990, 10));
+    let streamed = format!(
+        "data: {{\"model\":\"user.engine-finance\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"42\"}}}}],{}}}\n\ndata: [DONE]\n\n",
+        timed(100, 1900)
+    );
+    let streamed_chat = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
+    let lemonade = tokio::spawn(async move {
+        engine.take().await.json(&first).await;
+        let sent = engine.take().await;
+        sent.answer(200, "text/event-stream", &streamed).await;
+        engine.take().await.json(&last).await;
+    });
+    for body in [CHAT, streamed_chat, CHAT] {
+        let (status, _) = called(&gateway, post("/v1/chat/completions", KEY, body)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    lemonade.await.unwrap();
+    let text = scraped(&gateway, None).await;
+    let sample = r#"l8s_gateway_engine_reprefills_total{engine="engine-finance"} 1"#;
+    assert!(text.lines().any(|line| line == sample), "{text}");
 }
 
 #[tokio::test]

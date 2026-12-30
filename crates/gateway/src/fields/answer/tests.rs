@@ -252,3 +252,28 @@ fn a_call_of_a_namespaces_function_that_cant_be_read_to_name_back_is_unreadable(
         );
     }
 }
+
+#[test]
+fn an_answer_says_what_its_engines_cache_served_in_llama_servers_timings_or_else_lemonades_context() {
+    let context = r#"{"cached_prompt_tokens":1500,"uncached_prompt_tokens":593}"#;
+    for (answer, said) in [
+        (format!(r#"{{"choices":[],"timings":{TIMINGS}}}"#), Some((2092, 2093))),
+        (
+            format!(r#"{{"choices":[],"x_lemonade_context":{context}}}"#),
+            Some((1500, 2093)),
+        ),
+        (
+            format!(r#"{{"timings":{TIMINGS},"x_lemonade_context":{context}}}"#),
+            Some((2092, 2093)),
+        ),
+        (
+            r#"{"choices":[{"delta":{"content":"\"cache_n\": 1"}}]}"#.to_owned(),
+            None,
+        ),
+        (r#"{"timings":{"cache_n":5}}"#.to_owned(), None),
+        (r#"{"choices":[]}"#.to_owned(), None),
+    ] {
+        let said = said.map(|(cached, prompt)| PromptCache { cached, prompt });
+        assert_eq!(prompt_cache(answer.as_bytes()), said, "{answer}");
+    }
+}

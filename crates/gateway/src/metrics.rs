@@ -118,6 +118,7 @@ pub struct Metrics {
     engine_requests: Family<Engine, Gauge>,
     engine_slots: Family<EngineName, Gauge>,
     engine_leases: Family<EngineName, Gauge>,
+    reprefills: Family<EngineName, Counter>,
     /// The engines `engine_slots` reports.
     slotted: Mutex<BTreeSet<String>>,
     engine_wait: Family<EngineName, Histogram, fn() -> Histogram>,
@@ -148,6 +149,7 @@ impl Default for Metrics {
             engine_requests: Family::default(),
             engine_slots: Family::default(),
             engine_leases: Family::default(),
+            reprefills: Family::default(),
             slotted: Mutex::default(),
             engine_wait: Family::new_with_constructor(|| Histogram::new(ENGINE_WAIT_BUCKETS)),
             longest_wait: Family::default(),
@@ -199,6 +201,11 @@ impl Metrics {
             "engine_leases",
             "Sessions each engine serves at once, at most its slots: those with a request running there, or whose last one there ended within the session lease",
             self.engine_leases.clone(),
+        );
+        registry.register(
+            "engine_reprefills",
+            "Requests whose engine's cache served under half of the prompt their Session last sent, read again from the start; only engines whose answers say what their cache served have one",
+            self.reprefills.clone(),
         );
         registry.register_with_unit(
             "engine_wait",
@@ -266,6 +273,16 @@ impl Metrics {
                 code,
             })
             .inc();
+    }
+
+    /// Counts a request that `engine`'s cache served, and whether it read its Session's prompt again.
+    pub fn prompt_cached(&self, engine: &str, read_again: bool) {
+        let counter = self.reprefills.get_or_create(&EngineName {
+            engine: engine.to_owned(),
+        });
+        if read_again {
+            counter.inc();
+        }
     }
 
     pub fn engine_wait(&self, engine: &str, waited: Duration) {

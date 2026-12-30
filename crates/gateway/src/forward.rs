@@ -163,7 +163,7 @@ impl Gateway {
         let Dispatched { guard, engine, slot } = self
             .dispatched(&key, &model, &caller, held + kept, &mut opened, guard)
             .await?;
-        self.remember(opened.session, engine.deployment.clone());
+        self.remember(opened.session.clone(), engine.deployment.clone());
         let named = format!("user.{}", engine.deployment);
         let sent = match form {
             Some(checked) => checked.body_for(&named),
@@ -241,10 +241,15 @@ impl Gateway {
         // goes on byte for byte as it comes, however long.
         let mut out = if streamed || !media.starts_with("application/json") {
             let metrics = Arc::clone(&self.metrics);
+            let sticky = Arc::clone(&self.sticky);
+            let (session, deployment) = (opened.session, engine.deployment.clone());
             let tags = caller.tags.to_owned();
             let held = (slot, kept_names);
             let end = move |ended: Ended| {
                 metrics.duration(route.as_str(), arrived.elapsed(), trace_id);
+                if let Some(counted) = ended.prompt_cache {
+                    metrics.prompt_cached(&deployment, sticky.lock().read_again(&session, counted));
+                }
                 if let Some(first) = ended.first_output.filter(|_| succeeded) {
                     metrics.first_token(agent, first - arrived, trace_id);
                 }
@@ -295,6 +300,10 @@ impl Gateway {
                     )
                 })?
                 .to_bytes();
+            if let Some(counted) = fields::prompt_cache(&answer) {
+                let read_again = self.sticky.lock().read_again(&opened.session, counted);
+                self.metrics.prompt_cached(&engine.deployment, read_again);
+            }
             let answer = match fields::for_client(&answer, &requested, &namespaced) {
                 Ok(given) => given.map_or(answer, Bytes::from),
                 Err(fields::Unreadable) => {

@@ -23,7 +23,7 @@ use responses::{InputItems, STATEFUL_FIELDS, within_responses_shapes};
 
 pub use responses::Namespaced;
 
-pub use answer::{Unreadable, carries_output, engine_error, for_client};
+pub use answer::{PromptCache, Unreadable, carries_output, engine_error, for_client, prompt_cache};
 pub use engine::for_engine;
 pub use json::within_depth;
 pub(crate) use json::{All, Entries, Entry, MAX_ENTRIES, MAX_FIELDS, Shaped, TopLevel, object, top_level};

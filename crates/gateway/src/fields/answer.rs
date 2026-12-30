@@ -22,6 +22,31 @@ const CACHE_USAGE: [&str; 4] = [
     "cache_creation_input_tokens",
 ];
 
+/// How much of a request's prompt its engine's cache served, in tokens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PromptCache {
+    pub cached: u64,
+    pub prompt: u64,
+}
+
+#[derive(Deserialize)]
+struct Counted {
+    timings: Option<Timings>,
+    x_lemonade_context: Option<Context>,
+}
+
+#[derive(Deserialize)]
+struct Timings {
+    cache_n: u64,
+    prompt_n: u64,
+}
+
+#[derive(Deserialize)]
+struct Context {
+    cached_prompt_tokens: u64,
+    uncached_prompt_tokens: u64,
+}
+
 #[derive(Deserialize)]
 struct Generated {
     #[serde(rename = "type")]
@@ -222,6 +247,26 @@ pub fn carries_output(event: &[u8]) -> bool {
             Some("content_block_start") => block.as_deref() == Some("tool_use"),
             _ => false,
         }
+}
+
+/// What an answer, or a streamed event's data, says its engine's cache served: llama-server's
+/// `timings`, else Lemonade's `x_lemonade_context`.
+pub fn prompt_cache(answer: &[u8]) -> Option<PromptCache> {
+    let says = |field: &[u8]| answer.windows(field.len()).any(|w| w == field);
+    if !says(b"\"cache_n\"") && !says(b"\"cached_prompt_tokens\"") {
+        return None;
+    }
+    let counted: Counted = serde_json::from_slice(answer).ok()?;
+    let timings = counted.timings.map(|t| PromptCache {
+        cached: t.cache_n,
+        prompt: t.cache_n.saturating_add(t.prompt_n),
+    });
+    timings.or_else(|| {
+        counted.x_lemonade_context.map(|c| PromptCache {
+            cached: c.cached_prompt_tokens,
+            prompt: c.cached_prompt_tokens.saturating_add(c.uncached_prompt_tokens),
+        })
+    })
 }
 
 pub fn engine_error(event: &[u8]) -> Option<String> {

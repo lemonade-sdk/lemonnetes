@@ -13,6 +13,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::Gateway;
+use crate::fields::PromptCache;
 use crate::forward::Opened;
 use crate::queue::{Claim, Slot, Ticket, Turn};
 use crate::refusal::Refusal;
@@ -37,6 +38,8 @@ pub(crate) struct Sticky {
     uses: VecDeque<(String, u64)>,
     next: u64,
     sessions: HashMap<String, usize>,
+    /// By session, the prompt tokens of its last request whose answer said what the cache served.
+    prompts: HashMap<String, u64>,
 }
 
 impl Sticky {
@@ -59,6 +62,7 @@ impl Sticky {
             if self.engines.get(&oldest).is_some_and(|(_, last)| *last == at)
                 && let Some((deployment, _)) = self.engines.remove(&oldest)
             {
+                self.prompts.remove(&oldest);
                 self.leave(&deployment);
             }
         }
@@ -69,6 +73,16 @@ impl Sticky {
             self.uses
                 .retain(|(session, at)| engines.get(session).is_some_and(|(_, last)| last == at));
         }
+    }
+
+    /// Whether the cache served under half of the prompt `session` last sent, so the engine read
+    /// it again; and keeps this one's for the next.
+    pub(crate) fn read_again(&mut self, session: &str, counted: PromptCache) -> bool {
+        if !self.engines.contains_key(session) {
+            return false;
+        }
+        let last = self.prompts.insert(session.to_owned(), counted.prompt);
+        last.is_some_and(|last| counted.cached.saturating_mul(2) < last)
     }
 
     fn leave(&mut self, deployment: &str) {
