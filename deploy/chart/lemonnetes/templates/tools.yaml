@@ -257,6 +257,8 @@ spec:
     {{- include "l8s.clusterDNS" . | nindent 4 }}
     {{- include "l8s.apiServerEgress" . | nindent 4 }}
 ---
+{{- $fixed := (dict "server" (dict "serviceName" $runner "port" 8080 "path" "/mcp") "capabilities" (dict "internet" false) "approvedFor" (.Values.tools.codeRunner.approvedFor | default list | uniq | sortAlpha) "isolation" "PerCall") }}
+{{- include "l8s.toolFixed" (list . "code-runner" $fixed) }}
 apiVersion: l8s.lemonade-server.ai/v1alpha1
 kind: Tool
 metadata:
@@ -264,13 +266,7 @@ metadata:
   labels:
     {{- include "l8s.labels" (list . "code-runner") | nindent 4 }}
 spec:
-  server:
-    serviceName: {{ $runner }}
-    port: 8080
-  capabilities:
-    internet: false
-  approvedFor: {{ .Values.tools.codeRunner.approvedFor | default list | uniq | sortAlpha | toJson }}
-  isolation: PerCall
+  {{- toYaml $fixed | nindent 2 }}
   tools:
     - name: run
       description: {{ printf "Runs a Python 3 program (language python) or a POSIX shell script (language shell) in a new sandbox with no network, no credentials, and no files from earlier calls, and returns its exit code, stdout, and stderr, each cut to its first 64 KiB. It runs for at most %v s. It can't read the caller's files, so send what the program needs in its code. Python has its standard library and only what else the sandbox's image holds; with no network, nothing more can be installed." .Values.tools.codeRunner.runSeconds | quote }}

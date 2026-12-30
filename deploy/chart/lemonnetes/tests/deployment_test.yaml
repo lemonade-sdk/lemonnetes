@@ -779,6 +779,63 @@ tests:
             name: radv_clear_lds
             value: "true"
 
+  - it: runs a vLLM engine offline, from the files the download Job fetched, with its and Triton's caches on the writable /tmp, as the models' volume is read-only here
+    template: deployment.yaml
+    set:
+      node: node-a
+      models:
+        - &vllm
+          name: Qwen3-0.6B-vLLM
+          recipe: vllm
+          weightsMiB: 1434
+          kvCacheKiBPerToken: 112
+          checkpoints:
+            main:
+              checkpoint: Qwen/Qwen3-0.6B
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+      engines:
+        - {name: chat, model: Qwen3-0.6B-vLLM, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: HF_HUB_OFFLINE, value: "1"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: TRITON_HOME, value: /tmp/triton}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: VLLM_CACHE_ROOT, value: /tmp/vllm-cache}
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: tmp, mountPath: /tmp}
+
+  - it: without the gateway, runs a declared vLLM model offline too, as Lemonade serves every model
+    template: deployment.yaml
+    set:
+      models: [*vllm]
+      gateway.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: HF_HUB_OFFLINE, value: "1"}
+
+  - it: sets no vLLM settings in a pod without a vLLM engine
+    template: deployment.yaml
+    set:
+      node: node-a
+      models: [*qwen]
+      engines:
+        - {name: chat, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: HF_HUB_OFFLINE, value: "1"}
+          any: true
+
   - it: takes the keys from a Secret of your own
     template: deployment.yaml
     set:

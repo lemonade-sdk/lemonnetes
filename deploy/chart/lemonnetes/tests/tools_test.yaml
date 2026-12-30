@@ -200,7 +200,7 @@ tests:
       - equal:
           path: spec
           value:
-            server: {serviceName: lemonade-code-runner, port: 8080}
+            server: {serviceName: lemonade-code-runner, port: 8080, path: /mcp}
             capabilities: {internet: false}
             approvedFor: [finance, legal]
             isolation: PerCall
@@ -473,3 +473,4 @@ tests:
       - notExists:
           path: spec.template.spec.priorityClassName
         documentSelector: {path: kind, value: Deployment, matchMany: true}
+

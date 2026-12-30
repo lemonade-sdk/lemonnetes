@@ -115,3 +115,10 @@ Close its key, and delete the namespace, with everything the install made in it:
 kubectl -n "$ns" get secret l8s-key -o go-template='{{.data.key | base64decode}}' | l8s key close
 kubectl delete namespace "$ns"
 ```
+
+On K3s, also remove the image archive and the image from each host that loaded them, since K3s pins the image and image cleanup leaves it. The tag is the one the blueprint's build line names:
+
+```bash
+sudo rm /var/lib/rancher/k3s/agent/images/l8s-bp-<name>.tar
+sudo k3s crictl rmi l8s-bp-<name>:<tag>
+```

@@ -240,6 +240,8 @@ spec:
       ports:
         - port: 3128
 ---
+{{- $fixed := (dict "server" (dict "serviceName" $fetch "port" 8080 "path" "/mcp") "capabilities" (dict "internet" true) "approvedFor" list "isolation" "PerLabel") }}
+{{- include "l8s.toolFixed" (list . "docs-fetch" $fixed) }}
 apiVersion: l8s.lemonade-server.ai/v1alpha1
 kind: Tool
 metadata:
@@ -247,13 +249,7 @@ metadata:
   labels:
     {{- include "l8s.labels" (list . "docs-fetch") | nindent 4 }}
 spec:
-  server:
-    serviceName: {{ $fetch }}
-    port: 8080
-  capabilities:
-    internet: true
-  approvedFor: []
-  isolation: PerLabel
+  {{- toYaml $fixed | nindent 2 }}
   tools:
     - name: fetch
       description: {{ $description | quote }}

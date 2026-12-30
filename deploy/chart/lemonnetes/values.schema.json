@@ -336,6 +336,9 @@
     "renderWithoutCluster": {
       "type": "boolean"
     },
+    "toolsReplacedByL8s": {
+      "type": "boolean"
+    },
     "hostKinds": {
       "type": ["object", "null"],
       "propertyNames": {

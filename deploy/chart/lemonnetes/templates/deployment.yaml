@@ -295,6 +295,16 @@ spec:
             - name: LEMONADE_CACHE_DIR
               value: /var/lib/lemonade/builds/{{ . }}
             {{- end }}
+            {{- if include "l8s.servesVllm" (list . $lemonade.engines) }}
+            {{- /* This pod has no internet, so vLLM reads the files the download Job fetched rather than retry the Hub, and
+            writes its and Triton's caches to /tmp, as the models' volume is read-only here. */}}
+            - name: HF_HUB_OFFLINE
+              value: "1"
+            - name: TRITON_HOME
+              value: /tmp/triton
+            - name: VLLM_CACHE_ROOT
+              value: /tmp/vllm-cache
+            {{- end }}
             - name: LEMONADE_ADMIN_API_KEY
               valueFrom:
                 secretKeyRef:

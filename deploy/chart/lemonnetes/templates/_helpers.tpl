@@ -132,22 +132,27 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
 {{- /* The image a Lemonade pod with these engines runs, or a Job, given every engine: slimImage with slim,
 but image for an engine of vLLM, whose Triton compiles at runtime, which slimImage has no compiler for, and without
 the gateway, whose clients reach every declared model, for any vLLM model. */}}
+{{- /* Whether a pod serves vLLM: one of its engines, `index . 1`, serves a vllm model, or without the gateway, which
+serves every model, values declare one. */}}
+{{- define "l8s.servesVllm" -}}
+{{- $root := index . 0 }}
+{{- $recipes := dict }}
+{{- range include "l8s.models" $root | fromJsonArray }}
+{{- $_ := set $recipes .name .recipe }}
+{{- if and (not $root.Values.gateway.enabled) (eq .recipe "vllm") }}true{{ end }}
+{{- end }}
+{{- range index . 1 }}
+{{- if eq (get $recipes .model) "vllm" }}true{{ end }}
+{{- end }}
+{{- end }}
+
 {{- define "l8s.lemonadeImage" -}}
 {{- $root := index . 0 }}
 {{- $image := $root.Values.image }}
 {{- if $root.Values.slim }}
 {{- $image = required "set slimImage: a released chart pins it, and a chart from the repository needs one built from deploy/lemonade; or set slim=false to run image" $root.Values.slimImage }}
-{{- $recipes := dict }}
-{{- range include "l8s.models" $root | fromJsonArray }}
-{{- $_ := set $recipes .name .recipe }}
-{{- if and (not $root.Values.gateway.enabled) (eq .recipe "vllm") }}
+{{- if include "l8s.servesVllm" . }}
 {{- $image = $root.Values.image }}
-{{- end }}
-{{- end }}
-{{- range index . 1 }}
-{{- if eq (get $recipes .model) "vllm" }}
-{{- $image = $root.Values.image }}
-{{- end }}
 {{- end }}
 {{- end }}
 {{- $image }}
@@ -1446,10 +1451,17 @@ it names replaced. */}}
 {{- end }}
 
 {{- /* The container that pushes each image a pack left in /pack, as the only holder of user's push
-password, and deletes it: only the images in expected, the paths its Job packs. */}}
+password, and deletes it: only the images in expected, the paths its Job packs. Its /tmp is its Job's push-tmp, which
+the pack's writer can't reach. Given the repositories its release declares, it also deletes the models and builds that
+no revision since the last successful one declares. */}}
 {{- define "l8s.pushContainer" -}}
 {{- $user := index . 1 }}
 {{- $expected := index . 2 }}
+{{- $collects := gt (len .) 3 }}
+{{- $declared := list }}
+{{- if $collects }}
+{{- $declared = index . 3 }}
+{{- end }}
 {{- with index . 0 }}
 - name: push
   image: {{ .Values.registry.oras.image }}
@@ -1458,6 +1470,7 @@ password, and deletes it: only the images in expected, the paths its Job packs. 
     - -c
     - |
       set -eu
+      {{- if $expected }}
       {{- /* The pack's writer ran downloaded code, so only regular files are read, and only an image the chart expects is pushed. */}}
       odd=$(find /pack \( -type l -o ! -type f ! -type d \) | head -n1)
       [ -z "$odd" ] || { echo "l8s: $odd in the pack is a link or a special file, so nothing is pushed"; exit 1; }
@@ -1485,6 +1498,60 @@ password, and deletes it: only the images in expected, the paths its Job packs. 
         cd /
         rm -rf "$image"
       done
+      {{- end }}
+      {{- if $collects }}
+      {{- /* A revision late, as the models' volume: kept are this revision's, the last successful one's, and those of every
+      attempt since, whose workloads a failed hook may have left, so a rollback or a retry still finds the images it pulls.
+      The record lives in the registry, which the download, running downloaded code, can read but not write. */}}
+      registry=l8s-registry.{{ .Release.Namespace }}.svc:5000
+      record=$registry/l8s/registry-record
+      declared=" {{ $declared | sortAlpha | uniq | join " " }} "
+      repositories=$(oras repo ls --ca-file /etc/l8s-registry/ca.crt "$registry/l8s") ||
+        { echo "l8s: the registry didn't list its repositories, so it deletes and records nothing"; exit 1; }
+      pending=
+      if printf '%s\n' $repositories | grep -qx registry-record; then
+        tags=$(oras repo tags --ca-file /etc/l8s-registry/ca.crt "$record") ||
+          { echo "l8s: the registry didn't list its record's tags, so it deletes and records nothing"; exit 1; }
+        for tag in $tags; do
+          case $tag in committed | pending) ;; *) continue ;; esac
+          oras pull --ca-file /etc/l8s-registry/ca.crt -o "/tmp/$tag" "$record:$tag" > /dev/null ||
+            { echo "l8s: the registry's $tag record didn't download, so it deletes and records nothing"; exit 1; }
+        done
+        [ ! -f /tmp/pending/record.txt ] || pending=$(tr '\n' ' ' < /tmp/pending/record.txt)
+      fi
+      {{- /* Only after a successful run of this chart at the revision before, so never after a rollback, which reuses an older
+      revision's render, as one to a chart without the record, whose images the record doesn't name. */}}
+      if [ -f /tmp/committed/record.txt ] && [ "$(cat /tmp/committed/revision.txt 2>/dev/null || true)" = {{ sub .Release.Revision 1 }} ]; then
+        kept="$declared$(tr '\n' ' ' < /tmp/committed/record.txt) $pending "
+        for prefix in l8s/models l8s/builds; do
+          listed=$(oras repo ls --ca-file /etc/l8s-registry/ca.crt "$registry/$prefix") ||
+            { echo "l8s: the registry didn't list $prefix, so what no revision declares there stays"; continue; }
+          for name in $listed; do
+            repository=$prefix/$name
+            case "$kept" in *" $repository "*) continue ;; esac
+            tags=$(oras repo tags --ca-file /etc/l8s-registry/ca.crt "$registry/$repository") ||
+              { echo "l8s: the registry didn't list $repository's tags, so it stays"; continue; }
+            [ -n "$tags" ] || continue
+            failed=
+            for tag in $tags; do
+              oras manifest delete --force --ca-file /etc/l8s-registry/ca.crt --username {{ $user }} --password-stdin "$registry/$repository:$tag" \
+                < /etc/l8s-registry-push/password ||
+                { failed=1; echo "l8s: $repository:$tag stays in the registry, for the reason ORAS gives above"; }
+            done
+            [ -z "$failed" ] || continue
+            echo "l8s: deleted $repository from the registry, which no revision since the last that succeeded declares"
+          done
+        done
+      elif [ -f /tmp/committed/record.txt ]; then
+        echo "l8s: the last revision this chart recorded as successful isn't {{ sub .Release.Revision 1 }}, as after a rollback or a failed upgrade, so the registry deletes nothing this time"
+      fi
+      {{- /* The registry-record Job commits it once the release and every other post hook succeed, so a failed upgrade's retry still keeps what's deployed. */}}
+      printf '%s\n' $declared $pending | sort -u > /tmp/record.txt
+      echo {{ .Release.Revision }} > /tmp/revision.txt
+      (cd /tmp && oras push --ca-file /etc/l8s-registry/ca.crt --username {{ $user }} --password-stdin "$record:pending" record.txt revision.txt \
+        < /etc/l8s-registry-push/password > /dev/null) ||
+        { echo "l8s: the registry didn't take the record of what it keeps, for the reason ORAS gives above"; exit 1; }
+      {{- end }}
   env:
     - name: HOME
       value: /tmp
@@ -1497,16 +1564,18 @@ password, and deletes it: only the images in expected, the paths its Job packs. 
   securityContext:
     {{- include "l8s.containerSecurityContext" . | nindent 12 }}
   volumeMounts:
+    {{- if $expected }}
     - name: data
       mountPath: /pack
       subPath: l8s/pack
+    {{- end }}
     - name: registry-ca
       mountPath: /etc/l8s-registry
       readOnly: true
     - name: registry-push
       mountPath: /etc/l8s-registry-push
       readOnly: true
-    - name: tmp
+    - name: push-tmp
       mountPath: /tmp
 {{- end }}
 {{- end }}
@@ -1552,3 +1621,15 @@ of that family, unless every one of its builds runs, ready, on some host, as Hel
 {{- toJson $needed }}
 {{- end }}
 
+{{- /* Refuses an upgrade that would change the named Tool's server, capabilities, approvals, or isolation, which a
+Tool never changes in place. l8s install deletes such a Tool first, so only Helm alone meets this. */}}
+{{- define "l8s.toolFixed" -}}
+{{- $root := index . 0 }}
+{{- $name := index . 1 }}
+{{- $fixed := index . 2 }}
+{{- with lookup "l8s.lemonade-server.ai/v1alpha1" "Tool" $root.Release.Namespace $name }}
+{{- if and (not $root.Values.toolsReplacedByL8s) (ne (toJson (pick .spec "server" "capabilities" "approvedFor" "isolation")) (toJson $fixed)) }}
+{{- fail (printf "Tool %s's server, capabilities, approvedFor, or isolation would change, which a Tool never does in place: run kubectl delete tool %s -n %s, then upgrade again; l8s install does this itself" $name $name $root.Release.Namespace) }}
+{{- end }}
+{{- end }}
+{{- end }}

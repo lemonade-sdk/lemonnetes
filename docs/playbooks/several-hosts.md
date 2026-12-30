@@ -24,7 +24,7 @@ Add more computers to one Lemonnetes, behind the same gateway and URL. You need 
 - **Recipes:** `llamacpp` (chat, embeddings, and reranking), `whispercpp`, `kokoro`, and `sd-cpp` (transcription, speech, and images) models from Hugging Face. Each runs on its host kind's backend, `vulkan`, `cpu`, or `rocm`, so a model can't set its own in `recipeOptions`. A `<backend>_bin` in `settings` takes a release, such as `b6500`, or `builtin`, not `latest` or a path.
 - **ROCm builds:** each `rocm` kind names its GPU family, such as `gfx1100` for a Radeon Pro W7900. A missing build is built by a Job on the family's first host by Node name, which stops that host's Lemonade and takes about 26 GB of its disk. The Job holds a password that writes every family's builds, so trust each family's first host with every tag a ROCm host serves. whisper.cpp's and stable-diffusion.cpp's ROCm builds are untested on hosts.
 - **One GPU family per ROCm host:** with two, Lemonade's pod may get the wrong GPU, and stops, naming it. Turn the other off in firmware, or [name GPUs by product](#name-gpus-by-product).
-- **zot's disk:** its 200 Gi volume, `zot.pvc.storage`, holds three of each GPU family's llama.cpp builds and three revisions of each model; give it more for other recipes' ROCm builds.
+- **zot's disk:** its 200 Gi volume, `zot.pvc.storage`, holds three of each GPU family's llama.cpp builds and three revisions of each model, and deletes a model or build you remove at the upgrade after; give it more for other recipes' ROCm builds.
 
 ### Keys stay on the K3s server
 

@@ -246,7 +246,8 @@ fn settling(pod: &Pod) -> bool {
 }
 
 /// Why `pod` can't start, with the newest warning about it, and what to do; none for a pod that's
-/// ready, done, or only on its way, or a failed Job's, which its Job's problem covers.
+/// ready, done, or only on its way, a failed Job's, which its Job's problem covers, or an evicted
+/// pod its replica set replaced, whose Deployment's row says whether the replacement serves.
 pub fn pod_problem(pod: &Pod, warning: Option<&Event>, namespace: &str) -> Option<Problem> {
     let status = pod.status.as_ref()?;
     let phase = status.phase.as_deref().unwrap_or_default();
@@ -256,7 +257,9 @@ pub fn pod_problem(pod: &Pod, warning: Option<&Event>, namespace: &str) -> Optio
         .flatten()
         .any(|c| c.type_ == "Ready" && c.status == "True");
     let of_job = pod.owner_references().iter().any(|o| o.kind == "Job");
-    if ready || phase == "Succeeded" || (phase == "Failed" && of_job) {
+    let replaced =
+        status.reason.as_deref() == Some("Evicted") && pod.owner_references().iter().any(|o| o.kind == "ReplicaSet");
+    if ready || phase == "Succeeded" || (phase == "Failed" && (of_job || replaced)) {
         return None;
     }
     let scheduled = status
@@ -358,7 +361,7 @@ async fn pod_problems(client: Client, settings: &Settings) -> Result<Vec<Problem
 }
 
 /// Why `deployment`, which asks for a pod, has none: its `ReplicaSets`' newest warning, such as
-/// a pod Pod Security or a quota refused; none while it has a pod, or no warning.
+/// a pod Pod Security or a quota refused; none while it has a pod that hasn't ended, or no warning.
 pub fn podless(
     deployment: &Deployment,
     pods: &[Pod],
@@ -374,9 +377,11 @@ pub fn podless(
     let of_its_sets = |kind: &str, owner: &str| {
         kind == "ReplicaSet" && owner.strip_prefix(&prefix).is_some_and(|hash| !hash.contains('-'))
     };
-    let has_pod = pods
-        .iter()
-        .any(|p| p.owner_references().iter().any(|o| of_its_sets(&o.kind, &o.name)));
+    let has_pod = pods.iter().any(|p| {
+        let phase = p.status.as_ref().and_then(|s| s.phase.as_deref());
+        !matches!(phase, Some("Failed" | "Succeeded"))
+            && p.owner_references().iter().any(|o| of_its_sets(&o.kind, &o.name))
+    });
     if has_pod {
         return None;
     }
@@ -858,6 +863,27 @@ mod tests {
     }
 
     #[test]
+    fn an_evicted_pod_its_replica_set_replaced_is_no_problem() {
+        let evicted = |owners: serde_json::Value| {
+            pod(serde_json::json!({
+                "metadata": {"name": "lemonade-gateway-6d4cf56db6-x", "ownerReferences": owners},
+                "status": {"phase": "Failed", "reason": "Evicted",
+                           "message": "The node was low on resource: ephemeral-storage. Threshold quantity: 100Gi, available: 99Gi. "}
+            }))
+        };
+        let replica_set = serde_json::json!([{
+            "apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "lemonade-gateway-6d4cf56db6", "uid": "u"
+        }]);
+        assert_eq!(pod_problem(&evicted(replica_set), None, "lemonade"), None);
+        assert!(
+            pod_problem(&evicted(serde_json::json!([])), None, "lemonade")
+                .unwrap()
+                .text
+                .starts_with("Pod lemonade-gateway-6d4cf56db6-x: failed: Evicted: The node was low on resource: ephemeral-storage")
+        );
+    }
+
+    #[test]
     fn a_deployment_whose_pods_are_refused_says_why() {
         let gateway: Deployment = serde_json::from_value(serde_json::json!({
             "metadata": {"name": "lemonade-gateway"},
@@ -882,6 +908,18 @@ mod tests {
             }]}
         }));
         assert_eq!(podless(&gateway, &[running], &warnings, "lemonade"), None);
+        let evicted = pod(serde_json::json!({
+            "metadata": {"name": "lemonade-gateway-6d4cf56db6-z", "ownerReferences": [{
+                "apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "lemonade-gateway-6d4cf56db6", "uid": "u"
+            }]},
+            "status": {"phase": "Failed", "reason": "Evicted"}
+        }));
+        assert!(
+            podless(&gateway, &[evicted], &warnings, "lemonade")
+                .unwrap()
+                .text
+                .starts_with("Deployment lemonade-gateway has no pod: FailedCreate: ")
+        );
         assert_eq!(podless(&gateway, &[], &BTreeMap::new(), "lemonade"), None);
         let lemonade: Deployment = serde_json::from_value(serde_json::json!({
             "metadata": {"name": "lemonade"},
