@@ -69,8 +69,9 @@ RUN --mount=type=cache,target=/var/lib/apt/lists,sharing=locked --mount=type=tmp
 COPY --from=build /opt/gas /opt/gas
 # The tpm2_sign GAS runs in a session pod, ahead of tpm2-tools' on the PATH the chart sets, and the host's signer.
 COPY --chmod=0755 tpm2_sign /opt/gas/bin/tpm2_sign
-COPY --chmod=0644 signer.py /opt/l8s/signer.py
-COPY --chmod=0644 keyfetch.py /opt/l8s/keyfetch.py
+# Made first: a COPY's --chmod would give the folder it makes the files' mode, which no account but root could enter.
+RUN install -d -m 0755 /opt/l8s
+COPY --chmod=0644 signer.py keyfetch.py /opt/l8s/
 # GAS's accounts, one per container, and its socket groups, each holding a socket's server and its one client, as
 # its installer makes them. Their IDs are above the hosts' own accounts', so login accounts, which GAS refuses to trust
 # with its sockets, start above them.
