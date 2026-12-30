@@ -24,15 +24,16 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 - **The code runner's sandboxes in VMs,** with agents in microVMs, or code from untrusted sources.
 - **Agents in Firecracker microVMs,** with no network device or key in the VM, when a review requires it, or an escape is published ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53)).
 - **A key-holding sidecar for agents,** keeping the key out of the workspace's container as the blueprints' Envoy key sidecar does, when a review requires it.
-- **Self-service agents,** when per-workspace keys burden the operator: an agent controller issuing agents' keys, whose requests wait behind people's ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53)).
+- **Self-service agents,** when per-workspace keys burden the operator: an agent controller issuing agents' keys ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53)).
 - **Wiping a workspace when its label changes,** when files a steered agent left behind turn up.
 - **Coder on the LAN over TLS,** when a team reaches Coder from several computers.
 - **Shared memory for agents,** when a team asks: notes an agent proposes and a person reviews, never memory agents write directly.
-- **Keys for agent hosts outside Lemonnetes,** when one, such as [PrimusClaw](https://github.com/AMD-AGI/PrimusClaw), an agent-hosting platform, connects: one label, requests that wait behind people's, and no tools.
+- **Keys for agent hosts outside Lemonnetes,** when one, such as [PrimusClaw](https://github.com/AMD-AGI/PrimusClaw), an agent-hosting platform, connects: one label and no tools.
 
 ## The gateway
 
 - **Fair shares within a class,** when one person's requests delay another's first token past the chat target ([#30](https://github.com/lemonade-sdk/lemonnetes/issues/30)).
+- **Classes an operator defines,** when a team asks for finer ordering than the four classes: named classes with an order value each, as Kubernetes's PriorityClass has, beside the built-in four. Keys and requests still name a class, and a request may only lower its own.
 - **A per-engine output cap,** `max_tokens` clamped per engine, when a long answer delays a first token past the chat target.
 - **Live cuts,** when a revocation bound is below an answer's length: revocation ends open streams, and a lost engine's streams end visibly cut ([#31](https://github.com/lemonade-sdk/lemonnetes/issues/31)).
 - **Padding for streamed answers,** when a threat model includes LAN observers.

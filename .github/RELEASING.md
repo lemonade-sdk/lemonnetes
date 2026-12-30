@@ -43,7 +43,7 @@ Then the release pull request:
 
 ## 2. Merge
 
-The merge generates the release notes from the pull requests merged since the last release. First, label any that break something `breaking`, security fixes `security`, and fixes `bug`. Merge when the checks pass.
+The merge generates the release notes from the pull requests merged since the last release. First, label any that break something `breaking`, security fixes `security`, and fixes `bug`; the rest group by their `area::` label, then `dependencies`. Merge when the checks pass.
 
 **Check:** **Releases** has a draft, `v<version>`, marked **Pre-release**, with notes that start with the prototype warning, and twenty-two files attached:
 
