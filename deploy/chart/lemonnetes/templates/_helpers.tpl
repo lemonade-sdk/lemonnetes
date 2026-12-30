@@ -1622,7 +1622,8 @@ of that family, unless every one of its builds runs, ready, on some host, as Hel
 {{- end }}
 
 {{- /* Refuses an upgrade that would change the named Tool's server, capabilities, approvals, or isolation, which a
-Tool never changes in place. l8s install deletes such a Tool first, so only Helm alone meets this. */}}
+Tool never changes in place. l8s install deletes such a Tool first, so only Helm alone meets this; only l8s's own dry
+runs set toolsReplacedByL8s. */}}
 {{- define "l8s.toolFixed" -}}
 {{- $root := index . 0 }}
 {{- $name := index . 1 }}

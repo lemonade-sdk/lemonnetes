@@ -54,10 +54,6 @@ hostKinds: {}
 # for checks only; otherwise the chart refuses, since such a render serves no engine.
 renderWithoutCluster: false
 
-# Only l8s install's dry runs set it, before l8s replaces each chart Tool whose fixed fields change, so the chart's
-# refusal to change them in place stands down there.
-toolsReplacedByL8s: false
-
 registry:
   # With hostKinds, the registry's host:port, as each node's registries.yaml names it.
   address: ""
