@@ -34,6 +34,8 @@ kubectl -n "$namespace" create rolebinding gas-policy-check --role="$release-gat
   --serviceaccount="$namespace:gas-policy-check" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 trap 'kubectl -n "$namespace" delete rolebinding/gas-policy-check serviceaccount/gas-policy-check --ignore-not-found >/dev/null' EXIT
 
+# Each case's Session comes in on check's stdin by redirection, not a pipe, so check runs in this shell and its
+# failures reach the exit status.
 failed=0
 check() {
   local want=$1 as=$2 what=$3 said got
@@ -47,11 +49,11 @@ check() {
   echo "$got, $([ "$got" = "$want" ] && echo "as it should be" || echo "not $want"): $what"
   [ "$got" = "$want" ] || failed=1
 }
-session agent "$(after '59 minutes')" "$both" | check admitted "$gateway" "the gateway's agent Session naming its pod and claim, for 59 minutes"
-session agent "$(after '59 minutes')" "$both" | check refused "$other" "another account's, with the gateway's rights"
-session agent "$(after '59 minutes')" 'l8s.lemonade-server.ai/sandbox-claim-uid: c' | check refused "$gateway" "one naming no pod"
-session agent "$(after '59 minutes')" 'l8s.lemonade-server.ai/sandbox-pod-uid: p' | check refused "$gateway" "one naming no claim"
-session background "$(after '59 minutes')" "$both" | check refused "$gateway" "one of class background"
-session "" "$(after '59 minutes')" "$both" | check refused "$gateway" "one of no class, so interactive"
-session agent "$(after '61 minutes')" "$both" | check refused "$gateway" "one lasting past an hour"
+check admitted "$gateway" "the gateway's agent Session naming its pod and claim, for 59 minutes" < <(session agent "$(after '59 minutes')" "$both")
+check refused "$other" "another account's, with the gateway's rights" < <(session agent "$(after '59 minutes')" "$both")
+check refused "$gateway" "one naming no pod" < <(session agent "$(after '59 minutes')" 'l8s.lemonade-server.ai/sandbox-claim-uid: c')
+check refused "$gateway" "one naming no claim" < <(session agent "$(after '59 minutes')" 'l8s.lemonade-server.ai/sandbox-pod-uid: p')
+check refused "$gateway" "one of class background" < <(session background "$(after '59 minutes')" "$both")
+check refused "$gateway" "one of no class, so interactive" < <(session "" "$(after '59 minutes')" "$both")
+check refused "$gateway" "one lasting past an hour" < <(session agent "$(after '61 minutes')" "$both")
 exit "$failed"
