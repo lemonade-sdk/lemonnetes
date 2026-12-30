@@ -20,9 +20,9 @@ use crate::host::gpu::{
     AmdGpu, GPU_ISOLATION_RULE, GpuIsolation, GpuRule, NOT_HERE, gpu_isolation_note,
 };
 use crate::host::k3s::{
-    AUDIT_DAYS, CURL_RETRY_FLAGS, K3S_KUBECONFIG, K3S_SERVER, K3sHere, Panic, check_panic,
-    check_ptrace_scope, k3s_here_steps, k3s_server_flags, k3s_server_steps, kernel_before,
-    panic_unit_here, render_gid, route_source, systemd,
+    AUDIT_DAYS, CURL_RETRY_FLAGS, K3S_KUBECONFIG, K3S_SERVER, K3sHere, NPU_MEMLOCK,
+    NPU_MEMLOCK_LIMIT, Panic, check_panic, check_ptrace_scope, k3s_here_steps, k3s_server_flags,
+    k3s_server_steps, kernel_before, panic_unit_here, render_gid, root_file, route_source, systemd,
 };
 use crate::host::proxy::Proxy;
 use crate::host::rancher_desktop::{RANCHER_DESKTOP_CONTEXT, rancher_desktop_steps};
@@ -91,6 +91,8 @@ pub struct Host {
     pub render_gid: Option<u32>,
     /// The unit from an earlier `--no-panic-reboot` is here.
     pub panic_unit: bool,
+    /// The drop-in from an earlier `--npu` is here.
+    pub npu_memlock: bool,
     /// This host's amdgpu GPUs.
     pub gpus: Vec<AmdGpu>,
     /// What holds the place of the udev rule l8s writes for GPU isolation.
@@ -463,6 +465,7 @@ impl Host {
             login,
             render_gid,
             panic_unit: os == Os::Linux && panic_unit_here(),
+            npu_memlock: os == Os::Linux && Path::new(NPU_MEMLOCK).exists(),
             gpus,
             gpu_isolation_rule: if os == Os::Linux {
                 GpuRule::at(Path::new("/"))
@@ -732,6 +735,17 @@ fn before_k3s(
             .gpu_isolation
             .steps(&host.gpus, host.gpu_isolation_rule)?,
     );
+    // K3s's install script reloads systemd and restarts K3s after these steps, which gives its pods the limit.
+    if options.device == Device::Npu {
+        steps.push(root_file(
+            NPU_MEMLOCK,
+            "0644",
+            NPU_MEMLOCK_LIMIT,
+            "K3s's drop-in that lets its pods lock 1 GiB of memory, as FastFlowLM needs for the NPU",
+        ));
+    } else if host.npu_memlock {
+        steps.push(Step::Run(Run::root(["rm", "-f", NPU_MEMLOCK])));
+    }
     Ok(steps)
 }
 
@@ -1678,6 +1692,7 @@ mod tests {
             login: "alice".to_owned(),
             render_gid: Some(992),
             panic_unit: false,
+            npu_memlock: false,
             gpus: Vec::new(),
             gpu_isolation_rule: GpuRule::Absent,
             kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
@@ -3683,6 +3698,30 @@ mod tests {
                 .unwrap()
                 .0,
         );
+    }
+
+    #[test]
+    fn an_install_without_npu_removes_the_npu_s_memlock_drop_in_before_k3s_restarts() {
+        let host = Host {
+            npu_memlock: true,
+            ..linux()
+        };
+        let planned = plan(&host, &Options::default(), &alice(local_chart()), None)
+            .unwrap()
+            .0
+            .to_string();
+        let removed = planned
+            .find(&format!("sudo rm -f {NPU_MEMLOCK}"))
+            .expect(&planned);
+        assert!(
+            removed < planned.find("INSTALL_K3S_FORCE_RESTART").unwrap(),
+            "{planned}"
+        );
+        let kept = plan(&linux(), &Options::default(), &alice(local_chart()), None)
+            .unwrap()
+            .0
+            .to_string();
+        assert!(!kept.contains(NPU_MEMLOCK), "{kept}");
     }
 
     #[test]

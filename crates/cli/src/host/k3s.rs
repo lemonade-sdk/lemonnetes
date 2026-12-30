@@ -46,6 +46,10 @@ pub const KERNEL_BEFORE: &str = "/etc/sysctl.d/90-kubelet.conf.before";
 pub const KERNEL_DEFAULTS: &str = "vm.panic_on_oom=0\nvm.overcommit_memory=0\nkernel.panic=0\nkernel.panic_on_oops=0\nkernel.keys.root_maxkeys=1000000\nkernel.keys.root_maxbytes=25000000\n";
 pub const NO_PANIC_REBOOT: &str = "l8s-no-panic-reboot.service";
 pub const NO_PANIC_REBOOT_UNIT: &str = "/etc/systemd/system/l8s-no-panic-reboot.service";
+/// The drop-in that raises the locked memory K3s gives its pods from 8 MiB, under which
+/// `FastFlowLM` refuses the NPU, for `l8s install --npu`.
+pub const NPU_MEMLOCK: &str = "/etc/systemd/system/k3s.service.d/l8s-npu-memlock.conf";
+pub const NPU_MEMLOCK_LIMIT: &str = "[Service]\nLimitMEMLOCK=1G\n";
 /// The K3s server's own directory, which K3s keeps for root alone and `k3s-uninstall.sh` removes with the
 /// cluster, and the files the API server
 /// reads there, at the paths K3s's hardening guide gives them.

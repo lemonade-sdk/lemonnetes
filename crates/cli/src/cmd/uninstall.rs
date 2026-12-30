@@ -37,7 +37,7 @@ use crate::config::Settings;
 use crate::host::gpu::{AmdGpu, GpuIsolation, GpuRule};
 use crate::host::k3s::{
     K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_CURL_HOME, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE,
-    NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, kubelet_runs,
+    NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, NPU_MEMLOCK, kubelet_runs,
 };
 use crate::host::proxy::K3S_PROXY_ENV;
 use crate::host::rancher_desktop::RANCHER_DESKTOP_CONTEXT;
@@ -281,6 +281,7 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Result<Pl
         K3S_PROXY_ENV,
         K3S_AUDIT_POLICY,
         K3S_ADMISSION,
+        NPU_MEMLOCK,
     ];
     if !joined {
         files.push(K3S_NODE_PASSWORD);

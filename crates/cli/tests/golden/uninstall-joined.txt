@@ -1,6 +1,6 @@
 Steps that need root (each runs through sudo):
   sudo /usr/local/bin/k3s-agent-uninstall.sh
-  sudo rm -f /etc/rancher/k3s/join-token /etc/rancher/k3s/l8s-proxy.env /var/lib/rancher/k3s/server/audit.yaml /var/lib/rancher/k3s/server/psa.yaml
+  sudo rm -f /etc/rancher/k3s/join-token /etc/rancher/k3s/l8s-proxy.env /var/lib/rancher/k3s/server/audit.yaml /var/lib/rancher/k3s/server/psa.yaml /etc/systemd/system/k3s.service.d/l8s-npu-memlock.conf
   sudo rm -rf /etc/rancher/k3s/l8s-curl
   sudo systemctl disable --now l8s-no-panic-reboot.service
   sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
@@ -12,7 +12,7 @@ Steps that need root (each runs through sudo):
 
 Plan:
   [sudo]  sudo /usr/local/bin/k3s-agent-uninstall.sh
-  [sudo]  sudo rm -f /etc/rancher/k3s/join-token /etc/rancher/k3s/l8s-proxy.env /var/lib/rancher/k3s/server/audit.yaml /var/lib/rancher/k3s/server/psa.yaml
+  [sudo]  sudo rm -f /etc/rancher/k3s/join-token /etc/rancher/k3s/l8s-proxy.env /var/lib/rancher/k3s/server/audit.yaml /var/lib/rancher/k3s/server/psa.yaml /etc/systemd/system/k3s.service.d/l8s-npu-memlock.conf
   [sudo]  sudo rm -rf /etc/rancher/k3s/l8s-curl
   [sudo]  sudo systemctl disable --now l8s-no-panic-reboot.service
   [sudo]  sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service
