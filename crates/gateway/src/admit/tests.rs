@@ -14,7 +14,7 @@ use http_body_util::{BodyExt, StreamBody};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use kube::runtime::watcher;
 use serde_json::Value;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -986,17 +986,41 @@ async fn a_route_a_replica_doesn_t_serve_is_refused_before_any_engine_sees_it() 
 }
 
 #[tokio::test]
-async fn a_replica_s_slot_stays_taken_until_its_answer_ends_though_its_client_left() {
+async fn a_replica_s_stream_frees_its_slot_when_its_client_leaves() {
     let (mut world, engine) = World::alice();
     as_replica(&mut world, &engine, 1, &[PATH]);
     let gateway = world.gateway(config());
     let (mut sent, streaming) = stream(&gateway, &engine, KEY).await;
-    // Its client leaves; the replica can't be told, and goes on.
     streaming.abort();
     _ = streaming.await;
+    // The replica reads its connection's end, which cancels a stream, and the next request takes the slot.
+    let mut rest = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), sent.socket.read_to_end(&mut rest))
+        .await
+        .expect("the gateway closes the replica's connection")
+        .unwrap();
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    ok(second, engine.take().await).await;
+}
+
+#[tokio::test]
+async fn a_replica_s_slot_stays_taken_until_an_answer_not_streamed_ends_though_its_client_left() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let first = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let mut sent = engine.take().await;
+    let head = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n",
+        ANSWER.len()
+    );
+    sent.socket.write_all(head.as_bytes()).await.unwrap();
+    // Its client leaves; a replica can't cancel an answer it isn't streaming, and goes on.
+    first.abort();
+    _ = first.await;
     let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
     waits_at(&gateway, "engine-finance").await;
-    sent.socket.write_all(END).await.unwrap();
+    sent.socket.write_all(ANSWER.as_bytes()).await.unwrap();
     drop(sent);
     ok(second, engine.take().await).await;
 }

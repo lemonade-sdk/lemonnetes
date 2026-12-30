@@ -376,12 +376,22 @@ impl Gateway {
                 Ok(response) => response.into_parts(),
                 Err(error) => return drop(told.send(Err(error))),
             };
+            // A replica cancels a stream whose connection closes, but goes on with an answer it isn't streaming.
+            let streamed = parts
+                .headers
+                .get(CONTENT_TYPE)
+                .is_some_and(|kind| kind.as_bytes().starts_with(b"text/event-stream"));
             let (frames, mut read) = tokio::sync::mpsc::channel(1);
             let body = http_body_util::StreamBody::new(futures::stream::poll_fn(move |cx| {
                 read.poll_recv(cx)
             }));
             drop(told.send(Ok(Response::from_parts(parts, body.boxed()))));
-            while let Some(frame) = incoming.frame().await {
+            loop {
+                let frame = tokio::select! {
+                    frame = incoming.frame() => frame,
+                    () = frames.closed(), if streamed => return,
+                };
+                let Some(frame) = frame else { return };
                 let failed = frame.is_err();
                 if !frames.is_closed() {
                     drop(frames.send(frame).await);
