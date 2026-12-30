@@ -2212,7 +2212,7 @@ jobs:
               '.\l8s.exe key list' \
               '.\l8s.exe env | Invoke-Expression' \
               "Set-Content hello.json '{\"model\": \"Qwen3-4B-Instruct-2507-GGUF\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}]}'" \
-              'curl.exe --ssl-revoke-best-effort --fail-with-body --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $env:OPENAI_API_KEY" -H "Content-Type: application/json" --data-binary "@hello.json"' |
+              "curl.exe --ssl-revoke-best-effort --fail-with-body --cacert \$env:L8S_CA \"\$env:OPENAI_BASE_URL/chat/completions\" --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' -H \"Content-Type: application/json\" --data-binary \"@hello.json\"" |
               while IFS= read -r line; do
                 printf '%s\n' "$line"
                 printf "if (\$LASTEXITCODE) { Write-Output ('::error title=Upgrade step failed::%s exited with ' + \$LASTEXITCODE); exit \$LASTEXITCODE }\n" "${line//\'/\'\'}"
@@ -2561,9 +2561,9 @@ jobs:
           while [ ! -e "$RUNNER_TEMP/stop" ]; do
             start=$(date +%s.%N)
             code=$(curl -s -o /dev/null -w "%{http_code}" -m 150 --cacert "$RUNNER_TEMP/gateway-ca.crt" \
-              -H "Authorization: Bearer $(cat "$RUNNER_TEMP/key")" -H "Content-Type: application/json" \
+              -H @- -H "Content-Type: application/json" \
               -d '{"model": "Qwen3-0.6B", "messages": [{"role": "user", "content": "Say yes."}], "max_tokens": 2}' \
-              "$(cat "$RUNNER_TEMP/url")/chat/completions")
+              "$(cat "$RUNNER_TEMP/url")/chat/completions" <<< "Authorization: Bearer $(cat "$RUNNER_TEMP/key")")
             echo "$start $(date +%s.%N) $code" >> "$RUNNER_TEMP/requests.log"
             sleep 0.5
           done

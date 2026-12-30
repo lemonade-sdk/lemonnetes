@@ -143,7 +143,7 @@ Then fill the Secret from the token file `hf auth login` writes, in either shell
 kubectl -n lemonade create secret generic hf-token --from-file=token=$HOME/.cache/huggingface/token
 ```
 
-Only the download Job gets the token. Without one, Hugging Face's API shows a gated repository's `lfs.oid` as asterisks, so add `-H "Authorization: Bearer $(cat ~/.cache/huggingface/token)"` to the pin lookup.
+Only the download Job gets the token. Without one, Hugging Face's API shows a gated repository's `lfs.oid` as asterisks, so pipe `printf 'Authorization: Bearer %s\n' "$(cat ~/.cache/huggingface/token)"` into the pin lookup's `curl`, with `-H @-` added, which keeps the token out of its arguments.
 
 ## What Lemonade features work, and how to set them
 
