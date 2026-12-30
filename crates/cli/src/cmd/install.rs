@@ -52,12 +52,12 @@ const DEVICE_PLUGIN_CHART_SHA256: &str =
 const DEVICE_PLUGIN_IMAGE_TAG: &str =
     "1.31.0.9@sha256:26212c665aab415019cfca7a7f1a5c495a306c1e1e03c88f67dfcfda8e81b6e5";
 /// squat/generic-device-plugin's chart, which `l8s install --npu` installs to offer the NPU as
-/// `NPU_RESOURCE`, with deploy/npu/device-plugin.yaml's values.
+/// `NPU_RESOURCE`, with host/npu-device-plugin.yaml's values.
 const NPU_PLUGIN_VERSION: &str = "0.2.1";
 const NPU_PLUGIN_CHART_SHA256: &str =
     "79dc464b2940b01d046c713a37e1b41e8fbf9bda88d81122ebf5d58a682d2673";
 const NPU_PLUGIN_RELEASE: &str = "npu-device-plugin";
-const NPU_PLUGIN_VALUES: &str = include_str!("../../../../deploy/npu/device-plugin.yaml");
+const NPU_PLUGIN_VALUES: &str = include_str!("../host/npu-device-plugin.yaml");
 pub const NPU_RESOURCE: &str = "devic.es/npu";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -833,7 +833,7 @@ pub fn npu_device_plugin_steps(installed: &Settings) -> Vec<Step> {
         Step::Private {
             path: values.clone(),
             shown: format!(
-                "deploy/npu/device-plugin.yaml's values, which offer each /dev/accel/accel* as {NPU_RESOURCE}"
+                "crates/cli/src/host/npu-device-plugin.yaml's values, which offer each /dev/accel/accel* as {NPU_RESOURCE}"
             ),
             text: NPU_PLUGIN_VALUES.to_owned(),
         },
@@ -3733,6 +3733,23 @@ mod tests {
             ..Options::default()
         };
         let refused = plan(&linux(), &options, &alice(local_chart()), None).unwrap_err();
+        assert!(
+            refused.starts_with("--npu sets up the K3s l8s installs on Linux"),
+            "{refused}"
+        );
+        // On Windows, Rancher Desktop's VM has no NPU to offer.
+        let windows = Host {
+            os: Os::Windows,
+            render_gid: None,
+            gpu_memory_mib: None,
+            address: None,
+            ..linux()
+        };
+        let on_npu = Options {
+            device: Device::Npu,
+            ..Options::default()
+        };
+        let refused = plan(&windows, &on_npu, &alice(local_chart()), None).unwrap_err();
         assert!(
             refused.starts_with("--npu sets up the K3s l8s installs on Linux"),
             "{refused}"

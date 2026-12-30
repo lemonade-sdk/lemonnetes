@@ -155,7 +155,7 @@ jobs:
           bash .github/scripts/fetch.sh \
             "https://github.com/squat/generic-device-plugin/releases/download/generic-device-plugin-$npu/generic-device-plugin-$npu.tgz" \
             "$(grep -o 'const NPU_PLUGIN_CHART_SHA256: &str = *"[^"]*' <<< "$cli" | cut -d'"' -f2)" "$RUNNER_TEMP/npu-device-plugin.tgz"
-          helm template npu-device-plugin "$RUNNER_TEMP/npu-device-plugin.tgz" -f deploy/npu/device-plugin.yaml --namespace kube-system \
+          helm template npu-device-plugin "$RUNNER_TEMP/npu-device-plugin.tgz" -f crates/cli/src/host/npu-device-plugin.yaml --namespace kube-system \
             > "$RUNNER_TEMP/npu-device-plugin.yaml"
           for kubernetes in 1.36.0 "${k3s#v}"; do
             bash .github/scripts/kubeconform.sh "$kubernetes" SandboxTemplate,SandboxWarmPool < "$RUNNER_TEMP/chart.yaml"
