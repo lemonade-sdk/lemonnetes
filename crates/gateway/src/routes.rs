@@ -1,6 +1,7 @@
 //! The routes the gateway serves, and how a request reaches its engine: the key decides, control
 //! places the request, and the answer comes back carrying its label.
 
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -12,6 +13,7 @@ use http::header::{
 };
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
@@ -380,37 +382,48 @@ impl Gateway {
         Ok(labeled(response, &label))
     }
 
-    /// Lemonade's health answer, cut to what its clients read: its status and version, as one of
-    /// `key`'s engines' Lemonade reports it, and as loaded, since the gateway keeps every engine
-    /// loaded, the models `key` may use, by the names it uses. Nothing of another label's models.
+    /// Lemonade's health answer, cut to what its clients read: its status and version, as `key`'s
+    /// engines' Lemonade reports it, and as loaded, since the gateway keeps every engine loaded, the
+    /// models `key` may use, by the names it uses, each with its engine's window and parallel
+    /// requests. Nothing of another label's models, or of their engines' checkpoints or arguments.
     async fn health(&self, key: &KeyHash, trace_id: TraceId) -> Result<Response<Body>, Refusal> {
         let list = self.control.list_models(key, trace_id)?;
-        let mut version = None;
+        let (mut version, mut asked, mut loaded) = (None, HashMap::new(), Vec::new());
         for model in &list.models {
-            let Ok(name) = Name::new(model.name.as_str()) else {
-                continue;
-            };
-            for engine in self.control.ready_now(key, &name).unwrap_or_default() {
-                let Some(answer) = self.ask(&engine.endpoint, "/api/v1/health").await else {
+            let name = Name::new(model.name.as_str()).ok();
+            let engines = name
+                .and_then(|name| self.control.ready_now(key, &name).ok())
+                .unwrap_or_default();
+            let mut entry = None;
+            for engine in engines {
+                if !asked.contains_key(&engine.endpoint) {
+                    let health = self.ask(&engine.endpoint, "/api/v1/health").await;
+                    let health = health
+                        .and_then(|answer| serde_json::from_slice::<LemonadeHealth>(&answer).ok());
+                    asked.insert(engine.endpoint.clone(), health);
+                }
+                let Some(Some(health)) = asked.get(&engine.endpoint) else {
                     continue;
                 };
-                version = serde_json::from_slice::<Value>(&answer)
-                    .ok()
-                    .and_then(|health| health.get("version")?.as_str().map(str::to_owned));
-                if version.is_some() {
+                version = version.or_else(|| health.version.clone());
+                let own = format!("user.{}", engine.deployment);
+                entry = health
+                    .all_models_loaded
+                    .iter()
+                    .find(|e| e.model_name == own)
+                    .cloned();
+                if entry.is_some() {
                     break;
                 }
             }
-            if version.is_some() {
-                break;
+            let mut entry = entry.map_or_else(|| json!({}), |e| json!(e));
+            if let Some(fields) = entry.as_object_mut() {
+                fields.insert("model_name".to_owned(), json!(model.name));
+                fields.insert("id".to_owned(), json!(model.name));
             }
+            loaded.push(entry);
         }
         let version = version.ok_or_else(Refusal::not_ready)?;
-        let loaded: Vec<Value> = list
-            .models
-            .iter()
-            .map(|m| json!({"model_name": m.name, "id": m.name}))
-            .collect();
         let body = json!({"status": "ok", "version": version, "all_models_loaded": loaded});
         Ok(full(StatusCode::OK, "application/json", body.to_string()))
     }
@@ -443,6 +456,47 @@ impl Gateway {
         };
         Ok(full(StatusCode::OK, "application/json", body.to_string()))
     }
+}
+
+/// What Lemonade's clients, as GAIA, read of its health answer; the rest stays out of the gateway's.
+#[derive(Deserialize)]
+struct LemonadeHealth {
+    version: Option<String>,
+    #[serde(default)]
+    all_models_loaded: Vec<Loaded>,
+}
+
+/// A loaded model's kind, and the window and parallel requests its engine runs with.
+#[derive(Clone, Deserialize, Serialize)]
+struct Loaded {
+    #[serde(skip_serializing)]
+    model_name: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recipe: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recipe_options: Option<Window>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parallel: Option<Parallel>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Window {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ctx_size: Option<u64>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Parallel {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    requests: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kv: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on_overflow: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_tokens: Option<u64>,
 }
 
 #[cfg(test)]

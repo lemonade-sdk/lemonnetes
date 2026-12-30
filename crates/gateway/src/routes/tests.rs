@@ -753,7 +753,7 @@ async fn lemonades_health_route_answers_its_version_and_only_the_models_the_key_
     let (world, engines) = World::labels(&["finance", "legal"], people, false);
     let gateway = world.gateway(config());
     // Lemonade's own answer names every label's engine; the gateway's names none of them.
-    let lemonade = r#"{"status":"ok","version":"2026.52.0","model_loaded":"user.engine-legal","all_models_loaded":[{"model_name":"user.engine-legal","checkpoint":"secret"},{"model_name":"user.engine-finance"}],"max_models":{"llm":2}}"#;
+    let lemonade = r#"{"status":"ok","version":"2026.52.0","model_loaded":"user.engine-legal","all_models_loaded":[{"model_name":"user.engine-legal","checkpoint":"secret","recipe_options":{"ctx_size":8192}},{"model_name":"user.engine-finance","checkpoint":"secret","type":"llm","recipe":"llamacpp","pid":7,"recipe_options":{"ctx_size":65536,"llamacpp_args":"secret"},"parallel":{"requests":4,"kv":"per_request","context_tokens":16384,"slots":"secret"}}],"max_models":{"llm":2}}"#;
     for path in ["/api/v1/health", "/v1/health"] {
         let request = Request::get(path)
             .header(AUTHORIZATION, "Bearer l8s-a")
@@ -775,7 +775,14 @@ async fn lemonades_health_route_answers_its_version_and_only_the_models_the_key_
         let body: Value = serde_json::from_str(&body).unwrap();
         assert_eq!(
             body,
-            json!({"status": "ok", "version": "2026.52.0", "all_models_loaded": [{"model_name": "Qwen3-0.6B", "id": "Qwen3-0.6B"}]}),
+            json!({"status": "ok", "version": "2026.52.0", "all_models_loaded": [{
+                "model_name": "Qwen3-0.6B",
+                "id": "Qwen3-0.6B",
+                "type": "llm",
+                "recipe": "llamacpp",
+                "recipe_options": {"ctx_size": 65536},
+                "parallel": {"requests": 4, "kv": "per_request", "context_tokens": 16384},
+            }]}),
             "{path}"
         );
     }

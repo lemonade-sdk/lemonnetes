@@ -158,7 +158,7 @@ kubectl -n lemonade port-forward svc/lemonade-lemonade 13305
 | `/v1/chat/completions` and Anthropic's `/v1/messages` | Yes | Yes |
 | `/v1/responses` | Yes, without stored responses | Yes |
 | `/v1/models` and `/v1/models/{id}` | The models an engine serves for the key's tags | Yes |
-| `/v1/health` | Status, Lemonade's version, and the key's models as loaded, as GAIA reads them | Yes, every model loaded |
+| `/v1/health` | Status, Lemonade's version, and the key's models as loaded, each with its window and parallel requests, as GAIA reads them | Yes, every model loaded |
 | Lemonade's `/api/v1` prefix | As an alias of each `/v1` route here, except `/v1/messages` | Yes |
 | `/v1/completions` | No | Yes |
 | `/v1/embeddings` and `/v1/rerank` | With a `llamacpp` model labeled `embeddings` or `reranking` | Yes |
