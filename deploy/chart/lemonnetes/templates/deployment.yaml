@@ -4,30 +4,39 @@
 {{- end }}
 {{- range $i, $lemonade := include "l8s.lemonades" . | fromJsonArray }}
 {{- with $ }}
-{{- /* The gateway loads every engine at once, so on a device, their sizes together must fit the host's GPU memory. */}}
-{{- if and $lemonade.gpuMemoryMiB $lemonade.devices (ne $lemonade.backend "cpu") }}
+{{- /* The gateway loads every engine at once, so on a device, their sizes together must fit the host's GPU memory,
+and with gpuSharing, they're what the pod claims of it. */}}
+{{- $total := 0 }}
+{{- if and (or $lemonade.gpuMemoryMiB $lemonade.claim) (or $lemonade.devices $lemonade.claim) (ne $lemonade.backend "cpu") }}
 {{- $models := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $_ := set $models .name . }}
 {{- end }}
-{{- $total := 0 }}
 {{- $sizes := list }}
+{{- $counter := ternary "gpuSharing's claim" "the check against gpuMemoryMiB" (not (empty $lemonade.claim)) }}
 {{- range $engine := $lemonade.engines }}
 {{- with get $models $engine.model }}
 {{- /* Kokoro, and a recipe whose model sets its CPU build, run on the CPU, so they count below in host memory. */}}
 {{- if not (or (eq .recipe "kokoro") (eq (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString) "cpu")) }}
-{{- $size := add (required (printf "model %s needs weightsMiB, its files' size: the check against gpuMemoryMiB counts engine %s's weights. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .weightsMiB) $.Values.engineOverheadMiB }}
+{{- $size := add (required (printf "model %s needs weightsMiB, its files' size: %s counts engine %s's weights. Name a catalog model, or see the models playbook's Size engines section" .name $counter $engine.name) .weightsMiB) $.Values.engineOverheadMiB }}
 {{- if $engine.ctxSize }}
-{{- $size = add $size (div (add (mul (required (printf "model %s needs kvCacheKiBPerToken: the check against gpuMemoryMiB counts engine %s's KV cache. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .kvCacheKiBPerToken) $engine.ctxSize $.Values.engineParallel) 1023) 1024) (mul (.kvCacheMiBPerSlot | default 0) $.Values.engineParallel) }}
+{{- $size = add $size (div (add (mul (required (printf "model %s needs kvCacheKiBPerToken: %s counts engine %s's KV cache. Name a catalog model, or see the models playbook's Size engines section" .name $counter $engine.name) .kvCacheKiBPerToken) $engine.ctxSize $.Values.engineParallel) 1023) 1024) (mul (.kvCacheMiBPerSlot | default 0) $.Values.engineParallel) }}
 {{- end }}
 {{- $total = add $total $size }}
 {{- $sizes = append $sizes (printf "%s %d MiB" $engine.name $size) }}
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if gt (int $total) (int $lemonade.gpuMemoryMiB) }}
+{{- if and $lemonade.gpuMemoryMiB (gt (int $total) (int $lemonade.gpuMemoryMiB)) }}
 {{- fail (printf "the engines on %s take %d MiB of GPU memory, more than its gpuMemoryMiB, %d: %s, each its weights, KV cache, and engineOverheadMiB. Serve fewer engines there, give them a smaller ctxSize, or lower engineParallel, each engine's slots: docs/playbooks/models.md, Size engines" (ternary (printf "host %s" $lemonade.node) "this host" (ne $lemonade.node "")) (int $total) (int $lemonade.gpuMemoryMiB) (join ", " $sizes)) }}
 {{- end }}
+{{- end }}
+{{- /* A claim's request can't change, so its size names it, and a change of engines that changes it restarts the pod. */}}
+{{- $claimName := "" }}
+{{- $claimMiB := 0 }}
+{{- if $lemonade.claim }}
+{{- $claimMiB = max 256 (mul (div (add $total 255) 256) 256) }}
+{{- $claimName = printf "%s-gpu-%dmi" $lemonade.name (int64 $claimMiB) }}
 {{- end }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $lemonade.devices }}
 {{- $requests := deepCopy ((.Values.resources).requests | default dict) }}
@@ -125,6 +134,11 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
+      {{- with $claimName }}
+      resourceClaims:
+        - name: gpu
+          resourceClaimTemplateName: {{ . }}
+      {{- end }}
       {{- /* The drain, then Lemonade's unload of each idle engine at SIGTERM, about 2.2 s each; fixed, since the
       pod's spec can't follow its engines without restarting it. */}}
       terminationGracePeriodSeconds: {{ add .Values.drainSeconds 30 }}
@@ -256,7 +270,8 @@ spec:
                 echo "l8s: set kernel.yama.ptrace_scope to 1 or more on the host, with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it; at 0, one engine can read another's memory through ptrace"
                 exit 1
               fi
-              {{- if $lemonade.isolated }}
+              {{- /* With gpuSharing, another label's pod may share the GPU, whatever labels this one serves. */}}
+              {{- if or $lemonade.isolated $lemonade.claim }}
               {{- /* amdgpu limits a GPU to one process at a time, and clears its local memory between them, only with its cleaner shader, which it then lists. */}}
               drm=/sys/class/drm
               for card in "$drm"/card*; do
@@ -342,7 +357,7 @@ spec:
                     done
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
-          {{- if or $requests $limits }}
+          {{- if or $requests $limits $claimName }}
           resources:
             {{- with $requests }}
             requests:
@@ -351,6 +366,10 @@ spec:
             {{- with $limits }}
             limits:
               {{- toYaml . | nindent 14 }}
+            {{- end }}
+            {{- if $claimName }}
+            claims:
+              - name: gpu
             {{- end }}
           {{- end }}
           volumeMounts:
@@ -463,5 +482,19 @@ spec:
                 fieldRef:
                   fieldPath: metadata.annotations['l8s.lemonade-server.ai/memory-allocated']
         {{- end }}
+{{- with $claimName }}
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: {{ . }}
+  labels:
+    {{- include "l8s.labels" $ | nindent 4 }}
+  annotations:
+    {{- /* Argo CD makes it before Lemonade's Deployment, wave 3, whose pod claims from it. */}}
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  {{- include "l8s.gpuClaimSpec" (list $ $claimMiB) | nindent 2 }}
+{{- end }}
 {{- end }}
 {{- end }}

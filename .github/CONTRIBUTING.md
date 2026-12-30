@@ -111,6 +111,8 @@ helm lint --strict deploy/chart/lemonnetes --set gateway.enabled=false --set sli
   helm template lemonade deploy/chart/lemonnetes -f "$every" | tee "$out/every.yaml"
   echo ---
   helm template lemonade deploy/chart/lemonnetes -f deploy/chart/lemonnetes/tests/hosts-values.yaml --set renderWithoutCluster=true --kube-version "$k3s"
+  echo ---
+  helm template lemonade deploy/chart/lemonnetes --set "deviceGroups={992}" --set gateway.enabled=false --set slimImage=example.com/l8s-lemonade:dev --set gpuSharing.deviceClassName=gpu.amd.com
 } > "$out/chart.yaml"
 helm template lemonade deploy/chart/lemonnetes -f "$every" | diff "$out/every.yaml" -
 for kubernetes in 1.36.0 "${k3s#v}"; do

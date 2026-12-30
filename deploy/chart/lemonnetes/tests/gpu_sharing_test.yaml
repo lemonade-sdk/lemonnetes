@@ -1,0 +1,139 @@
+suite: a GPU shared with other pods through a DRA driver, by memory
+templates:
+  - deployment.yaml
+  - configmap.yaml
+  - download.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  slimImage: l8s-lemonade:test
+  gateway.image: l8s-gateway:test
+  gateway.apiServer.cidrs: [192.0.2.1/32]
+  gateway.apiServer.ports: [6443]
+  deviceGroups: [992]
+  node: node-a
+  gpuSharing.deviceClassName: gpu.amd.com
+  models: [Qwen3-0.6B-GGUF]
+  engines:
+    - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+tests:
+  - it: claims its engines' GPU memory, rounded up to the driver's 256 MiB step, in place of a device plugin's GPU
+    template: deployment.yaml
+    asserts:
+      # Weights 365, engineOverheadMiB 1536, KV cache 112 KiB x 4,096 tokens x 4 slots = 1,792, and 1 per slot: 3,697 MiB.
+      - equal:
+          path: spec.spec.devices.requests
+          value:
+            - name: gpu
+              exactly:
+                deviceClassName: gpu.amd.com
+                capacity:
+                  requests:
+                    memory: 3840Mi
+        documentSelector: {path: kind, value: ResourceClaimTemplate}
+      - equal:
+          path: metadata.name
+          value: lemonade-gpu-3840mi
+        documentSelector: {path: kind, value: ResourceClaimTemplate}
+      - equal:
+          path: spec.template.spec.resourceClaims
+          value:
+            - name: gpu
+              resourceClaimTemplateName: lemonade-gpu-3840mi
+        documentSelector: {path: kind, value: Deployment}
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "lemonade")].resources.claims
+          value: [{name: gpu}]
+        documentSelector: {path: kind, value: Deployment}
+      - notExists:
+          path: spec.template.spec.containers[?(@.name == "lemonade")].resources.limits
+        documentSelector: {path: kind, value: Deployment}
+      - equal:
+          path: spec.template.spec.securityContext.supplementalGroups
+          value: [992]
+        documentSelector: {path: kind, value: Deployment}
+
+  - it: claims the memory of every label's engines together, and a change of it names a new claim, as a claim's request can't change
+    template: deployment.yaml
+    set:
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+    asserts:
+      # Two engines of 3,697 MiB: 7,394, rounded up to 7,424.
+      - equal:
+          path: spec.spec.devices.requests[0].exactly.capacity.requests.memory
+          value: 7424Mi
+        documentSelector: {path: kind, value: ResourceClaimTemplate}
+      - equal:
+          path: spec.template.spec.resourceClaims[0].resourceClaimTemplateName
+          value: lemonade-gpu-7424mi
+        documentSelector: {path: kind, value: Deployment}
+
+  - it: checks amdgpu's isolation even with one label's engines, since another label's pod may share the GPU
+    template: deployment.yaml
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'grep -qvx 1; then\n *echo "l8s: amdgpu''s enforce_isolation isn''t 1 on every partition[^\n]*\n(.*\n)* *exit 1\n(.*\n)*exec lemond '
+        documentSelector: {path: kind, value: Deployment}
+
+  - it: still refuses engines past gpuMemoryMiB, before the scheduler would leave the pod Pending
+    template: deployment.yaml
+    set:
+      gpuMemoryMiB: 3000
+    asserts:
+      - failedTemplate:
+          errorPattern: the engines on host node-a take 3697 MiB of GPU memory, more than its gpuMemoryMiB, 3000
+
+  - it: claims no GPU by default, so AMD's device plugin's stays the GPU's
+    template: deployment.yaml
+    set:
+      gpuSharing.deviceClassName: ""
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits
+          value: {amd.com/gpu: 1}
+      - notExists:
+          path: spec.template.spec.resourceClaims
+
+  - it: claims a share of its own for the download Job, as a hook made before the Job, while Lemonade is stopped
+    template: download.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.resourceClaims
+          value:
+            - name: gpu
+              resourceClaimTemplateName: lemonade-download-gpu
+        documentSelector: {path: kind, value: Job}
+      - equal:
+          path: spec.template.spec.containers[0].resources.claims
+          value: [{name: gpu}]
+        documentSelector: {path: kind, value: Job}
+      - notExists:
+          path: spec.template.spec.containers[0].resources.limits
+        documentSelector: {path: kind, value: Job}
+      - equal:
+          path: spec.template.spec.securityContext.supplementalGroups
+          value: [992]
+        documentSelector: {path: kind, value: Job}
+      - equal:
+          path: spec.spec.devices.requests[0].exactly
+          value:
+            deviceClassName: gpu.amd.com
+            capacity:
+              requests:
+                memory: 256Mi
+        documentSelector: {path: kind, value: ResourceClaimTemplate}
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/hook: pre-install,pre-upgrade,pre-rollback
+            helm.sh/hook-weight: "-5"
+            helm.sh/hook-delete-policy: before-hook-creation
+            argocd.argoproj.io/hook: Sync
+            argocd.argoproj.io/sync-wave: "1"
+        documentSelector: {path: kind, value: ResourceClaimTemplate}

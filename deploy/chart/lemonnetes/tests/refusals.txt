@@ -172,3 +172,7 @@ at '/resources/limits/cpu': 'anyOf' failed	{"resources": {"limits": {"cpu": "-.5
 at '/storage/size'	{"storage": {"size": "-1Gi"}}
 at '/storage/size'	{"storage": {"size": "1e1.5"}}
 at '/resources/requests/memory': 'anyOf' failed	{"resources": {"requests": {"memory": "-0.1"}}}
+gpuSharing claims the GPU from DeviceClass gpu.amd.com, and devices requests {"amd.com/gpu":1} from a device plugin too, which would hand the same GPU out twice: set devices to null	{"gpuSharing": {"deviceClassName": "gpu.amd.com"}, "devices": {"amd.com/gpu": 1}}
+gpuSharing claims a GPU from DeviceClass gpu.amd.com, but backend is cpu, whose engines use none	{"gpuSharing": {"deviceClassName": "gpu.amd.com"}, "backend": "cpu"}
+at '/gpuSharing/deviceClassName'	{"gpuSharing": {"deviceClassName": "GPU.AMD.com"}}
+gpuSharing serves one host for now; with hostKinds, give each kind its devices instead	{"gpuSharing": {"deviceClassName": "gpu.amd.com"}, "renderWithoutCluster": true}	-f tests/hosts-values.yaml

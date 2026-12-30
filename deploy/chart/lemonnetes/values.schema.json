@@ -741,6 +741,17 @@
         "maximum": 4294967295
       }
     },
+    "gpuSharing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "deviceClassName": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
+        }
+      }
+    },
     "service": {
       "type": "object",
       "additionalProperties": false,

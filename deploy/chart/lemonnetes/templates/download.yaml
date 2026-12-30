@@ -14,6 +14,8 @@
 on one host, it installs the builds under their key beside a serving Lemonade, holding its devices, while Lemonade is
 stopped, only for builds that Lemonade picks by the devices it sees. */}}
 {{- $devices := ternary (include "l8s.devices" . | fromJson) (dict) (and (not .Values.hostKinds) $builds.changed) }}
+{{- /* With gpuSharing, it claims a share of the GPU of its own, the smallest, which Lemonade's stop leaves room for. */}}
+{{- $claim := and (include "l8s.gpuClass" .) (not .Values.hostKinds) $builds.changed }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $devices }}
 {{- $requests := deepCopy ((.Values.resources).requests | default dict) }}
 {{- /* Measured peaks: a core, and about 330 MiB the kernel can't reclaim. No limit, as the page cache it fills is
@@ -161,9 +163,14 @@ spec:
       restartPolicy: Never
       automountServiceAccountToken: false
       enableServiceLinks: false
+      {{- if $claim }}
+      resourceClaims:
+        - name: gpu
+          resourceClaimTemplateName: {{ .Release.Name }}-download-gpu
+      {{- end }}
       securityContext:
         {{- include "l8s.podSecurityContext" . | nindent 8 }}
-        {{- if $devices }}
+        {{- if or $devices $claim }}
         {{- with include "l8s.deviceGroups" . }}
         {{- . | nindent 8 }}
         {{- end }}
@@ -338,6 +345,10 @@ spec:
             limits:
               {{- toYaml . | nindent 14 }}
             {{- end }}
+            {{- if $claim }}
+            claims:
+              - name: gpu
+            {{- end }}
           volumeMounts:
             {{- include "l8s.volumeMounts" . | nindent 12 }}
             {{- if .Values.huggingFace.existingSecret }}
@@ -398,4 +409,22 @@ spec:
         - name: push-tmp
           emptyDir: {}
         {{- end }}
+{{- if $claim }}
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: {{ .Release.Name }}-download-gpu
+  labels:
+    {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: {{ include "l8s.downloadHooks" . }}
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  {{- include "l8s.gpuClaimSpec" (list . 256) | nindent 2 }}
+{{- end }}
 {{- end }}
