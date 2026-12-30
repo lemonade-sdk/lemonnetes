@@ -21,6 +21,7 @@ pub const LABEL: &str = "l8s.lemonade-server.ai/label";
 pub const CLASS: &str = "l8s.lemonade-server.ai/class";
 /// The `Session`'s annotations: the pod and the claim the key was issued to, by UID, and the
 /// claim's annotations as they were then.
+pub const POD: &str = "l8s.lemonade-server.ai/sandbox-pod";
 pub const POD_UID: &str = "l8s.lemonade-server.ai/sandbox-pod-uid";
 pub const CLAIM_UID: &str = "l8s.lemonade-server.ai/sandbox-claim-uid";
 pub const CLAIM: &str = "l8s.lemonade-server.ai/sandbox-claim";
@@ -144,6 +145,7 @@ pub fn claimed(
         return refused(format!("{user} isn't cleared for {tag}"));
     }
     let mut kept = BTreeMap::from([
+        (POD.to_owned(), bound.pod.clone()),
         (POD_UID.to_owned(), bound.uid.clone()),
         (CLAIM.to_owned(), claim.name_any()),
         (CLAIM_UID.to_owned(), claim.uid().unwrap_or_default()),

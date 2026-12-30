@@ -13,7 +13,8 @@ use k8s_openapi::api::core::v1::{ConfigMap, Node, Pod};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 use k8s_openapi::jiff::Timestamp;
-use kube::api::{DeleteParams, Patch, PatchParams, Preconditions};
+use kube::api::{ApiResource, DeleteParams, DynamicObject, Patch, PatchParams, Preconditions};
+use kube::core::GroupVersionKind;
 use kube::core::object::HasStatus;
 use kube::runtime::controller::{self, Action, Controller};
 use kube::runtime::events::{Event, EventType, Recorder, Reporter};
@@ -28,6 +29,7 @@ use tokio::time::MissedTickBehavior;
 use crate::crd::{Model, ModelDeployment, ResourceStatus, Session, Tool, User};
 use crate::decide::CONDITION_TYPES;
 use crate::facts::{Control, SERVICE_SLICES, Stores, Writes, api_failure, mirror, watch_failure};
+use crate::sandbox;
 
 pub(crate) mod lemonades;
 
@@ -161,6 +163,7 @@ impl Control {
             .filter(|s| s.spec.expiration_time.0.min(self.latest(s)) <= now)
             .map(|s| (s.name_any(), s.uid()))
             .collect();
+        let ended = [ended, self.unheld().await].concat();
         for (name, uid) in ended {
             if !self.live() {
                 return;
@@ -187,6 +190,45 @@ impl Control {
                 }
             }
         }
+    }
+
+    /// The sessions issued to warm sandbox pods whose pod or claim no longer holds them as it did,
+    /// by name and UID; one the API server doesn't answer for stays until a sweep it does.
+    async fn unheld(&self) -> Vec<(String, Option<String>)> {
+        let held: Vec<_> = self
+            .inner
+            .stores
+            .sessions
+            .state()
+            .into_iter()
+            .filter(|s| s.meta().deletion_timestamp.is_none() && s.annotations().contains_key(sandbox::POD_UID))
+            .collect();
+        if held.is_empty() {
+            return Vec::new();
+        }
+        let client = self.inner.sessions.clone().into_client();
+        let pods: Api<Pod> = Api::namespaced(client.clone(), &self.inner.namespace);
+        let resource = ApiResource::from_gvk(&GroupVersionKind::gvk(
+            "extensions.agents.x-k8s.io",
+            "v1beta1",
+            "SandboxClaim",
+        ));
+        let claims: Api<DynamicObject> = Api::namespaced_with(client, &self.inner.namespace, &resource);
+        let mut unheld = Vec::new();
+        for session in held {
+            let kept = session.annotations();
+            let name = |key: &str| kept.get(key).cloned().unwrap_or_default();
+            let (Ok(pod), Ok(claim)) = (
+                pods.get_opt(&name(sandbox::POD)).await,
+                claims.get_opt(&name(sandbox::CLAIM)).await,
+            ) else {
+                continue;
+            };
+            if !sandbox::still_held(&session, pod.as_ref(), claim.as_ref()) {
+                unheld.push((session.name_any(), session.uid()));
+            }
+        }
+        unheld
     }
 
     /// Watches `namespace`, and the cluster's Nodes, through a client made from `config` with
