@@ -1802,7 +1802,18 @@ fn fixed_changes(live: &ToolSpec, rendered: &ToolSpec) -> Vec<String> {
                 ),
             ),
             ("isolation", format!("{:?}", spec.isolation)),
-            ("tools", list(spec.tools.iter().map(|t| t.name.as_str()).collect())),
+            // A list keyed by name, so in any order.
+            (
+                "tools",
+                list(
+                    spec.tools
+                        .iter()
+                        .map(|t| t.name.as_str())
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect(),
+                ),
+            ),
         ]
     };
     shown(live)
@@ -2129,6 +2140,28 @@ mod tests {
                 "code-runner".to_owned(),
                 "approvedFor changes from [] to [finance]".to_owned()
             )]
+        );
+    }
+
+    #[test]
+    fn the_same_tools_in_another_order_are_the_same_tools() {
+        let spec = |names: &[&str]| -> ToolSpec {
+            let tools: Vec<Value> = names
+                .iter()
+                .map(|name| json!({"name": name, "description": "A tool.", "inputSchema": {"type": "object"}}))
+                .collect();
+            serde_json::from_value(json!({
+                "server": {"serviceName": "lemonade-docs-fetch", "port": 8080, "path": "/mcp"},
+                "capabilities": {"internet": true},
+                "approvedFor": [],
+                "isolation": "PerCall",
+                "tools": tools
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            fixed_changes(&spec(&["search", "fetch"]), &spec(&["fetch", "search"])),
+            Vec::<String>::new()
         );
     }
 
