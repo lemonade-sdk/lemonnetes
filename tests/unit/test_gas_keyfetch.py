@@ -3,7 +3,9 @@
 import datetime
 import importlib.util
 import pathlib
+import sys
 
+import pytest
 from conftest import ROOT
 
 SPEC = importlib.util.spec_from_file_location("keyfetch", ROOT / "deploy" / "gas" / "keyfetch.py")
@@ -30,6 +32,7 @@ def test_a_refused_claim_is_asked_about_again_later_and_a_route_that_isn_t_there
     assert keyfetch.wait_after(404, None, NOW) is None
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="keyfetch runs in a Linux pod; Windows has no such file modes")
 def test_a_key_replaces_the_last_whole_and_only_its_account_reads_it(tmp_path: pathlib.Path) -> None:
     key = tmp_path / "key"
     keyfetch.write_key(key, "")
