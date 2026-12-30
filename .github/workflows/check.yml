@@ -1551,6 +1551,85 @@ jobs:
           path: ${{ runner.temp }}/buildx-cache/amd-dra
           key: ${{ steps.amd-dra-cache.outputs.cache-primary-key }}
 
+  gpu-sharing:
+    name: On kind, Lemonade's pod shares a mock GPU by memory with another pod's claim, through a DRA driver
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      # kubernetes-sigs/dra-example-driver v0.5.0, whose chart publishes its mock GPUs for several claims at once.
+      EXAMPLE_COMMIT: 93ff610f3c3bfd603c592d1c281a236c1463edb9
+    steps:
+      - *checkout
+
+      - *helm
+
+      - name: Cluster
+        timeout-minutes: 15
+        run: |
+          source .github/scripts/annotate-failures.sh "Cluster"
+          bash .github/scripts/cluster.sh kind
+
+      - *download-build
+
+      - name: The example driver, with one mock GPU of 80Gi that several claims may share
+        timeout-minutes: 5
+        run: |
+          source .github/scripts/annotate-failures.sh "The example DRA driver"
+          git init -q "$RUNNER_TEMP/example"
+          git -C "$RUNNER_TEMP/example" fetch -q --depth 1 https://github.com/kubernetes-sigs/dra-example-driver.git "$EXAMPLE_COMMIT"
+          git -C "$RUNNER_TEMP/example" checkout -q FETCH_HEAD
+          image=$(grep -om1 'registry.k8s.io/dra-example-driver/dra-example-driver:[^ ]*' .github/pins/Dockerfile)
+          helm install dra-example "$RUNNER_TEMP/example/deployments/helm/dra-example-driver" -n dra-example --create-namespace \
+            --set gpuAllowMultipleAllocations=true --set kubeletPlugin.numDevices=1 --set "image.tag=${image#*:}" --wait --timeout 3m
+          until [ "$(kubectl get resourceslices -o json | jq '[.items[].spec.devices[]? | select(.allowMultipleAllocations)] | length')" = 1 ]; do sleep 2; done
+
+      - name: Lemonade's pod claims its share of the GPU, beside another pod's, and a claim past what's left waits
+        timeout-minutes: 10
+        run: |
+          source .github/scripts/annotate-failures.sh "Sharing the GPU"
+          bash .github/scripts/load-image.sh kind lemonade
+          # The example driver's compute defaults to the whole device, so each claim requests 1 of its 100.
+          helm install lemonade deploy/chart/lemonnetes -n lemonade --create-namespace --set gateway.enabled=false \
+            --set slimImage=l8s-lemonade:ci --set-json 'deviceGroups=[]' --set gpuSharing.deviceClassName=gpu.example.com \
+            --set-string gpuSharing.requests.compute=1 --wait --timeout 5m
+          busybox=$(grep -om1 'docker.io/library/busybox:[^ ]*' .github/pins/Dockerfile)
+          kubectl create namespace other
+          for claim in share:4Gi too-big:80Gi; do
+            name=${claim%%:*} memory=${claim#*:}
+            kubectl apply -f - <<EOF
+          {"apiVersion": "resource.k8s.io/v1", "kind": "ResourceClaim", "metadata": {"name": "$name", "namespace": "other"},
+           "spec": {"devices": {"requests": [{"name": "gpu", "exactly": {"deviceClassName": "gpu.example.com", "capacity": {"requests": {"memory": "$memory", "compute": "1"}}}}]}}}
+          EOF
+            kubectl apply -f - <<EOF
+          {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "$name", "namespace": "other"},
+           "spec": {"resourceClaims": [{"name": "gpu", "resourceClaimName": "$name"}], "terminationGracePeriodSeconds": 0,
+            "containers": [{"name": "c", "image": "$busybox", "command": ["sleep", "infinity"], "resources": {"claims": [{"name": "gpu"}]}}]}}
+          EOF
+          done
+          kubectl -n other wait --for=condition=Ready pod/share --timeout=2m
+          kubectl -n other wait --for=jsonpath='{.status.conditions[?(@.type=="PodScheduled")].reason}'=Unschedulable pod/too-big --timeout=2m
+          grep -F 'cannot allocate all claims' <<< "$(kubectl -n other get pod too-big -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].message}')"
+          claims=$(kubectl get resourceclaims -A -o json)
+          jq -e '[.items[] | select(.metadata.namespace == "lemonade" or .metadata.name == "share") | .status.allocation.devices.results[0]]
+            | length == 2 and (map(.device) | unique == ["gpu-0"]) and (map(.shareID) | unique | length == 2)' <<< "$claims"
+          # The template asks 256Mi for a Lemonade with no engines; the example driver's 1Gi step rounds it up.
+          jq -e '.items[] | select(.metadata.namespace == "lemonade") | .status.allocation.devices.results[0].consumedCapacity == {"compute": "1", "memory": "1Gi"}' <<< "$claims"
+
+      - name: Uninstalling Lemonnetes, and deleting the other pod, frees the GPU for the claim that waited
+        timeout-minutes: 5
+        run: |
+          source .github/scripts/annotate-failures.sh "Freeing the GPU"
+          helm uninstall lemonade -n lemonade --wait --timeout 3m
+          kubectl -n lemonade wait --for=delete pod --all --timeout=2m
+          [ -z "$(kubectl -n lemonade get resourceclaims,resourceclaimtemplates -o name)" ]
+          kubectl -n other delete pod share --wait
+          kubectl -n other wait --for=condition=Ready pod/too-big --timeout=2m
+
+      - name: Cluster state
+        if: ${{ !success() }}
+        run: bash .github/scripts/cluster-state.sh kind
+
   engine-pins:
     name: The slim Lemonade image refuses an engine build that differs from its pin
     needs: build
@@ -3972,7 +4051,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, amd-dra-image, engine-pins, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants-plan, mutants]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, amd-dra-image, gpu-sharing, engine-pins, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants-plan, mutants]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
