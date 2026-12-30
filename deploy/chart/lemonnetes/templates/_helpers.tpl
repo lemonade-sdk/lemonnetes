@@ -132,22 +132,27 @@ helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
 {{- /* The image a Lemonade pod with these engines runs, or a Job, given every engine: slimImage with slim,
 but image for an engine of vLLM, whose Triton compiles at runtime, which slimImage has no compiler for, and without
 the gateway, whose clients reach every declared model, for any vLLM model. */}}
+{{- /* Whether a pod serves vLLM: one of its engines, `index . 1`, serves a vllm model, or without the gateway, which
+serves every model, values declare one. */}}
+{{- define "l8s.servesVllm" -}}
+{{- $root := index . 0 }}
+{{- $recipes := dict }}
+{{- range include "l8s.models" $root | fromJsonArray }}
+{{- $_ := set $recipes .name .recipe }}
+{{- if and (not $root.Values.gateway.enabled) (eq .recipe "vllm") }}true{{ end }}
+{{- end }}
+{{- range index . 1 }}
+{{- if eq (get $recipes .model) "vllm" }}true{{ end }}
+{{- end }}
+{{- end }}
+
 {{- define "l8s.lemonadeImage" -}}
 {{- $root := index . 0 }}
 {{- $image := $root.Values.image }}
 {{- if $root.Values.slim }}
 {{- $image = required "set slimImage: a released chart pins it, and a chart from the repository needs one built from deploy/lemonade; or set slim=false to run image" $root.Values.slimImage }}
-{{- $recipes := dict }}
-{{- range include "l8s.models" $root | fromJsonArray }}
-{{- $_ := set $recipes .name .recipe }}
-{{- if and (not $root.Values.gateway.enabled) (eq .recipe "vllm") }}
+{{- if include "l8s.servesVllm" . }}
 {{- $image = $root.Values.image }}
-{{- end }}
-{{- end }}
-{{- range index . 1 }}
-{{- if eq (get $recipes .model) "vllm" }}
-{{- $image = $root.Values.image }}
-{{- end }}
 {{- end }}
 {{- end }}
 {{- $image }}
