@@ -130,6 +130,42 @@ metrics:
   dashboard: true
 clusterDNS:
   serviceIP: 10.43.0.10
+gas:
+  enabled: true
+  image: example.com/l8s-gas:dev
+  profile: production
+  taintScreening: whenInternet
+  kvmResource: devices.kubevirt.io/kvm
+  microvm:
+    kernelSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    rootfsSha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    harnessSizeMiB: 768
+  signer:
+    enabled: true
+  witness:
+    url: https://witness.example
+    publicKeySecret: gas-witness
+  authoritySecret: gas-authority
+  tokensSecret: gas-tokens
+  agents:
+    - name: alice
+      host: node-a
+      keySecret: l8s-key-gas-alice
+      tags: []
+      model: Gemma-3-4b
+      vcpus: 2
+      memoryMiB: 2048
+  keySidecar:
+    image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1536Mi
+  ledgerStorage: 1Gi
+  extraEnv:
+    GAS_APPROVAL_CARRY_S: "300"
 egress:
   extraExcludedCIDRs: [10.0.0.0/8, 203.0.113.0/24, "2001:db8::/32"]
   mirrorCIDRs: [192.168.1.20/32]

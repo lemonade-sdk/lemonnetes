@@ -1,0 +1,150 @@
+suite: GAS governing agents, a session pod each
+templates:
+  - gas.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  devices: null
+  gateway.enabled: true
+  gateway.image: l8s-gateway:test
+  gas.enabled: true
+  gas.image: gas:test
+  gas.signer.enabled: true
+  gas.witness.url: https://witness.example
+  gas.witness.publicKeySecret: gas-witness
+  gas.authoritySecret: gas-authority
+  gas.microvm.kernelSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  gas.microvm.rootfsSha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  gas.agents:
+    - name: alice
+      host: host-1
+      keySecret: l8s-key-gas-alice
+      tags: []
+      model: Qwen3-0.6B
+      vcpus: 2
+      memoryMiB: 2048
+tests:
+  - it: makes nothing unless enabled
+    set:
+      gas.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: makes a ConfigMap, a Secret, a ledger, a Deployment, and a NetworkPolicy per agent
+    asserts:
+      - hasDocuments:
+          count: 5
+
+  - it: keeps each session's ledger on its own claim
+    documentSelector: {path: kind, value: PersistentVolumeClaim}
+    asserts:
+      - equal: {path: metadata.name, value: lemonade-gas-alice-ledger}
+      - equal: {path: 'spec.accessModes', value: [ReadWriteOnce]}
+
+  - it: sizes the microVM as the agent says, one session per helper, with the pod as the VMM's jail
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: 'data["sandbox-helper.json"]', pattern: '"vcpus": 2'}
+      - matchRegex: {path: 'data["sandbox-helper.json"]', pattern: '"mem_mib": 2048'}
+      - matchRegex: {path: 'data["sandbox-helper.json"]', pattern: '"max_sessions": 1'}
+      - matchRegex: {path: 'data["sandbox-helper.json"]', pattern: '"jail": \{\s+"enabled": false\s+\}'}
+      - matchRegex: {path: 'data["sandbox-helper.json"]', pattern: '"profile": "high_assurance"'}
+
+  - it: charges the pod for the microVM's memory and asks for /dev/kvm
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "sandbox")].resources.requests.memory
+          value: 2304Mi
+      - equal:
+          path: spec.template.spec.containers[?(@.name == "sandbox")].resources.limits["devices.kubevirt.io/kvm"]
+          value: "1"
+      - equal:
+          path: spec.template.spec.nodeSelector["kubernetes.io/hostname"]
+          value: host-1
+
+  - it: pins GAS's production profile, its screening, and the TPM signer
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "gateway")].env
+          content: {name: GAS_PROFILE, value: production}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "gateway")].env
+          content: {name: GAS_INGRESS, value: "on"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "gateway")].env
+          content: {name: DEFENSECLAW_CONSULT, value: enforce}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "broker")].env
+          content: {name: LEDGER_SIGNER, value: tpm}
+
+  - it: sends model calls and the turn classifier through the key sidecar, which alone holds the key
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "gateway")].env
+          content: {name: LEMON_UPSTREAM, value: "http://127.0.0.1:13305"}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "gateway")].env
+          content: {name: AXIS_SELECTOR_UID, value: "65532"}
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext.runAsUser
+          value: 65532
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: key, secret: {secretName: l8s-key-gas-alice, items: [{key: key, path: key}]}}
+
+  - it: makes the gateway's /mcp untrusted by default, so its results taint the session
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":false'}
+
+  - it: trusts /mcp under whenInternet when no tool the agent reaches has internet access
+    set:
+      gas.taintScreening: whenInternet
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":true'}
+
+  - it: doesn't trust /mcp under whenInternet when the docs fetcher, which reaches the internet, serves the agent's key
+    set:
+      gas.taintScreening: whenInternet
+      tools.enabled: true
+      tools.docsFetch.hosts: [kubernetes.io]
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":false'}
+
+  - it: trusts /mcp under whenInternet for a tagged key, which the docs fetcher doesn't serve
+    set:
+      gas.taintScreening: whenInternet
+      tools.enabled: true
+      tools.docsFetch.hosts: [kubernetes.io]
+      gas.agents:
+        - {name: bob, keySecret: l8s-key-gas-bob, tags: [finance], model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":true'}
+
+  - it: turns screening off only in the dev profile
+    set:
+      gas.profile: dev
+      gas.taintScreening: "off"
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "gateway")].env
+          content: {name: GAS_INGRESS, value: "off"}
+      - notContains:
+          path: spec.template.spec.containers[?(@.name == "gateway")].env
+          content: {name: GAS_PROFILE, value: production}
+
+  - it: lets a session pod reach only the gateway and DNS
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
+      - notExists: {path: spec.ingress}
+      - lengthEqual: {path: spec.egress, count: 2}

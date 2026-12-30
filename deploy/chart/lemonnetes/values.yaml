@@ -268,6 +268,64 @@ tools:
         limits:
           memory: 256Mi
 
+gas:
+  # GAS, Silo AI's Governed Agentic Stack, unmodified, governing each agent: a session pod per agent, with GAS's
+  # gateway, broker, DefenseClaw, and its own sandbox helper booting one Firecracker microVM sized below. A
+  # proof of concept: docs/playbooks/agents-with-gas.md.
+  enabled: false
+  # The GAS image, with GAS's release under /opt/gas; a release pins it.
+  image: ""
+  # production, GAS's protected profile, or dev, which GAS itself says is for development.
+  profile: production
+  # always: every result from the gateway's /mcp taints a session, which may then call only trusted servers;
+  # whenInternet: /mcp is trusted unless a tool the agent's label reaches has internet access; off: GAS
+  # screens no tool results, which only the dev profile allows.
+  taintScreening: always
+  # The device plugin's resource for /dev/kvm, one per session pod.
+  kvmResource: devices.kubevirt.io/kvm
+  # The session microVM's kernel and root filesystem in the image, by SHA-256, as GAS's helper checks them, and
+  # the size of its read-only harness drive; a release pins them with the image.
+  microvm:
+    kernelSha256: ""
+    rootfsSha256: ""
+    harnessSizeMiB: 768
+  # The per-host signer that alone holds the TPM; production refuses to render without it.
+  signer:
+    enabled: false
+  # GAS's witness, which cosigns each ledger's checkpoints, and a Secret whose key public.pem is its key.
+  witness:
+    url: ""
+    publicKeySecret: ""
+  # A Secret whose keys manifest.json and anchors.json are GAS's signed authority manifest and its anchors.
+  authoritySecret: ""
+  # Each agent: its name; the host it runs on; the Secret, from l8s key create --secret, holding its key; the
+  # key's tags; the model it calls; and its microVM's vCPUs and memory.
+  agents: []
+  # - name: alice
+  #   host: host-1
+  #   keySecret: l8s-key-gas-alice
+  #   tags: []
+  #   model: Qwen3-0.6B
+  #   vcpus: 2
+  #   memoryMiB: 2048
+  # The key sidecar's Envoy, as the blueprints run it.
+  keySidecar:
+    image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+  # GAS's own processes, besides the microVM: the gateway, broker, DefenseClaw, and helper.
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      memory: 1536Mi
+  # A Secret whose keys mcp-token and defenseclaw-token every session uses, in place of the chart's own per agent.
+  tokensSecret: ""
+  # Each session's ledger.
+  ledgerStorage: 1Gi
+  # More of GAS's settings, by environment variable, for every container; the chart refuses those it sets or
+  # that would loosen its hardening.
+  extraEnv: {}
+
 egress:
   # The download and ROCm build Jobs, the docs fetcher's proxy, and namespaces l8s connect --internet
   # opens never connect on port 443 to the private, shared, loopback, link-local, IETF protocol,

@@ -639,6 +639,167 @@
         }
       }
     },
+    "gas": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "string"
+        },
+        "profile": {
+          "enum": [
+            "production",
+            "dev"
+          ]
+        },
+        "taintScreening": {
+          "enum": [
+            "always",
+            "whenInternet",
+            "off"
+          ]
+        },
+        "kvmResource": {
+          "type": "string",
+          "minLength": 1
+        },
+        "microvm": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "kernelSha256": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{64})?$"
+            },
+            "rootfsSha256": {
+              "type": "string",
+              "pattern": "^([0-9a-f]{64})?$"
+            },
+            "harnessSizeMiB": {
+              "type": "integer",
+              "minimum": 512
+            }
+          }
+        },
+        "signer": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          }
+        },
+        "witness": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string",
+              "pattern": "^(https?://.+)?$"
+            },
+            "publicKeySecret": {
+              "type": "string"
+            }
+          }
+        },
+        "authoritySecret": {
+          "type": "string"
+        },
+        "tokensSecret": {
+          "type": "string"
+        },
+        "agents": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "keySecret",
+              "model",
+              "vcpus",
+              "memoryMiB"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                "maxLength": 40
+              },
+              "host": {
+                "type": "string"
+              },
+              "keySecret": {
+                "type": "string",
+                "minLength": 1
+              },
+              "tags": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "$ref": "#/definitions/tag"
+                }
+              },
+              "model": {
+                "type": "string",
+                "minLength": 1
+              },
+              "vcpus": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 32
+              },
+              "memoryMiB": {
+                "type": "integer",
+                "minimum": 512
+              }
+            }
+          }
+        },
+        "keySidecar": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "image": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "resources": {
+          "$ref": "#/definitions/resources"
+        },
+        "ledgerStorage": {
+          "type": "string",
+          "minLength": 1
+        },
+        "extraEnv": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[A-Z_][A-Z0-9_]*$"
+          }
+        }
+      }
+    },
     "egress": {
       "type": "object",
       "additionalProperties": false,
