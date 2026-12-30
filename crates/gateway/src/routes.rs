@@ -335,6 +335,7 @@ impl Gateway {
                         user: &user,
                         tags: &tags,
                         class,
+                        route: route.path(),
                     };
                     self.forward(route, key, trace_id, caller, arrived, request)
                         .await

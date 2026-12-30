@@ -66,7 +66,9 @@ const MAX_ANSWER: usize = 8 << 20;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct Config {
-    pub lemonade_key: String,
+    /// Lemonade's `api-key`, which the gateway sends Lemonade's engines; none in a release of
+    /// replicas, which runs no Lemonade.
+    pub lemonade_key: Option<String>,
     /// Bytes of request bodies held at once: each counts twice while it's read and checked, then
     /// as sent on, and is never parsed into more.
     pub body_budget: u32,

@@ -15,10 +15,10 @@ fn waited_for(class: Class) -> bool {
     class <= Class::Completion
 }
 
-/// How the queue admits requests, the same for every engine.
+/// How the queue admits requests, the same for every engine but its slots.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
-    /// Requests an engine works on at once.
+    /// Requests an engine works on at once, unless it says its own.
     pub slots: usize,
     /// Slots of those only people's requests take, on an engine with more slots than that.
     pub kept: usize,
@@ -29,15 +29,15 @@ pub struct Limits {
 }
 
 impl Limits {
-    /// The slots a request of `class` may take while `running` are taken.
-    fn free(&self, running: Running, class: Class) -> usize {
-        let free = self.slots.saturating_sub(running.all);
-        if waited_for(class) || self.slots <= self.kept {
+    /// The slots a request of `class` may take of an engine's `slots` while `running` are taken.
+    fn free(&self, slots: usize, running: Running, class: Class) -> usize {
+        let free = slots.saturating_sub(running.all);
+        if waited_for(class) || slots <= self.kept {
             return free;
         }
         // Not all that are free but the kept: while people fill the kept slot and more, each slot
         // they free would look like the kept one, and nothing else would ever run.
-        free.min((self.slots - self.kept).saturating_sub(running.unattended))
+        free.min((slots - self.kept).saturating_sub(running.unattended))
     }
 }
 
@@ -70,6 +70,8 @@ struct Waiter {
 
 struct State {
     limits: Limits,
+    /// By engine, the slots of those that say their own.
+    slots: HashMap<String, usize>,
     /// By engine, those that run any request.
     running: HashMap<String, Running>,
     /// By turn number.
@@ -80,7 +82,11 @@ struct State {
 impl State {
     fn free(&self, engine: &str, class: Class) -> usize {
         let running = self.running.get(engine).copied().unwrap_or_default();
-        self.limits.free(running, class)
+        self.limits.free(self.slots(engine), running, class)
+    }
+
+    fn slots(&self, engine: &str) -> usize {
+        self.slots.get(engine).copied().unwrap_or(self.limits.slots)
     }
 
     fn waiting(&self, engine: &str, class: Class) -> usize {
@@ -159,10 +165,27 @@ impl Queue {
     pub fn new(limits: Limits) -> Self {
         Self(Arc::new(Mutex::new(State {
             limits,
+            slots: HashMap::new(),
             running: HashMap::new(),
             waiters: BTreeMap::new(),
             next: 0,
         })))
+    }
+
+    /// Notes the slots of each of `candidates` that says its own, as a replica does.
+    pub fn size(&self, candidates: &[control::Candidate]) {
+        let mut state = self.0.lock();
+        for candidate in candidates {
+            match candidate.slots {
+                Some(slots) => state.slots.insert(candidate.deployment.clone(), slots),
+                None => state.slots.remove(&candidate.deployment),
+            };
+        }
+    }
+
+    /// An engine's slots, its own or the gateway's.
+    pub fn slots_of(&self, engine: &str) -> usize {
+        self.0.lock().slots(engine)
     }
 
     /// For each of `engines`, the slots a request of `class` may take now, and the places it may

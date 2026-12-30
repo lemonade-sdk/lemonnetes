@@ -450,7 +450,7 @@ impl Gateway {
                 name: engine,
                 tags: reported.get(engine).map(String::as_str),
                 slots: (!engines_known || reported.contains_key(engine) || running + waiting > 0)
-                    .then_some(self.config.engine_parallel),
+                    .then(|| self.queue.slots_of(engine)),
                 running: *running,
                 waiting: *waiting,
                 longest_wait: waits.get(engine).map_or(Duration::ZERO, |w| w.longest(now)),

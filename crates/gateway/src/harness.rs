@@ -48,7 +48,7 @@ pub(crate) const HOLD: Duration = Duration::from_secs(120);
 /// A gateway's settings as the chart's defaults give them, with a roomy body budget.
 pub(crate) fn config() -> Config {
     Config {
-        lemonade_key: "lemonade-key".to_owned(),
+        lemonade_key: Some("lemonade-key".to_owned()),
         body_budget: ROOMY,
         idle_timeout: IDLE,
         headers_timeout: HEADERS_TIMEOUT,

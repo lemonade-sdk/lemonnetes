@@ -314,7 +314,7 @@ async fn a_refusal_says_to_retry_in_1_second_when_busy_in_5_when_not_ready_and_e
         .map(|_| post(CHAT_PATH, KEY, CHAT))
         .collect();
     let _held = busy(&gateway, &engine, queued).await;
-    let full = "every engine serving Qwen3-0.6B at this key's label is full: each runs 4 requests and has 32 more waiting; try again shortly";
+    let full = "every engine serving Qwen3-0.6B at this key's label is full: each has all its slots running and 32 more waiting; try again shortly";
     let missing = r#"{"messages": []}"#;
     for (gateway, path, key, body, status, after) in [
         (&unready, CHAT_PATH, KEY, CHAT, 503, Some("5")),

@@ -426,7 +426,7 @@ async fn a_request_waits_for_a_slot_as_long_as_the_slot_wait_and_no_longer_and_i
             let body = refused.into_body().collect().await.unwrap().to_bytes();
             assert_eq!(
                 serde_json::from_slice::<Value>(&body).unwrap()["error"]["message"],
-                "the engine serving Qwen3-0.6B at this key's label stayed full: this request waited 1 s for one of its 1 slots; try again shortly"
+                "the engine serving Qwen3-0.6B at this key's label stayed full: this request waited 1 s for a slot; try again shortly"
             );
         } else {
             tokio::time::sleep(wait / 2).await;
@@ -566,7 +566,7 @@ async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_g
     let key = KeyHash::of(KEY);
     let model = Name::new("Qwen3-0.6B").unwrap();
     let mut opened = gateway
-        .open_held(&key, TraceId::random(), &model, Class::default())
+        .open_held(&key, TraceId::random(), &model, PATH, Class::default())
         .await
         .unwrap();
     let guard = Opened {
@@ -580,6 +580,7 @@ async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_g
         user: "",
         tags: "finance",
         class: Class::default(),
+        route: PATH,
     };
     let dispatched = gateway.dispatched(&key, &model, &caller, 1, &mut opened, guard);
     let dispatched = tokio::time::timeout(Duration::from_secs(5), dispatched)
@@ -614,7 +615,7 @@ async fn a_request_given_another_engines_slot_as_its_own_goes_keeps_it() {
     let until = Instant::now() + SLOT_WAIT;
     let changes = gateway.control.updates();
     let waited = gateway
-        .slot(&KeyHash::of(KEY), &model, &mut ticket, until, changes)
+        .slot(&KeyHash::of(KEY), &model, PATH, &mut ticket, until, changes)
         .await;
     let Waited::Slot(slot) = waited else {
         panic!("it lost its slot");
@@ -844,6 +845,7 @@ async fn an_engines_replacement_goes_to_the_first_served_though_a_later_one_hear
         .slot(
             &KeyHash::of(KEY),
             &model,
+            PATH,
             &mut agent,
             until,
             world.control.updates(),
@@ -894,6 +896,7 @@ async fn a_key_that_no_longer_holds_takes_its_engine_from_no_one_else_waiting() 
         .slot(
             &KeyHash::of(KEY),
             &model,
+            PATH,
             &mut closed,
             until,
             world.control.updates(),
@@ -907,4 +910,101 @@ async fn a_key_that_no_longer_holds_takes_its_engine_from_no_one_else_waiting() 
         .try_slot()
         .expect("the engine is still ready for the other key");
     assert_eq!(slot.engine(), ENGINES[0]);
+}
+
+/// alice's model as a replica's: its engine a server of its own, with `slots` and serving `routes`.
+fn as_replica(world: &mut World, engine: &Engine, slots: i32, routes: &[&str]) {
+    let (_, _, mut model, mut deployment, _, _) = objects(engine.port());
+    model.spec.engine = control::crd::EngineKind::Replica;
+    model.spec.routes = Some(routes.iter().map(|r| (*r).to_owned()).collect());
+    deployment.spec.slots = Some(slots);
+    put(&mut world.models, model);
+    put(&mut world.deployments, deployment);
+}
+
+#[tokio::test]
+async fn a_replica_takes_as_many_requests_at_once_as_its_slots() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let first = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let sent = engine.take().await;
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    // Its one slot is taken, though the gateway's own count is more.
+    waits_at(&gateway, "engine-finance").await;
+    ok(first, sent).await;
+    ok(second, engine.take().await).await;
+}
+
+#[tokio::test]
+async fn a_replica_gets_its_model_s_own_name_and_no_lemonade_key() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let call = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let sent = engine.take().await;
+    let text = sent.text.to_ascii_lowercase();
+    assert!(!text.contains("lemonade-key"), "{}", sent.text);
+    assert!(
+        sent.text.contains(r#""model":"Qwen3-0.6B""#),
+        "{}",
+        sent.text
+    );
+    ok(call, sent).await;
+}
+
+#[tokio::test]
+async fn a_route_a_replica_doesn_t_serve_is_refused_before_any_engine_sees_it() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let call = tokio::spawn(gateway.clone().handle(post(
+        "/v1/messages",
+        KEY,
+        r#"{"model": "Qwen3-0.6B", "max_tokens": 8, "messages": []}"#,
+    )));
+    let response = tokio::select! {
+        response = call => response.unwrap().unwrap(),
+        sent = engine.take() => panic!("the engine got {}", sent.text),
+    };
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(refusal_code(response).await, "route_not_served");
+}
+
+#[tokio::test]
+async fn a_replica_s_slot_stays_taken_until_its_answer_ends_though_its_client_left() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let (mut sent, streaming) = stream(&gateway, &engine, KEY).await;
+    // Its client leaves; the replica can't be told, and goes on.
+    streaming.abort();
+    _ = streaming.await;
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    waits_at(&gateway, "engine-finance").await;
+    sent.socket.write_all(END).await.unwrap();
+    drop(sent);
+    ok(second, engine.take().await).await;
+}
+
+#[tokio::test]
+async fn a_request_reading_its_engines_again_reads_only_those_that_serve_its_route() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let model = Name::new("Qwen3-0.6B").unwrap();
+    let key = KeyHash::of(KEY);
+    assert_eq!(
+        gateway
+            .ready_held(&key, &model, Some(PATH))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    let refused = gateway
+        .ready_held(&key, &model, Some("/v1/messages"))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.denial.unwrap().reason(), "route_not_served");
 }

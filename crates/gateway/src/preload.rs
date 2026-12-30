@@ -142,11 +142,9 @@ impl Gateway {
     }
 
     pub(super) async fn ask(&self, endpoint: &str, path: &str) -> Option<Bytes> {
+        let key = self.config.lemonade_key.as_deref()?;
         let request = Request::get(format!("http://{endpoint}{path}"))
-            .header(
-                AUTHORIZATION,
-                format!("Bearer {}", self.config.lemonade_key),
-            )
+            .header(AUTHORIZATION, format!("Bearer {key}"))
             .body(Empty::new().boxed())
             .ok()?;
         let response = tokio::time::timeout(ASK_TIMEOUT, async {
@@ -165,12 +163,12 @@ impl Gateway {
     }
 
     async fn load(self: Arc<Self>, engine: String, endpoint: String) {
+        let Some(key) = self.config.lemonade_key.as_deref() else {
+            return;
+        };
         let body = json!({"model_name": format!("user.{engine}")}).to_string();
         let Ok(request) = Request::post(format!("http://{endpoint}/api/v1/load"))
-            .header(
-                AUTHORIZATION,
-                format!("Bearer {}", self.config.lemonade_key),
-            )
+            .header(AUTHORIZATION, format!("Bearer {key}"))
             .header(CONTENT_TYPE, "application/json")
             .body(Full::new(Bytes::from(body)).boxed())
         else {

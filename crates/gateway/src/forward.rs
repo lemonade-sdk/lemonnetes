@@ -1,17 +1,21 @@
 //! A request sent on to its engine, and its answer brought back as its client asked for it.
 
+use std::convert::Infallible;
 use std::sync::Arc;
 
 use bytes::Bytes;
 use control::{Answer, Control, KeyHash, Name, TraceId};
 use http::header::{ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
 use http::{HeaderValue, Request, Response, StatusCode};
+use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, Limited};
 use tokio::time::Instant;
+use tokio::time::error::Elapsed;
 
 use crate::admit::{Caller, Dispatched};
 use crate::budget::{MAX_BODY, Received, holding};
 use crate::fields::{self, Route};
+use crate::queue::Slot;
 use crate::refusal::Refusal;
 use crate::routes::CLASS;
 use crate::stream::{End, Ended, Passed, pumped};
@@ -126,7 +130,9 @@ impl Gateway {
             )
             .param("model")
         })?;
-        let mut opened = self.open_held(&key, trace_id, &model, caller.class).await?;
+        let mut opened = self
+            .open_held(&key, trace_id, &model, route.path(), caller.class)
+            .await?;
         let guard = Opened {
             control: self.control.clone(),
             key,
@@ -141,7 +147,12 @@ impl Gateway {
             .dispatched(&key, &model, &caller, held, &mut opened, guard)
             .await?;
         self.remember(opened.session, engine.deployment.clone());
-        let named = format!("user.{}", engine.deployment);
+        // A replica serves the model by its own name; a Lemonade engine, by the engine's.
+        let named = if engine.replica {
+            engine.model.clone()
+        } else {
+            format!("user.{}", engine.deployment)
+        };
         let sent = match form {
             Some(checked) => checked.body_for(&named),
             None => fields::for_engine(
@@ -162,11 +173,16 @@ impl Gateway {
         drop(compact);
         let size = sent.capacity();
         let sent = holding(Bytes::from(sent), budget, size);
-        let upstream = Request::post(format!("http://{}{}", engine.endpoint, route.path()))
-            .header(
-                AUTHORIZATION,
-                format!("Bearer {}", self.config.lemonade_key),
-            )
+        let mut upstream = Request::post(format!("http://{}{}", engine.endpoint, route.path()));
+        if let Some(key) = self
+            .config
+            .lemonade_key
+            .as_ref()
+            .filter(|_| !engine.replica)
+        {
+            upstream = upstream.header(AUTHORIZATION, format!("Bearer {key}"));
+        }
+        let upstream = upstream
             .header(CONTENT_TYPE, sent_type)
             .header(ACCEPT, accept.unwrap_or(HeaderValue::from_static("*/*")))
             .body(sent)
@@ -179,30 +195,27 @@ impl Gateway {
             );
             Refusal::new(StatusCode::BAD_GATEWAY, code, message).audited()
         };
-        let response =
-            match tokio::time::timeout(self.config.headers_timeout, self.client.request(upstream))
-                .await
-            {
-                Ok(Ok(response)) => response,
-                Ok(Err(_)) => {
-                    return Err(unreachable(
-                        "engine_unreachable",
-                        "the model's engine didn't answer",
-                    ));
-                }
-                Err(_) => {
-                    return Err(Refusal {
-                        status: StatusCode::GATEWAY_TIMEOUT,
-                        ..unreachable("engine_timeout", "the model's engine didn't answer in time")
-                    });
-                }
-            };
+        let (response, slot) = match self.exchanged(engine.replica, upstream, slot).await {
+            Ok(answered) => answered,
+            Err(None) => {
+                return Err(unreachable(
+                    "engine_unreachable",
+                    "the model's engine didn't answer",
+                ));
+            }
+            Err(Some(_)) => {
+                return Err(Refusal {
+                    status: StatusCode::GATEWAY_TIMEOUT,
+                    ..unreachable("engine_timeout", "the model's engine didn't answer in time")
+                });
+            }
+        };
         let (parts, incoming) = response.into_parts();
         if matches!(
             parts.status,
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
         ) {
-            tracing::warn!(deployment = engine.deployment, status = %parts.status, "Lemonade refused the gateway's request");
+            tracing::warn!(deployment = engine.deployment, status = %parts.status, "the engine refused the gateway's request");
             return Err(Refusal::new(
                 StatusCode::BAD_GATEWAY,
                 "engine_misconfigured",
@@ -220,14 +233,19 @@ impl Gateway {
         let streamed = media.starts_with("text/event-stream");
         // A failure whose body says nothing a client can show, as an empty one, gets the gateway's own.
         if !succeeded && !streamed && !media.starts_with("application/json") {
-            tracing::warn!(deployment = engine.deployment, status = %parts.status, media, "Lemonade answered a failure with no JSON body");
+            tracing::warn!(deployment = engine.deployment, status = %parts.status, media, "the engine answered a failure with no JSON body");
             // An engine's failure, not a decision: the request ends as failed.
             return Err(Refusal::new(
                 parts.status,
                 "engine_error",
                 format!(
-                    "the model's engine failed with {} and gave no reason; l8s logs shows why",
-                    parts.status.as_u16()
+                    "the model's engine failed with {} and gave no reason; {} shows why",
+                    parts.status.as_u16(),
+                    if engine.replica {
+                        "l8s logs replica"
+                    } else {
+                        "l8s logs"
+                    }
                 ),
             )
             .audited());
@@ -329,6 +347,54 @@ impl Gateway {
         let served = HeaderValue::from_static(caller.class.as_str());
         out.headers_mut().insert(CLASS, served);
         Ok(out)
+    }
+
+    /// The engine's answer to `upstream`, and for a Lemonade engine, its `slot` back; or why there's
+    /// none, `Some` after the headers timeout. A replica, such as Plasm's front, can't tell that its
+    /// client left and goes on with an answer no one reads, so its exchange runs in a task of its
+    /// own, which holds the slot until the answer ends, read or not.
+    async fn exchanged(
+        &self,
+        replica: bool,
+        upstream: Request<BoxBody<Bytes, Infallible>>,
+        slot: Slot,
+    ) -> Result<(Response<BoxBody<Bytes, hyper::Error>>, Option<Slot>), Option<Elapsed>> {
+        let asked = self.client.request(upstream);
+        if !replica {
+            let response = tokio::time::timeout(self.config.headers_timeout, asked)
+                .await
+                .map_err(Some)?
+                .map_err(|_| None)?;
+            return Ok((response.map(BodyExt::boxed), Some(slot)));
+        }
+        let (told, answer) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let _slot = slot;
+            let (parts, mut incoming) = match asked.await {
+                Ok(response) => response.into_parts(),
+                Err(error) => return drop(told.send(Err(error))),
+            };
+            let (frames, mut read) = tokio::sync::mpsc::channel(1);
+            let body = http_body_util::StreamBody::new(futures::stream::poll_fn(move |cx| {
+                read.poll_recv(cx)
+            }));
+            drop(told.send(Ok(Response::from_parts(parts, body.boxed()))));
+            while let Some(frame) = incoming.frame().await {
+                let failed = frame.is_err();
+                if !frames.is_closed() {
+                    drop(frames.send(frame).await);
+                }
+                if failed {
+                    return;
+                }
+            }
+        });
+        let response = tokio::time::timeout(self.config.headers_timeout, answer)
+            .await
+            .map_err(Some)?
+            .map_err(|_| None)?
+            .map_err(|_| None)?;
+        Ok((response, None))
     }
 }
 
