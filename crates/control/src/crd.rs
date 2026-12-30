@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
-use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
+use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::{CustomResourceDefinition, JSON};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{Condition, Time};
 use kube::core::CustomResourceExt;
 use kube::{CustomResource, KubeSchema};
@@ -37,6 +37,7 @@ pub struct Tags(#[schemars(length(max = 64), extend("x-kubernetes-list-type" = "
 #[serde(rename_all = "camelCase")]
 pub struct UserSpec {
     /// Tags the user is cleared for (empty: public only).
+    #[serde(default)]
     #[schemars(with = "Tags")]
     pub clearance: Vec<String>,
 }
@@ -456,13 +457,24 @@ fn condition_markers(schema: &mut Schema) {
 /// Every Lemonnetes custom resource definition, each of which `helm uninstall` of the CRD chart
 /// keeps, since deleting one deletes every object of its kind, each User and Session among them.
 pub fn definitions() -> Vec<CustomResourceDefinition> {
-    let mut definitions = vec![
-        User::crd(),
-        Session::crd(),
-        ModelDeployment::crd(),
-        Model::crd(),
-        Tool::crd(),
-    ];
+    let mut user = User::crd();
+    // Server-side apply drops a User's spec whole once its clearance is empty, so it defaults to none.
+    for root in user
+        .spec
+        .versions
+        .iter_mut()
+        .filter_map(|v| v.schema.as_mut()?.open_api_v3_schema.as_mut())
+    {
+        if let Some(spec) = root.properties.as_mut().and_then(|p| p.get_mut("spec")) {
+            spec.default = Some(JSON(json!({})));
+        }
+        root.required = root
+            .required
+            .take()
+            .map(|fields| fields.into_iter().filter(|field| field != "spec").collect::<Vec<_>>())
+            .filter(|fields| !fields.is_empty());
+    }
+    let mut definitions = vec![user, Session::crd(), ModelDeployment::crd(), Model::crd(), Tool::crd()];
     for definition in &mut definitions {
         definition.metadata.annotations = Some(BTreeMap::from([(
             "helm.sh/resource-policy".to_owned(),

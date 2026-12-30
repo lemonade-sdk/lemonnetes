@@ -42,9 +42,11 @@
             "description": "Auto-generated derived type for UserSpec via `CustomResource`",
             "properties": {
               "spec": {
+                "default": {},
                 "description": "A person, named by `metadata.name`. Deleting it revokes them: their sessions are deleted with\nit, and a `User` created again under the same name is someone new, with no keys.",
                 "properties": {
                   "clearance": {
+                    "default": [],
                     "description": "Tags the user is cleared for (empty: public only).",
                     "items": {
                       "maxLength": 255,
@@ -57,15 +59,9 @@
                     "x-kubernetes-list-type": "set"
                   }
                 },
-                "required": [
-                  "clearance"
-                ],
                 "type": "object"
               }
             },
-            "required": [
-              "spec"
-            ],
             "title": "User",
             "type": "object"
           }

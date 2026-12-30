@@ -552,6 +552,28 @@ enum Change<'a> {
 
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
+async fn an_apply_that_empties_a_users_clearance_leaves_it_empty() {
+    let cluster = Cluster::connect().await;
+    let user = |clearance: Value| {
+        json!({"apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": "User", "metadata": {"name": "dee"},
+            "spec": {"clearance": clearance}})
+    };
+    let api: Api<User> = cluster.api();
+    // Server-side apply removes a list whose applied value is empty.
+    for clearance in [json!(["finance"]), json!([])] {
+        api.patch(
+            "dee",
+            &PatchParams::apply("l8s").force(),
+            &Patch::Apply(user(clearance)),
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(api.get("dee").await.unwrap().spec.clearance, Vec::<String>::new());
+}
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
 #[expect(clippy::too_many_lines, reason = "one change a row")]
 async fn the_api_server_admits_only_what_the_crds_allow() {
     use Change::{Create, Merge};
