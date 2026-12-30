@@ -55,6 +55,8 @@ annotations:
     - kind: changed
       description: Every pod carries Kubernetes's recommended part-of and managed-by labels, so this upgrade restarts each pod once
     - kind: changed
+      description: "Breaking: Kubernetes 1.36 or later, where v0.1.0-alpha took 1.35"
+    - kind: changed
       description: "Breaking: Helm 3.17.0 or later, which pulls charts by digest"
     - kind: changed
       description: "Breaking: l8s install sets up again only a K3s it created, and refuses a registries.yaml it didn't write; --remove-k3s, --restart-k3s, --quiet, --server-kind, --device-group, and --time-server go"
