@@ -183,3 +183,5 @@ gpuSharing.requests sets memory, which the chart counts from the engines	{"gpuSh
 gpuSharing claims the GPU from DeviceClass gpu.amd.com, and resources requests amd.com/gpu from a device plugin too	{"gpuSharing": {"deviceClassName": "gpu.amd.com"}, "resources": {"limits": {"amd.com/gpu": 1}}}
 gpuSharing claims the GPU from DeviceClass gpu.amd.com, and resources requests example.com/npu from a device plugin too	{"gpuSharing": {"deviceClassName": "gpu.amd.com"}, "resources": {"requests": {"example.com/npu": "1"}}}
 gpuSharing sizes the claim from the engines, which the chart sets only with the gateway	{"gpuSharing": {"deviceClassName": "gpu.amd.com"}, "gateway": {"enabled": false}, "models": ["Qwen3-0.6B-GGUF"]}
+at '/gpuSharing/requests/compute'	{"gpuSharing": {"deviceClassName": "gpu.amd.com", "requests": {"compute": -1}}}
+at '/gpuSharing/requests/compute'	{"gpuSharing": {"deviceClassName": "gpu.amd.com", "requests": {"compute": "not-a-quantity"}}}

@@ -755,8 +755,7 @@
           "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
         },
         "requests": {
-          "type": "object",
-          "additionalProperties": {"type": ["string", "integer"]}
+          "$ref": "#/definitions/quantities"
         }
       }
     },
