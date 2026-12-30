@@ -847,8 +847,14 @@ fn chart_steps(
             .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
     );
     let upgrade = helm(installed, chart_args, &installed.namespace);
-    steps.push(Step::Fits(Box::new(Fits::before(&upgrade, local_disk(installed)))));
+    let fits = Fits::before(&upgrade, local_disk(installed));
+    let replace = Step::Kube(Kube::ReplaceTools {
+        namespace: installed.namespace.clone(),
+        rendered: fits.dry_run.clone(),
+    });
+    steps.push(Step::Fits(Box::new(fits)));
     steps.extend(fitted);
+    steps.push(replace);
     steps.push(Step::Helm(upgrade));
     steps.extend(rollout_steps(installed));
     steps
@@ -1027,7 +1033,13 @@ pub fn upgrade_with(
     );
     args.extend(values);
     let upgrade = helm(settings, args, &settings.namespace);
-    steps.push(Step::Fits(Box::new(Fits::before(&upgrade, local_disk(settings)))));
+    let fits = Fits::before(&upgrade, local_disk(settings));
+    let replace = Step::Kube(Kube::ReplaceTools {
+        namespace: settings.namespace.clone(),
+        rendered: fits.dry_run.clone(),
+    });
+    steps.push(Step::Fits(Box::new(fits)));
+    steps.push(replace);
     steps.push(Step::HelmUpgrade(upgrade));
     // --rollback-on-failure has Helm wait for the release's Deployments; the engines' Ready, which
     // the gateway sets later, it can't wait for.
@@ -1328,6 +1340,24 @@ mod tests {
             recorded.is_some() && started.is_some() && recorded < started,
             "{planned}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn changed_tools_go_only_once_every_check_before_the_upgrade_passed() {
+        let (installing, _) = plan(&linux(), &Options::default(), &alice(local_chart()), None).unwrap();
+        let options = Options {
+            values: vec![PathBuf::from("tools.yaml")],
+            ..Options::default()
+        };
+        let upgrading = upgrade(&options, &alice(released()), None).unwrap();
+        for planned in [&installing, &upgrading] {
+            let at = |found: &dyn Fn(&Step) -> bool| planned.0.iter().position(found);
+            let fits = at(&|s| matches!(s, Step::Fits(_)));
+            let replaced = at(&|s| matches!(s, Step::Kube(Kube::ReplaceTools { .. })));
+            let upgraded = at(&|s| s.upgrades("lemonade"));
+            assert!(fits.is_some() && fits < replaced && replaced < upgraded, "{planned}");
+        }
     }
 
     #[cfg(unix)]
