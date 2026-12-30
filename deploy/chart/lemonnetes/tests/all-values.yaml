@@ -135,7 +135,7 @@ gas:
   image: example.com/l8s-gas:dev
   profile: production
   taintScreening: whenInternet
-  kvmResource: devices.kubevirt.io/kvm
+  kvmResource: devic.es/kvm
   microvm:
     kernelSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     rootfsSha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

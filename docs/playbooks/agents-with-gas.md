@@ -51,6 +51,12 @@ export GAS_MCP_SERVERS="$PWD/l8s-mcp.json" AXIS_ALLOWED_TOOLS=mcp__axis__run,mcp
 
 `AXIS_ALLOWED_TOOLS` lets Claude Code call the code runner without asking; GAS's own `run` tool is the default.
 
+These steps run GAS's development profile, which screens no tool results. In its production profile, GAS screens every tool result, and a result from a server it doesn't trust taints the session, which may then call only servers it trusts ([GAS's outside servers](https://github.com/silogen/GAS/blob/main/stack/gateway/outside_mcp.js)). So with the gateway's `/mcp` untrusted, an agent gets one code-runner call, and GAS refuses the next. Lemonnetes's chart sets this with `gas.taintScreening`:
+
+- **`whenInternet`,** the default: `/mcp` is trusted unless one of the tools the key's label reaches has internet access, as the docs fetcher does.
+- **`always`:** `/mcp` stays untrusted, so a session gets one call.
+- **`off`:** GAS screens nothing, in its development profile only.
+
 ## 4. Run a task
 
 Start a session: GAS boots the microVM, starts Claude Code in it, and prints Claude Code's answer when it ends:

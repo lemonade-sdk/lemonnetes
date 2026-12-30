@@ -277,12 +277,12 @@ gas:
   image: ""
   # production, GAS's protected profile, or dev, which GAS itself says is for development.
   profile: production
-  # always: every result from the gateway's /mcp taints a session, which may then call only trusted servers;
-  # whenInternet: /mcp is trusted unless a tool the agent's label reaches has internet access; off: GAS
-  # screens no tool results, which only the dev profile allows.
-  taintScreening: always
-  # The device plugin's resource for /dev/kvm, one per session pod.
-  kvmResource: devices.kubevirt.io/kvm
+  # GAS screens every tool result either way. whenInternet: the gateway's /mcp is trusted unless a tool the
+  # agent's label reaches has internet access; always: /mcp's results always taint a session, which may then
+  # call only trusted servers, so a session gets one /mcp call; off: GAS screens nothing, dev profile only.
+  taintScreening: whenInternet
+  # The device plugin's resource for /dev/kvm, one per session pod, as the shared generic device plugin names it.
+  kvmResource: devic.es/kvm
   # The session microVM's kernel and root filesystem in the image, by SHA-256, as GAS's helper checks them, and
   # the size of its read-only harness drive; a release pins them with the image.
   microvm:

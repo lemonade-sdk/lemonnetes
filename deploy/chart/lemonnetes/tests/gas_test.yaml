@@ -59,7 +59,7 @@ tests:
           path: spec.template.spec.containers[?(@.name == "sandbox")].resources.requests.memory
           value: 2304Mi
       - equal:
-          path: spec.template.spec.containers[?(@.name == "sandbox")].resources.limits["devices.kubevirt.io/kvm"]
+          path: spec.template.spec.containers[?(@.name == "sandbox")].resources.limits["devic.es/kvm"]
           value: "1"
       - equal:
           path: spec.template.spec.nodeSelector["kubernetes.io/hostname"]
@@ -97,17 +97,17 @@ tests:
           path: spec.template.spec.volumes
           content: {name: key, secret: {secretName: l8s-key-gas-alice, items: [{key: key, path: key}]}}
 
-  - it: makes the gateway's /mcp untrusted by default, so its results taint the session
-    documentSelector: {path: kind, value: ConfigMap}
-    asserts:
-      - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":false'}
-
-  - it: trusts /mcp under whenInternet when no tool the agent reaches has internet access
-    set:
-      gas.taintScreening: whenInternet
+  - it: trusts /mcp by default when no tool the agent reaches has internet access
     documentSelector: {path: kind, value: ConfigMap}
     asserts:
       - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":true'}
+
+  - it: makes /mcp untrusted under always, so its results taint the session
+    set:
+      gas.taintScreening: always
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":false'}
 
   - it: doesn't trust /mcp under whenInternet when the docs fetcher, which reaches the internet, serves the agent's key
     set:
