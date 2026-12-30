@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Iterator
 
@@ -133,16 +134,36 @@ def test_a_replica_takes_as_many_requests_at_once_as_its_slots_and_the_rest_wait
         assert second.result()
 
 
-def test_a_replica_s_slot_stays_taken_until_its_answer_ends_though_its_client_left(
-    gateway, key
-):
+def test_a_replica_s_stream_frees_its_slot_when_its_client_leaves(gateway, key):
     request = gateway.request("/v1/chat/completions", {**LONG, "stream": True}, key=key)
-    # The first answer's client reads one event and leaves; the gateway reads the rest, unread.
+    # The client reads one event and leaves; the gateway closes the replica's connection, which cancels it.
     with urllib.request.urlopen(
         request, timeout=600, context=gateway.context
     ) as answer:
         answer.readline()
-    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+    deadline = time.monotonic() + 5
+    while engine_requests("running") > 0:
+        assert time.monotonic() < deadline, (
+            "the stream's slot stayed taken after its client left"
+        )
+        time.sleep(0.2)
+    assert streamed(gateway, key, LONG)
+
+
+def test_a_replica_s_slot_stays_taken_until_an_answer_not_streamed_ends_though_its_client_left(
+    gateway, key
+):
+    request = gateway.request("/v1/chat/completions", LONG, key=key)
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
+        # The client gives up after 3 s and leaves; a replica can't cancel an answer it isn't streaming.
+        first = pool.submit(
+            urllib.request.urlopen, request, timeout=3, context=gateway.context
+        )
+        while engine_requests("running") < 1:
+            assert not first.done(), first.result()
+            time.sleep(0.2)
+        with pytest.raises((TimeoutError, urllib.error.URLError)):
+            first.result()
         second = pool.submit(streamed, gateway, key, LONG)
         deadline = time.monotonic() + 30
         while engine_requests("waiting") < 1:
