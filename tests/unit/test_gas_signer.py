@@ -204,3 +204,35 @@ def test_the_signer_drops_a_caller_that_withholds_its_headers(server: tuple[str,
 
 def test_the_stand_in_waits_as_long_as_the_signer_may_take() -> None:
     assert tpm2_sign.TIMEOUT > signer.READ_TIMEOUT + signer.REVIEW_TIMEOUT + signer.SIGN_TIMEOUT
+
+
+def test_the_signer_drops_a_caller_that_trickles_its_request(server: tuple[str, int]) -> None:
+    start = time.monotonic()
+    with socket.create_connection(server, timeout=signer.READ_DEADLINE + 10) as conn:
+        conn.sendall(b"POST /sign HTTP/1.1\r\nhost: signer\r\n")
+        try:
+            while time.monotonic() - start < signer.READ_DEADLINE + 5:
+                conn.sendall(b"x")
+                time.sleep(signer.READ_TIMEOUT / 2)
+                conn.settimeout(0.01)
+                try:
+                    if conn.recv(4096) == b"":
+                        break
+                except TimeoutError:
+                    pass
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+    assert time.monotonic() - start < signer.READ_DEADLINE + 3
+
+
+# A TPM's ECDSA P-256 signature as tpm2_sign -f plain may write it, ASN.1 DER, 70 bytes here.
+DER = bytes([0x30, 0x44, 0x02, 0x20]) + b"\x11" * 32 + bytes([0x02, 0x20]) + b"\x22" * 32
+
+
+def test_the_signer_and_its_stand_in_take_a_der_signature_or_a_64_byte_one() -> None:
+    assert signer.checked(DER) == DER
+    assert signer.checked(b"\xab" * 64) == b"\xab" * 64
+    assert tpm2_sign.signature_of({"signature": DER.hex()}) == DER
+    for bad in (b"", b"\x30" * 80, b"\x31" + DER[1:]):
+        with pytest.raises(ValueError):
+            signer.checked(bad)

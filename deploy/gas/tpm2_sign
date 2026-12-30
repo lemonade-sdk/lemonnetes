@@ -41,10 +41,11 @@ def read_digest(path: pathlib.Path) -> bytes:
 
 
 def signature_of(answer: dict) -> bytes:
+    """The signer's signature, r and s in 64 bytes or ASN.1 DER, as tpm2_sign writes either and GAS takes either."""
     signature = bytes.fromhex(answer["signature"])
-    if len(signature) != 64:
-        raise ValueError(f"the signer answered {len(signature)} bytes, not an ECDSA P-256 signature's 64")
-    return signature
+    if len(signature) == 64 or (8 <= len(signature) <= 72 and signature[0] == 0x30 and signature[1] == len(signature) - 2):
+        return signature
+    raise ValueError(f"the signer answered {len(signature)} bytes, not an ECDSA P-256 signature")
 
 
 def main() -> int:

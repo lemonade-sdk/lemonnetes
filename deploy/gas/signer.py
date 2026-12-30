@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 import pathlib
+import socket
 import ssl
 import subprocess
 import sys
@@ -25,6 +26,8 @@ POD_UID = "authentication.kubernetes.io/pod-uid"
 NODE_NAME = "authentication.kubernetes.io/node-name"
 # The longest a caller may take to send its request, the API server its TokenReview, and the TPM a signature.
 READ_TIMEOUT = 5
+# The longest a caller may take to send its whole request, however it trickles it.
+READ_DEADLINE = 10
 REVIEW_TIMEOUT = 10
 SIGN_TIMEOUT = 15
 
@@ -89,8 +92,18 @@ def review(token: str) -> dict:
         return json.load(answer).get("status", {})
 
 
+def checked(signature: bytes) -> bytes:
+    """`signature`, if it's an ECDSA P-256 signature as tpm2_sign writes one: r and s, 64 bytes, or ASN.1 DER, a
+    SEQUENCE of at most 72 bytes; GAS takes either."""
+    if len(signature) == 64 or (
+        8 <= len(signature) <= 72 and signature[0] == 0x30 and signature[1] == len(signature) - 2
+    ):
+        return signature
+    raise ValueError(f"tpm2_sign wrote {len(signature)} bytes, not an ECDSA P-256 signature")
+
+
 def sign(digest: bytes, handle: str, auth: str) -> bytes:
-    """The TPM's ECDSA P-256 signature of `digest`, as r and s, 64 bytes."""
+    """The TPM's ECDSA P-256 signature of `digest`, as tpm2_sign writes it."""
     with tempfile.TemporaryDirectory() as work:
         digest_file, out = pathlib.Path(work, "digest"), pathlib.Path(work, "sig")
         digest_file.write_bytes(digest)
@@ -116,15 +129,22 @@ def sign(digest: bytes, handle: str, auth: str) -> bytes:
             capture_output=True,
             timeout=SIGN_TIMEOUT,
         )
-        signature = out.read_bytes()
-    if len(signature) != 64:
-        raise ValueError(f"tpm2_sign wrote {len(signature)} bytes, not 64")
-    return signature
+        return checked(out.read_bytes())
 
 
 def handler(args: argparse.Namespace, limit: Limit) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         timeout = READ_TIMEOUT
+
+        def setup(self) -> None:
+            super().setup()
+            # Each read waits at most READ_TIMEOUT; this cuts off a caller trickling a byte at a time.
+            self.deadline = threading.Timer(READ_DEADLINE, self.connection.shutdown, (socket.SHUT_RD,))
+            self.deadline.start()
+
+        def finish(self) -> None:
+            self.deadline.cancel()
+            super().finish()
 
         def answer(self, status: int, body: bytes) -> None:
             self.send_response(status)
@@ -145,6 +165,7 @@ def handler(args: argparse.Namespace, limit: Limit) -> type[BaseHTTPRequestHandl
             if int(length) > 1024:
                 return self.answer(413, json.dumps({"error": "a digest's request is under 1 KiB"}).encode())
             body = self.rfile.read(int(length))
+            self.deadline.cancel()
             token = self.headers.get("authorization", "").removeprefix("Bearer ").strip()
             try:
                 pod, uid = admit(review(token), args.allowed, args.node)
