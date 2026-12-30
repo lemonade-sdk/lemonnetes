@@ -94,9 +94,10 @@ spec:
 {{- $now := now | unixEpoch | atoi }}
 {{- $renewAfter := dig "metadata" "annotations" "l8s.lemonade-server.ai/renew-after" "0" $existing | atoi }}
 {{- $data := dict }}
-{{- /* A certificate that's its own CA is replaced: Windows apps that verify through the system's store take a CA
-       file only if it holds a CA. */}}
-{{- $signed := ne (dig "data" "ca.crt" "" $existing) (dig "data" "tls.crt" "" $existing) }}
+{{- /* A certificate that's its own CA, or without one, is replaced: Windows apps that verify through the system's
+       store take a CA file only if it holds a CA. */}}
+{{- $keptCA := dig "data" "ca.crt" "" $existing }}
+{{- $signed := and $keptCA (ne $keptCA (dig "data" "tls.crt" "" $existing)) }}
 {{- if and $signed (eq (dig "metadata" "annotations" "l8s.lemonade-server.ai/names" "" $existing) $names) (lt $now $renewAfter) }}
 {{- $data = $existing.data }}
 {{- else }}
