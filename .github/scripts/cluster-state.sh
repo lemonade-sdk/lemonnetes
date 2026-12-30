@@ -76,7 +76,9 @@ case "$flavor" in
     ;;
   wsl)
     cat "$temp"/port-forward-{gateway,open-webui}.err.log
-    wsl.exe -d l8s -u root -e tail -n 200 /var/log/k3s.log
+    wsl.exe --list --verbose
+    # Git Bash rewrites a Linux path it passes to a Windows program, so this one goes through as written.
+    MSYS_NO_PATHCONV=1 wsl.exe -d l8s -u root -e sh -c 'tail -n 200 /var/log/k3s.log; free -m; dmesg | tail -n 50'
     ;;
   rancher-desktop)
     tail -n 200 "$temp"/rd-logs/{k3s,background,wsl}.log "$LOCALAPPDATA"/rancher-desktop/logs/{k3s,background,wsl}.log \
