@@ -116,7 +116,10 @@ pub fn claimed(
     let Some(sandbox) = sandbox_of(pod, bound) else {
         return Err(Refused::Token("the token's pod is no agent sandbox's".to_owned()));
     };
-    let mut holding = claims.iter().filter(|c| holds(c) == Some(sandbox.as_str()));
+    // A claim being deleted keeps its sandbox while its finalizer runs, but no longer holds it for anyone.
+    let mut holding = claims
+        .iter()
+        .filter(|c| c.metadata.deletion_timestamp.is_none() && holds(c) == Some(sandbox.as_str()));
     let (Some(claim), None) = (holding.next(), holding.next()) else {
         return Err(Refused::NotClaimed);
     };
@@ -164,8 +167,8 @@ pub fn claimed(
 }
 
 /// Whether `session`, if it was issued to a sandbox pod, may still work: its pod is `pod`, by
-/// UID, and its claim is `claim`, by UID, still holding the same `Sandbox` with the same
-/// annotations. A session issued otherwise always may.
+/// UID, and its claim is `claim`, by UID, neither being deleted, still holding the same `Sandbox`
+/// with the same annotations. A session issued otherwise always may.
 pub fn still_held(session: &Session, pod: Option<&Pod>, claim: Option<&DynamicObject>) -> bool {
     let kept = session.annotations();
     let Some(pod_uid) = kept.get(POD_UID) else {
@@ -174,6 +177,9 @@ pub fn still_held(session: &Session, pod: Option<&Pod>, claim: Option<&DynamicOb
     let (Some(pod), Some(claim)) = (pod, claim) else {
         return false;
     };
+    if pod.metadata.deletion_timestamp.is_some() || claim.metadata.deletion_timestamp.is_some() {
+        return false;
+    }
     pod.uid().as_ref() == Some(pod_uid)
         && claim.uid() == kept.get(CLAIM_UID).cloned()
         && holds(claim) == kept.get(SANDBOX).map(String::as_str)

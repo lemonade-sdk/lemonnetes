@@ -199,3 +199,33 @@ fn a_session_lasts_only_while_its_claim_holds_its_pod_as_it_did() {
     person.metadata.annotations = None;
     assert!(still_held(&person, None, None));
 }
+
+#[test]
+fn a_claim_or_pod_being_deleted_holds_nothing() {
+    let deleting = k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(k8s_openapi::jiff::Timestamp::now());
+    let pod = pod("pod-1", "sandbox-1");
+    let held = claim("alice-1", "sandbox-1", &[(USER, "alice"), (LABEL, "finance")]);
+    let mut ending = held.clone();
+    ending.metadata.deletion_timestamp = Some(deleting.clone());
+    assert_eq!(
+        claimed(&pod, &bound(), std::slice::from_ref(&ending), alice),
+        Err(Refused::NotClaimed)
+    );
+    let issued = claimed(&pod, &bound(), std::slice::from_ref(&held), alice).unwrap();
+    let session = Session {
+        metadata: ObjectMeta {
+            annotations: Some(issued.annotations),
+            ..ObjectMeta::default()
+        },
+        spec: SessionSpec {
+            label: issued.label,
+            expiration_time: deleting.clone(),
+            class: issued.class,
+        },
+    };
+    assert!(still_held(&session, Some(&pod), Some(&held)));
+    assert!(!still_held(&session, Some(&pod), Some(&ending)));
+    let mut stopping = pod.clone();
+    stopping.metadata.deletion_timestamp = Some(deleting);
+    assert!(!still_held(&session, Some(&stopping), Some(&held)));
+}
