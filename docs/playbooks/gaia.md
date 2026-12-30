@@ -4,7 +4,7 @@
 
 ## Install GAIA
 
-Install GAIA, with its documents extra and [`mcp-proxy`](https://pypi.org/project/mcp-proxy/), at the versions checked here, pinned by hash, in a virtual environment of its own. `GAIA_HOME` is where GAIA keeps its state and settings, `~/.gaia` if unset; on a host whose home folder is shared, set it to a local folder of your own:
+Install GAIA, with the extras its setup and documents need and [`mcp-proxy`](https://pypi.org/project/mcp-proxy/), at the versions checked here, pinned by hash, in a virtual environment of its own. `gaia init` then finds them installed: it would otherwise download them in a shell that trusts only the gateway's certificate, and fail. `GAIA_HOME` is where GAIA keeps its state and settings, `~/.gaia` if unset; on a host whose home folder is shared, set it to a local folder of your own:
 
 ```bash
 python3 -m venv ~/gaia-venv
