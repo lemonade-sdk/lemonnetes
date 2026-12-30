@@ -79,22 +79,75 @@ The tool call itself reached the gateway and ran (`tool_calls=1`, `file_read` ex
 second turn tried to recover from it. Checked only with Qwen3-0.6B-GGUF; a model with stronger tool-calling
 was not tried.
 
-## What was not reached, or still fails
+## `gaia llm` and GAIA's background service
 
-- **`gaia llm` and GAIA's background daemon** (not `gaia -p`): this path reads the loaded model's window from
-  `/health`, which the gateway answers as Lemonade does, so it goes straight to a chat completion. There the
-  gateway refuses it: GAIA sets llama.cpp's `id_slot` on each request to keep a conversation on one slot, and the
-  gateway refuses fields the operator sets, so no key can pick another's slot:
+`gaia llm` and GAIA's background service read each model's window from `/health`, so they go straight to a chat
+completion:
 
-  ```text
-  OpenAI BadRequestError from the model server at localhost:13308: Error code: 400 - id_slot is set by the operator, not in a request
-  ```
+```bash
+gaia llm --no-lemonade-check --base-url "$LEMONADE_BASE_URL" --model <your-model> "Say hi"
+```
 
-  Use `gaia -p`, which doesn't send it.
-- **MCP** (`gaia mcp`): GAIA's MCP client only connects to a `command` it runs itself (stdio transport); the
-  gateway's `/mcp` is an HTTP endpoint behind TLS and a bearer key, which has no config shape GAIA's client
-  accepts.
-- **RAG / `--index`:** not yet run: `pip install amd-gaia` alone lacked the agent package `--index` needs, before
-  any call reached the gateway.
-- **`/stats`:** not reached in any run here; GAIA calls it only with `--stats`/`--show-stats`, and every run with
-  that flag failed earlier, at the reload above.
+```text
+🤖 gaia: Hello! How can I assist you today? 😊
+```
+
+GAIA sets llama.cpp's `id_slot` on each request to keep a conversation on one slot. The gateway leaves it out,
+since llama-server picks the slot holding the most of the prompt anyway, and the request's `request_opened`
+audit line says so, with `"l8s.dropped":"id_slot"`.
+
+## Documents (RAG)
+
+Install GAIA with its `rag` extra, declare an embedding model as an engine, and name it. A small model needs the
+prompt to tell it to call the tools:
+
+```bash
+pip install "amd-gaia[rag]"
+gaia -p "Call index_document on freedonia.txt, then query_documents: what is the capital, and when was it founded?" \
+  --base-url "$LEMONADE_BASE_URL" --model <your-model> --embedding-model <your-embedding-model> --no-memory --yes
+```
+
+```text
+  [1/1000] index_document (path=freedonia.txt) — success
+  [2/1000] query_documents (query=capital and founding year) — success
+The capital of Freedonia is Lemonville, founded in 1823.
+```
+
+The embeddings go through the gateway's `/v1/embeddings`. `gaia chat --index` doesn't work, with or without the
+gateway: GAIA's own `gaia chat` doesn't take `--index`.
+
+## Shared tools through `/mcp`
+
+GAIA's MCP client runs each server as a command and speaks stdio. [`mcp-proxy`](https://pypi.org/project/mcp-proxy/)
+bridges stdio to the gateway's `/mcp`, with no change to GAIA. With [shared tools](shared-tools.md) on, put it in
+GAIA's `mcp_servers.json`:
+
+```json
+{
+  "mcpServers": {
+    "lemonnetes": {
+      "command": "mcp-proxy",
+      "args": ["--transport=streamablehttp", "--headers", "Authorization", "Bearer <key>",
+               "--verify-ssl", "<the gateway's CA file>", "https://<gateway>/mcp"]
+    }
+  }
+}
+```
+
+```bash
+pip install mcp-proxy==0.15.4
+gaia mcp tools lemonnetes
+```
+
+`gaia mcp tools` lists `code-runner_run`, and an agent's call runs in the code runner:
+
+```text
+[1/1000] mcp_lemonnetes_code-runner_run (code=print(17 + 25), language=python)
+{"exitCode":0,"stdout":"42\n", ...}
+```
+
+## Not yet
+
+- **`gaia lemonade connect`:** it keeps the key only in the OS credential store, so on a host without one, as a
+  server, it refuses; set `LEMONADE_API_KEY` instead.
+- **`/stats`:** not run; GAIA asks for it only with `--stats` or `--show-stats`.
