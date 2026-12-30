@@ -787,7 +787,7 @@
               },
               "memoryMiB": {
                 "type": "integer",
-                "minimum": 512
+                "minimum": 2048
               }
             }
           }

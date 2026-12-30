@@ -363,17 +363,27 @@ spec:
             - {name: tmp, mountPath: /tmp}
         - name: policy
           image: {{ $gas.image }}
-          command: ["/bin/sh", "/opt/gas/stack/platforms/halo/defenseclaw_service.sh"]
+          # DefenseClaw's packs and configuration, as GAS's installer writes them, then DefenseClaw. Its home must be
+          # its own and not group-writable, which no volume is, so it's in the container's own filesystem.
+          command:
+            - /bin/bash
+            - -c
+            - bash /opt/gas/stack/platforms/halo/start_defenseclaw.sh --write-config && exec /bin/sh /opt/gas/stack/platforms/halo/defenseclaw_service.sh
           env:
-            - {name: DEFENSECLAW_HOME, value: /var/lib/gas-policy}
+            - {name: HALO_TOOLS, value: /opt/gas}
+            - {name: DEFENSECLAW_HOME, value: /var/lib/gas-policy/defenseclaw}
             - {name: HOME, value: /var/lib/gas-policy/home}
+            - {name: DC_PORT, value: "18970"}
+            - {name: DC_GUARDRAIL_PORT, value: "18971"}
             - {name: CREDENTIALS_DIRECTORY, value: /etc/gas/policy}
           securityContext:
             runAsUser: 64012
             runAsGroup: 64012
-            {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop: [ALL]
           volumeMounts:
-            - {name: policy, mountPath: /var/lib/gas-policy}
             - {name: tokens, mountPath: /etc/gas/policy/token, subPath: defenseclaw-token, readOnly: true}
             - {name: tmp, mountPath: /tmp}
         - name: gateway
@@ -514,7 +524,6 @@ spec:
             claimName: {{ $name }}-ledger
         - {name: run, emptyDir: {medium: Memory, sizeLimit: 16Mi}}
         - {name: state, emptyDir: {}}
-        - {name: policy, emptyDir: {}}
         - {name: tmp, emptyDir: {}}
         # The microVMs' disks and the snapshot template, which holds a copy of the VM's memory.
         - name: sandbox

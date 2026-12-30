@@ -273,7 +273,7 @@ gas:
   # gateway, broker, DefenseClaw, and its own sandbox helper booting one Firecracker microVM sized below. A
   # proof of concept: docs/playbooks/agents-with-gas.md.
   enabled: false
-  # The GAS image, with GAS's release under /opt/gas; a release pins it.
+  # The GAS image, built from deploy/gas/Dockerfile, with GAS's release under /opt/gas; a release pins it.
   image: ""
   # production, GAS's protected profile, or dev, which GAS itself says is for development.
   profile: production
@@ -283,11 +283,12 @@ gas:
   taintScreening: whenInternet
   # The device plugin's resource for /dev/kvm, one per session pod, as the shared generic device plugin names it.
   kvmResource: devic.es/kvm
-  # The session microVM's kernel and root filesystem in the image, by SHA-256, as GAS's helper checks them, and
-  # the size of its read-only harness drive; a release pins them with the image.
+  # The session microVM's kernel and root filesystem in the image, by SHA-256, as GAS's helper checks them: GAS
+  # v0.2.0's, which deploy/gas/Dockerfile installs. And the size of the read-only drive holding Claude Code, whose
+  # tree is 436 MiB, as GAS sizes it, plus room.
   microvm:
-    kernelSha256: ""
-    rootfsSha256: ""
+    kernelSha256: d13548861406c624946fdcf8d8cd89816ab5f997baac9ba44e1fc371a410c86e
+    rootfsSha256: 19168486e54ecddce1bc97752894788ff3a9aa3f147297fdc5c772818c6b3475
     harnessSizeMiB: 768
   # The per-host signer that alone holds the TPM; production refuses to render without it. Each host listed signs
   # its own sessions' ledgers with its TPM key, made on the host as GAS's install_ledger_key.sh makes it, whose

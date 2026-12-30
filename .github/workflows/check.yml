@@ -3812,6 +3812,37 @@ jobs:
         if: failure()
         run: docker logs --tail 200 lemonade 2>&1 | cut -c 1-500
 
+  gas-image:
+    name: GAS's image, from its pinned release, by Trivy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - *checkout-base
+
+      - *buildkit
+
+      - name: GAS's image
+        timeout-minutes: 30
+        run: |
+          source .github/scripts/annotate-failures.sh "GAS's image"
+          mkdir "$RUNNER_TEMP/build"
+          docker buildx build -t l8s-gas:ci --output "type=docker,dest=$RUNNER_TEMP/build/gas.tar" deploy/gas
+
+      # GAS's npm lockfile and DefenseClaw's Go build are GAS's own pins, which an unmodified GAS can't move: their
+      # findings are listed for GAS. Everything else, the Debian base and what the Dockerfile adds, fails.
+      - name: No HIGH or CRITICAL vulnerability with a fix outside GAS's own pins, by Trivy, outside trivyignore.yaml
+        run: |
+          source .github/scripts/annotate-failures.sh "GAS's image, by Trivy"
+          # It fails on any finding; the split below decides, once Trivy has written them all.
+          FINDINGS=$RUNNER_TEMP/gas-findings.json .github/scripts/new-findings.sh "$RUNNER_TEMP/build/gas.tar" || true
+          jq -e 'type == "array"' "$RUNNER_TEMP/gas-findings.json" > /dev/null
+          jq -r '.[] | select(.target == "Node.js" or .target == "opt/gas/bin/defenseclaw-gateway")
+            | "::warning title=\(.id) in \(.package) \(.installed), GAS'"'"'s pin::\(.target), fixed in \(.fixed). \(.title)"' \
+            "$RUNNER_TEMP/gas-findings.json"
+          ours=$(jq -r '.[] | select(.target != "Node.js" and .target != "opt/gas/bin/defenseclaw-gateway")
+            | "\(.id) in \(.package) \(.installed): \(.target), fixed in \(.fixed). \(.title)"' "$RUNNER_TEMP/gas-findings.json")
+          [ -z "$ours" ] || { while read -r line; do echo "::error title=GAS's image::$line"; done <<< "$ours"; exit 1; }
+
   blueprint-images:
     name: Blueprint images
     permissions:
@@ -3905,7 +3936,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, engine-pins, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants-plan, mutants]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, engine-pins, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, gas-image, mutants-plan, mutants]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
