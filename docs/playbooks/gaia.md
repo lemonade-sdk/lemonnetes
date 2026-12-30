@@ -81,17 +81,16 @@ was not tried.
 
 ## What was not reached, or still fails
 
-- **`gaia llm` and GAIA's background daemon** (not `gaia -p`): not yet run against the current `/health`. Before
-  a chat completion, this path reads the loaded model's window from `/health`'s `all_models_loaded`. Without one,
-  it read the window as 0 and asked a model-load route the gateway doesn't serve:
+- **`gaia llm` and GAIA's background daemon** (not `gaia -p`): this path reads the loaded model's window from
+  `/health`, which the gateway answers as Lemonade does, so it goes straight to a chat completion. There the
+  gateway refuses it: GAIA sets llama.cpp's `id_slot` on each request to keep a conversation on one slot, and the
+  gateway refuses fields the operator sets, so no key can pick another's slot:
 
   ```text
-  Model 'Qwen3-0.6B-GGUF' loaded at ctx=0 but GAIA expects ctx=4096; reloading.
-  Failed to load Qwen3-0.6B-GGUF: Request failed with status 404: {"error":{"code":"route_not_served", ...
+  OpenAI BadRequestError from the model server at localhost:13308: Error code: 400 - id_slot is set by the operator, not in a request
   ```
 
-  Each entry now carries `recipe_options.ctx_size` and `parallel`, as Lemonade's own `/health` does, which
-  should stop the reload.
+  Use `gaia -p`, which doesn't send it.
 - **MCP** (`gaia mcp`): GAIA's MCP client only connects to a `command` it runs itself (stdio transport); the
   gateway's `/mcp` is an HTTP endpoint behind TLS and a bearer key, which has no config shape GAIA's client
   accepts.
