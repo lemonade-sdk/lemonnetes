@@ -15,7 +15,7 @@ mkdir -p "$out"
   python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/README.md "## Build a blueprint's image" "$out/load-bash" --language bash --containing 'kind load image-archive' --count 1
   case $name in
     chat) ;;
-    *) python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/README.md "## Remove a blueprint" "$out/remove-bash" --language bash --count 1 ;;
+    *) python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/README.md "## Remove a blueprint" "$out/remove-bash" --language bash --containing 'kubectl delete namespace' --count 1 ;;
   esac
   case $name in
     agentic-rag)

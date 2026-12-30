@@ -25,12 +25,15 @@ tests:
           path: data["config.json"]
           pattern: '"anonymousPolicy": \["read"\]'
 
-  - it: lets l8s-push write every repository, and l8s-rocm-push, which a ROCm builder host holds, only the ROCm builds, whose more specific pattern zot applies
+  - it: lets l8s-push write every repository and delete models and builds, and l8s-rocm-push, which a ROCm builder host holds, only write the ROCm builds; zot applies a repository's longest matching pattern
     template: charts/zot/templates/configmap.yaml
     asserts:
       - matchRegex:
           path: data["config.json"]
-          pattern: '"accessControl": \{\s+"repositories": \{\s+"\*\*": \{\s+"anonymousPolicy": \["read"\],\s+"policies": \[\{"users": \["l8s-push"\], "actions": \["read", "create", "update"\]\}\]\s+\},\s+"l8s/builds/\*/rocm-\*": \{\s+"anonymousPolicy": \["read"\],\s+"policies": \[\{"users": \["l8s-push", "l8s-rocm-push"\], "actions": \["read", "create", "update"\]\}\]\s+\}\s+\}\s+\}'
+          pattern: '"accessControl": \{\s+"repositories": \{\s+"\*\*": \{\s+"anonymousPolicy": \["read"\],\s+"policies": \[\{"users": \["l8s-push"\], "actions": \["read", "create", "update"\]\}\]\s+\},\s+"l8s/models/\*\*": \{\s+"anonymousPolicy": \["read"\],\s+"policies": \[\{"users": \["l8s-push"\], "actions": \["read", "create", "update", "delete"\]\}\]\s+\},\s+"l8s/builds/\*\*": \{\s+"anonymousPolicy": \["read"\],\s+"policies": \[\{"users": \["l8s-push"\], "actions": \["read", "create", "update", "delete"\]\}\]\s+\},\s+"l8s/builds/\*/rocm-\*": \{\s+"anonymousPolicy": \["read"\],\s+"policies": \[\{"users": \["l8s-push"\], "actions": \["read", "create", "update", "delete"\]\}, \{"users": \["l8s-rocm-push"\], "actions": \["read", "create", "update"\]\}\]\s+\}\s+\}\s+\}'
+      - notMatchRegex:
+          path: data["config.json"]
+          pattern: '"l8s-rocm-push"\], "actions": \[[^]]*"delete"'
 
   - it: keeps in each repository the tag last checked, the current release's, and the last two pushed, and deletes the rest
     template: charts/zot/templates/configmap.yaml

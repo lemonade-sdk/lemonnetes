@@ -1446,10 +1446,17 @@ it names replaced. */}}
 {{- end }}
 
 {{- /* The container that pushes each image a pack left in /pack, as the only holder of user's push
-password, and deletes it: only the images in expected, the paths its Job packs. */}}
+password, and deletes it: only the images in expected, the paths its Job packs. Its /tmp is its Job's push-tmp, which
+the pack's writer can't reach. Given the repositories its release declares, it also deletes the models and builds that
+no revision since the last successful one declares. */}}
 {{- define "l8s.pushContainer" -}}
 {{- $user := index . 1 }}
 {{- $expected := index . 2 }}
+{{- $collects := gt (len .) 3 }}
+{{- $declared := list }}
+{{- if $collects }}
+{{- $declared = index . 3 }}
+{{- end }}
 {{- with index . 0 }}
 - name: push
   image: {{ .Values.registry.oras.image }}
@@ -1458,6 +1465,7 @@ password, and deletes it: only the images in expected, the paths its Job packs. 
     - -c
     - |
       set -eu
+      {{- if $expected }}
       {{- /* The pack's writer ran downloaded code, so only regular files are read, and only an image the chart expects is pushed. */}}
       odd=$(find /pack \( -type l -o ! -type f ! -type d \) | head -n1)
       [ -z "$odd" ] || { echo "l8s: $odd in the pack is a link or a special file, so nothing is pushed"; exit 1; }
@@ -1485,6 +1493,55 @@ password, and deletes it: only the images in expected, the paths its Job packs. 
         cd /
         rm -rf "$image"
       done
+      {{- end }}
+      {{- if $collects }}
+      {{- /* A revision late, as the models' volume: kept are this revision's, the last successful one's, and those of every
+      attempt since, whose workloads a failed hook may have left, so a rollback or a retry still finds the images it pulls.
+      The record lives in the registry, which the download, running downloaded code, can read but not write. */}}
+      registry=l8s-registry.{{ .Release.Namespace }}.svc:5000
+      record=$registry/l8s/registry-record
+      declared=" {{ $declared | sortAlpha | uniq | join " " }} "
+      repositories=$(oras repo ls --ca-file /etc/l8s-registry/ca.crt "$registry/l8s") ||
+        { echo "l8s: the registry didn't list its repositories, so it deletes and records nothing"; exit 1; }
+      pending=
+      if printf '%s\n' $repositories | grep -qx registry-record; then
+        tags=$(oras repo tags --ca-file /etc/l8s-registry/ca.crt "$record") ||
+          { echo "l8s: the registry didn't list its record's tags, so it deletes and records nothing"; exit 1; }
+        for tag in $tags; do
+          case $tag in committed | pending) ;; *) continue ;; esac
+          oras pull --ca-file /etc/l8s-registry/ca.crt -o "/tmp/$tag" "$record:$tag" > /dev/null ||
+            { echo "l8s: the registry's $tag record didn't download, so it deletes and records nothing"; exit 1; }
+        done
+        [ ! -f /tmp/pending/record.txt ] || pending=$(tr '\n' ' ' < /tmp/pending/record.txt)
+      fi
+      if [ -f /tmp/committed/record.txt ]; then
+        kept="$declared$(tr '\n' ' ' < /tmp/committed/record.txt) $pending "
+        for prefix in l8s/models l8s/builds; do
+          listed=$(oras repo ls --ca-file /etc/l8s-registry/ca.crt "$registry/$prefix") ||
+            { echo "l8s: the registry didn't list $prefix, so what no revision declares there stays"; continue; }
+          for name in $listed; do
+            repository=$prefix/$name
+            case "$kept" in *" $repository "*) continue ;; esac
+            tags=$(oras repo tags --ca-file /etc/l8s-registry/ca.crt "$registry/$repository") ||
+              { echo "l8s: the registry didn't list $repository's tags, so it stays"; continue; }
+            [ -n "$tags" ] || continue
+            failed=
+            for tag in $tags; do
+              oras manifest delete --force --ca-file /etc/l8s-registry/ca.crt --username {{ $user }} --password-stdin "$registry/$repository:$tag" \
+                < /etc/l8s-registry-push/password ||
+                { failed=1; echo "l8s: $repository:$tag stays in the registry, for the reason ORAS gives above"; }
+            done
+            [ -z "$failed" ] || continue
+            echo "l8s: deleted $repository from the registry, which no revision since the last that succeeded declares"
+          done
+        done
+      fi
+      {{- /* The registry-record Job commits it once the release and every other post hook succeed, so a failed upgrade's retry still keeps what's deployed. */}}
+      printf '%s\n' $declared $pending | sort -u > /tmp/record.txt
+      (cd /tmp && oras push --ca-file /etc/l8s-registry/ca.crt --username {{ $user }} --password-stdin "$record:pending" record.txt \
+        < /etc/l8s-registry-push/password > /dev/null) ||
+        { echo "l8s: the registry didn't take the record of what it keeps, for the reason ORAS gives above"; exit 1; }
+      {{- end }}
   env:
     - name: HOME
       value: /tmp
@@ -1497,16 +1554,18 @@ password, and deletes it: only the images in expected, the paths its Job packs. 
   securityContext:
     {{- include "l8s.containerSecurityContext" . | nindent 12 }}
   volumeMounts:
+    {{- if $expected }}
     - name: data
       mountPath: /pack
       subPath: l8s/pack
+    {{- end }}
     - name: registry-ca
       mountPath: /etc/l8s-registry
       readOnly: true
     - name: registry-push
       mountPath: /etc/l8s-registry-push
       readOnly: true
-    - name: tmp
+    - name: push-tmp
       mountPath: /tmp
 {{- end }}
 {{- end }}

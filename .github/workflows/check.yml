@@ -1064,7 +1064,7 @@ jobs:
           export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
           bash .github/scripts/key-sidecar-pod.sh alice
 
-      - name: The blueprints README's K3s line imports an image archive, pinned, with busybox's in place of a blueprint's
+      - name: The blueprints README's K3s lines import an image archive, pinned, and remove it, with busybox's in place of a blueprint's
         if: matrix.shard == 'apps'
         run: |
           source .github/scripts/annotate-failures.sh 'K3s image import'
@@ -1075,12 +1075,16 @@ jobs:
           docker save l8s-bp-check:ci -o l8s-bp-check.tar
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/README.md "## Build a blueprint's image" "$RUNNER_TEMP/k3s-import" --language bash --containing '/var/lib/rancher/k3s/agent/images/' --count 1 --replace '<name>' check
           bash -euo pipefail "$RUNNER_TEMP/k3s-import/1.sh"
+          imported() { sudo k3s ctr images ls | grep '^docker.io/library/l8s-bp-check:ci '; }
           for _ in $(seq 60); do
-            grep -q 'io.cri-containerd.pinned=pinned' < <(sudo k3s ctr images ls | grep '^docker.io/library/l8s-bp-check:ci ') && exit 0
+            grep -q 'io.cri-containerd.pinned=pinned' < <(imported) && break
             sleep 1
           done
-          echo "::error::K3s didn't import the archive, pinned, within 60 s"
-          exit 1
+          grep -q 'io.cri-containerd.pinned=pinned' < <(imported) || { echo "::error::K3s didn't import the archive, pinned, within 60 s"; exit 1; }
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/README.md "## Remove a blueprint" "$RUNNER_TEMP/k3s-remove" --language bash --containing '/var/lib/rancher/k3s/agent/images/' --count 1 --replace '<name>' check --replace '<tag>' ci
+          bash -euo pipefail "$RUNNER_TEMP/k3s-remove/1.sh"
+          sudo test ! -e /var/lib/rancher/k3s/agent/images/l8s-bp-check.tar
+          ! imported || { echo "::error::the image is still in K3s after the README's removal"; exit 1; }
 
       - name: The dashboards playbook's Prometheus and Perses, and data for each of the dashboard's queries
         if: matrix.shard == 'apps'

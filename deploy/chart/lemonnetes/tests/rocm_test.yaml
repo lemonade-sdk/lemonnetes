@@ -483,13 +483,21 @@ tests:
                 - {key: registry-ca.crt, path: ca.crt}
       - lengthEqual:
           path: spec.template.spec.volumes
-          count: 6
+          count: 7
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: push-tmp
+            emptyDir: {}
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: '--username l8s-rocm-push --password-stdin'
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: 'case " l8s/builds/llamacpp/rocm-gfx1100:[0-9a-f]{64} l8s/builds/therock/rocm-gfx1100:[0-9a-f]{64} " in'
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'oras manifest delete|/record'
 
   - it: gives the ROCm build Jobs the registry's CA alone, and has the download Job push only what it packs, as l8s-push
     template: download.yaml
@@ -508,7 +516,13 @@ tests:
           value: Job
       - notMatchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: 'rocm-gfx'
+          pattern: 'case " [^"]*rocm-gfx'
+        documentSelector:
+          path: kind
+          value: Job
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'declared=" [^"]*l8s/builds/llamacpp/rocm-gfx1100 l8s/builds/llamacpp/rocm-gfx1151 [^"]*l8s/builds/therock/rocm-gfx1100 l8s/builds/therock/rocm-gfx1151 [^"]*"'
         documentSelector:
           path: kind
           value: Job
