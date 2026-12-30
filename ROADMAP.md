@@ -18,7 +18,7 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 
 ## Tools and agents
 
-- **Tools at a label,** when a team asks: per-label tool servers, starting with document search; approvals, with the Tool's `approval` field; agents' keys; and credentials in a Secret only their tool server mounts, plus a short-lived token per call naming the person and the Session ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53)).
+- **Tools at a label,** when a team asks: per-label tool servers, starting with document search; approvals; agents' keys; and credentials in a Secret only their tool server mounts, plus a short-lived token per call naming the person and the Session ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53)).
 - **Tools with side effects,** with the first tool that has side effects, or when a team asks: web search for public sessions; idempotency keys; labels in MCP's `_meta`; and links in the docs fetcher's pages.
 - **The docs fetcher behind a proxy,** when a team behind one needs it.
 - **The code runner's sandboxes in VMs,** with agents in microVMs, or code from untrusted sources.
