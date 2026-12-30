@@ -80,6 +80,8 @@ annotations:
       description: "Breaking: the custom resources' fields follow Kubernetes's API conventions: delete every Session and Tool before upgrading, and issue new keys; l8s install refuses until they're gone"
     - kind: fixed
       description: With the gateway off, Lemonade's NetworkPolicy admits helm test's pod
+    - kind: fixed
+      description: l8s user add clears a person to public only, where lowering a clearance to none failed
     - kind: changed
       description: Lemonade's server v2026.52.0
     - kind: fixed
