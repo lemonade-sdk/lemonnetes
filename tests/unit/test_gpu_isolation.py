@@ -1,4 +1,4 @@
-"""The check that stops a host's Lemonade when its ROCm engines serve more than one label and amdgpu
+"""The check that stops a host's Lemonade, or its download Job, when its GPU is shared across labels and amdgpu
 doesn't isolate GPU processes, run as Lemonade's container runs it, on a sysfs tree made here."""
 
 import os
@@ -10,7 +10,7 @@ import sys
 import pytest
 from conftest import ROOT
 
-TEMPLATE = ROOT / "deploy" / "chart" / "lemonnetes" / "templates" / "deployment.yaml"
+TEMPLATE = ROOT / "deploy" / "chart" / "lemonnetes" / "templates" / "_helpers.tpl"
 # Lemonade's container runs the check with sh on Linux, against a sysfs of symlinks.
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the check runs in Lemonade's Linux container")
 NOT_SET = "l8s: amdgpu's enforce_isolation isn't 1 on every partition"
@@ -23,7 +23,7 @@ def check(drm: pathlib.Path) -> subprocess.CompletedProcess:
         TEMPLATE.read_text(),
         re.MULTILINE | re.DOTALL,
     )
-    assert found, "no isolation check in deployment.yaml"
+    assert found, "no isolation check in _helpers.tpl"
     script = "set -eu\n" + found.group(0).replace("drm=/sys/class/drm", 'drm="$1"', 1)
     return subprocess.run(
         ["sh", "-c", script, "sh", str(drm)],
