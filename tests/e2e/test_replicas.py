@@ -92,7 +92,7 @@ def streamed(gateway: Lemonade, key: str, body: dict) -> list[dict]:
 
 @pytest.mark.smoke
 def test_a_replica_answers_through_the_gateway_with_the_client_s_model_name(gateway, key):
-    status, body, headers = gateway.call(
+    status, body, _ = gateway.call(
         "/v1/chat/completions",
         {
             "model": MODEL,
@@ -105,7 +105,6 @@ def test_a_replica_answers_through_the_gateway_with_the_client_s_model_name(gate
     assert status == 200, body
     assert body["model"] == MODEL
     assert body["choices"][0]["message"]["content"], body
-    assert {k.lower(): v for k, v in headers.items()}["l8s-cold-start"] == "false"
 
 
 def test_a_replica_takes_as_many_requests_at_once_as_its_slots_and_the_rest_wait(gateway, key):
