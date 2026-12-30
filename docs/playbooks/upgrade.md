@@ -9,7 +9,9 @@ Bring a v0.1.0 install up to this release. Here's what changed, and what to do:
 - **GPU isolation:** where engines of more than one set of tags share a host with an amdgpu GPU, Lemonade's pod now starts only once amdgpu's `enforce_isolation` is 1 ([why](../security.md#threats)). Before upgrading, write `ACTION=="add|bind", SUBSYSTEM=="pci", DRIVER=="amdgpu", TEST=="enforce_isolation", TEST=="run_cleaner_shader", PROGRAM=="/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation", ATTR{enforce_isolation}="%c"` to `/etc/udev/rules.d/90-gpu-isolation.rules` on the host, and set it now with `for d in /sys/class/drm/card*/device; do [ -e "$d/run_cleaner_shader" ] && [ -e "$d/enforce_isolation" ] || continue; v=$(sed s/[0-3]/1/g "$d/enforce_isolation"); echo "$v" | sudo tee "$d/enforce_isolation"; done`.
 - **Slim image:** Lemonade's pods run Lemonnetes's slim image, except with a vLLM engine ([why](../design.md#lemonades-image)). To keep Lemonade's own, add `slim: false` to your upgrade's values.
 - **`top_k`:** the chart and Kubernetes refuse a `top_k` above 2147483647 in a model's `sampling` or `thinkingSampling`, so lower it in `upgrade.yaml`.
+- **The `public` tag:** the chart refuses a tag named `public` in an engine's `tags` or an `approvedFor`, and `l8s` refuses it in `--label` and `--clearance`, since public is the empty label. Before upgrading, drop it from `upgrade.yaml`, where an engine for everyone takes `tags: []`, from each User's clearance, and from your key commands, which leave `--label` out.
 - **Restarts:** the upgrade restarts every pod once, Lemonade's included, for the `app.kubernetes.io/part-of` and `managed-by` labels Kubernetes recommends on every object.
+- **Kubernetes:** the chart takes 1.36 or later, where v0.1.0 took 1.35. On 1.35, upgrade Kubernetes before anything below, since `l8s install` stops there only after you've deleted the Sessions and Tools.
 - **Helm:** running Helm yourself takes 3.17.0 or later; `l8s` fetches its own.
 - **Saved keys:** `l8s key create` saves the key for `l8s env` and prints its path. A script that reads the key from its output adds `--print`.
 - **K3s:** `l8s install` sets up again only a K3s it installed. Over another, install with `--no-k3s`, and remove `"k3s": "adopted"` from l8s's `config.json`, which l8s no longer reads.
@@ -69,7 +71,7 @@ Rename them in each app's settings too. A model you declared with its own pins k
 In the folder with v0.1.0's `l8s`, download the new one over it, delete the Sessions and Tools it can't read, and upgrade with `upgrade.yaml`, keeping the install's other settings. Then issue each person a new key, as for alice here, and drop an `L8S_KEY` that holds the old one, since `l8s env` prefers it to a saved key:
 
 ```bash
-curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64 && chmod +x l8s
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-linux-amd64 && chmod +x l8s
 kubectl delete sessions.l8s.lemonade-server.ai,tools.l8s.lemonade-server.ai -A --all
 ./l8s install --values upgrade.yaml --allow-removal
 ./l8s key create --user alice
@@ -77,7 +79,7 @@ unset L8S_KEY
 ```
 
 ```powershell
-curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-windows-amd64.exe
 New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\l8s" | Out-Null
 Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force
 kubectl delete sessions.l8s.lemonade-server.ai,tools.l8s.lemonade-server.ai -A --all
@@ -86,7 +88,7 @@ kubectl delete sessions.l8s.lemonade-server.ai,tools.l8s.lemonade-server.ai -A -
 Remove-Item Env:L8S_KEY -ErrorAction SilentlyContinue
 ```
 
-On Windows, l8s now keeps its settings in `%LOCALAPPDATA%\l8s`, not `%APPDATA%\l8s`, so the `New-Item` and `Move-Item` lines move v0.1.0-alpha's there first.
+On Windows, l8s now keeps its settings in `%LOCALAPPDATA%\l8s`, not `%APPDATA%\l8s`, so the `New-Item` and `Move-Item` lines move v0.1.0's there first.
 
 `--allow-removal` lets it remove the old names, and their engines, which its first step lists. It ends with `l8s: upgraded lemonade with the values given.` With a `backend` of `auto`, `rocm`, or `cuda`, Lemonade stops while the download Job installs the new engine builds; with `cpu` or `vulkan`, it serves until it restarts onto them.
 

@@ -195,7 +195,7 @@ if [ -n "$sign_ins" ]; then
 fi
 (umask 077 && mkdir -p .demo/bin)
 
-# By default, the release's chart, whose gateway and slim Lemonade images it pins, and the l8s the README's Try it downloads.
+# By default, the release's chart, whose gateway and slim Lemonade images it pins, and the l8s the Quickstart's install downloads.
 chart=(oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml | tr -d '\r')")
 image=()
 l8s=l8s
@@ -216,7 +216,7 @@ if [ -n "$build_from_source" ]; then
   l8s=.demo/bin/l8s
 elif [ -z "$gateway_image" ] && ! command -v l8s >/dev/null; then
   [ -x ./l8s ] || [ -x ./l8s.exe ] ||
-    { echo "Download the l8s CLI into this folder or onto PATH, as the README's Try it does, or pass --build to build it" >&2; exit 2; }
+    { echo "Download the l8s CLI into this folder or onto PATH, as the Quickstart's install does, or pass --build to build it" >&2; exit 2; }
   l8s=./l8s
 fi
 [ -z "$gateway_image" ] || image=(--set gateway.image="$gateway_image")

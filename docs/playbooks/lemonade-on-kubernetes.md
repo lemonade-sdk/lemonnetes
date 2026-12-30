@@ -40,52 +40,52 @@ Check that a release's files came from Lemonnetes's own Release workflow before 
 **The chart:**
 
 ```bash
-helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha
-gh attestation verify lemonnetes-0.1.0-alpha.tgz --repo lemonade-sdk/lemonnetes --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v0.1.0-alpha
+helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1
+gh attestation verify lemonnetes-0.1.0-alpha.1.tgz --repo lemonade-sdk/lemonnetes --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v0.1.0-alpha.1
 ```
 
-Then install as the [Quickstart](quickstart.md#1-install) does, adding `--chart lemonnetes-0.1.0-alpha.tgz` to `l8s install`, so Helm installs the file you verified. Its values pin every image by digest: the gateway's, the docs fetcher's, the slim Lemonade image, and Lemonade's own, which vLLM engines and `slim: false` run.
+Then install as the [Quickstart](quickstart.md#1-install) does, adding `--chart lemonnetes-0.1.0-alpha.1.tgz` to `l8s install`, so Helm installs the file you verified. Its values pin every image by digest: the gateway's, the docs fetcher's, the slim Lemonade image, and Lemonade's own, which vLLM engines and `slim: false` run.
 
 **The CLI,** with the file for your computer, such as `l8s-linux-amd64`, `l8s-macos-arm64`, or `l8s-windows-amd64.exe`:
 
 ```bash
-gh release download v0.1.0-alpha --repo lemonade-sdk/lemonnetes --pattern l8s-linux-amd64
-gh attestation verify l8s-linux-amd64 --repo lemonade-sdk/lemonnetes --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v0.1.0-alpha
+gh release download v0.1.0-alpha.1 --repo lemonade-sdk/lemonnetes --pattern l8s-linux-amd64
+gh attestation verify l8s-linux-amd64 --repo lemonade-sdk/lemonnetes --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v0.1.0-alpha.1
 ```
 
-Every file on the release verifies the same way. `SHA256SUMS` lists each file's SHA-256, for `sha256sum -c SHA256SUMS --ignore-missing`.
+Every file on the release verifies the same way, the `.deb` and `.rpm` among them. `SHA256SUMS` lists each file's SHA-256, for `sha256sum -c SHA256SUMS --ignore-missing`.
 
 **On a Mac,** download the CLI with curl in a terminal: macOS blocks a file a browser downloads, since the CLI isn't notarized yet. Check it against `SHA256SUMS` before it goes on your PATH. On an Intel Mac, use `l8s-macos-amd64`:
 
 ```bash
-curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-macos-arm64
-curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/SHA256SUMS
+curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-macos-arm64
+curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/SHA256SUMS
 shasum -a 256 -c SHA256SUMS --ignore-missing
 sudo install -d /usr/local/bin
 sudo install -m 0755 l8s-macos-arm64 /usr/local/bin/l8s
 l8s --version
 ```
 
-**The images,** `oci://ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha` and `oci://ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha`, verify the same way, each architecture's by its own digest. Each has attested provenance and an attested SPDX SBOM, and [THIRD-PARTY.md](../../THIRD-PARTY.md) lists what the SBOMs leave out. `gh attestation verify --bundle-from-oci` checks the attestations' copies on ghcr.io.
+**The images,** `oci://ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha.1`, `oci://ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha.1`, and `oci://ghcr.io/lemonade-sdk/l8s-lemonade:0.1.0-alpha.1`, verify the same way, each architecture's by its own digest. Each has attested provenance and an attested SPDX SBOM, and [THIRD-PARTY.md](../../THIRD-PARTY.md) lists what the SBOMs leave out. Each CLI file's SBOM is on the release as `<file>.sbom.spdx.json`. `gh attestation verify --bundle-from-oci` checks the attestations' copies on ghcr.io.
 
 **With cosign,** for tools such as Kubernetes admission policies: the Release workflow signs its attestations on ghcr.io keylessly, at the release's tag. With [cosign](https://docs.sigstore.dev/cosign/) 3:
 
 ```bash
-cosign verify-attestation --type slsaprovenance1 ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha
+cosign verify-attestation --type slsaprovenance1 ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha.1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha.1
 ```
 
-The same command checks `ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha` and `ghcr.io/lemonade-sdk/charts/lemonnetes:0.1.0-alpha`, and each architecture's image.
+The same command checks `ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha.1`, `ghcr.io/lemonade-sdk/l8s-lemonade:0.1.0-alpha.1`, `ghcr.io/lemonade-sdk/charts/lemonnetes:0.1.0-alpha.1`, and `ghcr.io/lemonade-sdk/charts/lemonnetes-crds:0.1.0-alpha.1`, and each architecture's image.
 
 **Without a GitHub account,** [cosign](https://docs.sigstore.dev/cosign/) 3 checks the same attestations, with jq in bash. The chart, by the digest `helm pull` prints, then installed with `--chart` as above:
 
 ```bash
-digest=$(helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha 2>&1 | sed -n 's/^Digest: //p')
-cosign verify-attestation --type slsaprovenance1 "ghcr.io/lemonade-sdk/charts/lemonnetes@$digest" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha
+digest=$(helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 2>&1 | sed -n 's/^Digest: //p')
+cosign verify-attestation --type slsaprovenance1 "ghcr.io/lemonade-sdk/charts/lemonnetes@$digest" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha.1
 ```
 
 ```powershell
-$digest = (helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha 2>&1 | ForEach-Object { "$_" } | Select-String '^Digest: (.+)$').Matches[0].Groups[1].Value
-cosign verify-attestation --type slsaprovenance1 "ghcr.io/lemonade-sdk/charts/lemonnetes@$digest" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha
+$digest = (helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 2>&1 | ForEach-Object { "$_" } | Select-String '^Digest: (.+)$').Matches[0].Groups[1].Value
+cosign verify-attestation --type slsaprovenance1 "ghcr.io/lemonade-sdk/charts/lemonnetes@$digest" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha.1
 ```
 
 A file from the release, such as the CLI, by its provenance, which GitHub's API gives without a sign-in, 60 requests an hour from one address, or more with a token in `GITHUB_TOKEN`, which the commands send. On a Mac, use `shasum -a 256` in place of `sha256sum`:
@@ -93,7 +93,7 @@ A file from the release, such as the CLI, by its provenance, which GitHub's API 
 ```bash
 printf 'Authorization: Bearer %s\n' "${GITHUB_TOKEN:-}" | curl -fsSL ${GITHUB_TOKEN:+-H @-} -o l8s.json "https://api.github.com/repos/lemonade-sdk/lemonnetes/attestations/sha256:$(sha256sum l8s-linux-amd64 | cut -d' ' -f1)"
 jq '[.attestations[].bundle | select(.dsseEnvelope.payload | @base64d | fromjson | .predicateType == "https://slsa.dev/provenance/v1")][0]' l8s.json > l8s.sigstore.json
-cosign verify-blob-attestation --bundle l8s.sigstore.json --type slsaprovenance1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha l8s-linux-amd64
+cosign verify-blob-attestation --bundle l8s.sigstore.json --type slsaprovenance1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha.1 l8s-linux-amd64
 ```
 
 ```powershell
@@ -102,7 +102,7 @@ $headers = if ($env:GITHUB_TOKEN) { @{ Authorization = "Bearer $env:GITHUB_TOKEN
 $attestations = (Invoke-RestMethod -Headers $headers "https://api.github.com/repos/lemonade-sdk/lemonnetes/attestations/sha256:$sha").attestations
 $bundle = $attestations.bundle | Where-Object { ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_.dsseEnvelope.payload)) | ConvertFrom-Json).predicateType -eq 'https://slsa.dev/provenance/v1' } | Select-Object -First 1
 [IO.File]::WriteAllText((Join-Path $PWD l8s.sigstore.json), (ConvertTo-Json $bundle -Depth 100))
-cosign verify-blob-attestation --bundle l8s.sigstore.json --type slsaprovenance1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha l8s-windows-amd64.exe
+cosign verify-blob-attestation --bundle l8s.sigstore.json --type slsaprovenance1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha.1 l8s-windows-amd64.exe
 ```
 
 Only the Release workflow, run for a `v*` tag, makes these attestations, so a file that verifies came from an admin's release. That rests on the repository's settings in [RELEASING.md](../../.github/RELEASING.md#one-time-settings): only admins can create `v*` tags, a published release can't change, and the `release` environment needs an admin's approval.
