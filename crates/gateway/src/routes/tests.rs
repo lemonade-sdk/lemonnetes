@@ -58,6 +58,7 @@ async fn a_path_not_served_or_a_method_its_route_doesnt_take_is_refused_closing_
         (Method::DELETE, "/v1/models", Some("GET")),
         (Method::GET, "/v1/audio/speech", Some("POST")),
         (Method::GET, "/mcp", Some("POST, DELETE")),
+        (Method::POST, "/api/v1/health", Some("GET")),
         (Method::POST, "/v1/completions", None),
         (Method::POST, "/v1/images/edits", None),
         // Neither what Lemonade serves only under /v1 nor what the gateway doesn't serve is
@@ -104,7 +105,7 @@ async fn a_path_not_served_or_a_method_its_route_doesnt_take_is_refused_closing_
             );
             assert!(
                 message.ends_with(
-                    ", /v1/models, /v1/models/{id}, and /mcp, and all but /v1/messages and /mcp also under /api"
+                    ", /v1/models, /v1/models/{id}, /v1/health, and /mcp, and all but /v1/messages and /mcp also under /api"
                 ),
                 "{message}"
             );
@@ -741,4 +742,45 @@ fn a_request_may_ask_for_a_later_class_than_its_keys_and_never_a_better_one() {
     ] {
         assert_eq!(asks(asked, Class::Agent), served, "{asked:?}");
     }
+}
+
+#[tokio::test]
+async fn lemonades_health_route_answers_its_version_and_only_the_models_the_key_may_use() {
+    let people: &[(&str, &str, &[&str])] = &[
+        ("alice", "finance", &["l8s-a"]),
+        ("bob", "legal", &["l8s-b"]),
+    ];
+    let (world, engines) = World::labels(&["finance", "legal"], people, false);
+    let gateway = world.gateway(config());
+    // Lemonade's own answer names every label's engine; the gateway's names none of them.
+    let lemonade = r#"{"status":"ok","version":"2026.52.0","model_loaded":"user.engine-legal","all_models_loaded":[{"model_name":"user.engine-legal","checkpoint":"secret"},{"model_name":"user.engine-finance"}],"max_models":{"llm":2}}"#;
+    for path in ["/api/v1/health", "/v1/health"] {
+        let request = Request::get(path)
+            .header(AUTHORIZATION, "Bearer l8s-a")
+            .body(Empty::<Bytes>::new())
+            .unwrap();
+        let call = tokio::spawn({
+            let gateway = gateway.clone();
+            async move { called(&gateway, request).await }
+        });
+        let asked = engines[0].take().await;
+        assert!(
+            asked.text.starts_with("GET /api/v1/health "),
+            "{}",
+            asked.text
+        );
+        asked.json(lemonade).await;
+        let (status, body) = call.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        let body: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(
+            body,
+            json!({"status": "ok", "version": "2026.52.0", "all_models_loaded": [{"model_name": "Qwen3-0.6B", "id": "Qwen3-0.6B"}]}),
+            "{path}"
+        );
+    }
+    let unkeyed = Request::get("/api/v1/health")
+        .body(Empty::<Bytes>::new())
+        .unwrap();
+    assert_eq!(called(&gateway, unkeyed).await.0, StatusCode::UNAUTHORIZED);
 }

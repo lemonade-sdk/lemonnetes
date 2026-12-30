@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use control::crd::Class;
-use control::{KeyHash, TraceId};
+use control::{KeyHash, Name, TraceId};
 use http::header::{
     ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE,
 };
@@ -25,6 +25,8 @@ use crate::{Body, BoxError, Gateway};
 enum Served {
     Engine(Route),
     Models,
+    /// Lemonade's health route, which its clients, as GAIA, read before anything else.
+    Health,
     Tools,
 }
 
@@ -46,13 +48,14 @@ fn served(
         .or_else(|| match path {
             "/mcp" => Some(Served::Tools),
             "/v1/models" => Some(Served::Models),
+            "/v1/health" => Some(Served::Health),
             _ => path
                 .strip_prefix(MODEL_PATH)
                 .filter(|id| !id.is_empty() && !id.contains('/'))
                 .map(|_| Served::Models),
         });
     match found {
-        Some(served @ Served::Models) if method == Method::GET => Ok(served),
+        Some(served @ (Served::Models | Served::Health)) if method == Method::GET => Ok(served),
         Some(served @ Served::Engine(_)) if method == Method::POST => Ok(served),
         Some(served @ Served::Tools) if [Method::POST, Method::DELETE].contains(method) => {
             Ok(served)
@@ -68,7 +71,7 @@ fn served(
                 trace_id,
             );
             let allowed = match served {
-                Served::Models => "GET",
+                Served::Models | Served::Health => "GET",
                 Served::Engine(_) => "POST",
                 // GET would open MCP's stream for a server's own messages, which no tool sends yet.
                 Served::Tools => "POST, DELETE",
@@ -85,7 +88,7 @@ fn served(
                     StatusCode::NOT_FOUND,
                     "route_not_served",
                     format!(
-                        "no such route: the gateway serves {}, /v1/models, /v1/models/{{id}}, and /mcp, and all but /v1/messages and /mcp also under /api",
+                        "no such route: the gateway serves {}, /v1/models, /v1/models/{{id}}, /v1/health, and /mcp, and all but /v1/messages and /mcp also under /api",
                         listed.join(", ")
                     ),
                 ),
@@ -305,7 +308,8 @@ impl Gateway {
         let key = key(request.headers());
         let name = match served {
             Served::Engine(route) => route.as_str(),
-            Served::Models => MODELS,
+            // It lists the models, as /v1/models does.
+            Served::Models | Served::Health => MODELS,
             Served::Tools => TOOLS,
         };
         // A caller without a valid key gets its refusal and loses the connection.
@@ -328,6 +332,10 @@ impl Gateway {
         let answered = match served {
             Served::Models => self
                 .models(&key, trace_id, path.strip_prefix(MODEL_PATH))
+                .inspect(|r| self.metrics.request(name, &tags, "ok", r.status())),
+            Served::Health => self
+                .health(&key, trace_id)
+                .await
                 .inspect(|r| self.metrics.request(name, &tags, "ok", r.status())),
             Served::Engine(route) => match class(request.headers(), best) {
                 Ok(class) => {
@@ -370,6 +378,41 @@ impl Gateway {
         });
         // Once the session is known, every answer carries its label, refusals included.
         Ok(labeled(response, &label))
+    }
+
+    /// Lemonade's health answer, cut to what its clients read: its status and version, as one of
+    /// `key`'s engines' Lemonade reports it, and as loaded, since the gateway keeps every engine
+    /// loaded, the models `key` may use, by the names it uses. Nothing of another label's models.
+    async fn health(&self, key: &KeyHash, trace_id: TraceId) -> Result<Response<Body>, Refusal> {
+        let list = self.control.list_models(key, trace_id)?;
+        let mut version = None;
+        for model in &list.models {
+            let Ok(name) = Name::new(model.name.as_str()) else {
+                continue;
+            };
+            for engine in self.control.ready_now(key, &name).unwrap_or_default() {
+                let Some(answer) = self.ask(&engine.endpoint, "/api/v1/health").await else {
+                    continue;
+                };
+                version = serde_json::from_slice::<Value>(&answer)
+                    .ok()
+                    .and_then(|health| health.get("version")?.as_str().map(str::to_owned));
+                if version.is_some() {
+                    break;
+                }
+            }
+            if version.is_some() {
+                break;
+            }
+        }
+        let version = version.ok_or_else(Refusal::not_ready)?;
+        let loaded: Vec<Value> = list
+            .models
+            .iter()
+            .map(|m| json!({"model_name": m.name, "id": m.name}))
+            .collect();
+        let body = json!({"status": "ok", "version": version, "all_models_loaded": loaded});
+        Ok(full(StatusCode::OK, "application/json", body.to_string()))
     }
 
     /// A model `key` may not use is refused the same as one that doesn't exist.
