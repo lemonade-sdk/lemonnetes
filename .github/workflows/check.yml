@@ -1115,11 +1115,12 @@ jobs:
           engines=$(yq -o json -I0 '.engines + [{"name": "codex", "model": strenv(CODEX_MODEL), "tags": ["finance"], "ctxSize": 32768}]' deploy/coder/demo.yaml)
           # The e2e values turn tools on for finance keys, so alice's workspace key, and the engine, are at finance.
           helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --timeout 30m --reset-then-reuse-values --set tools.enabled=true \
-            --set tools.codeRunner.runSeconds=30 --set-json "models=$models" --set-json "engines=$engines"
+            --set-json "models=$models" --set-json "engines=$engines"
           for deploy in $(kubectl -n lemonade get deploy -o name); do
             kubectl -n lemonade rollout status "$deploy" --timeout=15m
           done
-          kubectl -n lemonade wait --for=condition=Ready modeldeployments --all --timeout=10m
+          # A fresh download of the 4B model, then its load on the runner's CPU.
+          kubectl -n lemonade wait --for=condition=Ready modeldeployments --all --timeout=20m
           export CODER_CONFIG_DIR=$PWD/.demo/coder-config CODER_USE_KEYRING=false PATH=$PWD/.demo/bin:$PATH
           export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
           secret=l8s-key-$(coder users show alice -o json | jq -b -e -r .id)
@@ -1150,6 +1151,12 @@ jobs:
           grep -qF 'l8s: deleting Tool code-runner, whose approvedFor changes from [finance] to []' "$RUNNER_TEMP/public-runner.log"
           [ "$(kubectl -n lemonade get tool code-runner -o jsonpath='{.spec.approvedFor}')" = '[]' ]
           [ "$(kubectl -n lemonade get tool code-runner -o jsonpath='{.metadata.uid}')" != "$uid" ]
+
+      - name: The code runner's pods, the engines, and the namespace's events, when a step before failed
+        if: failure() && matrix.shard == 'apps'
+        run: |
+          kubectl -n lemonade describe pods -l app.kubernetes.io/component=code-runner; kubectl -n lemonade describe modeldeployments
+          kubectl -n lemonade get events --sort-by=.lastTimestamp | tail -60
 
       - name: Roll back to the base chart
         if: matrix.shard == 'upgrade' && steps.base.outputs.chart
