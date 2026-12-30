@@ -1000,3 +1000,34 @@ async fn health_asks_every_lemonade_at_once() {
     }
     assert_eq!(call.await.unwrap().0, StatusCode::OK);
 }
+
+#[tokio::test]
+async fn health_asked_at_once_by_two_callers_asks_lemonade_once() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
+    let calls: Vec<_> = (0..2)
+        .map(|_| {
+            let request = Request::get("/api/v1/health")
+                .header(AUTHORIZATION, format!("Bearer {KEY}"))
+                .body(Empty::<Bytes>::new())
+                .unwrap();
+            let gateway = gateway.clone();
+            tokio::spawn(async move { called(&gateway, request).await })
+        })
+        .collect();
+    let asked = engine.take().await;
+    let again = tokio::time::timeout(Duration::from_secs(1), async {
+        let listener = tokio::net::TcpListener::from_std(engine.0.try_clone().unwrap()).unwrap();
+        listener.accept().await.is_ok()
+    });
+    assert!(
+        again.await.is_err(),
+        "Lemonade was asked again while its first answer was coming"
+    );
+    asked
+        .json(&loaded("2026.52.0", "engine-finance", 16384, 4).to_string())
+        .await;
+    for call in calls {
+        assert_eq!(call.await.unwrap().0, StatusCode::OK);
+    }
+}

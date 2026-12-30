@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use futures::FutureExt;
 use http::Request;
 use http::header::{AUTHORIZATION, CONTENT_TYPE};
 use http_body_util::{BodyExt, Empty, Full, Limited};
@@ -127,21 +128,38 @@ impl Gateway {
         loaded(&self.ask(endpoint, "/api/v1/health").await?)
     }
 
+    /// Lemonade's answer to a GET of `path`, one request for every caller asking it at once.
     pub(super) async fn ask(&self, endpoint: &str, path: &str) -> Option<Bytes> {
-        let request = Request::get(format!("http://{endpoint}{path}"))
-            .header(AUTHORIZATION, format!("Bearer {}", self.config.lemonade_key))
-            .body(Empty::new().boxed())
-            .ok()?;
-        let response = tokio::time::timeout(ASK_TIMEOUT, async {
-            let response = self.client.request(request).await.ok()?;
-            if !response.status().is_success() {
-                return None;
-            }
-            Limited::new(response.into_body(), MAX_ANSWER).collect().await.ok()
-        })
-        .await
-        .ok()??;
-        Some(response.to_bytes())
+        let url = format!("http://{endpoint}{path}");
+        let asked = (self.asking.lock().entry(url.clone()))
+            .or_insert_with(|| {
+                let (client, key, url) = (self.client.clone(), self.config.lemonade_key.clone(), url.clone());
+                async move {
+                    let request = Request::get(url)
+                        .header(AUTHORIZATION, format!("Bearer {key}"))
+                        .body(Empty::new().boxed())
+                        .ok()?;
+                    let response = tokio::time::timeout(ASK_TIMEOUT, async {
+                        let response = client.request(request).await.ok()?;
+                        if !response.status().is_success() {
+                            return None;
+                        }
+                        Limited::new(response.into_body(), MAX_ANSWER).collect().await.ok()
+                    })
+                    .await
+                    .ok()??;
+                    Some(response.to_bytes())
+                }
+                .boxed()
+                .shared()
+            })
+            .clone();
+        let answer = asked.clone().await;
+        let mut asking = self.asking.lock();
+        if asking.get(&url).is_some_and(|current| current.ptr_eq(&asked)) {
+            asking.remove(&url);
+        }
+        answer
     }
 
     async fn load(self: Arc<Self>, engine: String, endpoint: String) {
