@@ -25,16 +25,18 @@ $env:GAIA_HOME = "$HOME\.gaia"
 Give GAIA the gateway's URL under `/api/v1` and a key, as [Connect apps](connect-apps.md) sets up for any app:
 
 ```bash
-export LEMONADE_BASE_URL="$OPENAI_BASE_URL/../api/v1"  # or your gateway's own /api/v1 address
+export LEMONADE_BASE_URL="${OPENAI_BASE_URL%/v1}/api/v1"
 export LEMONADE_API_KEY="$OPENAI_API_KEY"
 export SSL_CERT_FILE="$L8S_CA" REQUESTS_CA_BUNDLE="$L8S_CA" NODE_EXTRA_CA_CERTS="$L8S_CA"
 gaia init --remote --yes --skip-models
 ```
 
 ```powershell
-$env:LEMONADE_BASE_URL = "$env:OPENAI_BASE_URL/../api/v1"
+$env:LEMONADE_BASE_URL = $env:OPENAI_BASE_URL -replace '/v1$', '/api/v1'
 $env:LEMONADE_API_KEY = $env:OPENAI_API_KEY
-$env:SSL_CERT_FILE = $env:REQUESTS_CA_BUNDLE = $env:NODE_EXTRA_CA_CERTS = $env:L8S_CA
+$env:SSL_CERT_FILE = $env:L8S_CA
+$env:REQUESTS_CA_BUNDLE = $env:L8S_CA
+$env:NODE_EXTRA_CA_CERTS = $env:L8S_CA
 gaia init --remote --yes --skip-models
 ```
 
