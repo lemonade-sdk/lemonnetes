@@ -89,9 +89,9 @@ data:
       | toPrettyJson | nindent 4 }}
   # The gateway's /mcp, through the key sidecar, which adds the key.
   mcp-servers.json: {{ list (dict "name" "l8s" "url" "http://127.0.0.1:13305/mcp" "trusted" $trusted) | toJson | quote }}
-  desk-users: |
-    # Desk users who may start a session at this gateway. One account per line.
-    gas-desk
+  # The accounts that may start the session, the file GAS calls its desk users: the console container's.
+  console-users: |
+    gas-console
   key-sds.yaml: |
     resources:
       - "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret
@@ -348,11 +348,11 @@ spec:
           env:
             {{- $gateway := dict
               "GAS_LAYOUT" "system"
-              "AXIS_USER" "gas-desk"
+              "AXIS_USER" "gas-console"
               "GATEWAY_SESSION_DOOR" "/run/gas/session/door.sock"
               "GATEWAY_SESSION_DOOR_GID" "64000"
               "GAS_PEERCRED_BIN" "/opt/gas/bin/gas-peercred"
-              "GATEWAY_DESK_USERS_FILE" "/etc/gas/desk-users"
+              "GATEWAY_DESK_USERS_FILE" "/etc/gas/console-users"
               "AUDIT_DB" "/var/lib/gas/audit.db"
               "GAS_BROKER_SOCKET" "/run/gas/broker/gateway.sock"
               "GATEWAY_BIND" "127.0.0.1"
@@ -405,14 +405,14 @@ spec:
             - {name: state, mountPath: /var/lib/gas}
             - {name: tmp, mountPath: /tmp}
             - {name: config, mountPath: /etc/gas/mcp-servers.json, subPath: mcp-servers.json, readOnly: true}
-            - {name: config, mountPath: /etc/gas/desk-users, subPath: desk-users, readOnly: true}
+            - {name: config, mountPath: /etc/gas/console-users, subPath: console-users, readOnly: true}
             - {name: tokens, mountPath: /etc/gas/mcp-token, subPath: mcp-token, readOnly: true}
             - {name: tokens, mountPath: /etc/gas/defenseclaw-token, subPath: defenseclaw-token, readOnly: true}
             {{- if $production }}
             - {name: authority, mountPath: /etc/gas/authority, readOnly: true}
             {{- end }}
         # Where a person attaches to Claude Code in the microVM: kubectl exec into it, then gas claude.
-        - name: desk
+        - name: console
           image: {{ $gas.image }}
           command: ["/bin/sh", "-c", "exec sleep infinity"]
           env:

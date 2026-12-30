@@ -148,3 +148,12 @@ tests:
       - equal: {path: spec.policyTypes, value: [Ingress, Egress]}
       - notExists: {path: spec.ingress}
       - lengthEqual: {path: spec.egress, count: 2}
+
+  - it: runs GAS's services each as its own account, and a console to attach from
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - lengthEqual: {path: spec.template.spec.containers, count: 5}
+      - equal: {path: 'spec.template.spec.containers[4].name', value: console}
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "gateway")].env
+          content: {name: GATEWAY_DESK_USERS_FILE, value: /etc/gas/console-users}
