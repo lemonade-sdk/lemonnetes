@@ -44,10 +44,7 @@ def script() -> tuple[str, dict[str, str]]:
     deployment = rendered("deployment.yaml")
     config_map = rendered("configmap.yaml")
     register = literal(deployment[deployment.index("- name: register\n") :], "- |")
-    files = {
-        name: literal(config_map, f"  {name}: |")
-        for name in ("models.txt", "model-0.json")
-    }
+    files = {name: literal(config_map, f"  {name}: |") for name in ("models.txt", "model-0.json")}
     return register, files
 
 
@@ -70,9 +67,7 @@ def registrar(
     etc.mkdir(exist_ok=True)
     for name, text in files.items():
         (etc / name).write_text(text)
-    (etc / "model-0-main.sha256").write_text(
-        f"{hashlib.sha256(PINNED).hexdigest()}  {FILE}\n"
-    )
+    (etc / "model-0-main.sha256").write_text(f"{hashlib.sha256(PINNED).hexdigest()}  {FILE}\n")
     if revision is not None:
         (etc / "model-0-main.revision").write_text(f"{revision}\n")
     roles = ["main"]
@@ -81,9 +76,7 @@ def registrar(
         model = json.loads((etc / "model-0.json").read_text())
         model["checkpoints"]["mmproj"] = f"unsloth/Qwen3-0.6B-GGUF:{MMPROJ}"
         (etc / "model-0.json").write_text(json.dumps(model))
-        (etc / "model-0-mmproj.sha256").write_text(
-            f"{hashlib.sha256(PINNED).hexdigest()}  {MMPROJ}\n"
-        )
+        (etc / "model-0-mmproj.sha256").write_text(f"{hashlib.sha256(PINNED).hexdigest()}  {MMPROJ}\n")
         with (etc / "models.txt").open("a") as listed:
             listed.write(f"{MODEL} mmproj listed model-0-mmproj.sha256\n")
     state = tmp_path / "state"
@@ -103,9 +96,7 @@ def registrar(
     run = f"set -u\nstate={state}\nhub={tmp_path}/hub\n{functions.replace('/etc/lemonade/', f'{etc}/')}"
     run += f'{call}\necho "status=$?"\n'
     # A read the check shouldn't make, as of a pipe, would block it for good.
-    done = subprocess.run(
-        ["sh", "-c", run], check=True, capture_output=True, text=True, timeout=60
-    )
+    done = subprocess.run(["sh", "-c", run], check=True, capture_output=True, text=True, timeout=60)
     status = int(re.findall(r"^status=(\d+)$", done.stdout, re.MULTILINE)[-1])
     return status, done.stdout
 
@@ -163,12 +154,8 @@ def test_the_precheck_passes_only_the_served_or_pinned_snapshot_whose_files_matc
     assert checked == status, printed
     assert said.format(model=MODEL, hub=tmp_path / "hub", repo=REPO) in printed
     if status == 0:
-        (passed,) = [
-            name for name, files in snapshots.items() if files.get(FILE) == PINNED
-        ]
-        assert (
-            tmp_path / "state" / "roots" / MODEL
-        ).read_text() == f"main {tmp_path}/hub/{REPO}/snapshots/{passed}\n"
+        (passed,) = [name for name, files in snapshots.items() if files.get(FILE) == PINNED]
+        assert (tmp_path / "state" / "roots" / MODEL).read_text() == f"main {tmp_path}/hub/{REPO}/snapshots/{passed}\n"
 
 
 def test_a_revision_pin_alone_changes_the_model_s_tag(tmp_path, script):
@@ -180,9 +167,7 @@ def test_a_revision_pin_alone_changes_the_model_s_tag(tmp_path, script):
     assert before.splitlines()[0] != after.splitlines()[0], (before, after)
 
 
-def test_a_pipe_beside_a_changed_file_fails_both_and_the_changed_file_is_still_hashed(
-    tmp_path, script
-):
+def test_a_pipe_beside_a_changed_file_fails_both_and_the_changed_file_is_still_hashed(tmp_path, script):
     served = tmp_path / "hub" / REPO / "snapshots" / "a-served"
     served.mkdir(parents=True)
     (served / FILE).write_bytes(CHANGED)

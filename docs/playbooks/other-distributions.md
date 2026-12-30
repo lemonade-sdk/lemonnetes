@@ -51,7 +51,7 @@ To remove the cluster-scoped objects after an uninstall, the cluster admin pipes
 
 ## The custom resource definitions as a chart
 
-Helm never upgrades a chart's `crds/`, so `l8s install` applies the custom resource definitions itself. With Helm alone, or a GitOps tool, install them from their own chart, at the main chart's version, first. `helm upgrade` updates them, and `helm uninstall` keeps them, since removing one removes every object of its kind, Users and Sessions among them:
+Helm never upgrades a chart's `crds/`, so `l8s install` applies the custom resource definitions itself. With Helm alone, or a GitOps tool, install them from their own chart, new with the next release, at the main chart's version, first. `helm upgrade` updates them, and `helm uninstall` keeps them, since removing one removes every object of its kind, Users and Sessions among them:
 
 ```bash
 helm upgrade --install lemonnetes-crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes-crds --version 0.1.0-alpha -n lemonade --create-namespace

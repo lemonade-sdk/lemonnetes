@@ -34,8 +34,7 @@ struct ChatMessage<'a> {
 impl Shaped for ChatMessage<'_> {
     fn shaped(&self) -> bool {
         let parts_typed = self.content.map(RawValue::get).is_none_or(|content| {
-            !content.starts_with('[')
-                || serde_json::from_str::<All<ContentPart>>(content).is_ok_and(|parts| parts.0)
+            !content.starts_with('[') || serde_json::from_str::<All<ContentPart>>(content).is_ok_and(|parts| parts.0)
         });
         self.role.is_some_and(|role| role.get().starts_with('"'))
             && self
@@ -72,8 +71,7 @@ struct ChatFunction {
 
 impl Shaped for ChatToolCall {
     fn shaped(&self) -> bool {
-        self.kind.as_deref() == Some("function")
-            && self.function.as_ref().is_some_and(|f| f.name.is_some())
+        self.kind.as_deref() == Some("function") && self.function.as_ref().is_some_and(|f| f.name.is_some())
     }
 }
 
@@ -100,13 +98,10 @@ impl Shaped for ChatTool<'_> {
                 .find(|(k, _)| k == name)
                 .is_none_or(|(_, v)| matches!(v.get(), "true" | "false"))
         };
-        tool.iter()
-            .any(|(k, v)| k == "type" && v.get() == r#""function""#)
+        tool.iter().any(|(k, v)| k == "type" && v.get() == r#""function""#)
             && switch(&tool, "defer_loading")
             && switch(&function, "defer_loading")
-            && function
-                .iter()
-                .any(|(k, v)| k == "name" && v.get().starts_with('"'))
+            && function.iter().any(|(k, v)| k == "name" && v.get().starts_with('"'))
             && function
                 .iter()
                 .find(|(k, _)| k == "description")
@@ -182,25 +177,17 @@ struct MediaSource<'a> {
 
 pub(crate) fn inline(source: &str) -> bool {
     match source.strip_prefix("data:") {
-        Some(rest) => ["image/", "audio/", "video/"]
-            .iter()
-            .any(|kind| rest.starts_with(kind)),
+        Some(rest) => ["image/", "audio/", "video/"].iter().any(|kind| rest.starts_with(kind)),
         None => !source.starts_with("http") && !source.starts_with("file:"),
     }
 }
 
 impl Shaped for MediaPart<'_> {
     fn shaped(&self) -> bool {
-        let text =
-            |raw: Option<&RawValue>| raw.and_then(|r| serde_json::from_str::<String>(r.get()).ok());
+        let text = |raw: Option<&RawValue>| raw.and_then(|r| serde_json::from_str::<String>(r.get()).ok());
         let source = |raw: Option<&RawValue>, data_first: bool| {
             raw.and_then(|r| serde_json::from_str::<MediaSource>(r.get()).ok())
-                .and_then(|s| {
-                    data_first
-                        .then(|| text(s.data))
-                        .flatten()
-                        .or_else(|| text(s.url))
-                })
+                .and_then(|s| data_first.then(|| text(s.data)).flatten().or_else(|| text(s.url)))
                 .is_none_or(|source| inline(&source))
         };
         match self.kind.as_deref() {
@@ -223,8 +210,7 @@ impl Shaped for MediaMessage<'_> {
     fn shaped(&self) -> bool {
         self.content.is_none_or(|content| {
             !content.get().starts_with('[')
-                || serde_json::from_str::<All<Entry<MediaPart>>>(content.get())
-                    .is_ok_and(|all| all.0)
+                || serde_json::from_str::<All<Entry<MediaPart>>>(content.get()).is_ok_and(|all| all.0)
         })
     }
 }
@@ -249,10 +235,7 @@ pub(crate) fn chat_tool_names(tools: Option<&str>) -> Vec<String> {
 
 /// Refuses shapes llama-server would log whole as it refused them, so a request's text never
 /// reaches the engine's log.
-pub(crate) fn within_chat_shapes(
-    fields: &[(String, &RawValue)],
-    supplied: &[String],
-) -> Result<(), Refusal> {
+pub(crate) fn within_chat_shapes(fields: &[(String, &RawValue)], supplied: &[String]) -> Result<(), Refusal> {
     let raw = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
     let shape = |what: &str| {
         Refusal::new(
@@ -261,21 +244,21 @@ pub(crate) fn within_chat_shapes(
             format!("{what}, as llama-server reads them"),
         )
     };
-    if raw("messages").is_some_and(|messages| {
-        serde_json::from_str::<All<Entry<MediaMessage>>>(messages).is_ok_and(|all| !all.0)
-    }) {
+    if raw("messages")
+        .is_some_and(|messages| serde_json::from_str::<All<Entry<MediaMessage>>>(messages).is_ok_and(|all| !all.0))
+    {
         return Err(not_inline());
     }
-    if raw("messages").is_some_and(|messages| {
-        !serde_json::from_str::<All<ChatMessage>>(messages).is_ok_and(|all| all.0)
-    }) {
+    if raw("messages")
+        .is_some_and(|messages| !serde_json::from_str::<All<ChatMessage>>(messages).is_ok_and(|all| all.0))
+    {
         return Err(shape(
             "messages is an array of objects, each with a role, content of text, an array of parts with a type, or null, and tool calls of type function with a named function",
         ));
     }
-    if raw("tools").is_some_and(|tools| {
-        tools != "null" && !serde_json::from_str::<All<ChatTool>>(tools).is_ok_and(|all| all.0)
-    }) {
+    if raw("tools")
+        .is_some_and(|tools| tools != "null" && !serde_json::from_str::<All<ChatTool>>(tools).is_ok_and(|all| all.0))
+    {
         return Err(shape(
             "tools is an array of tools of type function, each with a function named by text, its description text, and defer_loading true or false",
         ));
@@ -284,9 +267,9 @@ pub(crate) fn within_chat_shapes(
     if raw("response_format").is_some_and(|format| {
         format != "null"
             && !serde_json::from_str::<ResponseFormat>(format).is_ok_and(|format| {
-                format.kind.is_none_or(|kind| {
-                    matches!(kind.as_str(), "text" | "json_object" | "json_schema")
-                })
+                format
+                    .kind
+                    .is_none_or(|kind| matches!(kind.as_str(), "text" | "json_object" | "json_schema"))
             })
     }) {
         return Err(shape(
@@ -306,21 +289,20 @@ pub(crate) fn within_chat_shapes(
         };
         let known = match choice.chars().next() {
             Some('"') => ["\"auto\"", "\"none\"", "\"required\""].contains(&choice),
-            Some('{') => serde_json::from_str::<ToolChoice>(choice).is_ok_and(|c| {
-                match (c.kind.as_deref(), c.allowed_tools) {
+            Some('{') => {
+                serde_json::from_str::<ToolChoice>(choice).is_ok_and(|c| match (c.kind.as_deref(), c.allowed_tools) {
                     (Some("function"), _) => once(c.function.as_ref()),
                     (Some("allowed_tools"), Some(allowed)) => {
                         matches!(allowed.mode.as_deref(), Some("auto" | "required"))
                             && allowed.tools.is_some_and(|tools| {
                                 tools.iter().all(|tool| {
-                                    tool.kind.as_deref() == Some("function")
-                                        && once(tool.function.as_ref())
+                                    tool.kind.as_deref() == Some("function") && once(tool.function.as_ref())
                                 })
                             })
                     }
                     _ => false,
-                }
-            }),
+                })
+            }
             _ => false,
         };
         if !known {
@@ -333,26 +315,21 @@ pub(crate) fn within_chat_shapes(
 }
 
 pub(crate) fn beyond_one_answer<'a>(raw: impl Fn(&str) -> Option<&'a str>) -> Option<String> {
-    let alternatives = |value: &str| {
-        serde_json::from_str::<i64>(value).is_ok_and(|n| (0..=MAX_TOP_LOGPROBS).contains(&n))
-    };
+    let alternatives =
+        |value: &str| serde_json::from_str::<i64>(value).is_ok_and(|n| (0..=MAX_TOP_LOGPROBS).contains(&n));
     if let Some(field) = ONE_ANSWER_FIELDS
         .iter()
         .find(|f| raw(f).is_some_and(|n| serde_json::from_str::<i64>(n).ok() != Some(1)))
     {
-        Some(format!(
-            "{field} is 1: a request takes one of its engine's slots"
-        ))
+        Some(format!("{field} is 1: a request takes one of its engine's slots"))
     } else if let Some(field) = ["top_logprobs", "n_probs"]
         .iter()
         .find(|f| raw(f).is_some_and(|n| !alternatives(n)))
     {
-        Some(format!(
-            "{field} is an integer from 0 to {MAX_TOP_LOGPROBS}"
-        ))
-    } else if raw("logprobs").is_some_and(|logprobs| {
-        serde_json::from_str::<bool>(logprobs).is_err() && !alternatives(logprobs)
-    }) {
+        Some(format!("{field} is an integer from 0 to {MAX_TOP_LOGPROBS}"))
+    } else if raw("logprobs")
+        .is_some_and(|logprobs| serde_json::from_str::<bool>(logprobs).is_err() && !alternatives(logprobs))
+    {
         Some(format!(
             "logprobs is true, false, or an integer from 0 to {MAX_TOP_LOGPROBS}"
         ))

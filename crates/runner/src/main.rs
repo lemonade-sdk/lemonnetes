@@ -26,8 +26,8 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ListToolsResult,
-    PaginatedRequestParams, ServerCapabilities, ServerConfig, Tool,
+    CallToolRequestParams, CallToolResponse, CallToolResult, ListToolsResult, PaginatedRequestParams,
+    ServerCapabilities, ServerConfig, Tool,
 };
 use rmcp::service::RequestContext;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
@@ -78,11 +78,7 @@ impl ServerHandler for Runner {
         _context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + Send + '_ {
         // agentgateway lists it with the Tool's own description and input schema.
-        let run = Tool::new_with_raw(
-            "run",
-            None,
-            Map::from_iter([("type".to_owned(), json!("object"))]),
-        );
+        let run = Tool::new_with_raw("run", None, Map::from_iter([("type".to_owned(), json!("object"))]));
         std::future::ready(Ok(ListToolsResult::with_all_items(vec![run])))
     }
 
@@ -155,25 +151,14 @@ async fn run() -> Result<(), String> {
     let limit: u64 = setting("L8S_RUN_SECONDS")?
         .parse()
         .map_err(|e| format!("L8S_RUN_SECONDS: {e}"))?;
-    let runs: usize = setting("L8S_RUNS")?
-        .parse()
-        .map_err(|e| format!("L8S_RUNS: {e}"))?;
+    let runs: usize = setting("L8S_RUNS")?.parse().map_err(|e| format!("L8S_RUNS: {e}"))?;
     let cluster_dns: IpAddr = setting("L8S_CLUSTER_DNS")?
         .parse()
         .map_err(|e| format!("L8S_CLUSTER_DNS: {e}"))?;
-    let client = kube::Client::try_default()
-        .await
-        .map_err(|e| e.to_string())?;
+    let client = kube::Client::try_default().await.map_err(|e| e.to_string())?;
     let limit = Duration::from_secs(limit);
     let stopping = CancellationToken::new();
-    let sandboxes = Sandboxes::new(
-        client,
-        &namespace,
-        pool,
-        limit,
-        cluster_dns,
-        stopping.clone(),
-    );
+    let sandboxes = Sandboxes::new(client, &namespace, pool, limit, cluster_dns, stopping.clone());
     let runner = Runner {
         sandboxes: Arc::new(sandboxes),
         runs: Arc::new(Semaphore::new(runs)),
@@ -189,9 +174,7 @@ async fn run() -> Result<(), String> {
         Arc::new(LocalSessionManager::default()),
         config,
     ));
-    let listener = TcpListener::bind(LISTEN)
-        .await
-        .map_err(|e| format!("{LISTEN}: {e}"))?;
+    let listener = TcpListener::bind(LISTEN).await.map_err(|e| format!("{LISTEN}: {e}"))?;
     tracing::info!(listen = %LISTEN, "serving");
     let mut terminate = signal(SignalKind::terminate()).map_err(|e| e.to_string())?;
     let graceful = GracefulShutdown::new();
@@ -217,10 +200,7 @@ async fn run() -> Result<(), String> {
     }
     drop(listener);
     stopping.cancel();
-    if tokio::time::timeout(DRAIN, graceful.shutdown())
-        .await
-        .is_err()
-    {
+    if tokio::time::timeout(DRAIN, graceful.shutdown()).await.is_err() {
         tracing::warn!("stopped with calls still answering");
     }
     Ok(())
@@ -301,9 +281,8 @@ mod tests {
     #[tokio::test]
     async fn a_list_that_doesnt_parse_stays_out_of_the_log() {
         let canary = format!("keyhash-{}", std::process::id());
-        let list = format!(
-            r#"{{"kind":"List","metadata":{{}},"items":[{{"metadata":{{"name":"{canary}"}}}}],"items":7}}"#
-        );
+        let list =
+            format!(r#"{{"kind":"List","metadata":{{}},"items":[{{"metadata":{{"name":"{canary}"}}}}],"items":7}}"#);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move {

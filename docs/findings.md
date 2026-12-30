@@ -376,6 +376,25 @@ Each label gets its own engines, sharing the prompt cache only within the label 
   The engine took GTT from 35 MiB to 27,906 MiB of 64,042, with no fallback or OOM. A Radeon Pro W7900 at the same setting, on ROCm, held 27,933 MiB of VRAM.
 - **Date:** 2026-12-07.
 
+### Through the gateway on a Strix Halo's GPU, Codex passed three tasks in 3 of 3 runs each, faster than Claude Code at two, and Claude Code counted its context 1.52 times low
+
+- **Measured:** three tasks in tabulate 0.9.0, each graded by a hidden test: fix a failing test (t1), add a `--max-rows` option (t2), and explain and refactor a function (t3); and the demo's [coding task](playbooks/run-the-demo.md#the-coding-task) (t4), by Claude Code only. Three runs per agent and task, in random order, one at a time.
+- **Setup:** Lemonade 2026.49.0 with llama-server b12633 on Vulkan; unsloth's Qwen3.6-35B-A3B UD-Q4_K_XL with thinking on, `--ctx-size 262144 --parallel 2 --cache-ram 0`, so two slots of 131,072; the gateway, with one key. Claude Code 2.1.334 and Codex 0.177.1 in the agents workspace image, in `agentic` mode, each with a context of 131,072, and Claude Code with an output cap of 8,192. Times from the agents' event streams; tokens, TTFT, and cache reads from Lemonade's log. One session.
+- **Result:**
+
+  | Agent | Task | Passed, of 3 | Wall time, median (min–max) | Decode | Later calls' TTFT, median |
+  | --- | --- | --- | --- | --- | --- |
+  | Codex | t1 | 3 | 101.4 s (75.9–190.0) | 53.3 tok/s | 0.37 s |
+  | Claude Code | t1 | 3 | 331.3 s (303.3–358.5) | 47.5 tok/s | 0.88 s |
+  | Codex | t2 | 3 | 414.3 s (305.1–618.1) | 49.6 tok/s | 0.38 s |
+  | Claude Code | t2 | 3 | 321.8 s (319.8–369.9) | 41.5 tok/s | 0.96 s |
+  | Codex | t3 | 3 | 369.9 s (150.7–467.1) | 50.1 tok/s | 0.40 s |
+  | Claude Code | t3 | 3 | 521.5 s (462.9–1,571.7) | 40.7 tok/s | 0.91 s |
+  | Claude Code | t4 | 2 | 538.5 s (458.5–1,186.1) | 36.7 tok/s | 1.05 s |
+
+  Lemonade's streamed Messages answers reported 0 input and 0 output tokens in every Claude Code call, so Claude Code compacted on its own estimate: in t4's failed run, at 84,314 tokens against 127,828 real, and its compaction requests left 3,160 and 3,076 tokens of the slot. Codex, on the Responses API, got real counts. t4's slow first reads were new files, not lost cache: a call that read 64,450 new tokens took 101.6 s to its first token, at 535–700 tok/s of prefill deep in the context.
+- **Date:** 2026-12-28.
+
 ### Published agent sandboxes are small and mostly idle at the median, with a large tail
 
 - **Measured:** sandbox memory and CPU for agent tasks on datacenter servers.

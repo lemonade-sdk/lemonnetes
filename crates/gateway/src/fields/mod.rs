@@ -21,12 +21,12 @@ use media::within_bounds;
 use messages::{SystemRole, within_messages_shapes};
 use responses::{InputItems, STATEFUL_FIELDS, within_responses_shapes};
 
+pub use responses::Namespaced;
+
 pub use answer::{Unreadable, carries_output, engine_error, for_client};
 pub use engine::for_engine;
 pub use json::within_depth;
-pub(crate) use json::{
-    All, Entries, Entry, MAX_ENTRIES, MAX_FIELDS, Shaped, TopLevel, object, top_level,
-};
+pub(crate) use json::{All, Entries, Entry, MAX_ENTRIES, MAX_FIELDS, Shaped, TopLevel, object, top_level};
 pub use media::check_form;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,14 +60,7 @@ impl Route {
             Route::ChatCompletions | Route::Responses | Route::Messages => None,
             Route::Embeddings => Some(&["model", "input", "encoding_format"]),
             Route::Rerank => Some(&["model", "query", "documents", "top_n"]),
-            Route::Transcriptions => Some(&[
-                "model",
-                "file",
-                "language",
-                "prompt",
-                "response_format",
-                "temperature",
-            ]),
+            Route::Transcriptions => Some(&["model", "file", "language", "prompt", "response_format", "temperature"]),
             Route::Speech => Some(&["model", "input", "voice", "speed", "response_format"]),
             Route::ImageGenerations => Some(&[
                 "model",
@@ -112,14 +105,7 @@ impl Route {
 /// Fields the operator owns: a request naming one is refused, so a client can't steer the engine's
 /// slots, prompt cache, context, or launch arguments. `cache_prompt: true`, llama-server's
 /// default, changes nothing, so it passes.
-const OPERATOR_FIELDS: [&str; 6] = [
-    "id_slot",
-    "cache_prompt",
-    "n_cache_reuse",
-    "ctx_size",
-    "n_ctx",
-    "lora",
-];
+const OPERATOR_FIELDS: [&str; 6] = ["id_slot", "cache_prompt", "n_cache_reuse", "ctx_size", "n_ctx", "lora"];
 
 /// The only template argument a request may set, read without building any other.
 #[derive(Deserialize)]
@@ -129,6 +115,10 @@ struct OnlyEnableThinking {
     _on: bool,
 }
 
+/// Fields an engine's body gets in place of the request's own: each value, or `None` to leave one
+/// out.
+pub(crate) type Replaced = Vec<(&'static str, Option<String>)>;
+
 pub struct Checked<'a> {
     route: Route,
     body: Body<'a>,
@@ -136,6 +126,9 @@ pub struct Checked<'a> {
     pub(crate) tools: bool,
     /// A field the request set that the gateway leaves out rather than refuse it.
     pub dropped: Option<&'static str>,
+    pub namespaced: Namespaced,
+    /// What goes to the engine in place of the body's own fields of those names.
+    set: Replaced,
 }
 
 enum Body<'a> {
@@ -152,10 +145,7 @@ fn field_not_served(field: &str, served: &[&str]) -> Refusal {
     Refusal::new(
         StatusCode::BAD_REQUEST,
         "field_not_served",
-        format!(
-            "{field} isn't served on this route, which takes {}",
-            served.join(", ")
-        ),
+        format!("{field} isn't served on this route, which takes {}", served.join(", ")),
     )
     .param(field)
 }
@@ -174,8 +164,7 @@ struct ToolsCount<'a> {
 
 fn within_request_rules(route: Route, checked: &[(String, &RawValue)]) -> Result<(), Refusal> {
     if let Some((field, _)) = checked.iter().find(|(k, v)| {
-        (OPERATOR_FIELDS.contains(&k.as_str()) || k.ends_with("_args"))
-            && !(k == "cache_prompt" && v.get() == "true")
+        (OPERATOR_FIELDS.contains(&k.as_str()) || k.ends_with("_args")) && !(k == "cache_prompt" && v.get() == "true")
     }) {
         return Err(Refusal::new(
             StatusCode::BAD_REQUEST,
@@ -193,12 +182,7 @@ fn within_request_rules(route: Route, checked: &[(String, &RawValue)]) -> Result
         ));
     }
     // The tools and system blocks are read into lists, so their count bounds what that takes.
-    let raw = |name: &str| {
-        checked
-            .iter()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.get())
-    };
+    let raw = |name: &str| checked.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
     let nested = raw("tool_choice")
         .and_then(|choice| serde_json::from_str::<AllowedToolsCount>(choice).ok())
         .and_then(|choice| choice.allowed_tools?.tools)
@@ -208,9 +192,9 @@ fn within_request_rules(route: Route, checked: &[(String, &RawValue)]) -> Result
         ("system", raw("system")),
         ("tool_choice's allowed_tools.tools", nested),
     ] {
-        if array.is_some_and(|array| {
-            serde_json::from_str::<Entries>(array).is_ok_and(|entries| entries.0 > MAX_ENTRIES)
-        }) {
+        if array
+            .is_some_and(|array| serde_json::from_str::<Entries>(array).is_ok_and(|entries| entries.0 > MAX_ENTRIES))
+        {
             return Err(Refusal::new(
                 StatusCode::BAD_REQUEST,
                 "invalid_body",
@@ -229,12 +213,7 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
         .and_then(|value| serde_json::from_str::<String>(value).ok())
         .filter(|model| !model.is_empty())
         .ok_or_else(|| {
-            Refusal::new(
-                StatusCode::BAD_REQUEST,
-                "missing_model",
-                "the body names no model",
-            )
-            .param("model")
+            Refusal::new(StatusCode::BAD_REQUEST, "missing_model", "the body names no model").param("model")
         })?;
     // llama-server merges `extra_params`' fields into a Responses or Messages request it
     // converts, so they meet the same rules.
@@ -244,15 +223,8 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
     };
     // The one operator field left out rather than refused: clients such as GAIA always send it,
     // and llama-server picks the slot whose cache holds the longest part of the prompt anyway.
-    let dropped = fields
-        .iter()
-        .any(|(k, _)| k == "id_slot")
-        .then_some("id_slot");
-    let top: Vec<(String, &RawValue)> = fields
-        .iter()
-        .filter(|(k, _)| k != "id_slot")
-        .cloned()
-        .collect();
+    let dropped = fields.iter().any(|(k, _)| k == "id_slot").then_some("id_slot");
+    let top: Vec<(String, &RawValue)> = fields.iter().filter(|(k, _)| k != "id_slot").cloned().collect();
     for checked in [&top, &extra] {
         within_request_rules(route, checked)?;
     }
@@ -313,12 +285,18 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
         ));
     }
     // After the system role's refusal, which Claude Code retries on.
-    match route {
-        Route::ChatCompletions => within_chat_shapes(&fields, &chat_tool_names(raw("tools")))?,
+    let (set, namespaced) = match route {
+        Route::ChatCompletions => {
+            within_chat_shapes(&fields, &chat_tool_names(raw("tools")))?;
+            (Vec::new(), Namespaced::default())
+        }
         Route::Responses => within_responses_shapes(&fields, &extra)?,
-        Route::Messages => within_messages_shapes(&fields)?,
-        _ => {}
-    }
+        Route::Messages => {
+            within_messages_shapes(&fields)?;
+            (Vec::new(), Namespaced::default())
+        }
+        _ => (Vec::new(), Namespaced::default()),
+    };
     // Read from the array's text, already valid JSON, so a long one isn't built.
     let tools = raw("tools")
         .and_then(|tools| tools.strip_prefix('['))
@@ -329,6 +307,8 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
         model,
         tools,
         dropped,
+        namespaced,
+        set,
     })
 }
 
@@ -338,13 +318,11 @@ impl Checked<'_> {
     pub fn body_for(&self, engine_model: &str) -> Vec<u8> {
         match &self.body {
             Body::Json(fields) => {
-                let mut set = vec![(
-                    "model",
-                    Some(Value::String(engine_model.to_owned()).to_string()),
-                )];
+                let mut set = vec![("model", Some(Value::String(engine_model.to_owned()).to_string()))];
                 if self.route == Route::Responses {
                     set.push(("store", Some("false".to_owned())));
                 }
+                set.extend(self.set.iter().cloned());
                 set.extend(self.dropped.map(|field| (field, None)));
                 object(fields, &set).into_bytes()
             }
@@ -353,23 +331,15 @@ impl Checked<'_> {
                 let mut out = Vec::with_capacity(size + engine_model.len() + 128);
                 for (name, file, data) in parts {
                     out.extend_from_slice(
-                        format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"")
-                            .as_bytes(),
+                        format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"").as_bytes(),
                     );
                     if let Some(file) = file {
                         out.extend_from_slice(
-                            format!(
-                                "; filename=\"{file}\"\r\nContent-Type: application/octet-stream"
-                            )
-                            .as_bytes(),
+                            format!("; filename=\"{file}\"\r\nContent-Type: application/octet-stream").as_bytes(),
                         );
                     }
                     out.extend_from_slice(b"\r\n\r\n");
-                    out.extend_from_slice(if name == "model" {
-                        engine_model.as_bytes()
-                    } else {
-                        data
-                    });
+                    out.extend_from_slice(if name == "model" { engine_model.as_bytes() } else { data });
                     out.extend_from_slice(b"\r\n");
                 }
                 out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());

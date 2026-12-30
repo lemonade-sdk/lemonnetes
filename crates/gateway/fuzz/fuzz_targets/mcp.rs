@@ -26,8 +26,7 @@ fuzz_target!(|data: &[u8]| {
     };
     // Raw JSON, as the gateway reads its top-level fields, so a number past f64's range in params
     // is no failure.
-    let object: HashMap<String, &RawValue> =
-        serde_json::from_slice(data).expect("a passed message is a JSON object");
+    let object: HashMap<String, &RawValue> = serde_json::from_slice(data).expect("a passed message is a JSON object");
     assert_eq!(
         object
             .get("jsonrpc")
@@ -41,13 +40,8 @@ fuzz_target!(|data: &[u8]| {
     assert_eq!(id, message.id);
     match object.get("method") {
         Some(method) => {
-            let call =
-                serde_json::from_str::<String>(method.get()).ok().as_deref() == Some("tools/call");
-            assert_eq!(
-                call,
-                message.tool.is_some(),
-                "a tools/call passed undecided"
-            );
+            let call = serde_json::from_str::<String>(method.get()).ok().as_deref() == Some("tools/call");
+            assert_eq!(call, message.tool.is_some(), "a tools/call passed undecided");
             assert!(message.empty.is_none() || !call);
             if let Some(tool) = &message.tool {
                 let params: HashMap<String, &RawValue> = object

@@ -1,8 +1,8 @@
 # The workspace: docker build -t l8s-claude-code deploy/coder/claude-code, with BuildKit, for COPY --chmod.
-# Its tools without Claude Code, as CI checks them: docker build --target tools deploy/coder/claude-code
+# Its tools without Claude Code and Codex, as CI checks them: docker build --target tools deploy/coder/claude-code
 FROM docker.io/helmunittest/helm-unittest:4.3.2-1.3.0@sha256:417b0cd795f7448a0489d4434997b032074a8c89268abc35f37a334621dd224e AS unittest
 
-FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS tools
+FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS tools
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 # Packages come from one moment of Debian's snapshot archive, its security updates included, so a rebuild installs the
 # same versions. That's HTTP, since the image has no CA certificates yet, and apt checks the snapshot's signature.
@@ -37,9 +37,18 @@ RUN curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1
   && echo "7c9da03e96071b6ae1e235cd284e38ac88560270ad0edc3aeaf53eeb2e124511  /tmp/claude.tgz" | sha256sum -c - \
   && tar -xzf /tmp/claude.tgz -C /usr/local/bin --strip-components=1 package/claude \
   && rm /tmp/claude.tgz
+# Codex's Linux build from npm, in its package's layout, by which it finds its ripgrep; without its voice libraries.
+RUN curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o /tmp/codex.tgz https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz \
+  && echo "237ce4730665925c4d49d870daf3a26605a24fdc60987abc939c47085ab44571  /tmp/codex.tgz" | sha256sum -c - \
+  && mkdir /usr/local/lib/codex \
+  && tar -xzf /tmp/codex.tgz -C /usr/local/lib/codex --strip-components=3 --exclude='*/voice/*' package/vendor/x86_64-unknown-linux-musl \
+  && ln -s /usr/local/lib/codex/bin/codex /usr/local/bin/codex \
+  && rm /tmp/codex.tgz
 # Root's, so the agent can't widen its own permissions. ask.json or agentic.json applies only where the template, for
 # the workspace's mode, puts it among the managed settings.
 COPY managed-settings.json ask.json agentic.json /etc/claude-code/
+# Codex's config.toml after the template's model lines, which the template puts at /etc/codex.
+COPY codex.toml /etc/claude-code/
 # Claude Code takes CLAUDE_CODE_SHELL only at a path with "bash" or "zsh" in it.
 COPY --chmod=755 bash.sh /etc/claude-code/bash
 # Ahead of /usr/bin on PATH, for every git Claude Code and its commands run.
@@ -57,7 +66,7 @@ RUN sed -i -e '/^# Alias definitions\./,/^fi$/d' -e 's|test -r ~/.dircolors && e
 # A repository's own config can name programs git runs, even for git status. Config from the environment outranks it
 # for these keys, which take one value or, for credential.helper, reset on "". The managed settings' CLAUDE_ENV_FILE
 # sets them and HELM_PLUGINS again before each command Claude Code runs, whose shell keeps none of the image's
-# variables, so a shell startup file can't unset them there.
+# variables, so a shell startup file can't unset them there, and codex.toml sets them for Codex's commands.
 ENV GIT_PAGER=cat \
   GIT_CONFIG_COUNT=15 \
   GIT_CONFIG_KEY_0=commit.gpgSign GIT_CONFIG_VALUE_0=false \
@@ -75,5 +84,6 @@ ENV GIT_PAGER=cat \
   GIT_CONFIG_KEY_12=protocol.ext.allow GIT_CONFIG_VALUE_12=never \
   GIT_CONFIG_KEY_13=sequence.editor GIT_CONFIG_VALUE_13=vi \
   GIT_CONFIG_KEY_14=tag.gpgSign GIT_CONFIG_VALUE_14=false
-RUN export -p | sed -n -E 's/^declare -x ((GIT_CONFIG_[A-Z_0-9]+|GIT_PAGER|HELM_PLUGINS)=)/export \1/p' > /etc/claude-code/env.sh
+RUN export -p | sed -n -E 's/^declare -x ((GIT_CONFIG_[A-Z_0-9]+|GIT_PAGER|HELM_PLUGINS)=)/export \1/p' > /etc/claude-code/env.sh \
+  && export -p | sed -n -E 's/^declare -x (GIT_CONFIG_[A-Z_0-9]+|GIT_PAGER|HELM_PLUGINS)=("[^"]*")$/\1 = \2/p' >> /etc/claude-code/codex.toml
 USER 1000:1000

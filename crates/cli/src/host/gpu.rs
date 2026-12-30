@@ -15,7 +15,8 @@ use crate::plan::{Input, Run, Step};
 /// The udev rule that keeps amdgpu's `enforce_isolation` at 1 on each GPU, from the moment it binds.
 pub const GPU_ISOLATION_RULE: &str = "/etc/udev/rules.d/90-l8s-gpu-isolation.rules";
 /// Why `--no-gpu-isolation` is refused where l8s installs no K3s on this host.
-pub const NOT_HERE: &str = "--no-gpu-isolation sets up amdgpu on the Linux host l8s installs K3s on, and this install runs none";
+pub const NOT_HERE: &str =
+    "--no-gpu-isolation sets up amdgpu on the Linux host l8s installs K3s on, and this install runs none";
 /// The rule's file, which l8s install and join write there, and which l8s removes only as it wrote it:
 /// amdgpu takes one value per partition of a GPU, so the rule writes back what the GPU reports with
 /// each value 1.
@@ -300,10 +301,7 @@ pub async fn left_steps(client: &Client, here: &Here) -> Result<Vec<Step>, Strin
     }
     let lemonades = lemonades_here(client, &here.hostname).await?;
     if !lemonades.is_empty() {
-        return Err(format!(
-            "{} on this host still run with it",
-            lemonades.join(", ")
-        ));
+        return Err(format!("{} on this host still run with it", lemonades.join(", ")));
     }
     GpuIsolation::Off.steps(&AmdGpu::all(&here.sysfs), GpuRule::Ours)
 }

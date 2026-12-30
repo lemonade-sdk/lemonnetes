@@ -143,7 +143,7 @@ Then fill the Secret from the token file `hf auth login` writes, in either shell
 kubectl -n lemonade create secret generic hf-token --from-file=token=$HOME/.cache/huggingface/token
 ```
 
-Only the download Job gets the token. Without one, Hugging Face's API shows a gated repository's `lfs.oid` as asterisks, so add `-H "Authorization: Bearer $(cat ~/.cache/huggingface/token)"` to the pin lookup.
+Only the download Job gets the token. Without one, Hugging Face's API shows a gated repository's `lfs.oid` as asterisks, so pipe `printf 'Authorization: Bearer %s\n' "$(cat ~/.cache/huggingface/token)"` into the pin lookup's `curl`, with `-H @-` added, which keeps the token out of its arguments.
 
 ## What Lemonade features work, and how to set them
 
@@ -185,12 +185,12 @@ To configure Lemonade, set values: `backend`, the llama.cpp build (`auto`, `vulk
 
 The catalog marks whether each model thinks, and `l8s models show` says which:
 
-- **`thinking: optional`:** the chat template takes `enable_thinking`, as in Qwen3. Its engines start with thinking off ([why](../design.md#thinking-off-and-each-cards-sampling)).
-- **`thinking: always`:** the card says it always thinks, as for gpt-oss, or gives no reliable way off.
+- **`thinking: Optional`:** the chat template takes `enable_thinking`, as in Qwen3. Its engines start with thinking off ([why](../design.md#thinking-off-and-each-cards-sampling)).
+- **`thinking: Always`:** the card says it always thinks, as for gpt-oss, or gives no reliable way off.
 
 A request turns thinking on with `{"chat_template_kwargs": {"enable_thinking": true}}`, or with a reasoning effort: `reasoning_effort` on `/v1/chat/completions`, or `reasoning.effort` on `/v1/responses`, is off for `none`, `off`, or `minimal`, and on for any other. `thinking` on `/v1/messages` leaves it off. The gateway then fills in the card's sampling for that mode, `thinkingSampling` or `sampling`, in each field the request leaves out.
 
-- **On `/v1/messages`,** Lemonade drops the thinking fields, so for clients such as Claude Code, set `thinking: true` on the engine. The chart takes it only on a `thinking: optional` model.
+- **On `/v1/messages`,** Lemonade drops the thinking fields, so for clients such as Claude Code, set `thinking: true` on the engine. The chart takes it only on a `thinking: Optional` model.
 - **Thinking counts in `max_tokens`:** at 1,024 tokens, 16 of 30 Qwen3.6-35B-A3B answers ran out while thinking ([findings](../findings.md#on-an-r9700-qwen36-35b-a3b-answered-as-accurately-with-thinking-off-as-on-in-three-tasks-with-5-to-29-times-fewer-output-tokens)).
 - **A catalog model's sampling** comes from its card, which [catalog-inputs.json](../../.github/scripts/catalog-inputs.json) links.
 

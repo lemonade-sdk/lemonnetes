@@ -64,12 +64,7 @@ pub fn gpu_memory_mib(sysfs: &Path) -> Option<u64> {
                     fs::read_to_string(bank.ok()?.path().join("properties"))
                         .ok()?
                         .lines()
-                        .find_map(|line| {
-                            line.strip_prefix("size_in_bytes ")?
-                                .trim()
-                                .parse::<u64>()
-                                .ok()
-                        })
+                        .find_map(|line| line.strip_prefix("size_in_bytes ")?.trim().parse::<u64>().ok())
                 })
                 .sum();
             (bytes > 0).then_some(bytes >> 20)
@@ -192,11 +187,9 @@ pub fn parse_lemonade(text: &str) -> Result<Lemonade, String> {
             }),
             "memory" => {
                 let mut words = rest.split(' ');
-                let (Some(name), Some(counter), Some(Ok(bytes))) = (
-                    words.next(),
-                    words.next(),
-                    words.next().map(str::parse::<u64>),
-                ) else {
+                let (Some(name), Some(counter), Some(Ok(bytes))) =
+                    (words.next(), words.next(), words.next().map(str::parse::<u64>))
+                else {
                     continue;
                 };
                 let Some(card) = cards.iter_mut().find(|c| c.name == name) else {
@@ -222,10 +215,8 @@ pub fn parse_lemonade(text: &str) -> Result<Lemonade, String> {
         }
     }
     let unanswered = "Lemonade's API didn't answer in its pod";
-    let models: Models =
-        serde_json::from_str(models.ok_or(unanswered)?).map_err(|_| unanswered.to_owned())?;
-    let health: Health =
-        serde_json::from_str(health.ok_or(unanswered)?).map_err(|_| unanswered.to_owned())?;
+    let models: Models = serde_json::from_str(models.ok_or(unanswered)?).map_err(|_| unanswered.to_owned())?;
+    let health: Health = serde_json::from_str(health.ok_or(unanswered)?).map_err(|_| unanswered.to_owned())?;
     let name = |model: &Value, field: &str| {
         model
             .get(field)
@@ -243,9 +234,7 @@ pub fn parse_lemonade(text: &str) -> Result<Lemonade, String> {
             continue;
         };
         let options = model.get("recipe_options");
-        let total = options
-            .and_then(|o| o.get("ctx_size"))
-            .and_then(Value::as_u64);
+        let total = options.and_then(|o| o.get("ctx_size")).and_then(Value::as_u64);
         let args = options
             .and_then(|o| o.get("llamacpp_args"))
             .and_then(Value::as_str)
@@ -253,14 +242,7 @@ pub fn parse_lemonade(text: &str) -> Result<Lemonade, String> {
         let slots = crate::cmd::models::llama_server_slots(args);
         let context = total.map(|total| total / slots.filter(|s| *s > 0).unwrap_or(1));
         let loaded = loaded.contains(&id);
-        engines.insert(
-            id,
-            Registered {
-                context,
-                slots,
-                loaded,
-            },
-        );
+        engines.insert(id, Registered { context, slots, loaded });
     }
     Ok(Lemonade { cards, engines })
 }
@@ -319,21 +301,16 @@ pub fn parse_node_exporter(text: &str) -> Vec<Card> {
 /// Each sample of `family` in Prometheus's text `text`, as its labels and its value.
 fn samples<'a>(text: &'a str, family: &'a str) -> impl Iterator<Item = (&'a str, &'a str)> {
     text.lines().filter_map(move |line| {
-        let (labels, value) = line
-            .strip_prefix(family)?
-            .strip_prefix('{')?
-            .split_once("} ")?;
+        let (labels, value) = line.strip_prefix(family)?.strip_prefix('{')?.split_once("} ")?;
         Some((labels, value.trim()))
     })
 }
 
 /// The value of the label `name` among a sample's `labels`.
 fn label<'a>(labels: &'a str, name: &str) -> Option<&'a str> {
-    labels.split(',').find_map(|pair| {
-        pair.strip_prefix(name)?
-            .strip_prefix("=\"")?
-            .strip_suffix('"')
-    })
+    labels
+        .split(',')
+        .find_map(|pair| pair.strip_prefix(name)?.strip_prefix("=\"")?.strip_suffix('"'))
 }
 
 /// Each engine's slots, requests, and longest wait, from the gateway's metrics `text`, one pod's or
@@ -388,8 +365,7 @@ pub fn parse_lemonade_metrics(text: &str) -> (BTreeMap<String, Speed>, BTreeMap<
     ];
     for (family, first_token) in families {
         for (labels, value) in samples(text, family) {
-            let (Some(engine), Ok(value)) = (label(labels, "model_name"), value.parse::<f64>())
-            else {
+            let (Some(engine), Ok(value)) = (label(labels, "model_name"), value.parse::<f64>()) else {
                 continue;
             };
             let speed = speeds.entry(engine.to_owned()).or_default();
@@ -401,12 +377,7 @@ pub fn parse_lemonade_metrics(text: &str) -> (BTreeMap<String, Speed>, BTreeMap<
         }
     }
     let busy = samples(text, "lemonade_gpu_usage_percent")
-        .filter_map(|(labels, value)| {
-            Some((
-                label(labels, "engine_service")?.to_owned(),
-                value.parse().ok()?,
-            ))
-        })
+        .filter_map(|(labels, value)| Some((label(labels, "engine_service")?.to_owned(), value.parse().ok()?)))
         .collect();
     (speeds, busy)
 }
@@ -430,9 +401,9 @@ pub async fn lemonades(
         let Some(node) = pod.spec.as_ref().and_then(|s| s.node_name.clone()) else {
             continue;
         };
-        let older = newest.get(&node).is_some_and(|kept| {
-            kept.metadata.creation_timestamp >= pod.metadata.creation_timestamp
-        });
+        let older = newest
+            .get(&node)
+            .is_some_and(|kept| kept.metadata.creation_timestamp >= pod.metadata.creation_timestamp);
         if !older {
             newest.insert(node, pod);
         }
@@ -468,39 +439,22 @@ pub async fn node_exporter(client: Client, node: &str) -> Result<Vec<Card>, Stri
         .find_map(|p| u16::try_from(p.container_port).ok())
         .unwrap_or(9100);
     let name = pod.metadata.name.clone().unwrap_or_default();
-    let text = get(
-        &Api::namespaced(client, &namespace),
-        &name,
-        port,
-        "/metrics",
-    )
-    .await?;
+    let text = get(&Api::namespaced(client, &namespace), &name, port, "/metrics").await?;
     Ok(parse_node_exporter(&text))
 }
 
 /// Each engine's slots, requests, and longest wait, from every running gateway pod's metrics: a
 /// rollout runs the new pod beside the old one while it drains.
-pub async fn queues(
-    client: Client,
-    settings: &Settings,
-) -> Result<BTreeMap<String, Queue>, String> {
+pub async fn queues(client: Client, settings: &Settings) -> Result<BTreeMap<String, Queue>, String> {
     let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
     let running = gateway_pods(&pods, settings).await?;
-    let texts = futures::future::try_join_all(
-        running
-            .iter()
-            .map(|pod| get(&pods, pod, GATEWAY_METRICS, "/metrics")),
-    )
-    .await?;
+    let texts =
+        futures::future::try_join_all(running.iter().map(|pod| get(&pods, pod, GATEWAY_METRICS, "/metrics"))).await?;
     Ok(parse_queues(&texts.join("\n")))
 }
 
 /// The answer at `path` on a running gateway pod's metrics port.
-pub async fn gateway_metrics(
-    client: Client,
-    settings: &Settings,
-    path: &str,
-) -> Result<String, String> {
+pub async fn gateway_metrics(client: Client, settings: &Settings, path: &str) -> Result<String, String> {
     let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
     let running = gateway_pods(&pods, settings).await?;
     let pod = running.first().ok_or("the gateway isn't running")?;
@@ -517,11 +471,7 @@ async fn gateway_pods(pods: &Api<Pod>, settings: &Settings) -> Result<Vec<String
         )
         .await
         .map_err(|e| format!("listing the gateway's pods: {e}"))?;
-    let running: Vec<String> = listed
-        .items
-        .into_iter()
-        .filter_map(|pod| pod.metadata.name)
-        .collect();
+    let running: Vec<String> = listed.items.into_iter().filter_map(|pod| pod.metadata.name).collect();
     if running.is_empty() {
         return Err("the gateway isn't running".to_owned());
     }
@@ -535,10 +485,7 @@ async fn exec(pods: &Api<Pod>, pod: &str, script: &str) -> Result<String, String
             .exec(
                 pod,
                 ["sh", "-c", script],
-                &AttachParams::default()
-                    .container("lemonade")
-                    .stdin(false)
-                    .stderr(false),
+                &AttachParams::default().container("lemonade").stdin(false).stderr(false),
             )
             .await
             .map_err(|e| match e {
@@ -607,8 +554,7 @@ mod tests {
 
     #[test]
     fn a_strix_halos_lemonade_gives_its_gtt_and_each_engines_context_slots_and_load() {
-        let lemonade =
-            parse_lemonade(include_str!("../../tests/fixtures/lemonade-strix-halo.txt")).unwrap();
+        let lemonade = parse_lemonade(include_str!("../../tests/fixtures/lemonade-strix-halo.txt")).unwrap();
         assert_eq!(
             lemonade.cards,
             [Card {
@@ -664,10 +610,7 @@ mod tests {
             "models {\"data\": [{\"id\": \"user.lemonade-finance-1\", \"recipe_options\": {\"ctx_size\": 16384, \"llamacpp_args\": \"--cache-ram 0 --parallel 2 -np 4\"}}]}\nhealth {\"all_models_loaded\": []}\n",
         )
         .unwrap();
-        assert_eq!(
-            both.engines.get("lemonade-finance-1").and_then(|e| e.slots),
-            Some(4)
-        );
+        assert_eq!(both.engines.get("lemonade-finance-1").and_then(|e| e.slots), Some(4));
         let quoted = parse_lemonade(
             r#"models {"data": [{"id": "user.lemonade-finance-1", "recipe_options": {"ctx_size": 16384, "llamacpp_args": "--cache-ram 0 \"--parallel\"  2"}}]}
 health {"all_models_loaded": []}
@@ -690,12 +633,8 @@ health {"all_models_loaded": []}
 
     #[test]
     fn node_exporter_gives_an_r9700s_vram_and_gtt() {
-        let cards =
-            parse_node_exporter(include_str!("../../tests/fixtures/node-exporter-r9700.txt"));
-        assert_eq!(
-            Memory(&cards).to_string(),
-            "VRAM 0.8/31.9 GiB, GTT 0.0/62.8 GiB"
-        );
+        let cards = parse_node_exporter(include_str!("../../tests/fixtures/node-exporter-r9700.txt"));
+        assert_eq!(Memory(&cards).to_string(), "VRAM 0.8/31.9 GiB, GTT 0.0/62.8 GiB");
         let two = [
             Card {
                 name: "card0".to_owned(),
@@ -741,9 +680,7 @@ health {"all_models_loaded": []}
 
     #[test]
     fn lemonade_s_relayed_metrics_give_each_engine_s_speed_and_each_lemonade_s_gpu_use() {
-        let (speeds, busy) = parse_lemonade_metrics(include_str!(
-            "../../tests/fixtures/gateway-lemonade-metrics.txt"
-        ));
+        let (speeds, busy) = parse_lemonade_metrics(include_str!("../../tests/fixtures/gateway-lemonade-metrics.txt"));
         assert_eq!(
             speeds,
             BTreeMap::from([(
@@ -754,21 +691,13 @@ health {"all_models_loaded": []}
                 }
             )])
         );
-        assert_eq!(
-            busy,
-            BTreeMap::from([("lemonade-lemonade".to_owned(), 0.0)])
-        );
+        assert_eq!(busy, BTreeMap::from([("lemonade-lemonade".to_owned(), 0.0)]));
     }
 
     #[test]
     fn gpu_memory_is_what_kfd_reports_for_the_smallest_gpu() {
-        let sysfs = |host: &str| {
-            gpu_memory_mib(
-                &Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("tests/fixtures")
-                    .join(host),
-            )
-        };
+        let sysfs =
+            |host: &str| gpu_memory_mib(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(host));
         // sysfs-strix-halo is a Strix Halo's own KFD files, on Linux 7.0; sysfs-r9700 has the VRAM of the
         // node-exporter-r9700.txt capture. The others are synthetic, by amdgpu_amdkfd.c's rule.
         assert_eq!(sysfs("sysfs-strix-halo"), Some(64_042));

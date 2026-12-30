@@ -61,13 +61,9 @@ def test_a_pin_one_character_off_is_refused():
 
 
 def test_another_size_or_commit_is_refused():
-    assert "bytes" in catalog_pins.Pin(**vars(GGUF) | {"size": GGUF.size + 1}).refusal(
-        GGUF_HEADERS, unread
-    )
+    assert "bytes" in catalog_pins.Pin(**vars(GGUF) | {"size": GGUF.size + 1}).refusal(GGUF_HEADERS, unread)
     other = "0" * 40
-    assert "commit" in catalog_pins.Pin(**vars(GGUF) | {"revision": other}).refusal(
-        GGUF_HEADERS, unread
-    )
+    assert "commit" in catalog_pins.Pin(**vars(GGUF) | {"revision": other}).refusal(GGUF_HEADERS, unread)
 
 
 def test_a_file_outside_lfs_is_checked_by_its_bytes_not_its_git_sha1():
@@ -83,9 +79,7 @@ def test_a_file_in_lfs_recorded_as_small_is_refused_by_its_headers_unread():
 def test_a_file_outside_lfs_past_the_read_limit_is_refused(tmp_path):
     big = tmp_path / "index.json"
     big.write_bytes(b" " * (2 * catalog_pins.MAX_READ))
-    _, body = catalog_pins.HuggingFace().answer(
-        big.as_uri(), "GET", True, catalog_pins.MAX_READ + 1
-    )
+    _, body = catalog_pins.HuggingFace().answer(big.as_uri(), "GET", True, catalog_pins.MAX_READ + 1)
     assert len(body) == catalog_pins.MAX_READ + 1
     assert "over" in INDEX.refusal(INDEX_HEADERS, lambda: body)
 
@@ -124,6 +118,4 @@ def test_a_new_sha256_under_an_old_name_needs_a_line_with_its_reason():
     assert catalog_pins.reuploads(changed, f"{new} {new.sha256}\n") == [(GGUF, new)]
     allowed = f"# reuploads\n{new} {new.sha256} unsloth fixed the chat template\n"
     assert catalog_pins.reuploads(changed, allowed) == []
-    assert catalog_pins.reuploads(changed, f"{new} {GGUF.sha256} why\n") == [
-        (GGUF, new)
-    ]
+    assert catalog_pins.reuploads(changed, f"{new} {GGUF.sha256} why\n") == [(GGUF, new)]

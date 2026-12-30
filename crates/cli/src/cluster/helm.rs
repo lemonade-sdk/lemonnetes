@@ -89,11 +89,7 @@ pub fn fetch_helm(path: &Path) -> Result<(), String> {
             )
         })?;
     let dir = path.parent().ok_or("no directory for Helm")?;
-    let fetch = format!(
-        "{}-{}",
-        std::process::id(),
-        FETCHES.fetch_add(1, Ordering::Relaxed)
-    );
+    let fetch = format!("{}-{}", std::process::id(), FETCHES.fetch_add(1, Ordering::Relaxed));
     let downloaded = dir.join(format!("{archive}.{fetch}"));
     let url = format!("https://get.helm.sh/helm-{HELM_VERSION}-{archive}");
     let offline = format!(
@@ -176,8 +172,7 @@ pub fn check_release(settings: &Settings, k3s_here: Option<&Path>) -> Result<(),
             Err(e) if e.contains("release: not found") => return Ok(()),
             Err(e) => return Err(e),
         };
-        let status: Value =
-            serde_json::from_str(&status).map_err(|e| format!("helm status: {e}"))?;
+        let status: Value = serde_json::from_str(&status).map_err(|e| format!("helm status: {e}"))?;
         let state = status
             .pointer("/info/status")
             .and_then(Value::as_str)
@@ -271,11 +266,7 @@ pub fn helm_output(settings: &Settings, args: &[&str]) -> Result<String, String>
 }
 
 /// Helm with `args`, on the cluster `settings` names, in `namespace`.
-pub fn helm(
-    settings: &Settings,
-    args: impl IntoIterator<Item = impl Into<String>>,
-    namespace: &str,
-) -> Run {
+pub fn helm(settings: &Settings, args: impl IntoIterator<Item = impl Into<String>>, namespace: &str) -> Run {
     let in_namespace = Settings {
         namespace: namespace.to_owned(),
         ..settings.clone()
@@ -308,10 +299,7 @@ mod tests {
         let dir = cache("fetched");
         let path = helm_path(&dir);
         fetch_helm(&path).unwrap();
-        let shown = Command::new(&path)
-            .args(["version", "--short"])
-            .output()
-            .unwrap();
+        let shown = Command::new(&path).args(["version", "--short"]).output().unwrap();
         let left: Vec<_> = fs::read_dir(path.parent().unwrap())
             .unwrap()
             .map(|entry| entry.unwrap().file_name())
@@ -341,8 +329,7 @@ mod tests {
     fn a_helm_put_in_place_runs_with_no_download() {
         use std::os::unix::fs::PermissionsExt;
         let dir = cache("placed");
-        let settings =
-            crate::test_support::settings(Flags::default(), dir.join("config"), dir.clone());
+        let settings = crate::test_support::settings(Flags::default(), dir.join("config"), dir.clone());
         fs::create_dir_all(settings.helm.parent().unwrap()).unwrap();
         let said = {
             let _fork = crate::test_support::FORK.lock().unwrap();

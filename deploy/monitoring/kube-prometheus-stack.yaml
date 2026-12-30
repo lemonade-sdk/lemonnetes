@@ -213,7 +213,7 @@ kube-state-metrics:
             labelsFromPath:
               namespace: [metadata, namespace]
               modeldeployment: [metadata, name]
-              node: [spec, node]
+              node: [spec, nodeName]
             metrics:
               - name: condition
                 help: Each condition control sets on a ModelDeployment, Accepted and Ready, with its reason, at 1 when True.

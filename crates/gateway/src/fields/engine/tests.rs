@@ -21,10 +21,7 @@ fn a_reasoning_effort_turns_an_optional_models_thinking_on_with_its_cards_sampli
     assert_eq!(sent_switching(ChatCompletions, &chat), want);
     let responses = json!({"model": "m", "input": "hi", "reasoning": {"effort": "low"}});
     let sent = sent_switching(Responses, &responses);
-    assert_eq!(
-        sent["chat_template_kwargs"],
-        json!({"enable_thinking": true})
-    );
+    assert_eq!(sent["chat_template_kwargs"], json!({"enable_thinking": true}));
     assert_eq!(sent["temperature"], 1.0);
 }
 
@@ -85,7 +82,8 @@ fn the_mode_is_the_one_lemonade_and_llama_server_will_use_and_gets_that_modes_sa
         r#"{"model": "m", "input": "hi", "reasoning": {"effort": "none"}, "chat_template_kwargs": {"enable_thinking": true}}"#,
     );
     // Lemonade takes enable_thinking over thinking, and turns nothing on for either.
-    let on = json!({"model": "m", "messages": [], "enable_thinking": true, "thinking": false, "reasoning_effort": "high"});
+    let on =
+        json!({"model": "m", "messages": [], "enable_thinking": true, "thinking": false, "reasoning_effort": "high"});
     assert_eq!(sent_switching(ChatCompletions, &on)["temperature"], 1.0);
 }
 
@@ -94,10 +92,7 @@ fn requests_that_ask_for_no_mode_and_other_models_go_on_as_they_came() {
     let plain = json!({"model": "m", "messages": [], "reasoning_effort": "high"});
     assert_eq!(sent(ChatCompletions, &plain), for_the_engine(&plain));
     let unasked = json!({"model": "m", "messages": []});
-    assert_eq!(
-        sent_switching(ChatCompletions, &unasked),
-        for_the_engine(&unasked)
-    );
+    assert_eq!(sent_switching(ChatCompletions, &unasked), for_the_engine(&unasked));
     for messages in [
         json!({"model": "m", "messages": [], "max_tokens": 8, "thinking": {"type": "enabled", "budget_tokens": 1024}}),
         // Lemonade drops a Messages request's chat template arguments, so its engine's own mode stands.

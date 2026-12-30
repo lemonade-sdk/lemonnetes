@@ -16,8 +16,7 @@ kind: Job
 metadata:
   name: {{ .Release.Name }}-{{ ternary "stop" "start" (eq $replicas 0) }}
   labels:
-    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "scale") | nindent 4 }}
   annotations:
     {{- /* Where an install downloads first, it runs before Lemonade exists, so only an upgrade or a rollback stops it. */}}
     helm.sh/hook: {{ ternary (ternary "pre-upgrade,pre-rollback" "post-install,pre-upgrade,pre-rollback" (eq (include "l8s.downloadsFirst" .) "true")) "post-install,post-rollback" (eq $replicas 0) }}
@@ -31,7 +30,7 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "l8s.scaleSelectorLabels" . | nindent 8 }}
+        {{- include "l8s.podLabels" (list . "scale") | nindent 8 }}
     spec:
       restartPolicy: Never
       serviceAccountName: {{ .Release.Name }}-scale
@@ -80,8 +79,7 @@ kind: ServiceAccount
 metadata:
   name: {{ .Release.Name }}-scale
   labels:
-    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "scale") | nindent 4 }}
   annotations:
     helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-20"
@@ -93,8 +91,7 @@ kind: Role
 metadata:
   name: {{ .Release.Name }}-scale
   labels:
-    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "scale") | nindent 4 }}
   annotations:
     helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-20"
@@ -121,8 +118,7 @@ kind: RoleBinding
 metadata:
   name: {{ .Release.Name }}-scale
   labels:
-    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "scale") | nindent 4 }}
   annotations:
     helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-20"
@@ -142,8 +138,7 @@ kind: NetworkPolicy
 metadata:
   name: {{ .Release.Name }}-scale
   labels:
-    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "scale") | nindent 4 }}
   annotations:
     helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-20"
@@ -152,7 +147,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      {{- include "l8s.scaleSelectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "scale") | nindent 6 }}
   policyTypes:
     - Ingress
     - Egress

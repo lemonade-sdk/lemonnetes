@@ -39,9 +39,6 @@ fn l8s_runs_the_helm_l8s_helm_names_by_its_path_or_on_path_and_fetches_none() {
                 && stderr.contains("Error: "),
             "{helm}: {stderr}"
         );
-        assert!(
-            !fetched,
-            "l8s fetched its pinned Helm though L8S_HELM names {helm}"
-        );
+        assert!(!fetched, "l8s fetched its pinned Helm though L8S_HELM names {helm}");
     }
 }

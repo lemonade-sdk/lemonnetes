@@ -22,12 +22,12 @@ Turn on the gateway's shared tools, served as MCP at `/mcp`, and add them to Cla
    sed "s#image: $image\$#&@$digest#" sandbox-with-extensions.yaml > agent-sandbox.yaml
    kubectl apply --server-side -f agent-sandbox.yaml
    kubectl -n agent-sandbox-system patch deploy agent-sandbox-controller -p '{"spec":{"template":{"spec":{"securityContext":{"runAsNonRoot":true,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"agent-sandbox-controller","securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}}}'
-   kubectl -n agent-sandbox-system create configmap agent-sandbox-config --from-literal=allowed-label-domains=l8s.lemonade-server.ai
-   kubectl label namespace agent-sandbox-system l8s.lemonade-server.ai/on-server=true
+   kubectl -n agent-sandbox-system create configmap agent-sandbox-config --from-literal=allowed-label-domains=l8s.lemonade-server.ai --dry-run=client -o yaml | kubectl apply -f -
+   kubectl label namespace agent-sandbox-system l8s.lemonade-server.ai/on-server=true --overwrite
    kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
    ```
 
-   The patch lets the controller start under restricted Pod Security, as `l8s install`'s K3s enforces. The ConfigMap lets the code runner label each sandbox's pod; without it, each call fails after a minute. The label keeps the controller on the K3s server of [several hosts](several-hosts.md). Installed before the chart, restart the controller again after the chart's install. Sandboxes need Linux 6.3 or later and containerd 2.0 or later, for [user namespaces](agents-with-coder.md#run-the-demo). On kind and minikube, also mount a whole sysfs on each node, as `deploy/coder/demo.sh` does.
+   The patch lets the controller start under restricted Pod Security, as `l8s install`'s K3s enforces. The ConfigMap lets the code runner label each sandbox's pod; without it, each call fails after a minute. The label keeps the controller on the K3s server of [several hosts](several-hosts.md). Installed before the chart, restart the controller again after the chart's install. The steps run again over an existing install. Sandboxes need Linux 6.3 or later and containerd 2.0 or later, for [user namespaces](agents-with-coder.md#run-the-demo). On kind and minikube, also mount a whole sysfs on each node, as `deploy/coder/demo.sh` does.
 
 2. Turn tools on, with the tags whose data the code runner may receive; without tags, it serves only keys with no tags. Save this as `tools.yaml`, and install with it:
 
@@ -92,10 +92,10 @@ apiVersion: l8s.lemonade-server.ai/v1alpha1
 kind: Tool
 metadata: {name: notes}
 spec:
-  server: {service: {name: notes}, port: 8000, path: /mcp}
+  server: {serviceName: notes, port: 8000, path: /mcp}
   capabilities: {internet: false}
   approvedFor: [finance]
-  isolation: perCall
+  isolation: PerCall
   tools:
     - name: search_notes
       description: Searches finance's notes by keyword.
@@ -110,4 +110,4 @@ Its tools appear as `notes_<tool>`.
 
 - **`tools`** names the server's tools the Tool approves. agentgateway lists and calls no other, so a tool the server adds or renames stays hidden until a new Tool names it.
 - **Each tool's `description` and `inputSchema`** replace the server's own, so a server can't rewrite what an approved tool says; agentgateway also drops the instructions a server sends when a session starts. State the schema the server takes, as its `tools/list` shows it. Both can change in place.
-- **`internet` and `isolation`** are your claims; nothing checks them. A tool with `internet: true` serves only keys with no tags, and Kubernetes refuses `isolation: perLabel` unless `internet: true`. A server that keeps anything between calls, declared `perCall`, carries one label's data into another's answers.
+- **`internet` and `isolation`** are your claims; nothing checks them. A tool with `internet: true` serves only keys with no tags, and Kubernetes refuses `isolation: PerLabel` unless `internet: true`. A server that keeps anything between calls, declared `PerCall`, carries one label's data into another's answers.

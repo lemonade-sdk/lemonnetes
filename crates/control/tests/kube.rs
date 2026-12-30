@@ -24,9 +24,7 @@ use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ManagedFieldsEntry, Time};
 use k8s_openapi::jiff::{SignedDuration, Timestamp};
-use kube::api::{
-    ApiResource, DeleteParams, DynamicObject, ListParams, Patch, PatchParams, PostParams,
-};
+use kube::api::{ApiResource, DeleteParams, DynamicObject, ListParams, Patch, PatchParams, PostParams};
 use kube::config::{KubeConfigOptions, Kubeconfig};
 use kube::core::GroupVersionKind;
 use kube::discovery::{self, Scope};
@@ -60,19 +58,13 @@ const RBAC: &[&str] = &[
     "ClusterRoleBinding",
 ];
 /// The chart's admission policies, which limit what those rights allow.
-const ADMISSION: &[&str] = &[
-    "ValidatingAdmissionPolicy",
-    "ValidatingAdmissionPolicyBinding",
-];
+const ADMISSION: &[&str] = &["ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"];
 /// Control's `ServiceAccount`, the gateway's, in a release named `l8s`.
 const CONTROL_ACCOUNT: &str = "l8s-gateway";
 /// The group the chart lets create sessions, and no one else.
 const OPERATORS: &str = "l8s:operators";
 const READY_GATE: &str = "l8s.lemonade-server.ai/test-ready";
-const READY: [(&str, &str, &str); 2] = [
-    ("Accepted", "True", "Applied"),
-    ("Ready", "True", "EngineReady"),
-];
+const READY: [(&str, &str, &str); 2] = [("Accepted", "True", "Applied"), ("Ready", "True", "EngineReady")];
 
 /// A client for the test cluster, the CRDs installed, a fresh namespace and a Ready node.
 struct Cluster {
@@ -83,14 +75,10 @@ struct Cluster {
 }
 
 async fn test_config() -> Config {
-    let path = std::env::var("L8S_KUBECONFIG")
-        .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
-    Config::from_custom_kubeconfig(
-        Kubeconfig::read_from(&path).unwrap(),
-        &KubeConfigOptions::default(),
-    )
-    .await
-    .unwrap()
+    let path = std::env::var("L8S_KUBECONFIG").expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+    Config::from_custom_kubeconfig(Kubeconfig::read_from(&path).unwrap(), &KubeConfigOptions::default())
+        .await
+        .unwrap()
 }
 
 /// `config`, acting as `user`, in `groups`.
@@ -103,10 +91,7 @@ fn impersonating(mut config: Config, user: &str, groups: &[&str]) -> Config {
 
 /// Polls `decide` until `wanted` holds of what it returns: a Session made outside control
 /// reaches its cache a moment later.
-async fn until_decided<T: std::fmt::Debug>(
-    decide: impl Fn() -> T,
-    wanted: impl Fn(&T) -> bool,
-) -> T {
+async fn until_decided<T: std::fmt::Debug>(decide: impl Fn() -> T, wanted: impl Fn(&T) -> bool) -> T {
     let deadline = Instant::now() + SYNC_TIMEOUT;
     loop {
         let decided = decide();
@@ -133,8 +118,7 @@ impl Cluster {
             )
             .await
             .unwrap();
-            let established =
-                await_condition(crds.clone(), &name, conditions::is_crd_established());
+            let established = await_condition(crds.clone(), &name, conditions::is_crd_established());
             tokio::time::timeout(SYNC_TIMEOUT, established)
                 .await
                 .unwrap_or_else(|_| panic!("{name} not established"))
@@ -207,14 +191,8 @@ impl Cluster {
 
     /// Control watching this namespace as `config` says, once its caches have synced.
     async fn control(&self, config: Config) -> (Control, JoinSet<()>) {
-        let (control, mut running) = Control::start(
-            config,
-            &self.namespace,
-            DEFAULT_MAX_SESSION_LIFETIME,
-            None,
-            None,
-        )
-        .unwrap();
+        let (control, mut running) =
+            Control::start(config, &self.namespace, DEFAULT_MAX_SESSION_LIFETIME, None, None).unwrap();
         tokio::time::timeout(SYNC_TIMEOUT, control.synced())
             .await
             .expect("control's caches never synced");
@@ -257,8 +235,7 @@ impl Cluster {
             "{}",
             String::from_utf8_lossy(&rendered.stderr)
         );
-        let objects: Vec<Value> =
-            serde_saphyr::from_multiple(&String::from_utf8(rendered.stdout).unwrap()).unwrap();
+        let objects: Vec<Value> = serde_saphyr::from_multiple(&String::from_utf8(rendered.stdout).unwrap()).unwrap();
         let mut named = Vec::new();
         for item in objects {
             // Leaves out what the tests don't install, and the sandboxes' namespace's objects.
@@ -271,8 +248,7 @@ impl Cluster {
             }
             let object: DynamicObject = serde_json::from_value(item).unwrap();
             let kind = GroupVersionKind::try_from(object.types.as_ref().unwrap()).unwrap();
-            let (resource, capabilities) =
-                discovery::pinned_kind(&self.client, &kind).await.unwrap();
+            let (resource, capabilities) = discovery::pinned_kind(&self.client, &kind).await.unwrap();
             let api = if capabilities.scope == Scope::Namespaced {
                 Api::namespaced_with(self.client.clone(), &self.namespace, &resource)
             } else {
@@ -345,10 +321,8 @@ impl Cluster {
     /// node behind engine `engine-test`, ready or not as `engine_ready`; users alice (finance,
     /// legal) and bob (finance), returned as created.
     async fn configure(&self, engine_ready: bool) -> [User; 2] {
-        self.create(&model("qwen3", MODEL, &["finance", "legal"]))
-            .await;
-        self.create(&deployment(DEPLOYMENT, &self.node, &["finance"]))
-            .await;
+        self.create(&model("qwen3", MODEL, &["finance", "legal"])).await;
+        self.create(&deployment(DEPLOYMENT, &self.node, &["finance"])).await;
         self.engine(DEPLOYMENT, engine_ready).await;
         [
             self.create(&user("alice", &["finance", "legal"])).await,
@@ -425,13 +399,10 @@ impl Cluster {
                         .eq(routes.as_array().into_iter().flatten())
                 })
         };
-        tokio::time::timeout(
-            within,
-            await_condition(self.api(), "l8s-agentgateway", configured),
-        )
-        .await
-        .unwrap_or_else(|_| panic!("agentgateway's configuration never had {routes}"))
-        .unwrap();
+        tokio::time::timeout(within, await_condition(self.api(), "l8s-agentgateway", configured))
+            .await
+            .unwrap_or_else(|_| panic!("agentgateway's configuration never had {routes}"))
+            .unwrap();
     }
 
     /// Waits until `session` is deleted, by its UID; `what` says what didn't happen otherwise.
@@ -450,9 +421,7 @@ impl Cluster {
     /// Session's owner for a while, and then delete the Session rather than orphan it.
     async fn until_collector_tracks_sessions(&self) {
         let owner = self.create(&user("collector-probe", &[])).await;
-        let probe = self
-            .create(&common::session("key-collector-probe", &owner, &[]))
-            .await;
+        let probe = self.create(&common::session("key-collector-probe", &owner, &[])).await;
         self.api::<User>()
             .delete("collector-probe", &DeleteParams::background())
             .await
@@ -472,17 +441,14 @@ impl Cluster {
     /// `owner`, since a binding, like a Role, takes effect a moment after it's created. Returns
     /// the refusal.
     async fn until_admission_refuses(&self, config: Config, owner: &User) -> (u16, String) {
-        let sessions =
-            Api::<Session>::namespaced(Client::try_from(config).unwrap(), &self.namespace);
+        let sessions = Api::<Session>::namespaced(Client::try_from(config).unwrap(), &self.namespace);
         let mut minted = self.here(&common::session("key-minted", owner, &["finance"]));
         minted.metadata.name = None;
         minted.metadata.generate_name = Some("minted-".to_owned());
         let deadline = Instant::now() + SYNC_TIMEOUT;
         loop {
             match sessions.create(&PostParams::default(), &minted).await {
-                Err(kube::Error::Api(status))
-                    if status.message.contains("ValidatingAdmissionPolicy") =>
-                {
+                Err(kube::Error::Api(status)) if status.message.contains("ValidatingAdmissionPolicy") => {
                     return (status.code, status.message);
                 }
                 Err(kube::Error::Api(status)) if status.code == 403 => {}
@@ -494,10 +460,7 @@ impl Cluster {
                     .unwrap(),
                 Err(other) => panic!("{other:?}"),
             }
-            assert!(
-                Instant::now() < deadline,
-                "the admission policy never took effect"
-            );
+            assert!(Instant::now() < deadline, "the admission policy never took effect");
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
     }
@@ -522,9 +485,7 @@ impl Relay {
     async fn to(cluster: &Cluster) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let mut config = cluster.config.clone();
-        config.cluster_url = format!("https://{}", listener.local_addr().unwrap())
-            .parse()
-            .unwrap();
+        config.cluster_url = format!("https://{}", listener.local_addr().unwrap()).parse().unwrap();
         let upstream = cluster.config.cluster_url.authority().unwrap().to_string();
         let (mode, _) = watch::channel(Self::FORWARDING);
         let mut running = JoinSet::new();
@@ -591,47 +552,55 @@ enum Change<'a> {
 
 #[tokio::test]
 #[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
+async fn an_apply_that_empties_a_users_clearance_leaves_it_empty() {
+    let cluster = Cluster::connect().await;
+    let user = |clearance: Value| {
+        json!({"apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": "User", "metadata": {"name": "dee"},
+            "spec": {"clearance": clearance}})
+    };
+    let api: Api<User> = cluster.api();
+    // Server-side apply removes a list whose applied value is empty.
+    for clearance in [json!(["finance"]), json!([])] {
+        api.patch(
+            "dee",
+            &PatchParams::apply("l8s").force(),
+            &Patch::Apply(user(clearance)),
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(api.get("dee").await.unwrap().spec.clearance, Vec::<String>::new());
+}
+
+#[tokio::test]
+#[ignore = "needs a Kubernetes API server (L8S_KUBECONFIG)"]
 #[expect(clippy::too_many_lines, reason = "one change a row")]
 async fn the_api_server_admits_only_what_the_crds_allow() {
     use Change::{Create, Merge};
     let cluster = Cluster::connect().await;
     let bob = cluster.create(&user("bob", &["finance"])).await;
     let key = String::from(key_hash("key-b"));
+    cluster.create(&common::session("key-b", &bob, &["finance"])).await;
+    cluster.create(&model("qwen3", MODEL, &["legal", "finance"])).await;
     cluster
-        .create(&common::session("key-b", &bob, &["finance"]))
-        .await;
-    cluster
-        .create(&model("qwen3", MODEL, &["legal", "finance"]))
-        .await;
-    cluster
-        .create(&deployment(
-            DEPLOYMENT,
-            &cluster.node,
-            &["legal", "finance"],
-        ))
+        .create(&deployment(DEPLOYMENT, &cluster.node, &["legal", "finance"]))
         .await;
     let object = |kind: &str, name: &str, spec: Value| json!({"apiVersion": "l8s.lemonade-server.ai/v1alpha1", "kind": kind, "metadata": {"name": name}, "spec": spec});
     let pinned = "ab".repeat(32);
-    let checkpoint = |file: &str, sha256: &str| json!({"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {file: sha256}});
-    let main = json!({"main": checkpoint("Qwen3-0.6B-Q4_0.gguf", &pinned)});
+    let checkpoint = |role: &str, file: &str, sha256: &str| json!({"role": role, "checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {file: sha256}});
+    let main = json!([checkpoint("main", "Qwen3-0.6B-Q4_0.gguf", &pinned)]);
     let a_model = |checkpoints: Value, more: Value| {
         let mut spec = json!({"name": MODEL, "recipe": "llamacpp", "checkpoints": checkpoints, "approvedFor": []});
-        spec.as_object_mut()
-            .unwrap()
-            .extend(more.as_object().unwrap().clone());
+        spec.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
         Create(object("Model", "refused", spec))
     };
-    let mut unserved =
-        serde_json::to_value(cluster.here(&deployment("unserved", &cluster.node, &[]))).unwrap();
-    unserved["spec"]
-        .as_object_mut()
-        .unwrap()
-        .remove("engineService");
+    let mut unserved = serde_json::to_value(cluster.here(&deployment("unserved", &cluster.node, &[]))).unwrap();
+    unserved["spec"].as_object_mut().unwrap().remove("engineServiceName");
     let runner = json!({
-        "server": {"service": {"name": "runner"}, "port": 8080},
+        "server": {"serviceName": "runner", "port": 8080},
         "capabilities": {"internet": false},
         "approvedFor": ["finance"],
-        "isolation": "perCall",
+        "isolation": "PerCall",
         "tools": [{"name": "run", "description": "Runs code.", "inputSchema": {"type": "object"}}],
     });
     let a_tool = |field: &str, value: Value| {
@@ -643,8 +612,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         }
         Create(object("Tool", "refused", spec))
     };
-    let run =
-        |description: String| json!({"name": "run", "description": description, "inputSchema": {}});
+    let run = |description: String| json!({"name": "run", "description": description, "inputSchema": {}});
     let tools = |tools: Value| json!({"spec": {"tools": tools}});
     let user_kind = ApiResource::erase::<User>(&());
     let session_kind = ApiResource::erase::<Session>(&());
@@ -656,21 +624,13 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
     let rows = vec![
         (
             &user_kind,
-            Create(object(
-                "User",
-                "mallory",
-                json!({"clearance": ["top secret"]}),
-            )),
+            Create(object("User", "mallory", json!({"clearance": ["top secret"]}))),
             "spec.clearance[0]",
             None,
         ),
         (
             &user_kind,
-            Create(object(
-                "User",
-                "dee",
-                json!({"clearance": ["finance", "finance"]}),
-            )),
+            Create(object("User", "dee", json!({"clearance": ["finance", "finance"]}))),
             "Duplicate value",
             None,
         ),
@@ -682,53 +642,44 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         ),
         (
             &session_kind,
-            Merge(&key, json!({"spec": {"expiresAt": "2099-01-01T00:00:00Z"}})),
+            Merge(&key, json!({"spec": {"expirationTime": "2099-01-01T00:00:00Z"}})),
             "a session never changes",
             None,
         ),
         (
             &deployment_kind,
             Create(unserved),
-            "spec.engineService: Required value",
+            "spec.engineServiceName: Required value",
             None,
         ),
         (
             &deployment_kind,
-            Merge(DEPLOYMENT, json!({"spec": {"node": "elsewhere"}})),
+            Merge(DEPLOYMENT, json!({"spec": {"nodeName": "elsewhere"}})),
             "a ModelDeployment never changes",
             None,
         ),
         (
             &deployment_kind,
-            Merge(DEPLOYMENT, json!({"spec": {"model": "another"}})),
+            Merge(DEPLOYMENT, json!({"spec": {"modelName": "another"}})),
             "a ModelDeployment never changes",
             None,
         ),
         (
             &deployment_kind,
-            Merge(
-                DEPLOYMENT,
-                json!({"spec": {"engineService": {"name": "elsewhere"}}}),
-            ),
+            Merge(DEPLOYMENT, json!({"spec": {"engineServiceName": "elsewhere"}})),
             "a ModelDeployment never changes",
             None,
         ),
         // Tags are a set: their order is no change, and none repeats.
         (
             &deployment_kind,
-            Merge(
-                DEPLOYMENT,
-                json!({"spec": {"trustedFor": ["finance", "legal"]}}),
-            ),
+            Merge(DEPLOYMENT, json!({"spec": {"trustedFor": ["finance", "legal"]}})),
             "",
             None,
         ),
         (
             &deployment_kind,
-            Merge(
-                DEPLOYMENT,
-                json!({"spec": {"trustedFor": ["finance", "hr"]}}),
-            ),
+            Merge(DEPLOYMENT, json!({"spec": {"trustedFor": ["finance", "hr"]}})),
             "a ModelDeployment never changes",
             None,
         ),
@@ -740,17 +691,44 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         ),
         (
             &deployment_kind,
-            Merge(
-                DEPLOYMENT,
-                json!({"spec": {"trustedFor": ["finance", "finance"]}}),
-            ),
+            Merge(DEPLOYMENT, json!({"spec": {"trustedFor": ["finance", "finance"]}})),
             "Duplicate value",
             None,
         ),
         (
             &model_kind,
+            a_model(json!([checkpoint("main", "Qwen3-0.6B-Q4_0.gguf", "latest")]), json!({})),
+            "should match",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(json!([checkpoint("main", "../secrets.gguf", &pinned)]), json!({})),
+            "no part of it is . or starts with ..",
+            None,
+        ),
+        (
+            &model_kind,
             a_model(
-                json!({"main": checkpoint("Qwen3-0.6B-Q4_0.gguf", "latest")}),
+                json!([{"role": "main", "checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {}}]),
+                json!({}),
+            ),
+            "files",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(json!([checkpoint("mmproj", "mmproj.gguf", &pinned)]), json!({})),
+            "every model has a main checkpoint",
+            None,
+        ),
+        (
+            &model_kind,
+            a_model(
+                json!([
+                    checkpoint("main", "a.gguf", &pinned),
+                    checkpoint("Main-2", "b.gguf", &pinned)
+                ]),
                 json!({}),
             ),
             "should match",
@@ -759,54 +737,24 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         (
             &model_kind,
             a_model(
-                json!({"main": checkpoint("../secrets.gguf", &pinned)}),
+                json!([
+                    checkpoint("main", "a.gguf", &pinned),
+                    checkpoint("main", "b.gguf", &pinned)
+                ]),
                 json!({}),
             ),
-            "no part of it is . or starts with ..",
+            "Duplicate value",
             None,
         ),
         (
             &model_kind,
-            a_model(
-                json!({"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {}}}),
-                json!({}),
-            ),
-            "files",
-            None,
-        ),
-        (
-            &model_kind,
-            a_model(
-                json!({"mmproj": checkpoint("mmproj.gguf", &pinned)}),
-                json!({}),
-            ),
-            "every model has a main checkpoint",
-            None,
-        ),
-        (
-            &model_kind,
-            a_model(
-                json!({"main": checkpoint("a.gguf", &pinned), "Main-2": checkpoint("b.gguf", &pinned)}),
-                json!({}),
-            ),
-            "a role is lowercase letters",
-            None,
-        ),
-        (
-            &model_kind,
-            a_model(
-                main.clone(),
-                json!({"sampling": {"top_k": 5_000_000_000u64}}),
-            ),
+            a_model(main.clone(), json!({"sampling": {"top_k": 5_000_000_000u64}})),
             "must be of type integer with format int32 in spec.sampling.top_k",
             None,
         ),
         (
             &model_kind,
-            a_model(
-                main.clone(),
-                json!({"thinkingSampling": {"top_k": 5_000_000_000u64}}),
-            ),
+            a_model(main.clone(), json!({"thinkingSampling": {"top_k": 5_000_000_000u64}})),
             "must be of type integer with format int32 in spec.thinkingSampling.top_k",
             None,
         ),
@@ -836,10 +784,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         ),
         (
             &model_kind,
-            a_model(
-                main.clone(),
-                json!({"sampling": {"presence_penalty": 1e39}}),
-            ),
+            a_model(main.clone(), json!({"sampling": {"presence_penalty": 1e39}})),
             "spec.sampling.presence_penalty in body should be less than or equal to",
             None,
         ),
@@ -854,7 +799,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
             Create(object(
                 "Model",
                 "unpinned",
-                json!({"name": "Qwen3-0.6B-vLLM", "recipe": "vllm", "approvedFor": [], "checkpoints": {"main": {"checkpoint": "Qwen/Qwen3-0.6B"}}}),
+                json!({"name": "Qwen3-0.6B-vLLM", "recipe": "vllm", "approvedFor": [], "checkpoints": [{"role": "main", "checkpoint": "Qwen/Qwen3-0.6B"}]}),
             )),
             "",
             Some(("/spec/source", json!("huggingface"))),
@@ -869,17 +814,14 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
             &model_kind,
             Merge(
                 "qwen3",
-                json!({"spec": {"checkpoints": {"main": checkpoint("Qwen3-0.6B-Q4_0.gguf", &"cd".repeat(32))}}}),
+                json!({"spec": {"checkpoints": [checkpoint("main", "Qwen3-0.6B-Q4_0.gguf", &"cd".repeat(32))]}}),
             ),
             "immutable",
             None,
         ),
         (
             &model_kind,
-            Merge(
-                "qwen3",
-                json!({"spec": {"approvedFor": ["finance", "legal"]}}),
-            ),
+            Merge("qwen3", json!({"spec": {"approvedFor": ["finance", "legal"]}})),
             "",
             None,
         ),
@@ -897,10 +839,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         ),
         (
             &model_kind,
-            Merge(
-                "qwen3",
-                json!({"spec": {"approvedFor": ["finance", "finance"]}}),
-            ),
+            Merge("qwen3", json!({"spec": {"approvedFor": ["finance", "finance"]}})),
             "Duplicate value",
             None,
         ),
@@ -977,22 +916,12 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
             "spec.tools: Invalid value: a Tool's descriptions hold at most 8,192 characters together",
             None,
         ),
+        (&tool_kind, a_tool("capabilities", json!({})), "internet", None),
+        (&tool_kind, a_tool("isolation", json!("shared")), "isolation", None),
         (
             &tool_kind,
-            a_tool("capabilities", json!({})),
-            "internet",
-            None,
-        ),
-        (
-            &tool_kind,
-            a_tool("isolation", json!("shared")),
-            "isolation",
-            None,
-        ),
-        (
-            &tool_kind,
-            a_tool("isolation", json!("perLabel")),
-            "spec.isolation: Invalid value: isolation perLabel is built only for a Tool",
+            a_tool("isolation", json!("PerLabel")),
+            "spec.isolation: Invalid value: isolation PerLabel is built only for a Tool",
             None,
         ),
         (
@@ -1003,19 +932,13 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         ),
         (
             &tool_kind,
-            Merge(
-                "runner",
-                json!({"spec": {"approvedFor": ["finance", "legal"]}}),
-            ),
+            Merge("runner", json!({"spec": {"approvedFor": ["finance", "legal"]}})),
             "only each tool's description and inputSchema change",
             None,
         ),
         (
             &tool_kind,
-            Merge(
-                "runner",
-                json!({"spec": {"capabilities": {"internet": true}}}),
-            ),
+            Merge("runner", json!({"spec": {"capabilities": {"internet": true}}})),
             "only each tool's description and inputSchema change",
             None,
         ),
@@ -1027,7 +950,7 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         ),
         (
             &tool_kind,
-            Merge("runner", json!({"spec": {"isolation": "perLabel"}})),
+            Merge("runner", json!({"spec": {"isolation": "PerLabel"}})),
             "only each tool's description and inputSchema change",
             None,
         ),
@@ -1056,37 +979,28 @@ async fn the_api_server_admits_only_what_the_crds_allow() {
         ),
     ];
     for (kind, change, refused, stored) in rows {
-        let api: Api<DynamicObject> =
-            Api::namespaced_with(cluster.client.clone(), &cluster.namespace, kind);
+        let api: Api<DynamicObject> = Api::namespaced_with(cluster.client.clone(), &cluster.namespace, kind);
         let (what, result) = match change {
             Create(object) => (
                 object.to_string(),
-                api.create(
-                    &PostParams::default(),
-                    &serde_json::from_value(object).unwrap(),
-                )
-                .await,
+                api.create(&PostParams::default(), &serde_json::from_value(object).unwrap())
+                    .await,
             ),
             Merge(name, change) => (
                 format!("{name}: {change}"),
-                api.patch(name, &PatchParams::default(), &Patch::Merge(&change))
-                    .await,
+                api.patch(name, &PatchParams::default(), &Patch::Merge(&change)).await,
             ),
         };
         let what: String = what.chars().take(300).collect();
         if refused.is_empty() {
-            let object =
-                serde_json::to_value(result.unwrap_or_else(|e| panic!("{what}: {e}"))).unwrap();
+            let object = serde_json::to_value(result.unwrap_or_else(|e| panic!("{what}: {e}"))).unwrap();
             if let Some((field, value)) = stored {
                 assert_eq!(object.pointer(field), Some(&value), "{what}");
             }
         } else {
             let (code, message) = refusal(result);
             assert_eq!(code, 422, "{what}: {message}");
-            assert!(
-                message.contains(refused),
-                "{what}: {refused} not in {message}"
-            );
+            assert!(message.contains(refused), "{what}: {refused} not in {message}");
         }
     }
     let (code, message) = refusal(
@@ -1133,8 +1047,7 @@ async fn a_tool_from_before_its_tools_field_takes_them_at_its_next_upgrade() {
     current["spec"]["group"] = json!(group);
     // A Tool as v0.1.0 made it: no tools, nor the rules that read them.
     let mut before = current.clone();
-    let spec =
-        &mut before["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"];
+    let spec = &mut before["spec"]["versions"][0]["schema"]["openAPIV3Schema"]["properties"]["spec"];
     spec["required"] = json!(["server", "capabilities", "approvedFor", "isolation"]);
     let rules = spec["x-kubernetes-validations"].as_array().unwrap().clone();
     spec["x-kubernetes-validations"] = rules
@@ -1144,15 +1057,8 @@ async fn a_tool_from_before_its_tools_field_takes_them_at_its_next_upgrade() {
         .collect();
     let crds = Api::<CustomResourceDefinition>::all(cluster.client.clone());
     let name = format!("tools.{group}");
-    let resource = ApiResource::from_gvk_with_plural(
-        &GroupVersionKind::gvk(&group, "v1alpha1", "Tool"),
-        "tools",
-    );
-    let tools = Api::<DynamicObject>::namespaced_with(
-        cluster.client.clone(),
-        &cluster.namespace,
-        &resource,
-    );
+    let resource = ApiResource::from_gvk_with_plural(&GroupVersionKind::gvk(&group, "v1alpha1", "Tool"), "tools");
+    let tools = Api::<DynamicObject>::namespaced_with(cluster.client.clone(), &cluster.namespace, &resource);
     for (i, definition) in [before, current].into_iter().enumerate() {
         let definition: CustomResourceDefinition = serde_json::from_value(definition).unwrap();
         crds.patch(
@@ -1175,17 +1081,14 @@ async fn a_tool_from_before_its_tools_field_takes_them_at_its_next_upgrade() {
                 "kind": "Tool",
                 "metadata": {"name": "docs"},
                 "spec": {
-                    "server": {"service": {"name": "docs"}, "port": 8080},
+                    "server": {"serviceName": "docs", "port": 8080},
                     "capabilities": {"internet": true},
                     "approvedFor": [],
-                    "isolation": "perCall",
+                    "isolation": "PerCall",
                 },
             });
             let created = tools
-                .create(
-                    &PostParams::default(),
-                    &serde_json::from_value(old).unwrap(),
-                )
+                .create(&PostParams::default(), &serde_json::from_value(old).unwrap())
                 .await
                 .unwrap();
             // Until then, control reads it as approving no tool, rather than failing every Tool's watch.
@@ -1194,13 +1097,10 @@ async fn a_tool_from_before_its_tools_field_takes_them_at_its_next_upgrade() {
         }
     }
     // Helm's upgrade gives the Tool its tools; their names never change after.
-    let named = |tool: &str| json!({"spec": {"tools": [{"name": tool, "description": "Fetches a page.", "inputSchema": {}}]}});
+    let named =
+        |tool: &str| json!({"spec": {"tools": [{"name": tool, "description": "Fetches a page.", "inputSchema": {}}]}});
     tools
-        .patch(
-            "docs",
-            &PatchParams::default(),
-            &Patch::Merge(named("fetch")),
-        )
+        .patch("docs", &PatchParams::default(), &Patch::Merge(named("fetch")))
         .await
         .unwrap();
     let (code, message) = refusal(
@@ -1223,18 +1123,11 @@ async fn sessions_live_in_kubernetes_and_go_with_their_user() {
     let [alice, bob] = cluster.configure(true).await;
     let (control, _running) = cluster.control(cluster.config.clone()).await;
 
-    let finance = cluster
-        .session(&control, "key-a", &alice, &["finance"])
-        .await;
+    let finance = cluster.session(&control, "key-a", &alice, &["finance"]).await;
     cluster.session(&control, "key-b", &bob, &["legal"]).await;
     assert!(
         matches!(
-            denial(control.open_request(
-                &key_hash("key-b"),
-                TraceId::random(),
-                None,
-                Class::default()
-            )),
+            denial(control.open_request(&key_hash("key-b"), TraceId::random(), None, Class::default())),
             Denial::LabelExceedsClearance { .. }
         ),
         "a session above its person's clearance is refused, whoever made it"
@@ -1268,9 +1161,7 @@ async fn a_watch_cut_off_lists_everything_again_once_it_reconnects() {
     relay.set(Relay::CUT);
     // Made while every watch is cut off, so only one that reconnects sees them.
     let bob = cluster.create(&user("bob", &["finance"])).await;
-    cluster
-        .create(&common::session("key-b", &bob, &["finance"]))
-        .await;
+    cluster.create(&common::session("key-b", &bob, &["finance"])).await;
     tokio::time::sleep(Duration::from_secs(2)).await;
     relay.set(Relay::FORWARDING);
 
@@ -1303,8 +1194,7 @@ async fn a_stalled_api_server_fails_control_closed_in_time_and_a_quiet_one_never
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    let closed_after =
-        closed_after.expect("control behind a stalled API server never failed closed");
+    let closed_after = closed_after.expect("control behind a stalled API server never failed closed");
     assert!(closed_after <= FAIL_CLOSED_WITHIN, "{closed_after:?}");
 
     relay.set(Relay::FORWARDING);
@@ -1330,10 +1220,7 @@ async fn an_engine_is_ready_only_while_its_pod_is_and_its_status_says_so() {
     cluster
         .until_conditions(
             DEPLOYMENT,
-            [
-                ("Accepted", "True", "Applied"),
-                ("Ready", "False", "EndpointNotReady"),
-            ],
+            [("Accepted", "True", "Applied"), ("Ready", "False", "EndpointNotReady")],
         )
         .await;
     deployments
@@ -1363,11 +1250,7 @@ async fn an_engine_is_ready_only_while_its_pod_is_and_its_status_says_so() {
     assert_eq!(accepted.message, "serves only sessions labeled finance");
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert_eq!(
-        deployments
-            .get(DEPLOYMENT)
-            .await
-            .unwrap()
-            .resource_version(),
+        deployments.get(DEPLOYMENT).await.unwrap().resource_version(),
         written.resource_version(),
         "control doesn't rewrite a status that already says what it would"
     );
@@ -1375,10 +1258,7 @@ async fn an_engine_is_ready_only_while_its_pod_is_and_its_status_says_so() {
     cluster
         .until_conditions(
             DEPLOYMENT,
-            [
-                ("Accepted", "True", "Applied"),
-                ("Ready", "False", "EndpointNotReady"),
-            ],
+            [("Accepted", "True", "Applied"), ("Ready", "False", "EndpointNotReady")],
         )
         .await;
 
@@ -1440,22 +1320,17 @@ async fn only_the_oldest_gateway_pod_writes_and_it_stops_at_its_sigterm() {
     lemonade(&cluster).await;
     let told = || async {
         let pod = cluster.api::<Pod>().get("lemonade").await.unwrap();
-        pod.annotations()
-            .contains_key("l8s.lemonade-server.ai/defaults")
+        pod.annotations().contains_key("l8s.lemonade-server.ai/defaults")
     };
     let mut expired = common::session("key-b", &bob, &["finance"]);
-    expired.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_mins(1));
+    expired.spec.expiration_time = Time(Timestamp::now() - SignedDuration::from_mins(1));
     let expired = cluster.create(&expired).await;
     cluster.create(&model("qwen3", MODEL, &["finance"])).await;
     for control in [&old, &new] {
         until_decided(|| control.conditions(&orphan)[0].1, |accepted| *accepted).await;
     }
     tokio::time::sleep(Duration::from_secs(3)).await;
-    let held = cluster
-        .api::<ModelDeployment>()
-        .get("engine-orphan")
-        .await
-        .unwrap();
+    let held = cluster.api::<ModelDeployment>().get("engine-orphan").await.unwrap();
     let accepted = held.status.as_ref().unwrap().conditions.iter();
     assert!(
         accepted
@@ -1472,10 +1347,7 @@ async fn only_the_oldest_gateway_pod_writes_and_it_stops_at_its_sigterm() {
             .is_some(),
         "neither swept"
     );
-    assert!(
-        !told().await,
-        "neither told Lemonade's pod: the held one waits too"
-    );
+    assert!(!told().await, "neither told Lemonade's pod: the held one waits too");
 
     cluster
         .api::<Pod>()
@@ -1485,10 +1357,7 @@ async fn only_the_oldest_gateway_pod_writes_and_it_stops_at_its_sigterm() {
     cluster
         .until_conditions(
             "engine-orphan",
-            [
-                ("Accepted", "True", "Applied"),
-                ("Ready", "False", "NoEndpointSlices"),
-            ],
+            [("Accepted", "True", "Applied"), ("Ready", "False", "NoEndpointSlices")],
         )
         .await;
     cluster
@@ -1496,10 +1365,7 @@ async fn only_the_oldest_gateway_pod_writes_and_it_stops_at_its_sigterm() {
         .await;
     let deadline = Instant::now() + SYNC_TIMEOUT;
     while !told().await {
-        assert!(
-            Instant::now() < deadline,
-            "the new one never told Lemonade's pod"
-        );
+        assert!(Instant::now() < deadline, "the new one never told Lemonade's pod");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     cluster.delete_namespace().await;
@@ -1510,31 +1376,22 @@ async fn only_the_oldest_gateway_pod_writes_and_it_stops_at_its_sigterm() {
 async fn control_sweeps_ended_sessions_on_its_rbac() {
     let cluster = Cluster::connect().await;
     let installed = cluster.apply(RBAC).await;
-    let account = format!(
-        "system:serviceaccount:{}:{CONTROL_ACCOUNT}",
-        cluster.namespace
-    );
+    let account = format!("system:serviceaccount:{}:{CONTROL_ACCOUNT}", cluster.namespace);
     let bob = cluster.create(&user("bob", &["finance"])).await;
     let mut expired = common::session("key-b", &bob, &["finance"]);
-    expired.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_mins(1));
+    expired.spec.expiration_time = Time(Timestamp::now() - SignedDuration::from_mins(1));
     let expired = cluster.create(&expired).await;
     let as_control = impersonating(cluster.config.clone(), &account, &[]);
     let (_control, _running) = cluster.control(as_control).await;
 
     cluster
-        .until_gone(
-            &expired,
-            "control never deleted a session expired at its start",
-        )
+        .until_gone(&expired, "control never deleted a session expired at its start")
         .await;
     let mut late = common::session("key-late", &bob, &["finance"]);
-    late.spec.expires_at = Time(Timestamp::now() - SignedDuration::from_mins(1));
+    late.spec.expiration_time = Time(Timestamp::now() - SignedDuration::from_mins(1));
     let late = cluster.create(&late).await;
     cluster
-        .until_gone(
-            &late,
-            "control never deleted a session that arrived expired",
-        )
+        .until_gone(&late, "control never deleted a session that arrived expired")
         .await;
 
     for (api, name) in installed {
@@ -1548,23 +1405,18 @@ async fn control_sweeps_ended_sessions_on_its_rbac() {
 async fn control_runs_on_its_rbac_alone() {
     let cluster = Cluster::connect().await;
     let installed = cluster.apply(RBAC).await;
-    let account = format!(
-        "system:serviceaccount:{}:{CONTROL_ACCOUNT}",
-        cluster.namespace
-    );
+    let account = format!("system:serviceaccount:{}:{CONTROL_ACCOUNT}", cluster.namespace);
     let as_control = impersonating(cluster.config.clone(), &account, &[]);
     let [_, bob] = cluster.configure(true).await;
     let (_control, _running) = cluster.control(as_control.clone()).await;
     let as_control = Client::try_from(as_control).unwrap();
 
     let mut orphan = deployment("engine-orphan", &cluster.node, &["finance"]);
-    orphan.spec.model = "missing".to_owned();
+    orphan.spec.model_name = "missing".to_owned();
     cluster.create(&orphan).await;
-    cluster
-        .create(&model("qwen3-copy", MODEL, &["finance"]))
-        .await;
+    cluster.create(&model("qwen3-copy", MODEL, &["finance"])).await;
     let mut copy = deployment("engine-copy", &cluster.node, &["finance"]);
-    copy.spec.model = "qwen3-copy".to_owned();
+    copy.spec.model_name = "qwen3-copy".to_owned();
     cluster.create(&copy).await;
     cluster.until_conditions(DEPLOYMENT, READY).await;
     cluster
@@ -1599,11 +1451,7 @@ async fn control_runs_on_its_rbac_alone() {
                 .list(&ListParams::default())
                 .await,
         ),
-        refusal(
-            Api::<Pod>::all(as_control.clone())
-                .list(&ListParams::default())
-                .await,
-        ),
+        refusal(Api::<Pod>::all(as_control.clone()).list(&ListParams::default()).await),
         refusal(
             Api::<EndpointSlice>::all(as_control.clone())
                 .list(&ListParams::default())
@@ -1624,10 +1472,7 @@ async fn control_runs_on_its_rbac_alone() {
                 .await,
         ),
     ];
-    assert!(
-        forbidden.iter().all(|(code, _)| *code == 403),
-        "{forbidden:?}"
-    );
+    assert!(forbidden.iter().all(|(code, _)| *code == 403), "{forbidden:?}");
 
     for (api, name) in installed {
         api.delete(&name, &DeleteParams::default()).await.unwrap();
@@ -1640,16 +1485,11 @@ async fn control_runs_on_its_rbac_alone() {
 async fn a_refused_model_yields_one_warning_event_on_controls_rbac() {
     let cluster = Cluster::connect().await;
     let installed = cluster.apply(RBAC).await;
-    let account = format!(
-        "system:serviceaccount:{}:{CONTROL_ACCOUNT}",
-        cluster.namespace
-    );
+    let account = format!("system:serviceaccount:{}:{CONTROL_ACCOUNT}", cluster.namespace);
     cluster.configure(true).await;
-    cluster
-        .create(&model("qwen3-copy", MODEL, &["finance"]))
-        .await;
+    cluster.create(&model("qwen3-copy", MODEL, &["finance"])).await;
     let mut copy = deployment("engine-copy", &cluster.node, &["finance"]);
-    copy.spec.model = "qwen3-copy".to_owned();
+    copy.spec.model_name = "qwen3-copy".to_owned();
     cluster.create(&copy).await;
     let (_control, _running) = cluster
         .control(impersonating(cluster.config.clone(), &account, &[]))
@@ -1672,13 +1512,7 @@ async fn a_refused_model_yields_one_warning_event_on_controls_rbac() {
             .items
             .into_iter()
             .filter(|e| e.regarding.as_ref().and_then(|r| r.name.as_deref()) == Some("engine-copy"))
-            .map(|e| {
-                (
-                    e.type_.unwrap(),
-                    e.reason.unwrap(),
-                    e.reporting_controller.unwrap(),
-                )
-            })
+            .map(|e| (e.type_.unwrap(), e.reason.unwrap(), e.reporting_controller.unwrap()))
             .collect::<Vec<_>>()
     };
     let deadline = Instant::now() + SYNC_TIMEOUT;
@@ -1687,9 +1521,7 @@ async fn a_refused_model_yields_one_warning_event_on_controls_rbac() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     // Every deployment is judged again at a Model's change; a condition that holds tells no more.
-    cluster
-        .create(&model("qwen3-other", "Qwen3-other", &["finance"]))
-        .await;
+    cluster.create(&model("qwen3-other", "Qwen3-other", &["finance"])).await;
     tokio::time::sleep(Duration::from_secs(3)).await;
     assert_eq!(
         about_copy().await,
@@ -1711,10 +1543,7 @@ async fn a_refused_model_yields_one_warning_event_on_controls_rbac() {
 async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
     let cluster = Cluster::connect().await;
     let installed = cluster.apply(RBAC).await;
-    let account = format!(
-        "system:serviceaccount:{}:{CONTROL_ACCOUNT}",
-        cluster.namespace
-    );
+    let account = format!("system:serviceaccount:{}:{CONTROL_ACCOUNT}", cluster.namespace);
     cluster
         .api::<ConfigMap>()
         .create(
@@ -1724,16 +1553,16 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
         .await
         .unwrap();
     let runner: Tool = serde_json::from_value(json!({
-            "metadata": {"name": "runner"},
-            "spec": {
-                "server": {"service": {"name": "runner"}, "port": 8080},
-                "capabilities": {"internet": false},
-                "approvedFor": ["finance"],
-                "isolation": "perCall",
-                "tools": [{"name": "run", "description": "Runs code.", "inputSchema": {"type": "object"}}],
-            },
-        }))
-        .unwrap();
+        "metadata": {"name": "runner"},
+        "spec": {
+            "server": {"serviceName": "runner", "port": 8080},
+            "capabilities": {"internet": false},
+            "approvedFor": ["finance"],
+            "isolation": "PerCall",
+            "tools": [{"name": "run", "description": "Runs code.", "inputSchema": {"type": "object"}}],
+        },
+    }))
+    .unwrap();
     cluster.create(&runner).await;
     let (control, _running) = Control::start(
         impersonating(cluster.config.clone(), &account, &[]),
@@ -1753,14 +1582,9 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
     cluster
         .until_tool_conditions("runner", [("Ready", "False", "NoEndpointSlices")])
         .await;
-    let host = format!(
-        "http://runner.{}.svc.cluster.local.:8080/mcp",
-        cluster.namespace
-    );
+    let host = format!("http://runner.{}.svc.cluster.local.:8080/mcp", cluster.namespace);
     let routes = json!([[{"name": "runner", "mcp": {"host": host}}]]);
-    cluster
-        .until_tools_configured(routes.clone(), SYNC_TIMEOUT)
-        .await;
+    cluster.until_tools_configured(routes.clone(), SYNC_TIMEOUT).await;
     cluster
         .api::<ConfigMap>()
         .patch(
@@ -1771,18 +1595,14 @@ async fn control_judges_tools_and_configures_agentgateway_on_its_rbac() {
         .await
         .unwrap();
     // Control applies it again every 30 s.
-    cluster
-        .until_tools_configured(routes, Duration::from_secs(35))
-        .await;
+    cluster.until_tools_configured(routes, Duration::from_secs(35)).await;
 
     cluster
         .api::<Tool>()
         .delete("runner", &DeleteParams::default())
         .await
         .unwrap();
-    cluster
-        .until_tools_configured(json!([]), SYNC_TIMEOUT)
-        .await;
+    cluster.until_tools_configured(json!([]), SYNC_TIMEOUT).await;
 
     for (api, name) in installed {
         api.delete(&name, &DeleteParams::default()).await.unwrap();
@@ -1796,17 +1616,9 @@ async fn only_operators_create_sessions_each_with_one_user_owner() {
     let cluster = Cluster::connect().await;
     let mut installed = cluster.apply(RBAC).await;
     installed.extend(cluster.apply(ADMISSION).await);
-    let account = format!(
-        "system:serviceaccount:{}:{CONTROL_ACCOUNT}",
-        cluster.namespace
-    );
+    let account = format!("system:serviceaccount:{}:{CONTROL_ACCOUNT}", cluster.namespace);
     let as_control = impersonating(cluster.config.clone(), &account, &[]);
-    let operator = Client::try_from(impersonating(
-        cluster.config.clone(),
-        "olivia",
-        &[OPERATORS],
-    ))
-    .unwrap();
+    let operator = Client::try_from(impersonating(cluster.config.clone(), "olivia", &[OPERATORS])).unwrap();
     let outsider = impersonating(cluster.config.clone(), "oscar", &[]);
     cluster
         .create(
@@ -1856,20 +1668,14 @@ async fn only_operators_create_sessions_each_with_one_user_owner() {
         .unwrap();
     let maximum = SignedDuration::try_from(DEFAULT_MAX_SESSION_LIFETIME).unwrap();
     let mut over = cluster.here(&common::session("key-over", &bob, &["finance"]));
-    over.spec.expires_at = Time(Timestamp::now() + maximum + SignedDuration::from_hours(24));
-    as_operator
-        .create(&PostParams::default(), &over)
-        .await
-        .unwrap();
+    over.spec.expiration_time = Time(Timestamp::now() + maximum + SignedDuration::from_hours(24));
+    as_operator.create(&PostParams::default(), &over).await.unwrap();
     let refused = until_decided(
         || control.check_key(&key_hash("key-over")),
         |r| r.as_ref().is_err_and(|e| e.denial.is_some()),
     )
     .await;
-    assert!(matches!(
-        denial(refused),
-        Denial::ExpiryBeyondMaximum { .. }
-    ));
+    assert!(matches!(denial(refused), Denial::ExpiryBeyondMaximum { .. }));
 
     let mut two_owners = cluster.here(&common::session("key-two", &bob, &["finance"]));
     two_owners
@@ -1881,11 +1687,7 @@ async fn only_operators_create_sessions_each_with_one_user_owner() {
     let mut not_a_user = cluster.here(&common::session("key-model", &bob, &["finance"]));
     not_a_user.metadata.owner_references.as_mut().unwrap()[0].kind = "Model".to_owned();
     for wrong_owners in [two_owners, not_a_user] {
-        let (code, message) = refusal(
-            as_operator
-                .create(&PostParams::default(), &wrong_owners)
-                .await,
-        );
+        let (code, message) = refusal(as_operator.create(&PostParams::default(), &wrong_owners).await);
         assert_eq!(code, 403);
         assert!(message.contains("exactly one owner"), "{message}");
     }
@@ -1903,23 +1705,13 @@ async fn a_sessions_owner_never_changes_though_it_can_be_removed() {
     cluster.until_collector_tracks_sessions().await;
     let mut installed = cluster.apply(RBAC).await;
     installed.extend(cluster.apply(ADMISSION).await);
-    let account = format!(
-        "system:serviceaccount:{}:{CONTROL_ACCOUNT}",
-        cluster.namespace
-    );
+    let account = format!("system:serviceaccount:{}:{CONTROL_ACCOUNT}", cluster.namespace);
     let as_control = impersonating(cluster.config.clone(), &account, &[]);
-    let operator = Client::try_from(impersonating(
-        cluster.config.clone(),
-        "olivia",
-        &[OPERATORS],
-    ))
-    .unwrap();
+    let operator = Client::try_from(impersonating(cluster.config.clone(), "olivia", &[OPERATORS])).unwrap();
     let alice = cluster.create(&user("alice", &["finance", "legal"])).await;
     let bob = cluster.create(&user("bob", &["finance"])).await;
     let (control, _running) = cluster.control(as_control).await;
-    cluster
-        .until_admission_refuses(cluster.config.clone(), &bob)
-        .await;
+    cluster.until_admission_refuses(cluster.config.clone(), &bob).await;
     Api::<Session>::namespaced(operator, &cluster.namespace)
         .create(
             &PostParams::default(),
@@ -1950,11 +1742,9 @@ async fn a_sessions_owner_never_changes_though_it_can_be_removed() {
         .delete("bob", &DeleteParams::orphan())
         .await
         .unwrap();
-    let orphaned = await_condition(
-        cluster.api::<Session>(),
-        &bobs_key,
-        |s: Option<&Session>| s.is_some_and(|s| s.owner_references().is_empty()),
-    );
+    let orphaned = await_condition(cluster.api::<Session>(), &bobs_key, |s: Option<&Session>| {
+        s.is_some_and(|s| s.owner_references().is_empty())
+    });
     tokio::time::timeout(SYNC_TIMEOUT, orphaned)
         .await
         .expect("the garbage collector never orphaned bob's session")
@@ -2012,30 +1802,16 @@ fn paused(cluster: &Cluster, name: &str, labels: &Value) -> Pod {
 async fn lemonade_pods(cluster: &Cluster) -> (ConfigMap, Pod, String) {
     let (config_map, pod) = lemonade(cluster).await;
     cluster
-        .create(&paused(
-            cluster,
-            "other",
-            &json!({"app.kubernetes.io/name": "other"}),
-        ))
+        .create(&paused(cluster, "other", &json!({"app.kubernetes.io/name": "other"})))
         .await;
-    let account = format!(
-        "system:serviceaccount:{}:{CONTROL_ACCOUNT}",
-        cluster.namespace
-    );
+    let account = format!("system:serviceaccount:{}:{CONTROL_ACCOUNT}", cluster.namespace);
     let as_control = Api::<Pod>::namespaced(
         Client::try_from(impersonating(cluster.config.clone(), &account, &[])).unwrap(),
         &cluster.namespace,
     );
     let deadline = Instant::now() + SYNC_TIMEOUT;
-    while !refused(
-        as_control
-            .patch("other", &PatchParams::default(), &told())
-            .await,
-    ) {
-        assert!(
-            Instant::now() < deadline,
-            "the admission policy never took effect"
-        );
+    while !refused(as_control.patch("other", &PatchParams::default(), &told()).await) {
+        assert!(Instant::now() < deadline, "the admission policy never took effect");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     (config_map, pod, account)
@@ -2044,9 +1820,7 @@ async fn lemonade_pods(cluster: &Cluster) -> (ConfigMap, Pod, String) {
 /// Whether the admission policy refused a write.
 fn refused(patched: Result<Pod, kube::Error>) -> bool {
     match patched {
-        Err(kube::Error::Api(status)) => {
-            status.code == 403 && status.message.contains("ValidatingAdmissionPolicy")
-        }
+        Err(kube::Error::Api(status)) => status.code == 403 && status.message.contains("ValidatingAdmissionPolicy"),
         _ => false,
     }
 }
@@ -2156,9 +1930,7 @@ async fn control_tells_lemonades_pod_of_its_config_map_and_memory_and_resizes_it
                 p.annotations().get("l8s.lemonade-server.ai/defaults") == Some(&version)
                     && requested.is_some_and(|q| q.0 == memory)
                     && allocated.is_some_and(|q| q.0 == memory)
-                    && p.annotations()
-                        .get("l8s.lemonade-server.ai/memory-allocated")
-                        == Some(&mib.to_owned())
+                    && p.annotations().get("l8s.lemonade-server.ai/memory-allocated") == Some(&mib.to_owned())
             })
         })
     };
@@ -2183,12 +1955,10 @@ async fn control_tells_lemonades_pod_of_its_config_map_and_memory_and_resizes_it
         ["l8s-control"]
     );
     assert_eq!(
-        managers(
-            &|entry| entry.fields_v1.as_ref().is_some_and(|fields| fields
-                .0
-                .to_string()
-                .contains("l8s.lemonade-server.ai/defaults"))
-        ),
+        managers(&|entry| entry
+            .fields_v1
+            .as_ref()
+            .is_some_and(|fields| fields.0.to_string().contains("l8s.lemonade-server.ai/defaults"))),
         ["l8s-control"]
     );
 
@@ -2204,19 +1974,11 @@ async fn control_tells_lemonades_pod_of_its_config_map_and_memory_and_resizes_it
         )
         .await
         .unwrap();
-    tokio::time::timeout(
-        SYNC_TIMEOUT,
-        until(changed.resource_version().unwrap(), "2Gi", "2048"),
-    )
-    .await
-    .expect(
-        "control never told the pod of its ConfigMap's change or its memory, or resized it again",
-    )
-    .unwrap();
-    assert_eq!(
-        pod.uid(),
-        cluster.api::<Pod>().get("lemonade").await.unwrap().uid()
-    );
+    tokio::time::timeout(SYNC_TIMEOUT, until(changed.resource_version().unwrap(), "2Gi", "2048"))
+        .await
+        .expect("control never told the pod of its ConfigMap's change or its memory, or resized it again")
+        .unwrap();
+    assert_eq!(pod.uid(), cluster.api::<Pod>().get("lemonade").await.unwrap().uid());
 
     for (api, name) in installed {
         api.delete(&name, &DeleteParams::default()).await.unwrap();
@@ -2241,11 +2003,7 @@ async fn a_resize_past_the_nodes_memory_is_refused_until_the_need_fits() {
     // 1 TiB, past any test node's allocatable memory.
     cluster
         .api::<ConfigMap>()
-        .patch(
-            "lemonade-defaults",
-            &PatchParams::default(),
-            &budget("1048576"),
-        )
+        .patch("lemonade-defaults", &PatchParams::default(), &budget("1048576"))
         .await
         .unwrap();
     let (_control, _running) = cluster
@@ -2267,14 +2025,8 @@ async fn a_resize_past_the_nodes_memory_is_refused_until_the_need_fits() {
     tokio::time::timeout(
         SYNC_TIMEOUT,
         await_condition(cluster.api::<Pod>(), "lemonade", |p: Option<&Pod>| {
-            p.and_then(|p| {
-                p.spec.as_ref()?.containers[0]
-                    .resources
-                    .as_ref()?
-                    .requests
-                    .clone()
-            })
-            .is_some_and(|r| r.get("memory").is_some_and(|q| q.0 == "640Mi"))
+            p.and_then(|p| p.spec.as_ref()?.containers[0].resources.as_ref()?.requests.clone())
+                .is_some_and(|r| r.get("memory").is_some_and(|q| q.0 == "640Mi"))
         }),
     )
     .await

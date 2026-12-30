@@ -49,11 +49,7 @@ fn a_requests_chat_template_arguments_take_only_enable_thinking() {
         "[true]",
         "[]",
     ];
-    let served = [
-        r#"{"enable_thinking": true}"#,
-        r#"{"enable_thinking": false}"#,
-        "{}",
-    ];
+    let served = [r#"{"enable_thinking": true}"#, r#"{"enable_thinking": false}"#, "{}"];
     for route in CHATS {
         checks(route, around, "template_argument", &refused);
         checks(route, around, "", &served);
@@ -175,10 +171,7 @@ fn a_body_without_a_model_or_not_an_object_or_json_or_with_a_field_twice_or_too_
         ("[1]".to_owned(), "invalid_body"),
         ("{".to_owned(), "invalid_json"),
         (twice.to_owned(), "duplicate_field"),
-        (
-            format!(r#"{{"model": "m"{}}}"#, many.concat()),
-            "too_many_fields",
-        ),
+        (format!(r#"{{"model": "m"{}}}"#, many.concat()), "too_many_fields"),
     ] {
         assert_eq!(check_refused(ChatCompletions, &body), code, "{code}");
     }
@@ -190,10 +183,7 @@ fn a_grammar_which_llama_server_prints_whole_if_it_cant_parse_it_is_refused() {
     for (route, around) in [
         (ChatCompletions, r#"{"model": "m", "messages": [], $}"#),
         (Responses, r#"{"model": "m", "input": "hi", $}"#),
-        (
-            Responses,
-            r#"{"model": "m", "input": "hi", "extra_params": {$}}"#,
-        ),
+        (Responses, r#"{"model": "m", "input": "hi", "extra_params": {$}}"#),
     ] {
         checks(route, around, "unsupported_input", &[grammar]);
     }
@@ -216,11 +206,7 @@ fn an_array_of_more_entries_than_any_client_sends_is_refused_before_it_is_read_i
         r#"{"model": "m", "max_tokens": 8, "messages": [], "tools": $}"#,
         r#"{"model": "m", "max_tokens": 8, "messages": [], "system": $}"#,
     ];
-    for (route, arounds) in [
-        (ChatCompletions, chat),
-        (Responses, responses),
-        (Messages, messages),
-    ] {
+    for (route, arounds) in [(ChatCompletions, chat), (Responses, responses), (Messages, messages)] {
         for around in arounds {
             let body = around.replacen('$', &empties, 1);
             let refusal = check(route, body.as_bytes()).err().unwrap();
@@ -295,8 +281,7 @@ pub(super) fn sent_switching(route: Route, body: &Value) -> Value {
     let bytes = body.to_string();
     let checked = check(route, bytes.as_bytes()).unwrap();
     let sent = checked.body_for("user.engine");
-    serde_json::from_slice(&for_engine(route, &sent, "user.engine", Some(&switch)).unwrap())
-        .unwrap()
+    serde_json::from_slice(&for_engine(route, &sent, "user.engine", Some(&switch)).unwrap()).unwrap()
 }
 
 pub(super) fn check_refused(route: Route, body: &str) -> &'static str {
@@ -309,13 +294,9 @@ pub(super) fn check_refused(route: Route, body: &str) -> &'static str {
 pub(super) fn form(boundary: &str, parts: &[(&str, Option<&str>, &[u8])]) -> Bytes {
     let mut out = Vec::new();
     for (name, file, data) in parts {
-        out.extend_from_slice(
-            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"").as_bytes(),
-        );
+        out.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"").as_bytes());
         if let Some(file) = file {
-            out.extend_from_slice(
-                format!("; filename=\"{file}\"\r\nContent-Type: audio/wav").as_bytes(),
-            );
+            out.extend_from_slice(format!("; filename=\"{file}\"\r\nContent-Type: audio/wav").as_bytes());
         }
         out.extend_from_slice(b"\r\n\r\n");
         out.extend_from_slice(data);

@@ -125,45 +125,42 @@ tests:
       - equal:
           path: spec
           value:
-            node: host-a
-            model: lemonade-qwen3-0.6b-884e502f
+            nodeName: host-a
+            modelName: lemonade-qwen3-0.6b-2c8d34df
             trustedFor: []
-            engineService:
-              name: lemonade-lemonade-host-a
+            engineServiceName: lemonade-lemonade-host-a
             hostKind: gpu
         documentSelector:
           path: metadata.name
-          value: lemonade-qwen-0415b0fa
+          value: lemonade-qwen-e9e8871b
       - equal:
           path: spec
           value:
-            node: host-a
-            model: lemonade-gemma-3-4b-eebda62e
+            nodeName: host-a
+            modelName: lemonade-gemma-3-4b-762c3b81
             trustedFor: [finance]
-            engineService:
-              name: lemonade-lemonade-host-a
+            engineServiceName: lemonade-lemonade-host-a
             hostKind: gpu
         documentSelector:
           path: metadata.name
-          value: lemonade-gemma-68da78af
+          value: lemonade-gemma-4394d024
       - equal:
           path: spec
           value:
-            node: host-b
-            model: lemonade-qwen3-0.6b-884e502f
+            nodeName: host-b
+            modelName: lemonade-qwen3-0.6b-2c8d34df
             trustedFor: []
-            engineService:
-              name: lemonade-lemonade-host-b
+            engineServiceName: lemonade-lemonade-host-b
             hostKind: cpu
         documentSelector:
           path: metadata.name
-          value: lemonade-qwen-53f63992
+          value: lemonade-qwen-9ec37b46
       # host-b's unprefixed tag label trusts it for nothing, so the finance engine isn't there.
       - equal:
-          path: spec.model
-          value: lemonade-qwen3-0.6b-884e502f
+          path: spec.modelName
+          value: lemonade-qwen3-0.6b-2c8d34df
         documentSelector:
-          path: spec.node
+          path: spec.nodeName
           value: host-b
           matchMany: true
 
@@ -189,7 +186,7 @@ tests:
       - hasDocuments:
           count: 2
       - equal:
-          path: spec.node
+          path: spec.nodeName
           value: host-d
         documentSelector:
           path: kind
@@ -205,7 +202,7 @@ tests:
       - hasDocuments:
           count: 2
       - equal:
-          path: spec.node
+          path: spec.nodeName
           value: host-b
         documentSelector:
           path: kind
@@ -231,11 +228,11 @@ tests:
           path: metadata.name
           value: lemonade-host-c
       - equal:
-          path: spec.node
+          path: spec.nodeName
           value: host-c
         template: engines.yaml
         documentSelector:
-          path: spec.engineService.name
+          path: spec.engineServiceName
           value: lemonade-lemonade-host-c
           matchMany: true
       # Both engines on host-c, which the cluster admin trusts for finance, so of two labels, and the finance one
@@ -254,11 +251,11 @@ tests:
           path: metadata.name
           value: lemonade-host-c
       - equal:
-          path: spec.model
-          value: lemonade-qwen3-0.6b-884e502f
+          path: spec.modelName
+          value: lemonade-qwen3-0.6b-2c8d34df
         template: engines.yaml
         documentSelector:
-          path: spec.node
+          path: spec.nodeName
           value: host-b
           matchMany: true
 

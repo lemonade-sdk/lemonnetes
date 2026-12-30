@@ -20,7 +20,7 @@ kind: ConfigMap
 metadata:
   name: {{ $lemonade.config }}
   labels:
-    {{- include "l8s.labels" $ | nindent 4 }}
+    {{- include "l8s.labels" (list $ "lemonade") | nindent 4 }}
   {{- with include "l8s.memoryMiB" (list $ $lemonade) }}
   {{- /* Control resizes Lemonade's pod to this, in place. */}}
   annotations:

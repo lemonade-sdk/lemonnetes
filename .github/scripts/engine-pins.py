@@ -55,9 +55,7 @@ RETRIED = (429, 500, 502, 503, 504)
 def get(url: str, headers: dict[str, str] | None = None) -> bytes:
     for attempt in range(6):
         try:
-            with urllib.request.urlopen(
-                urllib.request.Request(url, headers=headers or {}), timeout=60
-            ) as answer:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=60) as answer:
                 return answer.read()
         except urllib.error.HTTPError as error:
             if error.code not in RETRIED or attempt == 5:
@@ -90,19 +88,13 @@ def github(repo: str, tag: str) -> dict[str, str]:
     if token := os.environ.get("GITHUB_TOKEN"):
         headers["Authorization"] = f"Bearer {token}"
     release = json.loads(get(RELEASE.format(repo=repo, tag=tag), headers))
-    return {
-        asset["name"]: asset.get("digest") or ""
-        for asset in release["assets"]
-        if ENGINE.match(asset["name"])
-    }
+    return {asset["name"]: asset.get("digest") or "" for asset in release["assets"] if ENGINE.match(asset["name"])}
 
 
 def therock_names(versions: dict) -> list[str]:
     rock = versions["therock"]
     variants = {rock["url_mapping"].get(arch, arch) for arch in rock["architectures"]}
-    return sorted(
-        f"therock-dist-linux-{variant}-{rock['version']}.tar.gz" for variant in variants
-    )
+    return sorted(f"therock-dist-linux-{variant}-{rock['version']}.tar.gz" for variant in variants)
 
 
 def head(name: str) -> dict | None:
@@ -145,12 +137,7 @@ def write(tag: str, versions: dict) -> dict:
                         sys.exit(f"{repo}@{release}/{name}: GitHub lists no digest")
                     url = ASSET.format(repo=repo, tag=release, name=name)
                     jobs[(repo, release, name)] = (pool.submit(hashed, url), published)
-        mirror = (
-            versions["checksums"]
-            .get("modelscope", {})
-            .get("therock", {})
-            .get(versions["therock"]["version"], {})
-        )
+        mirror = versions["checksums"].get("modelscope", {}).get("therock", {}).get(versions["therock"]["version"], {})
         for name in therock_names(versions):
             if (published := head(name)) is None:
                 print(
@@ -166,13 +153,9 @@ def write(tag: str, versions: dict) -> dict:
         for (repo, release, name), (future, expected) in sorted(jobs.items()):
             digest = future.result()
             if expected and digest != expected:
-                sys.exit(
-                    f"{repo} {release}/{name}: downloaded {digest}, but {expected} is published for it"
-                )
+                sys.exit(f"{repo} {release}/{name}: downloaded {digest}, but {expected} is published for it")
             section = (
-                pins["checksums"]["therock"]
-                if repo == "therock"
-                else pins["checksums"]["github"].setdefault(repo, {})
+                pins["checksums"]["therock"] if repo == "therock" else pins["checksums"]["github"].setdefault(repo, {})
             )
             section.setdefault(release, {})[name] = digest
             print(f"{repo} {release}/{name}: {digest}", file=sys.stderr)
@@ -188,9 +171,7 @@ def check(
 ) -> list[str]:
     problems = []
     if pins["lemonade"] != tag:
-        problems.append(
-            f"the pins are for Lemonade {pins['lemonade']}, not values.yaml's {tag}"
-        )
+        problems.append(f"the pins are for Lemonade {pins['lemonade']}, not values.yaml's {tag}")
     if pins["builds"] != BUILDS:
         problems.append("the pins' builds aren't engine-pins.py's")
     pinned = pins["checksums"]["github"]
@@ -198,9 +179,7 @@ def check(
         for release in sorted(tags):
             ours = pinned.get(repo, {}).get(release)
             if not ours:
-                problems.append(
-                    f"{repo}@{release}, which Lemonade {tag} installs, has no pins"
-                )
+                problems.append(f"{repo}@{release}, which Lemonade {tag} installs, has no pins")
                 continue
             listing = listed(repo, release)
             for name in sorted(set(listing) | set(ours)):
@@ -208,9 +187,7 @@ def check(
                 if name not in ours:
                     problems.append(f"{repo}@{release}/{name} is unpinned")
                 elif published is None:
-                    problems.append(
-                        f"{repo}@{release}/{name} is pinned, but GitHub no longer lists it"
-                    )
+                    problems.append(f"{repo}@{release}/{name} is pinned, but GitHub no longer lists it")
                 elif published != ours[name]:
                     problems.append(
                         f"{repo}@{release}/{name}: GitHub now lists {published or 'no digest'}, pinned {ours[name]}"
@@ -228,9 +205,7 @@ def check(
         elif published is None:
             problems.append(f"{name} is pinned, but AMD no longer serves it")
         elif published != pins["heads"].get(name):
-            problems.append(
-                f"{name}: AMD now serves {published}, pinned {pins['heads'].get(name)}"
-            )
+            problems.append(f"{name}: AMD now serves {published}, pinned {pins['heads'].get(name)}")
     return problems
 
 
@@ -254,9 +229,7 @@ def main() -> None:
         for problem in problems:
             print(f"::error::{problem}")
         if problems:
-            sys.exit(
-                "Run python3 .github/scripts/engine-pins.py, and commit deploy/lemonade/engine-pins.json."
-            )
+            sys.exit("Run python3 .github/scripts/engine-pins.py, and commit deploy/lemonade/engine-pins.json.")
         print(f"The engine pins match GitHub's digests and Lemonade {tag}'s builds.")
         return
     PINS.write_text(json.dumps(write(tag, versions), indent=1, sort_keys=True) + "\n")

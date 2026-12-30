@@ -24,10 +24,8 @@ const START_TIMEOUT: Duration = Duration::from_secs(60);
 /// sandbox's start and a margin for the claim and the answer, a call ends before the gateway and
 /// agentgateway stop waiting for it.
 const MAX_RUN: Duration = Duration::from_secs(480);
-const _: () = assert!(
-    START_TIMEOUT.as_secs() + MAX_RUN.as_secs() + 60
-        <= control::policy::TOOL_ANSWER_TIMEOUT.as_secs()
-);
+const _: () =
+    assert!(START_TIMEOUT.as_secs() + MAX_RUN.as_secs() + 60 <= control::policy::TOOL_ANSWER_TIMEOUT.as_secs());
 /// How long past its run a claim lives if the runner stops before deleting it: agent-sandbox
 /// deletes it then.
 const CLAIM_MARGIN: Duration = Duration::from_secs(60);
@@ -62,16 +60,8 @@ impl Language {
     /// printed.
     fn command(self) -> &'static [&'static str] {
         match self {
-            Self::Python => &[
-                "sh",
-                "-c",
-                "cat > /tmp/program.py && exec python3 -u /tmp/program.py",
-            ],
-            Self::Shell => &[
-                "sh",
-                "-c",
-                "cat > /tmp/program.sh && exec sh /tmp/program.sh",
-            ],
+            Self::Python => &["sh", "-c", "cat > /tmp/program.py && exec python3 -u /tmp/program.py"],
+            Self::Shell => &["sh", "-c", "cat > /tmp/program.sh && exec sh /tmp/program.sh"],
         }
     }
 }
@@ -93,8 +83,7 @@ impl Output {
                 return Ok(());
             }
             let room = MAX_OUTPUT.saturating_sub(self.kept.len()).min(n);
-            self.kept
-                .extend_from_slice(chunk.get(..room).unwrap_or_default());
+            self.kept.extend_from_slice(chunk.get(..room).unwrap_or_default());
             self.total = self.total.saturating_add(n);
         }
     }
@@ -184,19 +173,13 @@ impl Sandboxes {
 
     /// Runs `code` in a sandbox of its own, then deletes the sandbox, whatever happened: when the
     /// run ends, when `cancelled` fires, when the runner stops, or when the call is dropped.
-    pub async fn run(
-        &self,
-        language: Language,
-        code: &str,
-        cancelled: &CancellationToken,
-    ) -> Result<Ran, Failed> {
+    pub async fn run(&self, language: Language, code: &str, cancelled: &CancellationToken) -> Result<Ran, Failed> {
         // A ready sandbox is one that can't reach cluster DNS, which shows its NetworkPolicy
         // applies only while cluster DNS answers.
         let answers = tokio::time::timeout(API_TIMEOUT, TcpStream::connect(self.cluster_dns)).await;
         if !matches!(answers, Ok(Ok(_))) {
             return Err(Failed(
-                "cluster DNS doesn't answer, so a sandbox can't show it's cut off; nothing ran"
-                    .to_owned(),
+                "cluster DNS doesn't answer, so a sandbox can't show it's cut off; nothing ran".to_owned(),
             ));
         }
         let mut suffix = [0u8; 8];
@@ -224,13 +207,10 @@ impl Sandboxes {
             name,
         };
         let claimed = Instant::now();
-        tokio::time::timeout(
-            API_TIMEOUT,
-            self.claims.create(&PostParams::default(), &object),
-        )
-        .await
-        .map_err(|_| Failed("claiming a sandbox took too long".to_owned()))?
-        .map_err(|e| Failed(format!("claiming a sandbox failed: {}", api_failure(&e))))?;
+        tokio::time::timeout(API_TIMEOUT, self.claims.create(&PostParams::default(), &object))
+            .await
+            .map_err(|_| Failed("claiming a sandbox took too long".to_owned()))?
+            .map_err(|e| Failed(format!("claiming a sandbox failed: {}", api_failure(&e))))?;
         let ran = tokio::select! {
             ran = Box::pin(self.run_claimed(&claim.name, claimed, language, code)) => ran,
             () = cancelled.cancelled() => Err(Failed("the call was cancelled".to_owned())),
@@ -252,11 +232,7 @@ impl Sandboxes {
                 .flatten()
                 .any(|c| c["type"] == "Ready" && c["status"] == "True")
         };
-        let Ok(waited) = tokio::time::timeout(
-            START_TIMEOUT,
-            await_condition(self.claims.clone(), name, ready),
-        )
-        .await
+        let Ok(waited) = tokio::time::timeout(START_TIMEOUT, await_condition(self.claims.clone(), name, ready)).await
         else {
             // agent-sandbox says why in the claim's Ready condition, such as a label it refuses.
             let read = tokio::time::timeout(API_TIMEOUT, self.claims.get(name)).await;
@@ -296,22 +272,11 @@ impl Sandboxes {
         Ok(pod)
     }
 
-    async fn run_claimed(
-        &self,
-        name: &str,
-        claimed: Instant,
-        language: Language,
-        code: &str,
-    ) -> Result<Ran, Failed> {
+    async fn run_claimed(&self, name: &str, claimed: Instant, language: Language, code: &str) -> Result<Ran, Failed> {
         let pod = self.ready_pod(name).await?;
         let started_in = claimed.elapsed();
-        let attach = AttachParams::default()
-            .stdin(true)
-            .stdout(true)
-            .stderr(true);
-        let started = self
-            .pods
-            .exec(&pod, language.command().iter().copied(), &attach);
+        let attach = AttachParams::default().stdin(true).stdout(true).stderr(true);
+        let started = self.pods.exec(&pod, language.command().iter().copied(), &attach);
         let mut process = tokio::time::timeout(API_TIMEOUT, started)
             .await
             .map_err(|_| Failed("starting the program took too long".to_owned()))?
@@ -369,11 +334,7 @@ struct Claim {
 
 impl Claim {
     async fn delete(&mut self) {
-        let deleted = tokio::time::timeout(
-            API_TIMEOUT,
-            self.claims.delete(&self.name, &DeleteParams::default()),
-        )
-        .await;
+        let deleted = tokio::time::timeout(API_TIMEOUT, self.claims.delete(&self.name, &DeleteParams::default())).await;
         let failure = match deleted {
             Ok(Ok(_)) => None,
             Ok(Err(kube::Error::Api(status))) if status.code == 404 => None,
@@ -471,14 +432,12 @@ mod tests {
                         let code = statuses.get(n).copied().unwrap_or(500);
                         let body = json!({"kind": "Status", "apiVersion": "v1", "status": "Failure",
                                           "code": code, "reason": "Test", "message": "test"});
-                        let mut answer =
-                            http::Response::new(Full::new(Bytes::from(body.to_string())));
+                        let mut answer = http::Response::new(Full::new(Bytes::from(body.to_string())));
                         *answer.status_mut() = http::StatusCode::from_u16(code).unwrap();
                         std::future::ready(Ok::<_, std::convert::Infallible>(answer))
                     });
                     tokio::spawn(
-                        hyper::server::conn::http1::Builder::new()
-                            .serve_connection(TokioIo::new(socket), service),
+                        hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(socket), service),
                     );
                 }
             }
@@ -574,8 +533,7 @@ mod tests {
                             }
                             let claim = json!({"apiVersion": "extensions.agents.x-k8s.io/v1beta1",
                                                "kind": "SandboxClaim", "metadata": {"name": "run-1"}});
-                            let mut answer =
-                                http::Response::new(Full::new(Bytes::from(claim.to_string())));
+                            let mut answer = http::Response::new(Full::new(Bytes::from(claim.to_string())));
                             if method == http::Method::POST {
                                 *answer.status_mut() = http::StatusCode::CREATED;
                             }
@@ -583,16 +541,12 @@ mod tests {
                         }
                     });
                     tokio::spawn(
-                        hyper::server::conn::http1::Builder::new()
-                            .serve_connection(TokioIo::new(socket), service),
+                        hyper::server::conn::http1::Builder::new().serve_connection(TokioIo::new(socket), service),
                     );
                 }
             }
         });
-        let client = Client::try_from(kube::Config::new(
-            format!("http://{address}").parse().unwrap(),
-        ))
-        .unwrap();
+        let client = Client::try_from(kube::Config::new(format!("http://{address}").parse().unwrap())).unwrap();
         let stopping = CancellationToken::new();
         let mut sandboxes = Sandboxes::new(
             client,
@@ -603,11 +557,7 @@ mod tests {
             stopping.clone(),
         );
         sandboxes.cluster_dns = address;
-        let run = tokio::spawn(async move {
-            sandboxes
-                .run(Language::Shell, "true", &CancellationToken::new())
-                .await
-        });
+        let run = tokio::spawn(async move { sandboxes.run(Language::Shell, "true", &CancellationToken::new()).await });
         for _ in 0..50 {
             if methods.lock().unwrap().contains(&http::Method::GET) {
                 break;
@@ -630,10 +580,8 @@ mod tests {
 
     #[test]
     fn the_chart_allows_runs_of_at_most_max_run() {
-        let schema: Value = serde_json::from_str(include_str!(
-            "../../../deploy/chart/lemonnetes/values.schema.json"
-        ))
-        .unwrap();
+        let schema: Value =
+            serde_json::from_str(include_str!("../../../deploy/chart/lemonnetes/values.schema.json")).unwrap();
         assert_eq!(
             schema.pointer("/properties/tools/properties/codeRunner/properties/runSeconds/maximum"),
             Some(&json!(MAX_RUN.as_secs()))
