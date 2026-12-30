@@ -25,6 +25,16 @@ impl Namespaced {
         self.0.is_empty()
     }
 
+    /// What its names take in memory, each kept three ways in its entry.
+    pub fn bytes(&self) -> usize {
+        self.0
+            .iter()
+            .map(|(flat, (namespace, name))| {
+                flat.capacity() + namespace.capacity() + name.capacity() + 3 * std::mem::size_of::<String>()
+            })
+            .sum()
+    }
+
     /// The namespace and name of the function `flat` names, if it's one of a namespace's.
     pub fn of(&self, flat: &str) -> Option<(&str, &str)> {
         let (namespace, name) = self.0.get(flat)?;

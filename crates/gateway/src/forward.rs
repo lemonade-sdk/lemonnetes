@@ -125,6 +125,23 @@ impl Gateway {
         for permit in [&mut budget.0, &mut budget.1] {
             drop(permit.split(permit.num_permits().saturating_sub(held)));
         }
+        // The namespaces' names stay as long as the answer, so their bytes take more of the budget,
+        // from the person's share and the gateway's alike, until it ends.
+        let kept = u32::try_from(namespaced.bytes()).unwrap_or(u32::MAX);
+        let kept_names = if kept == 0 {
+            None
+        } else {
+            let more = |permit: &tokio::sync::OwnedSemaphorePermit| {
+                Arc::clone(permit.semaphore()).try_acquire_many_owned(kept).ok()
+            };
+            Some(more(&budget.0).zip(more(&budget.1)).ok_or_else(|| {
+                Refusal::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "gateway_busy",
+                    "the gateway is holding too much for other requests; try again shortly",
+                )
+            })?)
+        };
         let model = Name::new(requested.as_str()).map_err(|_| {
             Refusal::new(StatusCode::BAD_REQUEST, "invalid_model", "the model name isn't valid").param("model")
         })?;
@@ -220,7 +237,7 @@ impl Gateway {
         let mut out = if streamed || !media.starts_with("application/json") {
             let metrics = Arc::clone(&self.metrics);
             let tags = tags.to_owned();
-            let held = (admitted, running);
+            let held = (admitted, running, kept_names);
             let end = move |ended: Ended| {
                 metrics.duration(route.as_str(), arrived.elapsed(), trace_id);
                 if let Some(first) = ended.first_output.filter(|_| succeeded) {

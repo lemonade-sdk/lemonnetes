@@ -720,3 +720,38 @@ async fn a_codex_namespace_tool_reaches_the_engine_flat_and_its_call_comes_back_
         assert!(!given.contains("mcp__l8s__run_code"), "{given}");
     }
 }
+
+#[tokio::test]
+async fn a_streams_namespace_names_hold_their_share_of_the_body_budget_until_it_ends() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
+    let full = gateway.body_budget.available_permits();
+    let functions: Vec<String> = (0..1000)
+        .map(|i| format!(r#"{{"type":"function","name":"run_code_{i:0>40}"}}"#))
+        .collect();
+    let tools = format!(
+        r#"[{{"type":"namespace","name":"mcp__l8s","tools":[{}]}}]"#,
+        functions.join(",")
+    );
+    let body = format!(r#"{{"model":"Qwen3-0.6B","input":"run it","stream":true,"tools":{tools}}}"#);
+    let (call, mut sent) = through(&gateway, &engine, post("/v1/responses", KEY, body)).await;
+    sent.socket
+        .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n")
+        .await
+        .unwrap();
+    let response = call.await.unwrap().unwrap();
+    let held = full - gateway.body_budget.available_permits();
+    // Each name kept three ways, so an answer's calls go back as the client named them.
+    assert!(held > 1000 * 3 * 40, "{held} bytes held while the stream runs");
+    sent.socket
+        .write_all(b"e\r\ndata: [DONE]\n\n\r\n0\r\n\r\n")
+        .await
+        .unwrap();
+    response.into_body().collect().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        gateway.body_budget.available_permits(),
+        full,
+        "given back once it ended"
+    );
+}
