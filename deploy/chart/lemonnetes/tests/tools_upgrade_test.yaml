@@ -50,3 +50,17 @@ tests:
             approvedFor: [finance, legal]
     asserts:
       - notFailedTemplate: {}
+
+  - it: stands down on l8s install's dry runs, since l8s deletes the Tool before the upgrade
+    kubernetesProvider:
+      scheme: *toolScheme
+      objects:
+        - apiVersion: l8s.lemonade-server.ai/v1alpha1
+          kind: Tool
+          metadata: {name: code-runner, namespace: lemonade}
+          spec: *liveRunner
+    set:
+      tools.codeRunner.approvedFor: []
+      toolsReplacedByL8s: true
+    asserts:
+      - notFailedTemplate: {}

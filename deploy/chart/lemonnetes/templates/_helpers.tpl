@@ -1628,7 +1628,7 @@ Tool never changes in place. l8s install deletes such a Tool first, so only Helm
 {{- $name := index . 1 }}
 {{- $fixed := index . 2 }}
 {{- with lookup "l8s.lemonade-server.ai/v1alpha1" "Tool" $root.Release.Namespace $name }}
-{{- if ne (toJson (pick .spec "server" "capabilities" "approvedFor" "isolation")) (toJson $fixed) }}
+{{- if and (not $root.Values.toolsReplacedByL8s) (ne (toJson (pick .spec "server" "capabilities" "approvedFor" "isolation")) (toJson $fixed)) }}
 {{- fail (printf "Tool %s's server, capabilities, approvedFor, or isolation would change, which a Tool never does in place: run kubectl delete tool %s -n %s, then upgrade again; l8s install does this itself" $name $name $root.Release.Namespace) }}
 {{- end }}
 {{- end }}
