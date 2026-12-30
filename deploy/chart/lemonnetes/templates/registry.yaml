@@ -102,8 +102,7 @@ kind: Job
 metadata:
   name: {{ .Release.Name }}-registry-record
   labels:
-    {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "download") | nindent 4 }}
   annotations:
     helm.sh/hook: post-install,post-upgrade,post-rollback
     helm.sh/hook-weight: "20"
@@ -113,7 +112,7 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "l8s.downloadSelectorLabels" . | nindent 8 }}
+        {{- include "l8s.podLabels" (list . "download") | nindent 8 }}
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
