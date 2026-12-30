@@ -89,4 +89,4 @@ Each model call has a `granted` line naming the engine's deployment, and the cod
 - **GAS's local tier through a key sidecar,** in place of the frontier tier: GAS would then record the calls as local, and send the turn classifier's calls to the gateway too.
 - **GAS's production profile,** with its own system accounts, a TPM-signed ledger, and an approver, which its `install_service_accounts.sh` sets up with `sudo`.
 - **GAS's Windows preview.**
-- **GAS deployed by Lemonnetes's chart,** each session a pod with its own sized microVM.
+- **GAS deployed by Lemonnetes's chart,** each session a pod with its own sized microVM, or an agent's ledger on one host and its microVM on another, joined by mutual-TLS tunnels.

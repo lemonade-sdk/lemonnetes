@@ -670,6 +670,38 @@
           "type": "string",
           "minLength": 1
         },
+        "shape": {
+          "type": "string",
+          "enum": [
+            "perSession",
+            "perAgent"
+          ]
+        },
+        "governance": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "tolerations": {
+              "type": "array",
+              "items": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "tunnel": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "image": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
         "microvm": {
           "type": "object",
           "additionalProperties": false,

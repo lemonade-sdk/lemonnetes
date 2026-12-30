@@ -1,0 +1,150 @@
+suite: GAS per agent, its governance pod and sandbox pod joined by tunnels
+templates:
+  - gas.yaml
+  - gas-tunnels.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  devices: null
+  gateway.enabled: true
+  gateway.image: l8s-gateway:test
+  gas.enabled: true
+  gas.image: gas:test
+  gas.shape: perAgent
+  gas.governance.host: host-9
+  gas.governance.tolerations:
+    - {key: l8s.lemonade-server.ai/governance, operator: Exists, effect: NoSchedule}
+  gas.signer.enabled: true
+  gas.signer.hosts: [host-9]
+  gas.witness.url: https://witness.example
+  gas.witness.publicKeySecret: gas-witness
+  gas.authoritySecret: gas-authority
+  gas.microvm.kernelSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  gas.microvm.rootfsSha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  gas.agents:
+    - name: alice
+      host: host-1
+      keySecret: l8s-key-gas-alice
+      tags: []
+      model: Qwen3-0.6B
+      vcpus: 2
+      memoryMiB: 2048
+tests:
+  - it: makes no tunnels per session
+    set:
+      gas.shape: perSession
+      gas.signer.hosts: [host-1]
+    template: gas-tunnels.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: makes a CA, and per agent two certificates, two Services, a sandbox Deployment, and its NetworkPolicy
+    template: gas-tunnels.yaml
+    asserts:
+      - hasDocuments:
+          count: 7
+
+  - it: runs the governance pod on the governance host, tolerating its taint, without the helper
+    template: gas.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: spec.template.spec.nodeSelector, value: {kubernetes.io/hostname: host-9}}
+      - equal: {path: 'spec.template.spec.tolerations[0].key', value: l8s.lemonade-server.ai/governance}
+      - notExists: {path: 'spec.template.spec.containers[?(@.name == "sandbox")]'}
+      - notExists: {path: 'spec.template.spec.volumes[?(@.name == "sandbox")]'}
+      - equal: {path: 'spec.template.spec.volumes[?(@.name == "tunnel")].secret.secretName', value: lemonade-gas-alice-tunnel-governance}
+
+  - it: points GAS's gateway at the control tunnel and the helper at the broker and channel tunnels
+    template: gas.yaml
+    asserts:
+      - matchRegex:
+          path: 'data["sandbox-helper.json"]'
+          pattern: '"socket": "/run/gas/broker-helper.sock"'
+        documentSelector: {path: kind, value: ConfigMap}
+      - matchRegex:
+          path: 'data["sandbox-helper.json"]'
+          pattern: '"harness_http_unix": "/run/gas/channel-http.sock"'
+        documentSelector: {path: kind, value: ConfigMap}
+      - contains:
+          path: 'spec.template.spec.containers[?(@.name == "gateway")].env'
+          content: {name: SANDBOX_SOCKET, value: /run/gas/sandbox-helper.sock}
+        documentSelector: {path: kind, value: Deployment}
+
+  - it: runs each tunnel end that meets GAS's sockets as the uid GAS checks for, in GAS's socket group
+    template: gas-tunnels.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: 'spec.template.spec.containers[?(@.name == "tunnel-control")].securityContext.runAsUser', value: 64013}
+      - equal: {path: 'spec.template.spec.containers[?(@.name == "tunnel-broker")].securityContext.runAsUser', value: 64010}
+      - equal: {path: 'spec.template.spec.containers[?(@.name == "tunnel-channel")].securityContext.runAsUser', value: 64013}
+      - equal: {path: 'spec.template.spec.containers[?(@.name == "tunnel-broker")].securityContext.runAsGroup', value: 64000}
+      - equal: {path: spec.template.spec.securityContext.fsGroup, value: 64000}
+
+  - it: pins each sandbox-side tunnel to the governance pod's name, and the governance side to the sandbox's
+    asserts:
+      - matchRegex:
+          path: 'spec.template.spec.containers[?(@.name == "tunnel-broker")].args[0]'
+          pattern: '^umask 0007 && exec ghostunnel client --listen unix:/run/gas/broker-helper.sock --target lemonade-gas-alice-governance.lemonade.svc:13602 --verify-dns lemonade-gas-alice-governance.lemonade.svc '
+        template: gas-tunnels.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - matchRegex:
+          path: 'spec.template.spec.containers[?(@.name == "tunnel-control")].args[0]'
+          pattern: 'server --listen 0.0.0.0:13601 --target unix:/run/gas/sandbox/helper.sock --allow-dns lemonade-gas-alice-governance.lemonade.svc '
+        template: gas-tunnels.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - matchRegex:
+          path: 'spec.template.spec.containers[?(@.name == "tunnel-broker")].args[0]'
+          pattern: 'server --listen 0.0.0.0:13602 --target unix:/run/gas/broker/helper.sock --allow-dns lemonade-gas-alice-sandbox.lemonade.svc '
+        template: gas.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - matchRegex:
+          path: 'spec.template.spec.containers[?(@.name == "tunnel-control")].args[0]'
+          pattern: 'client --listen unix:/run/gas/sandbox-helper.sock --target lemonade-gas-alice-sandbox.lemonade.svc:13601 --verify-dns lemonade-gas-alice-sandbox.lemonade.svc '
+        template: gas.yaml
+        documentSelector: {path: kind, value: Deployment}
+
+  - it: runs the helper on the agent's host with /dev/kvm, its tunnels' certificate mounted
+    template: gas-tunnels.yaml
+    documentSelector: {path: kind, value: Deployment}
+    asserts:
+      - equal: {path: spec.template.spec.nodeSelector, value: {kubernetes.io/hostname: host-1}}
+      - equal: {path: 'spec.template.spec.containers[?(@.name == "sandbox")].resources.limits["devic.es/kvm"]', value: "1"}
+      - equal: {path: 'spec.template.spec.volumes[?(@.name == "tunnel")].secret.secretName', value: lemonade-gas-alice-tunnel-sandbox}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+
+  - it: names each certificate for its own pod's Service
+    template: gas-tunnels.yaml
+    documentSelector: {path: metadata.name, value: lemonade-gas-alice-tunnel-sandbox}
+    asserts:
+      - equal: {path: type, value: kubernetes.io/tls}
+      - exists: {path: 'data["tls.key"]'}
+      - exists: {path: 'data["ca.crt"]'}
+
+  - it: lets the sandbox pod take only the governance pod's control tunnel and reach only its broker and channel
+    template: gas-tunnels.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - equal: {path: 'spec.ingress[0].from[0].podSelector.matchLabels["app.kubernetes.io/component"]', value: gas}
+      - equal: {path: 'spec.ingress[0].ports', value: [{protocol: TCP, port: 13601}]}
+      - equal: {path: 'spec.egress[0].to[0].podSelector.matchLabels["app.kubernetes.io/component"]', value: gas}
+      - equal: {path: 'spec.egress[0].ports', value: [{protocol: TCP, port: 13602}, {protocol: TCP, port: 13603}]}
+
+  - it: lets the governance pod take only its sandbox pod's broker and channel tunnels and reach its control tunnel
+    template: gas.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - equal: {path: 'spec.ingress[0].from[0].podSelector.matchLabels["app.kubernetes.io/component"]', value: gas-sandbox}
+      - equal: {path: 'spec.ingress[0].from[0].podSelector.matchLabels["l8s.lemonade-server.ai/gas-agent"]', value: alice}
+      - equal: {path: 'spec.ingress[0].ports', value: [{protocol: TCP, port: 13602}, {protocol: TCP, port: 13603}]}
+      - equal: {path: 'spec.egress[0].ports', value: [{protocol: TCP, port: 13601}]}
+
+  - it: keeps the session pod closed to ingress per session
+    set:
+      gas.shape: perSession
+      gas.signer.hosts: [host-1]
+    template: gas.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - notExists: {path: spec.ingress}

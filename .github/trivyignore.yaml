@@ -92,10 +92,13 @@ vulnerabilities:
   - id: CVE-2026-124747
     purls: ["pkg:apk/alpine/busybox", "pkg:apk/alpine/busybox-binsh", "pkg:apk/alpine/ssl_client"]
     statement: >-
-      BusyBox, fixed in Alpine's 1.38.0-r12 but not yet in ghcr.io/oras-project/oras:v1.5.0, whose busybox is 1.38.0-r9.
-      Checked 2026-12-18: v1.5.0 is ORAS's newest release, and its tag's digest is unchanged. A malicious FTP server can
-      overflow a heap buffer in BusyBox's wget when it resumes a download. The chart runs the image only as the push
-      container, whose script runs BusyBox's sh, find, head, and cat, and oras push to zot; it never runs wget.
+      BusyBox, fixed in Alpine's 1.38.0-r12 but not yet in ghcr.io/oras-project/oras:v1.5.0 or
+      docker.io/ghostunnel/ghostunnel:v1.12.1-alpine, whose busybox is 1.38.0-r9. Checked 2026-12-18: v1.5.0 is ORAS's
+      newest release, and its tag's digest is unchanged. Checked 2026-12-30: v1.12.1 is ghostunnel's newest release, and
+      latest-alpine points to its digest. A malicious FTP server can overflow a heap buffer in BusyBox's wget when it
+      resumes a download. The chart runs ORAS's image only as the push container, whose script runs BusyBox's sh, find,
+      head, and cat, and oras push to zot, and ghostunnel's only as GAS's tunnels, which run BusyBox's sh to set a umask
+      and then ghostunnel; neither runs wget.
     expired_at: 2027-01-17
   - id: CVE-2026-136270
     purls: ["pkg:apk/wolfi/glibc-2.44", "pkg:apk/wolfi/glibc-2.44-locale-posix", "pkg:apk/wolfi/ld-linux-2.44"]

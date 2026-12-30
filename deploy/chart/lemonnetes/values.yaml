@@ -269,9 +269,9 @@ tools:
           memory: 256Mi
 
 gas:
-  # GAS, Silo AI's Governed Agentic Stack, unmodified, governing each agent: a session pod per agent, with GAS's
-  # gateway, broker, DefenseClaw, and its own sandbox helper booting one Firecracker microVM sized below. A
-  # proof of concept: docs/playbooks/agents-with-gas.md.
+  # GAS, Silo AI's Governed Agentic Stack, unmodified, governing each agent: by default a session pod per agent,
+  # with GAS's gateway, broker, DefenseClaw, and its own sandbox helper booting one Firecracker microVM sized below.
+  # A proof of concept: docs/playbooks/agents-with-gas.md.
   enabled: false
   # The GAS image, built from deploy/gas/Dockerfile, with GAS's release under /opt/gas; a release pins it.
   image: ""
@@ -283,6 +283,17 @@ gas:
   taintScreening: whenInternet
   # The device plugin's resource for /dev/kvm, one per session pod, as the shared generic device plugin names it.
   kvmResource: devic.es/kvm
+  # perSession: each agent's GAS, helper and microVM included, in one pod on the agent's host. perAgent: each
+  # agent's GAS gateway, broker, and ledger in a pod on the governance host, and its helper and microVM in a pod on
+  # the agent's host, joined by mutual-TLS tunnels, one per GAS socket between them, each pinned to the other pod.
+  shape: perSession
+  # Under perAgent, the host every agent's governance pod runs on, and tolerations for its taints, if any.
+  governance:
+    host: ""
+    tolerations: []
+  # Under perAgent, the tunnels' image.
+  tunnel:
+    image: docker.io/ghostunnel/ghostunnel:v1.12.1-alpine@sha256:68a6c4ed8d7900c2ee50a4350979c9af246c4dc3cd3550676fa288812dfc3a51
   # The session microVM's kernel and root filesystem in the image, by SHA-256, as GAS's helper checks them: GAS
   # v0.2.0's, which deploy/gas/Dockerfile installs. And the size of the read-only drive holding Claude Code, whose
   # tree is 436 MiB, as GAS sizes it, plus room.

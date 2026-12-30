@@ -83,6 +83,11 @@ jobs:
                 echo ---
                 helm template lemonade "$chart" -f "$chart/tests/all-values.yaml" --set slim=false || exit 1
               fi
+              # GAS per agent, with its tunnels' image, in charts that have it.
+              if grep -q '^  shape: perSession' "$chart/values.yaml"; then
+                echo ---
+                helm template lemonade "$chart" -f "$chart/tests/all-values.yaml" --set gas.shape=perAgent || exit 1
+              fi
             } |
               # The gateway's and the docs fetcher's images are empty in values.yaml until a release pins the ones it built.
               # hosts-values.yaml names a test fixture's image, under RFC 2606's reserved domains, never a

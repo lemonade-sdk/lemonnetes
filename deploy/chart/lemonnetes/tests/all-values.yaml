@@ -136,6 +136,13 @@ gas:
   profile: production
   taintScreening: whenInternet
   kvmResource: devic.es/kvm
+  shape: perSession
+  governance:
+    host: node-a
+    tolerations:
+      - {key: l8s.lemonade-server.ai/governance, operator: Exists, effect: NoSchedule}
+  tunnel:
+    image: docker.io/ghostunnel/ghostunnel:v1.12.1-alpine@sha256:68a6c4ed8d7900c2ee50a4350979c9af246c4dc3cd3550676fa288812dfc3a51
   microvm:
     kernelSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     rootfsSha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

@@ -39,6 +39,17 @@
 {{- fail (printf "gas.extraEnv.%s is the chart's" $name) }}
 {{- end }}
 {{- end }}
+{{- $perAgent := eq $gas.shape "perAgent" }}
+{{- if and $perAgent (not $gas.governance.host) }}
+{{- fail "gas.shape perAgent runs each agent's GAS gateway and broker on the governance host: set gas.governance.host" }}
+{{- end }}
+{{- if and $perAgent $production (not (has $gas.governance.host $gas.signer.hosts)) }}
+{{- fail "gas.shape perAgent with GAS's production profile: gas.governance.host must be one of gas.signer.hosts, whose signer signs the ledgers" }}
+{{- end }}
+{{- /* Under perAgent, sockets that cross between the pods are each a tunnel's local end, in /run/gas itself. */}}
+{{- $controlSock := ternary "/run/gas/sandbox-helper.sock" "/run/gas/sandbox/helper.sock" $perAgent }}
+{{- $brokerHelperSock := ternary "/run/gas/broker-helper.sock" "/run/gas/broker/helper.sock" $perAgent }}
+{{- $channelSock := ternary "/run/gas/channel-http.sock" "/run/gas/channel/http.sock" $perAgent }}
 {{- $internet := and (gt (len .Values.tools.docsFetch.hosts) 0) .Values.tools.enabled }}
 {{- $port := .Values.service.port }}
 {{- $gatewayHost := printf "%s.%s.svc" .Release.Name .Release.Namespace }}
@@ -48,7 +59,7 @@
 {{- if gt (len $name) 52 }}
 {{- fail (printf "the GAS session %s would make names longer than Kubernetes allows; use a shorter agent name" $name) }}
 {{- end }}
-{{- if and $production (not (has $agent.host $gas.signer.hosts)) }}
+{{- if and $production (not $perAgent) (not (has $agent.host $gas.signer.hosts)) }}
 {{- fail (printf "gas.agents %s: in GAS's production profile an agent's host must be one of gas.signer.hosts, whose signer signs its ledger" $agent.name) }}
 {{- end }}
 {{- if mod (int $agent.memoryMiB) 2 }}
@@ -73,13 +84,13 @@ data:
       "control_socket" "/run/gas/sandbox/helper.sock"
       "control_socket_group" 64000
       "allowed_uids" (list 64013)
-      "broker" (dict "socket" "/run/gas/broker/helper.sock" "uid" 64010)
+      "broker" (dict "socket" $brokerHelperSock "uid" 64010)
       "state_dir" "/var/lib/gas-sandbox/vms"
       "export_root" "/var/lib/gas-sandbox/exports"
       "max_sessions" 1
       "require_enforcement" true
       "profile" "high_assurance"
-      "harness_http_unix" "/run/gas/channel/http.sock"
+      "harness_http_unix" $channelSock
       "backend" (dict
         "kind" "firecracker"
         "firecracker_bin" "/opt/gas/microvm/firecracker"
@@ -236,9 +247,15 @@ spec:
       annotations:
         l8s.lemonade-server.ai/gas-config: {{ dict "a" $agent "g" $gas "t" $trusted | toJson | sha256sum }}
     spec:
-      {{- with $agent.host }}
+      {{- with ternary $gas.governance.host $agent.host $perAgent }}
       nodeSelector:
         kubernetes.io/hostname: {{ . }}
+      {{- end }}
+      {{- if $perAgent }}
+      {{- with $gas.governance.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
       {{- end }}
       {{- if $gas.signer.enabled }}
       serviceAccountName: {{ $.Release.Name }}-gas-session
@@ -338,29 +355,11 @@ spec:
             - {name: witness, mountPath: /etc/gas/witness, readOnly: true}
             - {name: authority, mountPath: /etc/gas/authority, readOnly: true}
             {{- end }}
-        - name: sandbox
-          image: {{ $gas.image }}
-          command: ["/opt/gas/bin/sandbox-helper", "--config", "/etc/gas/sandbox-helper.json"]
-          env:
-            - {name: RUST_LOG, value: info}
-          securityContext:
-            runAsUser: 64011
-            runAsGroup: 64011
-            {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
-          resources:
-            # The microVM's memory is the helper's child's, so this pod is charged for it.
-            requests:
-              cpu: {{ $agent.vcpus | quote }}
-              memory: {{ printf "%dMi" (add (int $agent.memoryMiB) 256) }}
-              {{ $gas.kvmResource }}: "1"
-            limits:
-              memory: {{ printf "%dMi" (add (int $agent.memoryMiB) 512) }}
-              {{ $gas.kvmResource }}: "1"
-          volumeMounts:
-            - {name: run, mountPath: /run/gas}
-            - {name: sandbox, mountPath: /var/lib/gas-sandbox}
-            - {name: config, mountPath: /etc/gas/sandbox-helper.json, subPath: sandbox-helper.json, readOnly: true}
-            - {name: tmp, mountPath: /tmp}
+        {{- if $perAgent }}
+        {{- include "l8s.gasTunnels" (dict "root" $ "gas" $gas "name" $name "side" "governance") | nindent 8 }}
+        {{- else }}
+        {{- include "l8s.gasHelper" (dict "root" $ "gas" $gas "agent" $agent) | nindent 8 }}
+        {{- end }}
         - name: policy
           image: {{ $gas.image }}
           # DefenseClaw's packs and configuration, as GAS's installer writes them, then DefenseClaw. Its home must be
@@ -407,7 +406,7 @@ spec:
               "GATEWAY_BIND" "127.0.0.1"
               "GATEWAY_PORT" "13400"
               "GATEWAY_MCP_TOKEN_FILE" "/etc/gas/mcp-token"
-              "SANDBOX_SOCKET" "/run/gas/sandbox/helper.sock"
+              "SANDBOX_SOCKET" $controlSock
               "SANDBOX_TREE_BIN" "/opt/gas/bin/sandbox-helper"
               "SANDBOX_PROFILE" "high_assurance"
               "HARNESS_IN_VM" "1"
@@ -525,12 +524,20 @@ spec:
         - {name: run, emptyDir: {medium: Memory, sizeLimit: 16Mi}}
         - {name: state, emptyDir: {}}
         - {name: tmp, emptyDir: {}}
+        {{- if $perAgent }}
+        - name: tunnel
+          secret:
+            secretName: {{ $name }}-tunnel-governance
+            defaultMode: 0440
+        {{- else }}
         # The microVMs' disks and the snapshot template, which holds a copy of the VM's memory.
         - name: sandbox
           emptyDir:
             sizeLimit: {{ printf "%dMi" (add (mul 2 (int $agent.memoryMiB)) 4096) }}
+        {{- end }}
 ---
-# A session pod reaches the gateway and DNS, and nothing else; nothing reaches it.
+# A session pod reaches the gateway and DNS, and, under perAgent, its sandbox pod's tunnel; only that sandbox pod
+# reaches it, at its tunnels.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -543,7 +550,26 @@ spec:
     matchLabels:
       {{- toYaml $labels | nindent 6 }}
   policyTypes: [Ingress, Egress]
+  {{- $sandboxLabels := merge (dict "app.kubernetes.io/component" "gas-sandbox") (omit $labels "app.kubernetes.io/component") }}
+  {{- if $perAgent }}
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $sandboxLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 13602}
+        - {protocol: TCP, port: 13603}
+  {{- end }}
   egress:
+    {{- if $perAgent }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $sandboxLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 13601}
+    {{- end }}
     - to:
         - podSelector:
             matchLabels:
