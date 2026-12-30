@@ -116,7 +116,7 @@ Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`).
 - **On a host `l8s join` added,** rerun the script with the agent's command line and environment file:
 
   ```bash
-  version=v1.37.2+k3s1  # the K3s server's version
+  version=v1.37.4+k3s1  # the K3s server's version
   curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/$version/install.sh
   exec=$(systemctl show k3s-agent -p ExecStart --value | sed -E 's/.*argv\[\]=[^ ]+ (.*) ; ignore_errors=.*/\1/')
   sudo sh -c 'set -a; . /etc/systemd/system/k3s-agent.service.env; INSTALL_K3S_VERSION=$1 INSTALL_K3S_EXEC=$2 sh k3s-install.sh' sh "$version" "$exec"

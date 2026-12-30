@@ -18,7 +18,7 @@ use crate::config::{K3sOrigin, Settings};
 use crate::host::proxy::{K3S_PROXY_ENV, Proxy};
 use crate::plan::{Input, Run, Step};
 
-pub const K3S_VERSION: &str = "v1.37.2+k3s1";
+pub const K3S_VERSION: &str = "v1.37.4+k3s1";
 /// K3s's install script at `K3S_VERSION`'s tag.
 pub const K3S_INSTALL_SH_SHA256: &str = "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
