@@ -243,9 +243,10 @@ fn flattened(tools: &str) -> Result<Option<(String, Namespaced)>, Refusal> {
     Ok(Some((format!("[{}]", out.join(",")), Namespaced(namespaced))))
 }
 
-/// A chosen function that names its namespace, as `{"type": "function", "name", "namespace"}` or with
-/// both in `function`, as a chat tool choice of its flat name; `None` if it names none.
-fn flat_function(entry: &str) -> Option<String> {
+/// A chosen function in the Responses API's own form, `{"type": "function", "name"}`, or naming its
+/// namespace there or in `function`, as the chat tool choice llama-server takes, of its flat name if
+/// it has a namespace; `None` if it's a chat choice already.
+fn chat_function(entry: &str) -> Option<String> {
     let fields = top_level(entry.as_bytes()).ok()?;
     let text = |fields: &[(String, &RawValue)], name: &str| {
         let raw = fields.iter().find(|(k, _)| k == name)?.1;
@@ -258,23 +259,23 @@ fn flat_function(entry: &str) -> Option<String> {
         .iter()
         .find(|(k, _)| k == "function")
         .and_then(|(_, v)| top_level(v.get().as_bytes()).ok());
-    let (namespace, name) = if let (Some(namespace), Some(name)) = (text(&fields, "namespace"), text(&fields, "name")) {
-        (namespace, name)
-    } else {
-        let function = function.as_deref()?;
-        (text(function, "namespace")?, text(function, "name")?)
+    let (namespace, name) = match (function.as_deref(), text(&fields, "name")) {
+        (_, Some(name)) => (text(&fields, "namespace"), name),
+        (Some(function), None) => (Some(text(function, "namespace")?), text(function, "name")?),
+        (None, None) => return None,
     };
-    let named = json!({"name": format!("{namespace}__{name}")}).to_string();
+    let name = namespace.map_or(name.clone(), |namespace| format!("{namespace}__{name}"));
+    let named = json!({"name": name}).to_string();
     Some(object(
         &fields,
         &[("name", None), ("namespace", None), ("function", Some(named))],
     ))
 }
 
-/// A tool choice with each function it names by its namespace named by its flat name instead;
-/// `None` if it names none so.
+/// A tool choice with each function it names in the Responses API's form, or by its namespace, as
+/// `chat_function` makes it; `None` if it names none so.
 fn flat_choice(choice: &str) -> Option<String> {
-    if let Some(flat) = flat_function(choice) {
+    if let Some(flat) = chat_function(choice) {
         return Some(flat);
     }
     let fields = top_level(choice.as_bytes()).ok()?;
@@ -282,7 +283,7 @@ fn flat_choice(choice: &str) -> Option<String> {
     let allowed_fields = top_level(allowed.get().as_bytes()).ok()?;
     let tools = allowed_fields.iter().find(|(k, _)| k == "tools")?.1;
     let tools: Vec<&RawValue> = serde_json::from_str(tools.get()).ok()?;
-    let flat: Vec<Option<String>> = tools.iter().map(|tool| flat_function(tool.get())).collect();
+    let flat: Vec<Option<String>> = tools.iter().map(|tool| chat_function(tool.get())).collect();
     if flat.iter().all(Option::is_none) {
         return None;
     }

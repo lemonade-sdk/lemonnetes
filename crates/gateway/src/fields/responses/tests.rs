@@ -293,3 +293,24 @@ fn extra_params_tool_choice_may_name_a_namespaces_function_by_its_flat_name() {
     let absent = body.replace("mcp__l8s__run_code", "mcp__other__run_code");
     assert_eq!(check_refused(Responses, &absent), "invalid_body");
 }
+
+#[test]
+fn a_tool_choice_in_the_responses_apis_own_form_reaches_the_engine_in_chats_mixed_or_not() {
+    let tools = format!(r#""tools": {CODEX_TOOLS}"#);
+    let chat = |name: &str| json!({"type": "function", "function": {"name": name}});
+    for (choice, sent_as) in [
+        (r#"{"type": "function", "name": "shell"}"#.to_owned(), chat("shell")),
+        (
+            r#"{"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{"type": "function", "name": "shell"}, {"type": "function", "name": "run_code", "namespace": "mcp__l8s"}]}}"#.to_owned(),
+            json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [chat("shell"), chat("mcp__l8s__run_code")]}}),
+        ),
+        (
+            r#"{"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [{"type": "function", "function": {"name": "shell"}}, {"type": "function", "name": "mcp__l8s__run_code"}]}}"#.to_owned(),
+            json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": [chat("shell"), chat("mcp__l8s__run_code")]}}),
+        ),
+    ] {
+        let body = format!(r#"{{"model": "m", "input": "hi", {tools}, "tool_choice": {choice}}}"#);
+        let sent = sent(Responses, &serde_json::from_str(&body).unwrap());
+        assert_eq!(sent["tool_choice"], sent_as, "{choice}");
+    }
+}
