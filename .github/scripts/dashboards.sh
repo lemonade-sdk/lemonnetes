@@ -108,6 +108,8 @@ while IFS=$'\t' read -r panel kind query; do
     while read -r metric; do
       known=false
       for _ in $(seq 60); do
+        kill -0 "$perses_forward" 2>/dev/null ||
+          { echo "Perses's port-forward ended, so nothing answers on $perses:"; cat "$RUNNER_TEMP/port-forward-perses.log"; exit 1; }
         for name in "$metric" "$(sed -E 's/_(bucket|count|sum|total)$//' <<< "$metric")"; do
           if curl -fsS -G --data-urlencode "metric=$name" "$prometheus/metadata" | jq -e '.data | length > 0' >/dev/null; then
             known=true
