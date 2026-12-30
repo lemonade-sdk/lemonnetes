@@ -1789,9 +1789,17 @@ fn fixed_changes(live: &ToolSpec, rendered: &ToolSpec) -> Vec<String> {
                 format!("{}:{}{}", spec.server.service_name, spec.server.port, spec.server.path),
             ),
             ("capabilities.internet", spec.capabilities.internet.to_string()),
+            // A set, in any order.
             (
                 "approvedFor",
-                list(spec.approved_for.iter().map(String::as_str).collect()),
+                list(
+                    spec.approved_for
+                        .iter()
+                        .map(String::as_str)
+                        .collect::<BTreeSet<_>>()
+                        .into_iter()
+                        .collect(),
+                ),
             ),
             ("isolation", format!("{:?}", spec.isolation)),
             ("tools", list(spec.tools.iter().map(|t| t.name.as_str()).collect())),
@@ -2121,6 +2129,24 @@ mod tests {
                 "code-runner".to_owned(),
                 "approvedFor changes from [] to [finance]".to_owned()
             )]
+        );
+    }
+
+    #[test]
+    fn approvals_in_another_order_are_the_same_approvals() {
+        let spec = |approved: &[&str]| -> ToolSpec {
+            serde_json::from_value(json!({
+                "server": {"serviceName": "lemonade-code-runner", "port": 8080, "path": "/mcp"},
+                "capabilities": {"internet": false},
+                "approvedFor": approved,
+                "isolation": "PerCall",
+                "tools": [{"name": "run", "description": "Runs a program.", "inputSchema": {"type": "object"}}]
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            fixed_changes(&spec(&["legal", "finance"]), &spec(&["finance", "legal"])),
+            Vec::<String>::new()
         );
     }
 
