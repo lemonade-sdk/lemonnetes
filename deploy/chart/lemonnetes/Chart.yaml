@@ -82,6 +82,12 @@ annotations:
       description: With the gateway off, Lemonade's NetworkPolicy admits helm test's pod
     - kind: fixed
       description: l8s user add clears a person to public only, where lowering a clearance to none failed
+    - kind: fixed
+      description: zot frees a removed model's files a revision after its removal, l8s status no longer reports an evicted pod that a newer one replaced, and removing a blueprint removes its image
+    - kind: changed
+      description: "Breaking: a change to a chart Tool's server, capabilities, approvedFor, or isolation replaces the Tool: l8s install deletes it first, and with Helm alone the chart refuses until you delete it"
+    - kind: fixed
+      description: A vLLM engine's pod runs offline, with Triton's and vLLM's caches on its writable /tmp
     - kind: changed
       description: Lemonade's server v2026.52.0
     - kind: fixed
