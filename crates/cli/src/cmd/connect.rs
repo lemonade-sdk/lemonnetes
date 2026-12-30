@@ -39,7 +39,7 @@ pub struct Request {
     #[arg(long)]
     pub user: String,
     /// The key's tags, comma-separated, within the User's clearance. None: public.
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, value_delimiter = ',', value_parser = people::tag)]
     pub label: Vec<String>,
     /// How long a new key works, such as 8h or 30d, up to the install's maximum.
     #[arg(long, default_value = "30d", value_parser = people::lifetime)]

@@ -473,7 +473,7 @@ enum ModelsCommand {
         #[arg(required = true)]
         names: Vec<String>,
         /// The tags of the keys the new engines serve, comma-separated. None: keys with no tags.
-        #[arg(long, value_delimiter = ',')]
+        #[arg(long, value_delimiter = ',', value_parser = people::tag)]
         label: Vec<String>,
     },
 }
@@ -484,7 +484,7 @@ enum UserCommand {
     Add {
         name: String,
         /// The tags of data the person may hold, comma-separated. None: public data only.
-        #[arg(long, value_delimiter = ',')]
+        #[arg(long, value_delimiter = ',', value_parser = people::tag)]
         clearance: Vec<String>,
     },
     /// List the people who get keys, with each person's clearance.
@@ -568,7 +568,7 @@ enum KeyCommand {
         user: String,
         /// The tags the key's conversations hold, comma-separated, within the User's clearance.
         /// None: public.
-        #[arg(long, value_delimiter = ',')]
+        #[arg(long, value_delimiter = ',', value_parser = people::tag)]
         label: Vec<String>,
         /// What its requests are for, from the first served to the last: interactive, completion,
         /// agent, or background.
