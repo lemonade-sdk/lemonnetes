@@ -42,7 +42,7 @@ Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s
 
 ### Apps fail with an expired certificate
 
-`l8s status` shows when it expires. With your own Secret, from `tls.existingSecret`, renew the certificate in it; the gateway serves the new one within minutes, with no restart. With cert-manager's, check the Certificate's events. With the chart's own, run `l8s install` again for a new one, with no other flags, except `--no-k3s` on a cluster l8s didn't install; with Helm alone, upgrade with `--reset-then-reuse-values`. Then give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5).
+`l8s status` shows when it expires. With your own Secret, from `tls.existingSecret`, renew the certificate in it; the gateway serves the new one within minutes, with no restart. With cert-manager's, check the Certificate's events. With the chart's own, run `l8s install` again for a new one, repeating the host's flags you installed with, such as `--cpu`, `--no-k3s`, or `--no-panic-reboot`, but not `--model` or `--values`; with Helm alone, upgrade with `--reset-then-reuse-values`. Then give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5).
 
 ### An app in a namespace `l8s connect` set up fails to verify the gateway's certificate
 

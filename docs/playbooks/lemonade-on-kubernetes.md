@@ -258,7 +258,7 @@ $env:OPENAI_API_KEY = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64Strin
 
 ## Issue new keys
 
-The `lemonade-api-key` Secret holds Lemonade's two keys: `api-key`, which serves apps without the gateway, and only the gateway with it; and `admin-api-key`, which can also change Lemonade's settings, so keep it to yourself. To replace both, delete the Secret, and run `l8s install` again, with no other flags, except `--no-k3s` on a cluster l8s didn't install:
+The `lemonade-api-key` Secret holds Lemonade's two keys: `api-key`, which serves apps without the gateway, and only the gateway with it; and `admin-api-key`, which can also change Lemonade's settings, so keep it to yourself. To replace both, delete the Secret, and run `l8s install` again, repeating the host's flags you installed with, such as `--cpu`, `--no-k3s`, or `--no-panic-reboot`, but not `--model` or `--values`:
 
 ```bash
 kubectl -n lemonade delete secret lemonade-api-key
