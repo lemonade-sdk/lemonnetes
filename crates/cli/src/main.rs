@@ -52,7 +52,7 @@ use control::crd::{Model, ModelDeployment, Session, User};
 use k8s_openapi::jiff::SignedDuration;
 use kube::ResourceExt;
 
-use crate::cmd::install::{Options, Os, SeveralHosts};
+use crate::cmd::install::{Device, Options, Os, SeveralHosts};
 use crate::cmd::people::KeySecret;
 use crate::cmd::status::{Part, Shell};
 use crate::cmd::{chat, connect, join, models, node, people, status, uninstall, watch};
@@ -135,9 +135,8 @@ enum Command {
         /// install of K3s or Rancher Desktop with no --values: Qwen3-4B-Instruct-2507-GGUF].
         #[arg(long = "model", value_name = "NAME")]
         models: Vec<String>,
-        /// Run on the CPU, without the GPU or its device plugin.
-        #[arg(long)]
-        cpu: bool,
+        #[command(flatten)]
+        device: DeviceFlags,
         /// Install on the cluster your kubeconfig reaches, without K3s or Rancher Desktop.
         #[arg(long)]
         no_k3s: bool,
@@ -297,6 +296,28 @@ enum Command {
     /// person's, label's, or host's requests, p pauses, and q quits. Without a terminal, or with
     /// --plain, prints a line per request as it ends.
     Watch(Watch),
+}
+
+/// What Lemonade serves from on the host `l8s install` sets up: the GPU unless one is given.
+#[derive(Args)]
+struct DeviceFlags {
+    /// Run on the CPU, without the GPU or its device plugin.
+    #[arg(long)]
+    cpu: bool,
+    /// Serve flm models on the NPU, through a device plugin that offers it, and the others on the
+    /// CPU.
+    #[arg(long, conflicts_with = "cpu")]
+    npu: bool,
+}
+
+impl DeviceFlags {
+    fn device(&self) -> Device {
+        match (self.cpu, self.npu) {
+            (true, _) => Device::Cpu,
+            (false, true) => Device::Npu,
+            (false, false) => Device::Gpu,
+        }
+    }
 }
 
 /// What a kernel panic does to the host `l8s install` or `l8s join` sets up, and whether its GPUs
@@ -686,7 +707,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
     match command {
         Command::Install {
             models,
-            cpu,
+            device,
             no_k3s,
             gateway_image,
             lemonade_image,
@@ -702,7 +723,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         } => {
             Options {
                 models,
-                cpu,
+                device: device.device(),
                 no_k3s,
                 gateway_image,
                 lemonade_image,

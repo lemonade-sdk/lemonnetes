@@ -51,6 +51,14 @@ const DEVICE_PLUGIN_CHART_SHA256: &str =
     "791ada88f09b5159ad89f2c006b61079d075d020f924cafd5fe3e31712232695";
 const DEVICE_PLUGIN_IMAGE_TAG: &str =
     "1.31.0.9@sha256:26212c665aab415019cfca7a7f1a5c495a306c1e1e03c88f67dfcfda8e81b6e5";
+/// squat/generic-device-plugin's chart, which `l8s install --npu` installs to offer the NPU as
+/// `NPU_RESOURCE`, with deploy/npu/device-plugin.yaml's values.
+const NPU_PLUGIN_VERSION: &str = "0.2.1";
+const NPU_PLUGIN_CHART_SHA256: &str =
+    "79dc464b2940b01d046c713a37e1b41e8fbf9bda88d81122ebf5d58a682d2673";
+const NPU_PLUGIN_RELEASE: &str = "npu-device-plugin";
+const NPU_PLUGIN_VALUES: &str = include_str!("../../../../deploy/npu/device-plugin.yaml");
+pub const NPU_RESOURCE: &str = "devic.es/npu";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os {
@@ -104,7 +112,7 @@ pub struct Host {
 #[derive(Debug, Clone, Default)]
 pub struct Options {
     pub models: Vec<String>,
-    pub cpu: bool,
+    pub device: Device,
     pub no_k3s: bool,
     pub gateway_image: Option<String>,
     pub lemonade_image: Option<String>,
@@ -121,6 +129,18 @@ pub struct Options {
     pub several_hosts: SeveralHosts,
     /// The days the K3s server keeps its API server's audit log; none keeps the last install's.
     pub audit_days: Option<u32>,
+}
+
+/// What Lemonade serves from on a host `l8s install` sets up.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Device {
+    /// The GPU, through AMD's device plugin.
+    #[default]
+    Gpu,
+    /// The CPU alone.
+    Cpu,
+    /// `flm` models on the NPU, through squat/generic-device-plugin, and the others on the CPU.
+    Npu,
 }
 
 /// Whether `l8s install` runs as several hosts, and whether it asks before switching an install that
@@ -149,7 +169,7 @@ impl Options {
     /// images, or audit log days, which only a full install sets.
     fn serves_hosts_alone(&self) -> bool {
         self.models.is_empty()
-            && !self.cpu
+            && self.device == Device::Gpu
             && self.gateway_image.is_none()
             && self.lemonade_image.is_none()
             && self.image_archive.is_none()
@@ -411,7 +431,7 @@ impl Host {
         };
         let login = std::env::var(variable)
             .map_err(|_| format!("can't tell who you are: set {variable}"))?;
-        let local_gpu = os == Os::Linux && !options.cpu && !options.no_k3s;
+        let local_gpu = os == Os::Linux && options.device != Device::Cpu && !options.no_k3s;
         if os == Os::Linux && !options.no_k3s {
             check_ptrace_scope()?;
             check_panic(options.panic, systemd())?;
@@ -583,7 +603,7 @@ pub fn plan(
     let k3s = !options.no_k3s && host.os == Os::Linux;
     let rancher_desktop = !options.no_k3s && host.os == Os::Windows;
     refuse_what_doesnt_apply(host, options, settings.file.k3s)?;
-    let cpu = options.cpu || rancher_desktop;
+    let cpu = options.device == Device::Cpu || rancher_desktop;
     let mut steps = Vec::new();
     let kubeconfig = settings
         .kubeconfig
@@ -661,7 +681,8 @@ pub fn plan(
         options,
         proxy.as_ref().map(|(path, proxy)| (path.as_path(), *proxy)),
         (!cpu).then(|| host.render_gid.filter(|_| k3s).into_iter().collect()),
-        host.gpu_memory_mib.filter(|_| k3s && !cpu),
+        host.gpu_memory_mib
+            .filter(|_| k3s && options.device == Device::Gpu),
     ));
     Ok((Plan(steps), installed))
 }
@@ -768,6 +789,57 @@ pub fn device_plugin_steps(installed: &Settings, no_k3s: bool) -> Vec<Step> {
     ]
 }
 
+/// squat/generic-device-plugin's chart at its pin, offering each NPU as `NPU_RESOURCE`, in
+/// kube-system on the cluster `installed` reaches.
+pub fn npu_device_plugin_steps(installed: &Settings) -> Vec<Step> {
+    let archive = installed
+        .dirs
+        .cache
+        .join(format!("generic-device-plugin-{NPU_PLUGIN_VERSION}.tgz"));
+    let values = installed.dirs.cache.join("npu-device-plugin.yaml");
+    let fetch = Run::new(
+        ["curl", "-fsSL"]
+            .into_iter()
+            .chain(CURL_RETRY_FLAGS)
+            .chain(["--create-dirs", "-o"])
+            .map(str::to_owned)
+            .chain([
+                archive.display().to_string(),
+                format!(
+                    "https://github.com/squat/generic-device-plugin/releases/download/generic-device-plugin-{NPU_PLUGIN_VERSION}/generic-device-plugin-{NPU_PLUGIN_VERSION}.tgz"
+                ),
+            ]),
+    );
+    vec![
+        Step::Run(fetch),
+        Step::Check {
+            path: archive.clone(),
+            sha256: NPU_PLUGIN_CHART_SHA256,
+        },
+        Step::Private {
+            path: values.clone(),
+            shown: format!(
+                "deploy/npu/device-plugin.yaml's values, which offer each /dev/accel/accel* as {NPU_RESOURCE}"
+            ),
+            text: NPU_PLUGIN_VALUES.to_owned(),
+        },
+        Step::Helm(helm(
+            installed,
+            [
+                "upgrade".to_owned(),
+                "--install".to_owned(),
+                NPU_PLUGIN_RELEASE.to_owned(),
+                archive.display().to_string(),
+                "-f".to_owned(),
+                values.display().to_string(),
+                "--labels".to_owned(),
+                format!("{INSTALLED_BY}=l8s"),
+            ],
+            "kube-system",
+        )),
+    ]
+}
+
 /// Refuses `options` this host can't install: K3s or Rancher Desktop off Linux and Windows, Rancher
 /// Desktop off x86-64, K3s off x86-64 but on the CPU, since Lemonade's GPU builds are x86-64 only;
 /// settings for a K3s l8s doesn't install here; and a K3s here l8s can't set up again.
@@ -780,7 +852,10 @@ fn refuse_what_doesnt_apply(
     if host.os == Os::Other && !options.no_k3s {
         return Err("l8s installs K3s on Linux and Rancher Desktop on Windows; here, pass --no-k3s to install on the cluster your kubeconfig reaches".to_owned());
     }
-    if !options.no_k3s && host.arch != "x86_64" && !(host.os == Os::Linux && options.cpu) {
+    if !options.no_k3s
+        && host.arch != "x86_64"
+        && !(host.os == Os::Linux && options.device == Device::Cpu)
+    {
         return Err(format!(
             "l8s installs Rancher Desktop only on an x86-64 host, and K3s on another, such as this {} one, only with --cpu, since Lemonade's GPU builds are x86-64 only; or pass --no-k3s to install on the cluster your kubeconfig reaches",
             host.arch
@@ -794,6 +869,9 @@ fn refuse_what_doesnt_apply(
     }
     if options.gpu_isolation == GpuIsolation::Off && !k3s {
         return Err(NOT_HERE.to_owned());
+    }
+    if options.device == Device::Npu && !k3s {
+        return Err("--npu sets up the K3s l8s installs on Linux, its locked-memory limit and the NPU's device plugin; on another cluster, set them up as docs/playbooks/models.md's section Use the NPU shows".to_owned());
     }
     if options.image_archive.is_some() && !k3s {
         return Err("--image-archive loads an image into the K3s l8s installs on Linux; load it into your cluster yourself, as CONTRIBUTING's Run it from a clone shows".to_owned());
@@ -830,10 +908,10 @@ fn chart_steps(
         Step::Kube(Kube::Namespace(installed.namespace.clone())),
         apply,
     ]);
-    let mut fitted = if device_groups.is_some() {
-        device_plugin_steps(installed, options.no_k3s)
-    } else {
-        Vec::new()
+    let mut fitted = match (&device_groups, options.device) {
+        (None, _) => Vec::new(),
+        (Some(_), Device::Npu) => npu_device_plugin_steps(installed),
+        (Some(_), _) => device_plugin_steps(installed, options.no_k3s),
     };
     fitted.extend(proxy.and_then(|(_, proxy)| proxy.secret(&installed.namespace)));
     // crd_steps applied the definitions; Helm's own apply on a first install would drop a CRD chart's ownership of them.
@@ -869,7 +947,7 @@ fn chart_steps(
     if let Some(image) = &options.lemonade_image {
         set("slimImage", json!(image));
     }
-    let cpu = device_groups.is_none();
+    let cpu = device_groups.is_none() || options.device == Device::Npu;
     if let Some(groups) = device_groups {
         if !groups.is_empty() {
             set("deviceGroups", json!(groups));
@@ -877,7 +955,11 @@ fn chart_steps(
         if let Some(mib) = gpu_memory_mib {
             set("gpuMemoryMiB", json!(mib));
         }
-    } else {
+    }
+    if options.device == Device::Npu {
+        set("devices", json!({"amd.com/gpu": 0, NPU_RESOURCE: 1}));
+        set("backend", json!("cpu"));
+    } else if cpu {
         set("devices", json!({"amd.com/gpu": 0}));
         set("backend", json!("cpu"));
     }
@@ -1014,7 +1096,7 @@ pub fn upgrade(
         ));
     }
     if !options.models.is_empty()
-        || options.cpu
+        || options.device != Device::Gpu
         || options.gateway_image.is_some()
         || options.lemonade_image.is_some()
         || options.image_archive.is_some()
@@ -1656,7 +1738,7 @@ mod tests {
             ..linux()
         };
         let options = Options {
-            cpu: true,
+            device: Device::Cpu,
             ..Options::default()
         };
         let planned = plan(&host, &options, &alice(local_chart()), None)
@@ -1695,7 +1777,7 @@ mod tests {
     #[test]
     fn no_gpu_isolation_first_stops_while_a_lemonade_runs_on_the_k3s_here() {
         let off = Options {
-            cpu: true,
+            device: Device::Cpu,
             gpu_isolation: GpuIsolation::Off,
             ..Options::default()
         };
@@ -1746,7 +1828,7 @@ mod tests {
     #[test]
     fn a_shared_machine_hangs_on_a_panic_with_a_unit_in_place_of_the_kernel_settings() {
         let options = Options {
-            cpu: true,
+            device: Device::Cpu,
             panic: Panic::Hang,
             ..Options::default()
         };
@@ -1791,7 +1873,7 @@ mod tests {
             ..linux()
         };
         let options = Options {
-            cpu: true,
+            device: Device::Cpu,
             ..Options::default()
         };
         let undone = plan(&host, &options, &alice(local_chart()), None)
@@ -2314,7 +2396,7 @@ mod tests {
             ..linux()
         };
         let options = Options {
-            cpu: true,
+            device: Device::Cpu,
             ..Options::default()
         };
         let planned = plan(&host, &options, &alice(local_chart()), None)
@@ -3135,7 +3217,7 @@ mod tests {
     #[test]
     fn values_files_go_to_a_fresh_install_after_its_own_settings() {
         let options = Options {
-            cpu: true,
+            device: Device::Cpu,
             values: vec![
                 PathBuf::from("/home/alice/tools.yaml"),
                 PathBuf::from("/home/alice/docs-fetch.yaml"),
@@ -3155,7 +3237,7 @@ mod tests {
     #[test]
     fn a_cpu_install_gives_engines_two_slots_which_values_files_can_change() {
         let options = Options {
-            cpu: true,
+            device: Device::Cpu,
             values: vec![PathBuf::from("/home/alice/tools.yaml")],
             ..Options::default()
         };
@@ -3429,7 +3511,7 @@ mod tests {
             Some(64_042)
         );
         let cpu = Options {
-            cpu: true,
+            device: Device::Cpu,
             ..Options::default()
         };
         assert_eq!(Host::this(&cpu, &sysfs).unwrap().gpu_memory_mib, None);
@@ -3564,7 +3646,7 @@ mod tests {
                 "Qwen3-0.6B-GGUF".to_owned(),
                 "Qwen3-4B-Instruct-2507-GGUF".to_owned(),
             ],
-            cpu: true,
+            device: Device::Cpu,
             ..Options::default()
         };
         let host = Host {
@@ -3586,6 +3668,35 @@ mod tests {
             "{planned}"
         );
         assert!(!planned.contains("amd-gpu-"), "{planned}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn npu_installs_its_device_plugin_and_runs_lemonade_on_it_and_the_cpu() {
+        let options = Options {
+            device: Device::Npu,
+            ..Options::default()
+        };
+        golden(
+            "install-npu",
+            &plan(&linux(), &options, &alice(local_chart()), None)
+                .unwrap()
+                .0,
+        );
+    }
+
+    #[test]
+    fn npu_is_refused_on_a_cluster_l8s_doesn_t_install() {
+        let options = Options {
+            device: Device::Npu,
+            no_k3s: true,
+            ..Options::default()
+        };
+        let refused = plan(&linux(), &options, &alice(local_chart()), None).unwrap_err();
+        assert!(
+            refused.starts_with("--npu sets up the K3s l8s installs on Linux"),
+            "{refused}"
+        );
     }
 
     #[cfg(unix)]
@@ -3711,7 +3822,7 @@ mod tests {
         assert!(!gpu.contains("devices"), "{gpu}");
         assert!(!gpu.contains("'backend="), "{gpu}");
         let cpu = Options {
-            cpu: true,
+            device: Device::Cpu,
             ..Options::default()
         };
         let cpu = plan(&linux(), &cpu, &alice(local_chart()), None)
@@ -3727,7 +3838,7 @@ mod tests {
     #[test]
     fn an_arm_host_installs_k3s_on_the_cpu_alone_and_rancher_desktop_not_at_all() {
         let on_cpu = Options {
-            cpu: true,
+            device: Device::Cpu,
             ..Options::default()
         };
         let elsewhere = Options {
@@ -4310,7 +4421,7 @@ mod tests {
         );
         let options = Options {
             no_k3s: true,
-            cpu: true,
+            device: Device::Cpu,
             ..Options::default()
         };
         let cpu = installed
@@ -4563,6 +4674,74 @@ mod tests {
         assert!(
             second.is_none(),
             "beside ROCm's own DaemonSet, l8s installed a second plugin"
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a test cluster in L8S_KUBECONFIG, Helm, and the internet"]
+    async fn the_npu_s_device_plugin_starts_and_offers_no_npu_on_a_node_without_one() {
+        let kubeconfig = std::env::var("L8S_KUBECONFIG")
+            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let dir = std::env::temp_dir().join(format!("l8s-npu-plugin-{}", std::process::id()));
+        let flags = Flags {
+            kubeconfig: Some(PathBuf::from(kubeconfig)),
+            ..local_chart()
+        };
+        let installed = Settings {
+            helm: crate::test_support::helm(),
+            ..settings(flags, dir.join("config"), dir.join("cache"))
+        };
+        Plan(npu_device_plugin_steps(&installed))
+            .run(&installed)
+            .await
+            .unwrap();
+        let client = installed.client(false).await.unwrap();
+        let daemon_sets = Api::<DaemonSet>::namespaced(client.clone(), "kube-system");
+        let mut ready = None;
+        for _ in 0..120 {
+            let status = daemon_sets
+                .get(NPU_PLUGIN_RELEASE)
+                .await
+                .unwrap()
+                .status
+                .unwrap_or_default();
+            if status.desired_number_scheduled > 0
+                && status.number_ready == status.desired_number_scheduled
+            {
+                ready = Some(status);
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+        let offered: Vec<String> = Api::<Node>::all(client)
+            .list(&ListParams::default())
+            .await
+            .unwrap()
+            .items
+            .iter()
+            .filter_map(|node| {
+                let quantity = node
+                    .status
+                    .as_ref()?
+                    .allocatable
+                    .as_ref()?
+                    .get(NPU_RESOURCE)?;
+                (quantity.0 != "0").then(|| quantity.0.clone())
+            })
+            .collect();
+        let kube_system = Settings {
+            namespace: "kube-system".to_owned(),
+            ..installed.clone()
+        };
+        helm_output(&kube_system, &["uninstall", NPU_PLUGIN_RELEASE, "--wait"]).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            ready.is_some(),
+            "the NPU's device plugin wasn't ready in 2 min"
+        );
+        assert!(
+            offered.is_empty(),
+            "a Node without an NPU offers {offered:?}"
         );
     }
 

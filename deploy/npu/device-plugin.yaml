@@ -1,0 +1,11 @@
+# Values for squat/generic-device-plugin's chart, which offers each AMD NPU as devic.es/npu.
+image:
+  repository: ghcr.io/squat/generic-device-plugin
+  tag: 0.3.0@sha256:6c3365006b4319e95ee76fd3bf0fab3230262843d4b6643575533b407756c598
+  pullPolicy: IfNotPresent
+deployPodMonitor: false
+devices:
+  - name: npu
+    groups:
+      - paths:
+          - path: /dev/accel/accel*
