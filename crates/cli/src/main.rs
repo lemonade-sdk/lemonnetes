@@ -54,7 +54,7 @@ use kube::ResourceExt;
 
 use crate::cmd::install::{Options, Os, SeveralHosts};
 use crate::cmd::people::KeySecret;
-use crate::cmd::status::{Part, Shell};
+use crate::cmd::status::Shell;
 use crate::cmd::{chat, connect, join, models, node, people, status, uninstall, watch};
 use crate::config::{Flags, Settings};
 use crate::host::gpu::GpuIsolation;
@@ -271,23 +271,8 @@ enum Command {
         #[arg(long)]
         port: Option<u16>,
     },
-    /// Print a log: Lemonade's, the gateway's, or the model download's.
-    Logs {
-        #[arg(value_enum, default_value = "lemonade")]
-        part: Part,
-        /// Keep printing as the log grows.
-        #[arg(long, short)]
-        follow: bool,
-        /// Only the last lines.
-        #[arg(long)]
-        tail: Option<i64>,
-        /// The container's before its last restart, as after a crash or an out-of-memory kill.
-        #[arg(long, short)]
-        previous: bool,
-        /// With several hosts, the Node whose pod's log to print.
-        #[arg(long, value_name = "NODE")]
-        host: Option<String>,
-    },
+    /// Print a log: Lemonade's, the gateway's, the model download's, or a replica engine's server's.
+    Logs(status::Logs),
     /// Watch requests through the gateway, engines' slots, and hosts' GPUs, live.
     ///
     /// Shows each request as it starts and ends, from the gateway's audit log, with each engine's
@@ -740,24 +725,9 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         Command::Forward { port } => {
             status::forward(&settings, port, dry_run).await?;
         }
-        Command::Logs {
-            part,
-            follow,
-            tail,
-            previous,
-            host,
-        } => {
+        Command::Logs(logs) => {
             let client = settings.client(false).await?;
-            status::logs(
-                client,
-                &settings,
-                part,
-                follow,
-                tail,
-                previous,
-                host.as_deref(),
-            )
-            .await?;
+            status::logs(client, &settings, &logs).await?;
         }
         Command::Watch(args) => args.run(&settings).await?,
     }

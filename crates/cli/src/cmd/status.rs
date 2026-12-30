@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 
-use control::crd::{Model, ModelDeployment, ResourceStatus};
+use control::crd::{ENGINE_LABEL, EngineKind, Model, ModelDeployment, ResourceStatus};
 use control::policy::Label;
 use futures::{AsyncBufReadExt, StreamExt, TryStreamExt};
 use k8s_openapi::api::apps::v1::Deployment;
@@ -286,6 +286,7 @@ async fn parts(client: Client, settings: &Settings) -> Result<(String, bool), St
             }
         })
         .collect();
+    parts.extend(replicas(&deployments, settings).await?);
     parts.sort_by(|a, b| a.0.cmp(&b.0));
     if parts.is_empty() {
         ready = false;
@@ -353,6 +354,33 @@ async fn parts(client: Client, settings: &Settings) -> Result<(String, bool), St
         rows.push(["Download".to_owned(), state, why]);
     }
     Ok((table(&rows), ready))
+}
+
+/// A release of replicas' parts: each engine's server, its Deployment, and its pods' labels.
+async fn replicas(
+    deployments: &Api<Deployment>,
+    settings: &Settings,
+) -> Result<Vec<(String, Deployment, String)>, String> {
+    let replica = settings.selector("replica");
+    Ok(deployments
+        .list(&ListParams::default().labels(&replica))
+        .await
+        .map_err(|e| format!("listing Deployments: {e}"))?
+        .items
+        .into_iter()
+        .map(|deployment| {
+            let engine = deployment
+                .labels()
+                .get(ENGINE_LABEL)
+                .cloned()
+                .unwrap_or_default();
+            (
+                format!("Replica {engine}"),
+                deployment,
+                format!("{replica},{ENGINE_LABEL}={engine}"),
+            )
+        })
+        .collect())
 }
 
 /// The objects `api` lists, none when the cluster has no such kind, as without Lemonnetes's
@@ -479,9 +507,10 @@ pub fn engine_tags(engine: &ModelDeployment, model: Option<&Model>) -> String {
     }
 }
 
-/// The engines' table, each on its host, from their `ModelDeployments` and their Models, with each one's context, slots, and load from its host's Lemonade, and its
-/// requests from the gateway; then why any of those is unknown; and whether every engine is
-/// ready.
+/// The engines' table, each on its host, from their `ModelDeployments` and their Models, with each
+/// one's context, slots, and load from its host's Lemonade, or for a replica's engine, a server of
+/// its own, its slots and readiness; and its requests from the gateway; then why any of those is
+/// unknown; and whether every engine is ready.
 fn engine_table(
     engines: &[ModelDeployment],
     models: &BTreeMap<String, Model>,
@@ -519,10 +548,22 @@ fn engine_table(
             why = Err(short.clone());
         }
         ready &= why.is_ok();
-        // A Lemonade that didn't answer is named under the hosts.
-        let registered = match lemonades.get(&engine.spec.node) {
-            Some(Ok(lemonade)) => lemonade.engines.get(&name).copied(),
-            _ => None,
+        // A Lemonade that didn't answer is named under the hosts. A replica sets its own context,
+        // and has loaded its model once it's ready.
+        let replica = models
+            .get(&engine.spec.model)
+            .is_some_and(|m| m.spec.engine == EngineKind::Replica);
+        let registered = if replica {
+            Some(live::Registered {
+                context: None,
+                slots: engine.spec.slots.and_then(|s| u64::try_from(s).ok()),
+                loaded: why.is_ok(),
+            })
+        } else {
+            match lemonades.get(&engine.spec.node) {
+                Some(Ok(lemonade)) => lemonade.engines.get(&name).copied(),
+                _ => None,
+            }
         };
         let known = |n: Option<u64>| n.map_or("?".to_owned(), |n| n.to_string());
         let queue = match queues {
@@ -539,7 +580,11 @@ fn engine_table(
                 .get(&engine.spec.model)
                 .map_or_else(|| engine.spec.model.clone(), |m| m.spec.name.clone()),
             engine_tags(engine, models.get(&engine.spec.model)),
-            known(registered.and_then(|r| r.context)),
+            if replica {
+                "-".to_owned()
+            } else {
+                known(registered.and_then(|r| r.context))
+            },
             registered
                 .map_or("?", |r| if r.loaded { "yes" } else { "no" })
                 .to_owned(),
@@ -921,6 +966,8 @@ pub enum Part {
     Lemonade,
     Gateway,
     Download,
+    /// A replica engine's server, in a release of replicas.
+    Replica,
 }
 
 impl Part {
@@ -935,6 +982,7 @@ impl Part {
                 format!("batch.kubernetes.io/job-name={}-download", settings.release),
                 "download",
             ),
+            Part::Replica => (settings.selector("replica"), "server"),
         }
     }
 }
@@ -950,23 +998,60 @@ pub fn newest(pods: &[Pod]) -> Option<String> {
         .and_then(|p| p.metadata.name.clone())
 }
 
-pub async fn logs(
-    client: Client,
-    settings: &Settings,
+/// What `l8s logs` prints.
+#[derive(Debug, clap::Args)]
+pub struct Logs {
+    #[arg(value_enum, default_value = "lemonade")]
     part: Part,
+    /// Keep printing as the log grows.
+    #[arg(long, short)]
     follow: bool,
+    /// Only the last lines.
+    #[arg(long)]
     tail: Option<i64>,
+    /// The container's before its last restart, as after a crash or an out-of-memory kill.
+    #[arg(long, short)]
     previous: bool,
-    host: Option<&str>,
-) -> Result<(), String> {
-    let (selector, container) = part.pods(settings);
+    /// With several hosts, the Node whose pod's log to print.
+    #[arg(long, value_name = "NODE")]
+    host: Option<String>,
+    /// With several replica engines, the one whose server's log to print.
+    #[arg(long, value_name = "ENGINE")]
+    engine: Option<String>,
+}
+
+pub async fn logs(client: Client, settings: &Settings, logs: &Logs) -> Result<(), String> {
+    let Logs {
+        part,
+        follow,
+        tail,
+        previous,
+        ref host,
+        ref engine,
+    } = *logs;
+    let (mut selector, container) = part.pods(settings);
+    if let Some(engine) = engine {
+        selector = format!("{selector},{ENGINE_LABEL}={engine}");
+    }
     let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
     let listed = pods
         .list(&ListParams::default().labels(&selector))
         .await
         .map_err(|e| format!("listing pods: {e}"))?
         .items;
-    let pod = log_pod(&listed, host, container, &settings.namespace)?;
+    if part == Part::Lemonade && listed.is_empty() {
+        let replicas = pods
+            .list(&ListParams::default().labels(&settings.selector("replica")))
+            .await
+            .map_err(|e| format!("listing pods: {e}"))?;
+        if !replicas.items.is_empty() {
+            return Err(format!(
+                "release {} runs no Lemonade, only replica engines: l8s logs replica prints a replica's",
+                settings.release
+            ));
+        }
+    }
+    let pod = log_pod(&listed, host.as_deref(), container, &settings.namespace)?;
     let params = LogParams {
         container: Some(container.to_owned()),
         follow,
@@ -994,6 +1079,18 @@ fn log_pod(
     namespace: &str,
 ) -> Result<String, String> {
     let node = |pod: &Pod| pod.spec.as_ref().and_then(|s| s.node_name.clone());
+    if container == "server" {
+        let engines: BTreeSet<&str> = pods
+            .iter()
+            .filter_map(|p| p.labels().get(ENGINE_LABEL).map(String::as_str))
+            .collect();
+        if engines.len() > 1 {
+            return Err(format!(
+                "replicas run for engines {}; pass --engine",
+                engines.into_iter().collect::<Vec<_>>().join(" and ")
+            ));
+        }
+    }
     let hosts: BTreeSet<String> = pods.iter().filter_map(node).collect();
     if host.is_none() && container == "lemonade" && hosts.len() > 1 {
         let hosts: Vec<String> = hosts.into_iter().collect();
@@ -1215,6 +1312,31 @@ mod tests {
             "ClusterIP",
             serde_json::json!([])
         )));
+    }
+
+    #[test]
+    fn a_replica_s_log_comes_from_its_engine_s_server_and_several_engines_need_one_named() {
+        let replica = |name: &str, engine: &str| -> Pod {
+            serde_json::from_value(serde_json::json!({
+                "metadata": {"name": name, "creationTimestamp": "2026-12-18T00:00:00Z",
+                             "labels": {"l8s.lemonade-server.ai/engine": engine}},
+                "spec": {"nodeName": "host-1", "containers": []}
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            log_pod(&[replica("chat-0", "chat")], None, "server", "l"),
+            Ok("chat-0".to_owned())
+        );
+        assert_eq!(
+            log_pod(
+                &[replica("chat-0", "chat"), replica("code-0", "code")],
+                None,
+                "server",
+                "l"
+            ),
+            Err("replicas run for engines chat and code; pass --engine".to_owned())
+        );
     }
 
     #[test]
