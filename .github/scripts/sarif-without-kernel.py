@@ -4,7 +4,8 @@ import argparse
 import json
 import re
 
-KERNEL = re.compile(r"linux-(image|modules|headers)-.+|kernel")
+# linux-libc-dev is built from the kernel's source, whose CVEs Trivy titles "kernel: …" only for some distributions.
+KERNEL = re.compile(r"linux-(image|modules|headers)-.+|linux-libc-dev|kernel")
 
 parser = argparse.ArgumentParser()
 parser.add_argument("sarif", help="Trivy's SARIF")
@@ -14,15 +15,8 @@ args = parser.parse_args()
 with open(args.sarif) as f:
     sarif = json.load(f)
 for run in sarif["runs"]:
-    rules = run["tool"]["driver"].get("rules", [])
-    kept = []
-    for result in run["results"]:
-        package = re.match(r"Package: (\S+)", result["message"]["text"]).group(1)
-        title = rules[result["ruleIndex"]]["shortDescription"]["text"]
-        # linux-libc-dev is built from the kernel's source; its kernel CVEs say so in their titles.
-        if KERNEL.fullmatch(package) or (package == "linux-libc-dev" and title.startswith("kernel:")):
-            continue
-        kept.append(result)
-    run["results"] = kept
+    run["results"] = [
+        r for r in run["results"] if not KERNEL.fullmatch(re.match(r"Package: (\S+)", r["message"]["text"]).group(1))
+    ]
 with open(args.out, "w") as f:
     json.dump(sarif, f)

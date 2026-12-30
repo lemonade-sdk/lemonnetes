@@ -1,0 +1,340 @@
+{
+ "version": "2.1.0",
+ "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+ "runs": [
+  {
+   "tool": {
+    "driver": {
+     "fullName": "Trivy Vulnerability Scanner",
+     "informationUri": "https://github.com/aquasecurity/trivy",
+     "name": "Trivy",
+     "rules": [
+      {
+       "id": "CVE-2026-12064",
+       "name": "OsPackageVulnerability",
+       "shortDescription": {
+        "text": "curl: curl: SSH host verification bypass when using schemeless URLs with SFTP/SCP"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "helpUri": "https://avd.aquasec.com/nvd/cve-2026-12064",
+       "properties": {
+        "precision": "very-high",
+        "security-severity": "8.0",
+        "tags": [
+         "vulnerability",
+         "security",
+         "HIGH"
+        ]
+       }
+      },
+      {
+       "id": "CVE-2026-91094",
+       "name": "OsPackageVulnerability",
+       "shortDescription": {
+        "text": "dpkg: dpkg: Arbitrary file modification or deletion via symlink traversal in quilt packages"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "helpUri": "https://avd.aquasec.com/nvd/cve-2026-91094",
+       "properties": {
+        "precision": "very-high",
+        "security-severity": "8.0",
+        "tags": [
+         "vulnerability",
+         "security",
+         "HIGH"
+        ]
+       }
+      },
+      {
+       "id": "CVE-2026-143060",
+       "name": "OsPackageVulnerability",
+       "shortDescription": {
+        "text": "kernel: kernel: ksmbd: Unauthorized file access via improper access control evaluation"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "helpUri": "https://avd.aquasec.com/nvd/cve-2026-143060",
+       "properties": {
+        "precision": "very-high",
+        "security-severity": "9.5",
+        "tags": [
+         "vulnerability",
+         "security",
+         "CRITICAL"
+        ]
+       }
+      },
+      {
+       "id": "CVE-2026-0004",
+       "name": "OsPackageVulnerability",
+       "shortDescription": {
+        "text": "A transient execution vulnerability in some AMD processors may allow a ..."
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "helpUri": "https://avd.aquasec.com/nvd/cve-2026-0004",
+       "properties": {
+        "precision": "very-high",
+        "security-severity": "8.0",
+        "tags": [
+         "vulnerability",
+         "security",
+         "HIGH"
+        ]
+       }
+      },
+      {
+       "id": "CVE-2026-146336",
+       "name": "OsPackageVulnerability",
+       "shortDescription": {
+        "text": "In the Linux kernel, the following vulnerability has been resolved:  m ..."
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "helpUri": "https://avd.aquasec.com/nvd/cve-2026-146336",
+       "properties": {
+        "precision": "very-high",
+        "security-severity": "8.0",
+        "tags": [
+         "vulnerability",
+         "security",
+         "HIGH"
+        ]
+       }
+      },
+      {
+       "id": "CVE-2026-157527",
+       "name": "OsPackageVulnerability",
+       "shortDescription": {
+        "text": "In the Linux kernel, the following vulnerability has been resolved:  a ..."
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "helpUri": "https://avd.aquasec.com/nvd/cve-2026-157527",
+       "properties": {
+        "precision": "very-high",
+        "security-severity": "8.0",
+        "tags": [
+         "vulnerability",
+         "security",
+         "HIGH"
+        ]
+       }
+      }
+     ],
+     "version": "0.76.2"
+    }
+   },
+   "results": [
+    {
+     "ruleId": "CVE-2026-0004",
+     "ruleIndex": 3,
+     "level": "error",
+     "message": {
+      "text": "Package: linux-libc-dev\nInstalled Version: 6.1.195-1\nVulnerability CVE-2026-0004\nSeverity: HIGH\nFixed Version: \nLink: [CVE-2026-0004](https://avd.aquasec.com/nvd/cve-2026-0004)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "library/python",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "library/python: linux-libc-dev@6.1.195-1"
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "CVE-2026-146336",
+     "ruleIndex": 4,
+     "level": "error",
+     "message": {
+      "text": "Package: linux-libc-dev\nInstalled Version: 6.1.195-1\nVulnerability CVE-2026-146336\nSeverity: HIGH\nFixed Version: 6.1.196-1\nLink: [CVE-2026-146336](https://avd.aquasec.com/nvd/cve-2026-146336)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "library/python",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "library/python: linux-libc-dev@6.1.195-1"
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "CVE-2026-157527",
+     "ruleIndex": 5,
+     "level": "error",
+     "message": {
+      "text": "Package: linux-libc-dev\nInstalled Version: 6.1.195-1\nVulnerability CVE-2026-157527\nSeverity: HIGH\nFixed Version: \nLink: [CVE-2026-157527](https://avd.aquasec.com/nvd/cve-2026-157527)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "library/python",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "library/python: linux-libc-dev@6.1.195-1"
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "CVE-2026-143060",
+     "ruleIndex": 2,
+     "level": "error",
+     "message": {
+      "text": "Package: linux-libc-dev\nInstalled Version: 6.1.195-1\nVulnerability CVE-2026-143060\nSeverity: CRITICAL\nFixed Version: \nLink: [CVE-2026-143060](https://avd.aquasec.com/nvd/cve-2026-143060)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "library/python",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "library/python: linux-libc-dev@6.1.195-1"
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "CVE-2026-12064",
+     "ruleIndex": 0,
+     "level": "error",
+     "message": {
+      "text": "Package: curl\nInstalled Version: 7.88.1-10+deb12u15\nVulnerability CVE-2026-12064\nSeverity: HIGH\nFixed Version: \nLink: [CVE-2026-12064](https://avd.aquasec.com/nvd/cve-2026-12064)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "library/python",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "library/python: curl@7.88.1-10+deb12u15"
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "CVE-2026-91094",
+     "ruleIndex": 1,
+     "level": "error",
+     "message": {
+      "text": "Package: dpkg\nInstalled Version: 1.21.23\nVulnerability CVE-2026-91094\nSeverity: HIGH\nFixed Version: \nLink: [CVE-2026-91094](https://avd.aquasec.com/nvd/cve-2026-91094)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "library/python",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "library/python: dpkg@1.21.23"
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "CVE-2026-91094",
+     "ruleIndex": 1,
+     "level": "error",
+     "message": {
+      "text": "Package: dpkg-dev\nInstalled Version: 1.21.23\nVulnerability CVE-2026-91094\nSeverity: HIGH\nFixed Version: \nLink: [CVE-2026-91094](https://avd.aquasec.com/nvd/cve-2026-91094)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "library/python",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "library/python: dpkg-dev@1.21.23"
+       }
+      }
+     ]
+    }
+   ],
+   "columnKind": "utf16CodeUnits",
+   "properties": {
+    "imageID": "sha256:c2580a3d4880e0ba05a40efa4fd9003b53b5db81737a4a474bd33cdfa530641a",
+    "imageName": "docker.io/library/python:3.12-bookworm",
+    "repoDigests": [
+     "python@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3"
+    ],
+    "repoTags": [
+     "python:3.12-bookworm"
+    ]
+   }
+  }
+ ]
+}
