@@ -12,7 +12,7 @@ Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s
 | 403 | `no_deployment_for_label`, `label_exceeds_clearance` | No engine serves that model at the key's exact tags, or the tags exceed the User's clearance. Add an engine, or issue a key with the right tags |
 | 403 | `unknown_deployment`, `deployment_serves_other_label`, `deployment_serves_other_model`, `request_cut`, `node_not_trusted` | The engine was deleted, retagged, or replaced, as by an upgrade that changes `engines`, or its host stopped being trusted for the key's tags. Retry |
 | 403 | `denied` | The key may not use that model. Use one that `/v1/models` lists |
-| 400 | `operator_field`, `stored_state`, `unsupported_input`, `missing_model`, `invalid_model`, `invalid_json`, `invalid_body`, `duplicate_field`, `too_many_fields`, `nesting_too_deep` | Fix the field the message names. A body has each field once, at most 128, nested at most 64 deep |
+| 400 | `operator_field`, `stored_state`, `unsupported_input`, `missing_model`, `invalid_model`, `invalid_class`, `invalid_json`, `invalid_body`, `duplicate_field`, `too_many_fields`, `nesting_too_deep` | Fix the field the message names. A body has each field once, at most 128, nested at most 64 deep |
 | 400 | `field_not_served`, `invalid_form` | Send only the fields the message lists. Send speech to text as `multipart/form-data`, with the audio as `file` |
 | 400 | `field_out_of_range` | Bring the field the message names into its range, as the number or text it is |
 | 400 | `template_argument` | Send `chat_template_kwargs` only at the top level, with only `enable_thinking`, true or false. An operator sets a model's other chat template arguments in its `llamacpp_args` |

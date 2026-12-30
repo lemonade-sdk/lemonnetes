@@ -33,7 +33,7 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 
 ## The gateway
 
-- **People's requests ahead of agents',** when first tokens miss the chat target under agent load ([#30](https://github.com/lemonade-sdk/lemonnetes/issues/30)).
+- **Fair shares within a class,** when one person's requests delay another's first token past the chat target ([#30](https://github.com/lemonade-sdk/lemonnetes/issues/30)).
 - **A per-engine output cap,** `max_tokens` clamped per engine, when a long answer delays a first token past the chat target.
 - **Live cuts,** when a revocation bound is below an answer's length: revocation ends open streams, and a lost engine's streams end visibly cut ([#31](https://github.com/lemonade-sdk/lemonnetes/issues/31)).
 - **Padding for streamed answers,** when a threat model includes LAN observers.

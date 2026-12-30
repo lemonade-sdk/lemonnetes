@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use control::crd::Thinking;
+use control::crd::{Class, Thinking};
 use control::policy::Denial;
 use control::{KeyHash, Name};
 use http::header::{AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER, SET_COOKIE};
@@ -570,7 +570,7 @@ fn a_request_still_open_when_the_runtime_stops_is_audited_before_the_log_closes(
     let model = Name::new("Qwen3-0.6B").unwrap();
     let opened = world
         .control
-        .open_request(&KeyHash::of(KEY), TraceId::random(), Some(&model));
+        .open_request(&KeyHash::of(KEY), TraceId::random(), Some(&model), Class::default());
     let guard = Opened {
         control: world.control.clone(),
         key: KeyHash::of(KEY),
@@ -595,8 +595,7 @@ async fn an_engines_slot_comes_back_once_its_engine_ends_and_at_most_its_tail_wa
     let answer = "data: {\"choices\": [{\"delta\": {\"content\": \"4\"}}]}\n\ndata: [DONE]\n\n";
     sent.answer(200, "text/event-stream", answer).await;
     let _unread = call.await.unwrap().unwrap();
-    let running = gateway.engines.lock()["engine-finance"].1.clone();
-    slots_back(&running).await;
+    slots_back(&gateway).await;
     let (call, sent) = through(&gateway, &engine, post("/v1/responses", KEY, STREAMED)).await;
     // A Responses stream's last event repeats the whole answer, on one line.
     let completed = format!(
@@ -607,8 +606,8 @@ async fn an_engines_slot_comes_back_once_its_engine_ends_and_at_most_its_tail_wa
     let mut unread = call.await.unwrap().unwrap().into_body();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
-        running.available_permits(),
-        PARALLEL - 1,
+        running(&gateway),
+        1,
         "the slot came back with {} bytes unread",
         completed.len()
     );
@@ -619,18 +618,24 @@ async fn an_engines_slot_comes_back_once_its_engine_ends_and_at_most_its_tail_wa
         read += data.len();
     }
     assert!(read >= completed.len() - 64, "{read}");
-    slots_back(&running).await;
+    slots_back(&gateway).await;
 }
 
-/// Waits up to 5 s for all of `running`'s slots to come back.
-async fn slots_back(running: &tokio::sync::Semaphore) {
+/// The requests engine-finance runs.
+fn running(gateway: &Gateway) -> usize {
+    let loads = gateway.queue.loads();
+    loads.get("engine-finance").map_or(0, |(running, _)| *running)
+}
+
+/// Waits up to 5 s for all of engine-finance's slots to come back.
+async fn slots_back(gateway: &Gateway) {
     for _ in 0..500 {
-        if running.available_permits() == PARALLEL {
+        if running(gateway) == 0 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert_eq!(running.available_permits(), PARALLEL, "the slot is held");
+    assert_eq!(running(gateway), 0, "the slot is held");
 }
 
 #[test]

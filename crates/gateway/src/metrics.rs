@@ -18,7 +18,6 @@ use prometheus_client::metrics::histogram::Histogram;
 use prometheus_client::registry::{Registry, Unit};
 use tokio::time::Instant;
 
-use crate::admit::ENGINE_WAITING;
 use crate::fields::Route;
 use crate::routes::full;
 use crate::{Body, Gateway};
@@ -411,11 +410,7 @@ impl Gateway {
             .collect();
         let mut loads: BTreeMap<String, (usize, usize)> =
             reported.keys().map(|engine| (engine.clone(), (0, 0))).collect();
-        for (engine, (admitted, running)) in self.engines.lock().iter() {
-            let running = self.config.engine_parallel - running.available_permits();
-            let held = self.config.engine_parallel + ENGINE_WAITING - admitted.available_permits();
-            loads.insert(engine.clone(), (running, held.saturating_sub(running)));
-        }
+        loads.extend(self.queue.loads());
         let now = Instant::now();
         let waits = self.waits.lock();
         let engines: Vec<EngineLoad> = loads

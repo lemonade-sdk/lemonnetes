@@ -24,6 +24,7 @@ pub mod jobs;
 pub mod mcp;
 mod metrics;
 pub mod preload;
+mod queue;
 mod refusal;
 pub mod relay;
 pub mod routes;
@@ -50,9 +51,10 @@ use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::layer::SubscriberExt;
 
-use crate::admit::{Admission, Sticky, Waits};
+use crate::admit::{CLASS_AGING, ENGINE_WAITING, KEPT_SLOTS, Sticky, Waits};
 use crate::budget::UserShare;
 use crate::metrics::Metrics;
+use crate::queue::{Limits, Queue};
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 pub type Body = BoxBody<Bytes, BoxError>;
@@ -93,7 +95,7 @@ pub struct Gateway {
     /// By label.
     waiting_shares: Mutex<HashMap<String, Arc<Semaphore>>>,
     client: Client<HttpConnector, BoxBody<Bytes, Infallible>>,
-    engines: Mutex<HashMap<String, Admission>>,
+    queue: Queue,
     waits: Mutex<HashMap<String, Waits>>,
     /// Each session's last engine, so its prompt cache stays warm.
     sticky: Mutex<Sticky>,
@@ -119,7 +121,12 @@ impl Gateway {
             client: Client::builder(TokioExecutor::new())
                 .pool_max_idle_per_host(0)
                 .build(connector),
-            engines: Mutex::default(),
+            queue: Queue::new(Limits {
+                slots: config.engine_parallel,
+                kept: KEPT_SLOTS,
+                waiting: ENGINE_WAITING,
+                aging: CLASS_AGING,
+            }),
             waits: Mutex::default(),
             sticky: Mutex::default(),
             load_asked: Mutex::default(),

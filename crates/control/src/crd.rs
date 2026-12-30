@@ -42,6 +42,53 @@ pub struct UserSpec {
     pub clearance: Vec<String>,
 }
 
+/// What a key's requests are for, from the first served to the last when they wait for the same
+/// engines.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(inline)]
+pub enum Class {
+    // A person waits for the first token.
+    #[default]
+    Interactive,
+    // An editor's completion: short, and someone waits for it.
+    Completion,
+    // An agent's turn.
+    Agent,
+    // Batch work.
+    Background,
+}
+
+impl Class {
+    pub const ALL: [Self; 4] = [Self::Interactive, Self::Completion, Self::Agent, Self::Background];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Interactive => "interactive",
+            Self::Completion => "completion",
+            Self::Agent => "agent",
+            Self::Background => "background",
+        }
+    }
+
+    // Taken by reference, as serde calls it.
+    #[expect(clippy::trivially_copy_pass_by_ref)]
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl std::str::FromStr for Class {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|class| class.as_str() == text)
+            .ok_or_else(|| "a class is interactive, completion, agent, or background".to_owned())
+    }
+}
+
 /// One conversation's key, named by the key's SHA-256 in lowercase hex and owned by its `User`.
 #[derive(CustomResource, KubeSchema, Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[kube(
@@ -65,6 +112,11 @@ pub struct SessionSpec {
     /// stops at the API server's `creationTimestamp` plus the install's maximum lifetime if
     /// that's earlier, and control deletes the session after.
     pub expiration_time: Time,
+    /// The first class its requests are served as (unset: interactive), before those of the
+    /// classes after it: interactive, completion, agent, background. A request may ask for a later
+    /// one.
+    #[serde(default, skip_serializing_if = "Class::is_default")]
+    pub class: Class,
 }
 
 /// The Node label a cluster admin sets to make a Node a host of a kind, which `NodeRestriction`

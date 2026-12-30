@@ -65,6 +65,8 @@ struct Fields {
     call: Option<String>,
     #[serde(rename = "l8s.label")]
     label: Option<String>,
+    #[serde(rename = "l8s.class")]
+    class: Option<String>,
     #[serde(rename = "l8s.request")]
     request: Option<u64>,
     #[serde(rename = "gen_ai.request.model")]
@@ -128,6 +130,8 @@ pub struct Row {
     /// A tool call's MCP session and JSON-RPC id, once its line names both.
     call: Option<(String, String)>,
     label: Option<String>,
+    /// The class it's served as.
+    class: Option<String>,
     asked: Asked,
     engine: Option<String>,
     host: Option<String>,
@@ -147,6 +151,7 @@ impl Row {
             user: fields.user.clone(),
             call: fields.mcp_session.clone().zip(fields.call.clone()),
             label: fields.label.clone(),
+            class: fields.class.clone(),
             asked,
             engine: fields.engine.clone(),
             host: fields.host.clone(),
@@ -233,6 +238,7 @@ impl Row {
             Some(at),
             Some(self.person(people)),
             self.tags().map(str::to_owned),
+            self.class.clone(),
             Some(self.asked() + &route),
             self.outcome(),
         ]
@@ -915,7 +921,7 @@ mod tests {
         assert!(trace.rows().all(|row| row.ended.is_some()));
         assert_eq!(trace.lose(|_| true, now), []);
         assert!(
-            lost[0].ends_with("  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  lost: its gateway pod stopped"),
+            lost[0].ends_with("  alice  finance  interactive  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  lost: its gateway pod stopped"),
             "{lost:?}"
         );
     }
@@ -1257,7 +1263,7 @@ mod tests {
         assert_eq!(
             ended,
             [
-                "03:47:20  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  answer sent, then refused: closed key"
+                "03:47:20  alice  finance  interactive  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  answer sent, then refused: closed key"
             ]
         );
     }
@@ -1284,7 +1290,7 @@ mod tests {
         assert_eq!(
             ended,
             [
-                "03:47:23  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  failed in 1.4s"
+                "03:47:23  alice  finance  interactive  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  failed in 1.4s"
             ]
         );
     }
@@ -1309,7 +1315,7 @@ mod tests {
         assert_eq!(
             ended,
             [
-                "03:47:20  alice  finance  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  completed in 0.1s"
+                "03:47:20  alice  finance  interactive  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  completed in 0.1s"
             ]
         );
         assert_eq!(trace.rows().count(), KEPT);

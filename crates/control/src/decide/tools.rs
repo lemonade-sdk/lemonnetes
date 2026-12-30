@@ -297,6 +297,7 @@ mod tests {
                 spec: SessionSpec {
                     label: label.iter().map(|t| (*t).to_owned()).collect(),
                     expiration_time: Time(Timestamp::now() + SignedDuration::from_mins(30)),
+                    class: crate::crd::Class::default(),
                 },
             };
             sessions_writer.apply_watcher_event(&watcher::Event::Apply(session));

@@ -655,3 +655,23 @@ fn the_label_header_lists_the_tags_in_order_in_the_fields_and_constants_of_the_c
         assert!(confidentiality.iter().all(Value::is_string));
     }
 }
+
+#[test]
+fn a_request_may_ask_for_a_later_class_than_its_keys_and_never_a_better_one() {
+    let asks = |asked: Option<&'static str>, best| {
+        let headers = asked
+            .map(|asked| (CLASS, HeaderValue::from_static(asked)))
+            .into_iter()
+            .collect();
+        class(&headers, best).map_err(|refusal| (refusal.status, refusal.code))
+    };
+    let refused = Err((StatusCode::BAD_REQUEST, "invalid_class"));
+    for (asked, served) in [
+        (None, Ok(Class::Agent)),
+        (Some("background"), Ok(Class::Background)),
+        (Some("interactive"), Ok(Class::Agent)),
+        (Some("urgent"), refused),
+    ] {
+        assert_eq!(asks(asked, Class::Agent), served, "{asked:?}");
+    }
+}

@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use control::crd::{
-    Checkpoint, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, Session, SessionSpec, Tool, User, UserSpec,
+    Checkpoint, Class, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, Session, SessionSpec, Tool, User,
+    UserSpec,
 };
 use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, KeyHash, Stores};
 use http::header::AUTHORIZATION;
@@ -347,6 +348,7 @@ pub(crate) fn session(user: &User, key: &str, label: &str) -> Session {
         spec: SessionSpec {
             label: vec![label.to_owned()],
             expiration_time: Time(Timestamp::now() + SignedDuration::from_hours(1)),
+            class: Class::default(),
         },
     }
 }
@@ -483,6 +485,7 @@ pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node
         spec: SessionSpec {
             label: vec!["finance".to_owned()],
             expiration_time: Time(Timestamp::now() + SignedDuration::from_hours(1)),
+            class: Class::default(),
         },
     };
     let model = Model {

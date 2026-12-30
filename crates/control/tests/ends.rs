@@ -4,6 +4,7 @@
 mod common;
 
 use common::{Captured, DEPLOYMENT, NODE, World, denial, deployment, key_hash, name, put, remove, session, user};
+use control::crd::Class;
 use control::policy::Denial;
 use control::{Answer, TraceId};
 use kube::ResourceExt;
@@ -14,7 +15,7 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
     let (captured, _guard) = Captured::install();
     let refused = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), None)
+        .open_request(&key_hash("key-a"), TraceId::random(), None, Class::default())
         .unwrap()
         .request;
     world
@@ -42,7 +43,7 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
     }
     let unstarted = world
         .control
-        .open_request(&key_hash("key-a"), TraceId::random(), None)
+        .open_request(&key_hash("key-a"), TraceId::random(), None, Class::default())
         .unwrap()
         .request;
     assert_eq!(
@@ -64,7 +65,7 @@ async fn a_request_ends_once_and_only_its_end_is_audited() {
     let bob = user("bob", &["finance"]);
     let bobs = world
         .control
-        .open_request(&key_hash("key-b"), TraceId::random(), None)
+        .open_request(&key_hash("key-b"), TraceId::random(), None, Class::default())
         .unwrap()
         .request;
     remove(&mut world.sessions, session("key-b", &bob, &["finance"]));
