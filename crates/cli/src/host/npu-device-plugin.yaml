@@ -5,6 +5,13 @@ image:
   pullPolicy: IfNotPresent
 fullnameOverride: npu-device-plugin
 deployPodMonitor: false
+# Only the NPU's device files, read-only, in place of the chart's writable /dev. The plugin globs them, and runs as
+# root only to make its socket in the kubelet's root-owned device-plugins directory.
+hostPathMounts:
+  - name: accel
+    hostPath: /dev/accel
+    readOnly: true
+    type: DirectoryOrCreate
 devices:
   - name: npu
     groups:

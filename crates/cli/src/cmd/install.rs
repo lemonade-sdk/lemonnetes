@@ -4770,6 +4770,28 @@ mod tests {
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
         }
+        let pod = daemon_sets
+            .get(NPU_PLUGIN_RELEASE)
+            .await
+            .unwrap()
+            .spec
+            .template
+            .spec
+            .unwrap();
+        let host_paths: Vec<String> = pod
+            .volumes
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|volume| Some(volume.host_path?.path))
+            .collect();
+        let writable: Vec<String> = pod.containers[0]
+            .volume_mounts
+            .clone()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|mount| mount.read_only != Some(true))
+            .map(|mount| mount.mount_path)
+            .collect();
         let offered: Vec<String> = Api::<Node>::all(client)
             .list(&ListParams::default())
             .await
@@ -4795,6 +4817,17 @@ mod tests {
         assert!(
             ready.is_some(),
             "the NPU's device plugin wasn't ready in 2 min"
+        );
+        // It reads the NPU's device files and writes only its socket beside the kubelet's.
+        assert_eq!(
+            host_paths,
+            ["/var/lib/kubelet/device-plugins", "/dev/accel"],
+            "{host_paths:?}"
+        );
+        assert_eq!(
+            writable,
+            ["/var/lib/kubelet/device-plugins"],
+            "{writable:?}"
         );
         assert!(
             offered.is_empty(),
