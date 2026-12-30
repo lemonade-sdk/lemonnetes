@@ -406,11 +406,14 @@ impl Gateway {
                     continue;
                 };
                 version = version.or_else(|| health.version.clone());
-                let own = format!("user.{}", engine.deployment);
+                // Lemonade names a model it loaded with or without its `user.` prefix.
                 entry = health
                     .all_models_loaded
                     .iter()
-                    .find(|e| e.model_name == own)
+                    .find(|e| {
+                        e.model_name.strip_prefix("user.").unwrap_or(&e.model_name)
+                            == engine.deployment
+                    })
                     .cloned();
                 if entry.is_some() {
                     break;

@@ -767,8 +767,9 @@ async fn lemonades_health_route_answers_its_version_and_only_the_models_the_key_
     Arc::make_mut(&mut legal).spec.model = "qwen3-4b".to_owned();
     put(&mut world.deployments, (*legal).clone());
     let gateway = world.gateway(config());
-    // Lemonade's own answer names every label's engine; the gateway's names none of them.
-    let lemonade = r#"{"status":"ok","version":"2026.52.0","model_loaded":"user.engine-legal","all_models_loaded":[{"model_name":"user.engine-legal","checkpoint":"secret","recipe_options":{"ctx_size":8192}},{"model_name":"user.engine-finance","checkpoint":"secret","type":"llm","recipe":"llamacpp","pid":7,"recipe_options":{"ctx_size":65536,"llamacpp_args":"secret"},"parallel":{"requests":4,"kv":"per_request","context_tokens":16384,"slots":"secret"}}],"max_models":{"llm":2}}"#;
+    // Lemonade's own answer names every label's engine, a declared one without `user.`; the
+    // gateway's names none of them.
+    let lemonade = r#"{"status":"ok","version":"2026.52.0","model_loaded":"user.engine-legal","all_models_loaded":[{"model_name":"engine-legal","checkpoint":"secret","recipe_options":{"ctx_size":8192}},{"model_name":"engine-finance","checkpoint":"secret","type":"llm","recipe":"llamacpp","pid":7,"recipe_options":{"ctx_size":65536,"llamacpp_args":"secret"},"parallel":{"requests":4,"kv":"per_request","context_tokens":16384,"slots":"secret"}}],"max_models":{"llm":2}}"#;
     for path in ["/api/v1/health", "/v1/health"] {
         let request = Request::get(path)
             .header(AUTHORIZATION, "Bearer l8s-a")
