@@ -970,6 +970,7 @@ jobs:
           # An agent's key, so people's requests go first.
           [ "$(kubectl -n lemonade get sessions.l8s.lemonade-server.ai "$new" -o jsonpath='{.spec.class}')" = agent ]
           # A live key at the interactive class, as a demo before agents' keys issued, gives way to an agent's.
+          L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators l8s -n lemonade key close "$new"
           L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators l8s -n lemonade key create --user alice --expires 1h --secret "agents/${secret#secret/}"
           interactive=$(key_id)
           bash deploy/coder/demo.sh --distribution k3s --gateway-image l8s-gateway:ci --release lemonade
