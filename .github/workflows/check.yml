@@ -3725,38 +3725,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Its podcast took 17 minutes on a 32-core host.
-          - playbook: pdf-to-podcast
-            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > status.json; ConvertTo-Json -Depth 100 -InputObject $transcript > transcript.json'
-            file: chart/values.yaml
+          # No pdf-to-podcast: Qwen3-4B's podcast outline needs more than the 600 s engine timeout on a 4-vCPU runner; returns once a faster CPU-sized model writes the outline.
+          # Its leg took 20.2 minutes on a runner.
+          - playbook: agentic-testing
+            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > testing.json'
             # Keys the pull requests' legs use, which actionlint reads in this job's matrix too.
             before: ""
             ps-check: ""
             retries: ""
-            values: .llm.model
-            model: Qwen3-4B-Instruct-2507-GGUF
-            # The step the podcast stopped at, and the worker's error, which runs the pipeline.
-            diagnose: >-
-              cat status.json;
-              kubectl -n bp-podcast logs deploy/aimsb-pdf-to-podcast-pp-celery-worker --tail 100
-            # Its speech model needs an engine of its own, and its longest request was 5,727 tokens. At engineParallel 4,
-            # the two engines needed 18,148 MiB, past a runner's 16 GB, so Kubernetes would refuse Lemonade's resize.
-            install: |
-              models: [Qwen3-4B-Instruct-2507-GGUF, kokoro-v1]
-              engineParallel: 1
-              engines:
-                - {name: chat, model: Qwen3-4B-Instruct-2507-GGUF, tags: [], ctxSize: 16384}
-                - {name: speech, model: kokoro-v1, tags: []}
-            # Its playbook adds this to the shared step's l8s connect, for the models' download, and closes it after.
-            connect: --internet
-            check: >-
-              jq -e '.status == "completed"' status.json &&
-              jq -e '.steps[] | select(.step_name == "final_json") | .response | fromjson | .dialogue | length > 3 and all(.[]; .text | length > 0)' transcript.json &&
-              grep -q "MPEG ADTS, layer III" < <(file podcast.mp3)
-            summary: jq -r '.steps[] | select(.step_name == "final_json") | .response | fromjson | "\(.dialogue | length) lines of dialogue"' transcript.json
-          # Its leg took 20.2 minutes on a runner.
-          - playbook: agentic-testing
-            ps-save: 'ConvertTo-Json -Depth 100 -InputObject $run > testing.json'
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
             # Its playbook adds this to the shared step's l8s connect, for the browser.
