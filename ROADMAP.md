@@ -9,7 +9,7 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 - **`l8s leave`, and a new label that needs no `helm upgrade`,** when hosts join and leave without an operator ([#34](https://github.com/lemonade-sdk/lemonnetes/issues/34)).
 - **`llamacpp-hrx` across hosts,** when a team needs it ([#75](https://github.com/lemonade-sdk/lemonnetes/issues/75)).
 - **`vllm` across hosts,** when a team needs it ([#76](https://github.com/lemonade-sdk/lemonnetes/issues/76)).
-- **`flm` on the NPU,** when a team brings an NPU host. No pod gets `/dev/accel` yet ([#77](https://github.com/lemonade-sdk/lemonnetes/issues/77)).
+- **`flm` on the NPU, run on lab hardware,** once a lab host's NPU firmware is current. `l8s install --npu` gives Lemonade the NPU through a device plugin ([#77](https://github.com/lemonade-sdk/lemonnetes/issues/77)).
 - **Several CPU architectures,** when a team brings arm64 and x86-64 hosts ([#78](https://github.com/lemonade-sdk/lemonnetes/issues/78)).
 - **ModelScope,** when a team's model is only there ([#79](https://github.com/lemonade-sdk/lemonnetes/issues/79)).
 - **Registry reads over mutual TLS,** when a team serves private models. Hosts pull from zot with their K3s client certificates, since reads need no credential ([#34](https://github.com/lemonade-sdk/lemonnetes/issues/34)).
