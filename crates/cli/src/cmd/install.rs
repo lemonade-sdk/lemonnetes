@@ -3517,7 +3517,7 @@ mod tests {
         };
         let planned = plan(&host, &options, &alice(released), None).unwrap().0.to_string();
         assert!(
-            planned.contains(r#"devices.lemonade.lemonade.json: devices {"amd.com/gpu":0,"devic.es/npu":0}, and 0 for each other device"#),
+            planned.contains(r#"devices.lemonade.lemonade.json: devices {"amd.com/gpu":0,"devic.es/npu":0}, and 0 for each other device the release's devices"#),
             "{planned}"
         );
         assert!(!planned.contains("amd-gpu-"), "{planned}");
@@ -3714,7 +3714,7 @@ mod tests {
         };
         let cpu = plan(&linux(), &cpu, &alice(local_chart()), None).unwrap().0.to_string();
         assert!(
-            cpu.contains(r#"devices.lemonade.lemonade.json: devices {"amd.com/gpu":0,"devic.es/npu":0}, and 0 for each other device"#),
+            cpu.contains(r#"devices.lemonade.lemonade.json: devices {"amd.com/gpu":0,"devic.es/npu":0}, and 0 for each other device the release's devices"#),
             "{cpu}"
         );
     }

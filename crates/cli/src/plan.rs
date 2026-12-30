@@ -289,29 +289,53 @@ pub fn checked_read(path: &Path, sha256: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// The release's own value of `key`, as helm get values gives it, or none before its first install.
-fn release_value(settings: &Settings, key: &str) -> Result<Option<Value>, String> {
+/// The release's own values, as helm get values gives them, or none before its first install.
+fn release_values(settings: &Settings) -> Result<Option<Value>, String> {
     let release = &settings.release;
     match helm_output(settings, &["get", "values", release, "-o", "json"]) {
-        Ok(values) => Ok(serde_json::from_str::<Value>(&values)
-            .map_err(|e| format!("helm get values {release}: {e}"))?
-            .get(key)
-            .cloned()),
+        Ok(values) => serde_json::from_str(&values).map_err(|e| format!("helm get values {release}: {e}")),
         Err(e) if e.contains("release: not found") => Ok(None),
         Err(e) => Err(e),
     }
 }
 
-/// The `devices` that give Lemonade `wanted`, with each other device of `release`, the release's
-/// own, at 0, since Helm merges a map it's given over the release's.
-fn devices_over(wanted: &Value, release: Option<&Value>) -> Value {
-    let mut devices = wanted.clone();
-    if let (Some(devices), Some(Value::Object(release))) = (devices.as_object_mut(), release) {
-        for name in release.keys() {
-            devices.entry(name.clone()).or_insert(json!(0));
+/// The values that give Lemonade `devices` `wanted`, with each other device of `release`, the
+/// release's own values, at 0, in its devices and in its resources' limits and requests, since
+/// Helm merges a map it's given over the release's.
+fn device_values(wanted: &Value, release: Option<&Value>) -> Value {
+    let given = |path: &str| {
+        release
+            .and_then(|values| values.pointer(path))
+            .and_then(Value::as_object)
+            .into_iter()
+            .flat_map(serde_json::Map::keys)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let mut devices = wanted.as_object().cloned().unwrap_or_default();
+    for name in given("/devices") {
+        devices.entry(name).or_insert(json!(0));
+    }
+    let mut resources = serde_json::Map::new();
+    for kind in ["limits", "requests"] {
+        let zeroed: serde_json::Map<String, Value> = given(&format!("/resources/{kind}"))
+            .into_iter()
+            .filter(|name| {
+                !["cpu", "memory", "ephemeral-storage"].contains(&name.as_str())
+                    && !name.starts_with("hugepages-")
+                    && wanted.get(name).is_none_or(|count| count == &json!(0))
+            })
+            .map(|name| (name, json!(0)))
+            .collect();
+        if !zeroed.is_empty() {
+            resources.insert(kind.to_owned(), Value::Object(zeroed));
         }
     }
-    devices
+    if resources.is_empty() {
+        json!({"devices": devices})
+    } else {
+        json!({"devices": devices, "resources": resources})
+    }
 }
 
 /// Writes `bytes` to `path` in a new file only you may read, which takes its place only once
@@ -683,7 +707,7 @@ pub enum Step {
     /// unless the release's own values set `engineParallel`, which Helm then keeps.
     CpuSlots(PathBuf),
     /// Writes the values file at `path` that gives Lemonade `devices`, with each other device the
-    /// release's values give at 0, since Helm merges a map over the release's.
+    /// release's devices and resources give at 0, since Helm merges a map over the release's.
     Devices {
         path: PathBuf,
         devices: Value,
@@ -790,7 +814,7 @@ impl fmt::Display for Step {
             ),
             Step::Devices { path, devices } => write!(
                 f,
-                "{}: devices {devices}, and 0 for each other device the release's values give",
+                "{}: devices {devices}, and 0 for each other device the release's devices and resources give",
                 path.display()
             ),
             Step::Kube(kube) => write!(f, "{kube}"),
@@ -958,12 +982,14 @@ impl Plan {
                 Step::RegistryCa(dir) => crate::host::registry::make_ca(dir)?,
                 Step::Private { path, text, .. } => write_private(path, text.as_bytes())?,
                 Step::Devices { path, devices } => {
-                    let given = release_value(settings, "devices")?;
-                    let text = json!({"devices": devices_over(devices, given.as_ref())});
+                    let text = device_values(devices, release_values(settings)?.as_ref());
                     write_private(path, text.to_string().as_bytes())?;
                 }
                 Step::CpuSlots(path) => {
-                    let text = if release_value(settings, "engineParallel")?.is_some() {
+                    let text = if release_values(settings)?
+                        .and_then(|values| values.get("engineParallel").cloned())
+                        .is_some()
+                    {
                         json!({})
                     } else {
                         json!({"engineParallel": CPU_ENGINE_PARALLEL})
@@ -2126,12 +2152,28 @@ mod tests {
     #[test]
     fn devices_given_leave_out_every_other_device_the_release_has() {
         let wanted = json!({"amd.com/gpu": 0, "devic.es/npu": 1});
+        let release = json!({
+            "devices": {"amd.com/gpu-pro-w7900": 1, "amd.com/gpu": 1},
+            "resources": {
+                "limits": {"amd.com/gpu": 1, "cpu": "8", "memory": "8Gi", "hugepages-2Mi": "1Gi"},
+                "requests": {"example.com/gpu": 1, "ephemeral-storage": "1Gi"}
+            }
+        });
         assert_eq!(
-            devices_over(&wanted, Some(&json!({"amd.com/gpu-pro-w7900": 1, "amd.com/gpu": 1}))),
-            json!({"amd.com/gpu": 0, "amd.com/gpu-pro-w7900": 0, "devic.es/npu": 1})
+            device_values(&wanted, Some(&release)),
+            json!({
+                "devices": {"amd.com/gpu": 0, "amd.com/gpu-pro-w7900": 0, "devic.es/npu": 1},
+                "resources": {"limits": {"amd.com/gpu": 0}, "requests": {"example.com/gpu": 0}}
+            })
         );
-        assert_eq!(devices_over(&wanted, None), wanted);
-        assert_eq!(devices_over(&wanted, Some(&Value::Null)), wanted);
+        // The NPU asked for keeps its own requests, which Kubernetes holds equal to the limit devices set.
+        let npu_requested = json!({"resources": {"requests": {"devic.es/npu": 1}}});
+        assert_eq!(device_values(&wanted, Some(&npu_requested)), json!({"devices": wanted}));
+        assert_eq!(device_values(&wanted, None), json!({"devices": wanted}));
+        assert_eq!(
+            device_values(&wanted, Some(&json!({"devices": null}))),
+            json!({"devices": wanted})
+        );
     }
 
     #[test]
