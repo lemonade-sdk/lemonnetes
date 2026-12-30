@@ -364,7 +364,8 @@ impl Gateway {
             let streamed = parts
                 .headers
                 .get(CONTENT_TYPE)
-                .is_some_and(|kind| kind.as_bytes().starts_with(b"text/event-stream"));
+                .and_then(|kind| kind.to_str().ok())
+                .is_some_and(|kind| kind.to_ascii_lowercase().starts_with("text/event-stream"));
             let (frames, mut read) = tokio::sync::mpsc::channel(1);
             let body = http_body_util::StreamBody::new(futures::stream::poll_fn(move |cx| read.poll_recv(cx)));
             drop(told.send(Ok(Response::from_parts(parts, body.boxed()))));

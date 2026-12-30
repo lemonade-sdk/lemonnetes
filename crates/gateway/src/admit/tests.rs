@@ -936,6 +936,29 @@ async fn a_replica_s_stream_frees_its_slot_when_its_client_leaves() {
 }
 
 #[tokio::test]
+async fn a_replica_s_stream_in_any_media_type_case_frees_its_slot_when_its_client_leaves() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let holder = tokio::spawn(gateway.clone().handle(post(PATH, KEY, STREAMED)));
+    let mut sent = engine.take().await;
+    sent.socket
+        .write_all(
+            b"HTTP/1.1 200 OK\r\ncontent-type: Text/Event-Stream; charset=utf-8\r\ntransfer-encoding: chunked\r\n\r\n",
+        )
+        .await
+        .unwrap();
+    let streaming = tokio::spawn(holder.await.unwrap().unwrap().into_body().collect());
+    streaming.abort();
+    _ = streaming.await;
+    let mut rest = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), sent.socket.read_to_end(&mut rest))
+        .await
+        .expect("the gateway closes the replica's connection")
+        .unwrap();
+}
+
+#[tokio::test]
 async fn a_replica_s_slot_stays_taken_until_an_answer_not_streamed_ends_though_its_client_left() {
     let (mut world, engine) = World::alice();
     as_replica(&mut world, &engine, 1, &[PATH]);
