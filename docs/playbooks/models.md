@@ -199,7 +199,7 @@ Lemonade serves `flm` models from an AMD XDNA 2 NPU, such as a Strix Halo's, thr
 
 1. **Driver and firmware:** install them as Lemonade's [Linux NPU guide](https://lemonade-server.ai/flm_npu_linux.html) says, until `cat /sys/bus/pci/drivers/amdxdna/*/fw_version` shows 1.1.0.0 or later. Skip the guide's FastFlowLM and memlock steps: Lemonade's pod has its own FastFlowLM, and `--npu` lets K3s's pods lock 1 GiB of memory, where K3s's default, 8 MiB, is too little for FastFlowLM.
 2. **A model:** declare an `flm` model in a values file, as [Declare models](#declare-models) shows, with its sizes. FastFlowLM maps the model into the pod's memory, so its engines count in [Lemonade's host memory](#lemonades-host-memory), not the GPU's. Don't set a memory limit below that: the model would fail at its first request.
-3. **Install:** `l8s install --npu --values npu.yaml`.
+3. **Install:** `l8s install --npu --values npu.yaml`. Over an install that's there, run `l8s install --npu`, then `l8s install --values npu.yaml`.
 
 **To switch back,** `l8s install --cpu` runs every model on the CPU. For the GPU, run `l8s install`, which sets K3s's limit back, then `l8s install --values gpu.yaml`, with a file that sets `backend: auto` and `devices: {amd.com/gpu: 1, devic.es/npu: 0}`, since an install on the GPU keeps the release's devices.
 

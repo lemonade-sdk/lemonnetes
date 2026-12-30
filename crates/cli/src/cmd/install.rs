@@ -1117,8 +1117,18 @@ pub fn upgrade(
             settings.release
         ));
     }
+    if options.device != Device::Gpu {
+        let device = if options.device == Device::Npu {
+            "--npu"
+        } else {
+            "--cpu"
+        };
+        return Err(format!(
+            "release {} exists, so l8s install {flag} {does} and leaves K3s and the device plugins as they are; run l8s install {device} without {flag} first, then l8s install {flag}",
+            settings.release
+        ));
+    }
     if !options.models.is_empty()
-        || options.device != Device::Gpu
         || options.gateway_image.is_some()
         || options.lemonade_image.is_some()
         || options.image_archive.is_some()
@@ -3453,6 +3463,15 @@ mod tests {
         assert_eq!(
             upgrade(&several, &alice(released()), None).unwrap_err(),
             "release lemonade exists, so l8s install --several-hosts only switches it to several hosts and leaves K3s as it is; run l8s install --no-panic-reboot without --several-hosts to keep the host from rebooting on a kernel panic"
+        );
+        let npu = Options {
+            values: options.values.clone(),
+            device: Device::Npu,
+            ..Options::default()
+        };
+        assert_eq!(
+            upgrade(&npu, &alice(released()), None).unwrap_err(),
+            "release lemonade exists, so l8s install --values only upgrades it with those files and leaves K3s and the device plugins as they are; run l8s install --npu without --values first, then l8s install --values"
         );
         let with_model = Options {
             models: vec!["Qwen3-0.6B-GGUF".to_owned()],
