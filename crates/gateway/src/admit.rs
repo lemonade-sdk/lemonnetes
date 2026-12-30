@@ -3,6 +3,7 @@
 //! most the slot wait.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
 use control::crd::Class;
@@ -13,7 +14,7 @@ use tokio::time::Instant;
 
 use crate::Gateway;
 use crate::forward::Opened;
-use crate::queue::{Slot, Ticket, Turn};
+use crate::queue::{Claim, Slot, Ticket, Turn};
 use crate::refusal::Refusal;
 
 /// Requests of one class that may wait for an engine, beyond those it works on.
@@ -175,7 +176,9 @@ impl Gateway {
                     .collect(),
             )
         };
-        let room = self.queue.room(candidates.iter().map(|c| c.deployment.as_str()), class);
+        let room = self
+            .queue
+            .room(candidates.iter().map(|c| c.deployment.as_str()), class, session);
         let room = |deployment: &str| room.get(deployment).copied().unwrap_or_default();
         let none_free = candidates.iter().all(|c| room(&c.deployment).0 == 0);
         candidates
@@ -201,10 +204,11 @@ impl Gateway {
     /// A ticket for a slot of the session's last engine if `choose` picks it and it still has room
     /// as the request joins, or else of any of `candidates`, preferred in the order it picks them,
     /// at `turn` if the request had one.
-    fn admit(&self, session: &str, class: Class, candidates: &[Candidate], turn: Option<Turn>) -> Placed {
+    fn admit(&self, claim: &Claim, candidates: &[Candidate], turn: Option<Turn>) -> Placed {
         if candidates.is_empty() {
             return Placed::Nowhere;
         }
+        let (session, class) = (claim.session.as_str(), claim.class);
         let cached = self.sticky.lock().engine(session).cloned();
         let mut stays = false;
         let mut left = candidates.to_vec();
@@ -219,8 +223,18 @@ impl Gateway {
             engines.push(next.deployment);
         }
         self.queue
-            .join(class, engines, turn, stays)
+            .join(claim, engines, turn, stays)
             .map_or(Placed::Busy, Placed::Admitted)
+    }
+
+    /// At each change to control's caches, ends the leases of sessions that no longer open.
+    pub async fn revoke_leases(self: Arc<Self>) {
+        let mut changes = self.control.updates();
+        while changes.changed().await.is_ok() {
+            if self.control.current().is_ok() {
+                self.queue.revoke(|key| self.control.check_key(key).is_err());
+            }
+        }
     }
 
     pub(crate) fn remember(&self, session: String, deployment: String) {
@@ -331,6 +345,12 @@ impl Gateway {
     ) -> Result<Dispatched, Refusal> {
         let busy = |message: String| Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "engine_busy", message);
         let until = Instant::now() + self.config.slot_wait;
+        let claim = Claim {
+            class: caller.class,
+            session: opened.session.clone(),
+            key: *key,
+            footprint: bytes,
+        };
         let mut room = None;
         let mut turn = None;
         loop {
@@ -340,7 +360,7 @@ impl Gateway {
             }
             // Before the candidates are read, so no change after they are goes unseen.
             let changes = self.control.updates();
-            let mut ticket = match self.admit(&opened.session, caller.class, &opened.candidates, turn) {
+            let mut ticket = match self.admit(&claim, &opened.candidates, turn) {
                 Placed::Nowhere => return Err(guard.refuse(Refusal::not_ready())),
                 Placed::Busy => {
                     return Err(guard.refuse(busy(format!(

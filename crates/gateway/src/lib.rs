@@ -79,8 +79,12 @@ pub struct Config {
     pub slot_wait: Duration,
     /// How long a request whose model has engines at its label, none ready, waits for one.
     pub hold: Duration,
-    /// Requests each engine works on at once: its llama-server's slots.
+    /// Requests each engine works on at once: its llama-server's slots, and the sessions it serves
+    /// at once.
     pub engine_parallel: usize,
+    /// How long a session keeps its place on an engine once its last request there ends, so its
+    /// next turn finds its prompt cached.
+    pub session_lease: Duration,
     /// agentgateway's URL, if this install serves tools.
     pub tools: Option<String>,
 }
@@ -126,6 +130,7 @@ impl Gateway {
                 kept: KEPT_SLOTS,
                 waiting: ENGINE_WAITING,
                 aging: CLASS_AGING,
+                lease: config.session_lease,
             }),
             waits: Mutex::default(),
             sticky: Mutex::default(),

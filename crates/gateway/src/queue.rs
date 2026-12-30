@@ -1,10 +1,13 @@
-//! The queue for engines' slots: people before agents, and each waiting request to whichever of its
-//! engines frees a slot first.
+//! The queue for engines' slots: people before agents, each waiting request to whichever of its
+//! engines frees a slot first, and each engine's slots leased to as many sessions at once, so a
+//! session's next turn finds its prompt still cached.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
+use control::KeyHash;
 use control::crd::Class;
 use parking_lot::Mutex;
 use tokio::sync::oneshot;
@@ -26,6 +29,8 @@ pub struct Limits {
     pub waiting: usize,
     /// How long a request waits to be served as the class before its own.
     pub aging: Duration,
+    /// How long a session keeps its lease on an engine once its last request there ends.
+    pub lease: Duration,
 }
 
 impl Limits {
@@ -56,8 +61,40 @@ pub struct Turn {
     since: Instant,
 }
 
-struct Waiter {
+/// A session's request for a slot.
+#[derive(Clone, Debug)]
+pub struct Claim {
+    pub class: Class,
+    /// The Session's UID.
+    pub session: String,
+    /// The Session's key, by which a revoked one's leases end.
+    pub key: KeyHash,
+    /// The bytes of its body, so the smaller of two fresh requests of a class goes first.
+    pub footprint: usize,
+}
+
+/// A session's place among the `slots` an engine serves at once: while it holds one, no other
+/// session's prompt evicts its own from the engine's cache.
+struct Lease {
+    key: KeyHash,
     class: Class,
+    /// The turn that took it, so a slot granted under a lease since taken leaves the new one alone.
+    id: u64,
+    running: usize,
+    idle_since: Instant,
+}
+
+/// What a session's leases let it do on an engine.
+enum Leasing {
+    /// Run, under the lease it holds or one still free.
+    Held,
+    /// Run, taking this session's lease.
+    Takes(String),
+    Full,
+}
+
+struct Waiter {
+    claim: Claim,
     turn: Turn,
     /// The engine whose place it holds and whose metrics count it.
     home: String,
@@ -72,6 +109,8 @@ struct State {
     limits: Limits,
     /// By engine, those that run any request.
     running: HashMap<String, Running>,
+    /// By engine, then session.
+    leases: HashMap<String, HashMap<String, Lease>>,
     /// By turn number.
     waiters: BTreeMap<u64, Waiter>,
     next: u64,
@@ -86,8 +125,63 @@ impl State {
     fn waiting(&self, engine: &str, class: Class) -> usize {
         self.waiters
             .values()
-            .filter(|w| w.home == engine && w.class == class)
+            .filter(|w| w.home == engine && w.claim.class == class)
             .count()
+    }
+
+    /// Ends the leases idle for `lease`.
+    fn expire(&mut self, now: Instant) {
+        let lease = self.limits.lease;
+        for leases in self.leases.values_mut() {
+            leases.retain(|_, l| l.running > 0 || now.saturating_duration_since(l.idle_since) < lease);
+        }
+        self.leases.retain(|_, leases| !leases.is_empty());
+    }
+
+    /// Whether `session` may run on `engine` as `rank`, its class less one for each aging waited,
+    /// and the session whose lease it takes, if any: an idle one of a worse class. With as many
+    /// leases as slots, a free slot means an idle lease, so a waiter's aging always reaches one.
+    fn leasable(&self, engine: &str, session: &str, rank: i64) -> Leasing {
+        let Some(leases) = self.leases.get(engine) else {
+            return Leasing::Held;
+        };
+        if leases.len() < self.limits.slots || leases.contains_key(session) {
+            return Leasing::Held;
+        }
+        leases
+            .iter()
+            .filter(|(_, l)| l.running == 0 && i64::from(l.class as u32) > rank)
+            .max_by_key(|(_, l)| (l.class, Reverse(l.idle_since)))
+            .map_or(Leasing::Full, |(taken, _)| Leasing::Takes(taken.clone()))
+    }
+
+    /// The slots of `engine` a new request of `class` from `session` may take now.
+    fn open(&self, engine: &str, class: Class, session: &str) -> usize {
+        match self.leasable(engine, session, i64::from(class as u32)) {
+            Leasing::Full => 0,
+            Leasing::Held | Leasing::Takes(_) => self.free(engine, class),
+        }
+    }
+
+    /// When the waiter numbered `number` may take a lease it can't now: at its next aging, or as
+    /// an idle lease ends.
+    fn wake(&self, number: u64, now: Instant) -> Option<Instant> {
+        let waiter = self.waiters.get(&number)?;
+        let aging = self.limits.aging.max(Duration::from_millis(1));
+        let steps = now.saturating_duration_since(waiter.turn.since).as_millis() / aging.as_millis() + 1;
+        let aged = u32::try_from(steps)
+            .ok()
+            .and_then(|steps| aging.checked_mul(steps))
+            .and_then(|waited| waiter.turn.since.checked_add(waited));
+        let ends = self
+            .leases
+            .values()
+            .flat_map(HashMap::values)
+            .filter(|l| l.running == 0)
+            .filter_map(|l| l.idle_since.checked_add(self.limits.lease))
+            .filter(|end| *end > now)
+            .min();
+        aged.into_iter().chain(ends).min()
     }
 
     /// Lets `new` serve every request waiting for one of `had` too, but those that stay: an engine
@@ -106,38 +200,65 @@ impl State {
     }
 
     /// Gives every free slot to the first request that may take it: by class, one class better for
-    /// each `aging` waited, then by turn. One pass is enough, since a grant only takes slots.
+    /// each `aging` waited, then, among those that haven't waited one, the smallest first, then by
+    /// turn. One pass is enough, since a grant only takes slots and leases.
     fn grant(&mut self, queue: &Queue, now: Instant) {
+        self.expire(now);
         let aging = self.limits.aging.as_millis().max(1);
-        let mut order: Vec<(u32, u64)> = self
+        let mut order: Vec<(u32, usize, u64, u32)> = self
             .waiters
             .iter()
             .map(|(number, w)| {
                 let aged = now.saturating_duration_since(w.turn.since).as_millis() / aging;
                 let aged = u32::try_from(aged).unwrap_or(u32::MAX);
-                ((w.class as u32).saturating_sub(aged), *number)
+                let footprint = if aged == 0 { w.claim.footprint } else { 0 };
+                ((w.claim.class as u32).saturating_sub(aged), footprint, *number, aged)
             })
             .collect();
         order.sort_unstable();
-        for (_, number) in order {
-            let Some(engine) = self
-                .waiters
-                .get(&number)
-                .and_then(|w| w.engines.iter().find(|engine| self.free(engine, w.class) > 0).cloned())
-            else {
+        for (_, _, number, aged) in order {
+            let Some((engine, taken)) = self.waiters.get(&number).and_then(|w| {
+                let rank = i64::from(w.claim.class as u32) - i64::from(aged);
+                w.engines.iter().find_map(|engine| {
+                    if self.free(engine, w.claim.class) == 0 {
+                        return None;
+                    }
+                    match self.leasable(engine, &w.claim.session, rank) {
+                        Leasing::Full => None,
+                        Leasing::Held => Some((engine.clone(), None)),
+                        Leasing::Takes(taken) => Some((engine.clone(), Some(taken))),
+                    }
+                })
+            }) else {
                 continue;
             };
             let Some(waiter) = self.waiters.remove(&number) else {
                 continue;
             };
-            let unattended = !waited_for(waiter.class);
+            let unattended = !waited_for(waiter.claim.class);
+            let leases = self.leases.entry(engine.clone()).or_default();
+            if let Some(taken) = taken {
+                leases.remove(&taken);
+            }
+            let lease = leases.get(&waiter.claim.session).map_or(number, |l| l.id);
             let slot = Slot {
                 engine: engine.clone(),
                 unattended,
+                session: waiter.claim.session.clone(),
+                lease,
                 queue: Some(queue.clone()),
             };
             match waiter.grant.send(slot) {
                 Ok(()) => {
+                    let held = leases.entry(waiter.claim.session).or_insert(Lease {
+                        key: waiter.claim.key,
+                        class: waiter.claim.class,
+                        id: number,
+                        running: 0,
+                        idle_since: now,
+                    });
+                    held.class = waiter.claim.class;
+                    held.running += 1;
                     let running = self.running.entry(engine).or_default();
                     running.all += 1;
                     running.unattended += usize::from(unattended);
@@ -159,18 +280,25 @@ impl Queue {
         Self(Arc::new(Mutex::new(State {
             limits,
             running: HashMap::new(),
+            leases: HashMap::new(),
             waiters: BTreeMap::new(),
             next: 0,
         })))
     }
 
-    /// For each of `engines`, the slots a request of `class` may take now, and the places it may
-    /// take, running or waiting.
-    pub fn room<'a>(&self, engines: impl Iterator<Item = &'a str>, class: Class) -> HashMap<&'a str, (usize, usize)> {
-        let state = self.0.lock();
+    /// For each of `engines`, the slots a request of `class` from `session` may take now, and the
+    /// places it may take, running or waiting.
+    pub fn room<'a>(
+        &self,
+        engines: impl Iterator<Item = &'a str>,
+        class: Class,
+        session: &str,
+    ) -> HashMap<&'a str, (usize, usize)> {
+        let mut state = self.0.lock();
+        state.expire(Instant::now());
         engines
             .map(|engine| {
-                let free = state.free(engine, class);
+                let free = state.open(engine, class, session);
                 let waiting = state.waiting(engine, class);
                 let places = free + state.limits.waiting.saturating_sub(waiting);
                 (engine, (free, places))
@@ -192,15 +320,39 @@ impl Queue {
         loads
     }
 
+    /// By engine, the sessions holding a lease on it.
+    pub fn leases(&self) -> BTreeMap<String, usize> {
+        let mut state = self.0.lock();
+        state.expire(Instant::now());
+        state
+            .leases
+            .iter()
+            .map(|(engine, leases)| (engine.clone(), leases.len()))
+            .collect()
+    }
+
+    /// Ends the leases of the sessions whose key `revoked` says no longer opens, so others take
+    /// their places at once.
+    pub fn revoke(&self, revoked: impl Fn(&KeyHash) -> bool) {
+        let mut state = self.0.lock();
+        for leases in state.leases.values_mut() {
+            leases.retain(|_, l| !revoked(&l.key));
+        }
+        state.grant(self, Instant::now());
+    }
+
     /// Joins the queue for a slot of any of `engines`, the preferred first, at `turn` if the
     /// request had one already; or `None` when none of them has a slot or a place left. One that
     /// `stays` waits for the first alone while it has room, and is served by no engine that gets
     /// ready later; once it has none, the others serve it as if it didn't stay.
-    pub fn join(&self, class: Class, mut engines: Vec<String>, turn: Option<Turn>, stays: bool) -> Option<Ticket> {
+    pub fn join(&self, claim: &Claim, mut engines: Vec<String>, turn: Option<Turn>, stays: bool) -> Option<Ticket> {
         let now = Instant::now();
+        let class = claim.class;
         let mut state = self.0.lock();
+        state.expire(now);
+        let open = |state: &State, engine: &str| state.open(engine, class, &claim.session);
         let room = |state: &State, engine: &str| {
-            state.free(engine, class) > 0 || state.waiting(engine, class) < state.limits.waiting
+            open(state, engine) > 0 || state.waiting(engine, class) < state.limits.waiting
         };
         let stays = stays && engines.first().is_some_and(|first| room(&state, first));
         if stays {
@@ -208,7 +360,7 @@ impl Queue {
         }
         let home = engines
             .iter()
-            .find(|engine| state.free(engine, class) > 0)
+            .find(|engine| open(&state, engine) > 0)
             .or_else(|| {
                 engines
                     .iter()
@@ -225,7 +377,7 @@ impl Queue {
         state.waiters.insert(
             turn.number,
             Waiter {
-                class,
+                claim: claim.clone(),
                 turn,
                 home: home.clone(),
                 engines,
@@ -269,7 +421,16 @@ impl Ticket {
 
     /// The slot, once it's granted. Cancelled, it loses nothing.
     pub async fn slot(&mut self) -> Option<Slot> {
-        (&mut self.granted).await.ok()
+        loop {
+            let wake = self.queue.0.lock().wake(self.turn.number, Instant::now());
+            let Some(wake) = wake else {
+                return (&mut self.granted).await.ok();
+            };
+            if let Ok(granted) = tokio::time::timeout_at(wake, &mut self.granted).await {
+                return granted.ok();
+            }
+            self.queue.0.lock().grant(&self.queue, Instant::now());
+        }
     }
 
     /// Lets exactly `engines` serve the request, those it had already in the order it had them,
@@ -321,6 +482,9 @@ impl Drop for Ticket {
 pub struct Slot {
     engine: String,
     unattended: bool,
+    session: String,
+    /// The id of the lease it runs under.
+    lease: u64,
     queue: Option<Queue>,
 }
 
@@ -343,7 +507,17 @@ impl Drop for Slot {
                 state.running.remove(&self.engine);
             }
         }
-        state.grant(&queue, Instant::now());
+        let now = Instant::now();
+        if let Some(lease) = state
+            .leases
+            .get_mut(&self.engine)
+            .and_then(|leases| leases.get_mut(&self.session))
+            .filter(|l| l.id == self.lease)
+        {
+            lease.running -= 1;
+            lease.idle_since = now;
+        }
+        state.grant(&queue, now);
     }
 }
 

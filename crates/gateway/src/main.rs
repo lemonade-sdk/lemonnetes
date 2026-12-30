@@ -51,6 +51,8 @@ const MAX_CONNECTIONS: usize = 512;
 /// Well under the gateway's memory limit.
 const BODY_BUDGET: u32 = 128 << 20;
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+/// Longer than most of an agent's tool calls, and no longer than a waiting request's aging.
+const SESSION_LEASE: Duration = Duration::from_secs(30);
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -111,6 +113,7 @@ impl Settings {
                 slot_wait: seconds("L8S_SLOT_WAIT_SECONDS")?,
                 hold: seconds("L8S_HOLD_SECONDS")?,
                 engine_parallel: setting("L8S_ENGINE_PARALLEL")?,
+                session_lease: SESSION_LEASE,
                 tools: std::env::var("L8S_AGENTGATEWAY_URL").ok(),
             },
             max_session: Duration::from_secs(max_days.saturating_mul(86_400)),
@@ -152,6 +155,7 @@ async fn run() -> Result<(), String> {
     let gateway = Arc::new(Gateway::new(control, settings.gateway));
     tokio::spawn(certificate.clone().watch());
     tokio::spawn(gateway.clone().preload());
+    tokio::spawn(gateway.clone().revoke_leases());
     let listener = TcpListener::bind(LISTEN).await.map_err(|e| format!("{LISTEN}: {e}"))?;
     let health = TcpListener::bind(HEALTH).await.map_err(|e| format!("{HEALTH}: {e}"))?;
     let metrics = TcpListener::bind(METRICS)
