@@ -1112,7 +1112,9 @@ jobs:
           (cd "$RUNNER_TEMP" && bash -euo pipefail "$sandbox/1.sh" && bash -euo pipefail "$sandbox/2.sh")
           kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
           models=$(yq -o json -I0 '.models + [strenv(CODEX_MODEL)]' deploy/coder/demo.yaml)
-          engines=$(yq -o json -I0 '.engines + [{"name": "codex", "model": strenv(CODEX_MODEL), "tags": ["finance"], "ctxSize": 32768}]' deploy/coder/demo.yaml)
+          # At 32768, the engine's KV cache took the 16 GB runner past what the kubelet would give Lemonade; Codex's
+          # instructions, the prompt, and the tool call take about 2,700 tokens.
+          engines=$(yq -o json -I0 '.engines + [{"name": "codex", "model": strenv(CODEX_MODEL), "tags": ["finance"], "ctxSize": 12288}]' deploy/coder/demo.yaml)
           # The e2e values turn tools on for finance keys, so alice's workspace key, and the engine, are at finance.
           helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --timeout 30m --reset-then-reuse-values --set tools.enabled=true \
             --set-json "models=$models" --set-json "engines=$engines"
