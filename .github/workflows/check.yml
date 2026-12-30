@@ -196,6 +196,10 @@ jobs:
           docker run --rm -v "$PWD/deploy/monitoring/tests:/tests:ro" -v "$RUNNER_TEMP/rules:/rules:ro" -w /tests --entrypoint /bin/promtool \
             "$prometheus" test rules scopes.promtool.yaml
 
+      - name: The download Job's push container and the registry-record Job, as rendered, keep and delete zot's repositories across upgrades, a failed start, and rollbacks
+        run: |
+          bash .github/scripts/registry-gc.sh
+
       - name: The blueprints' key sidecar's Envoy configuration loads, and its pods take a change to it
         run: |
           # The pod template names the configuration's hash, so applying a changed one rolls the sidecar's pods.
