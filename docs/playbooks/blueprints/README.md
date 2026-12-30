@@ -2,8 +2,6 @@
 
 [AMD's solution blueprints](https://github.com/amd-enterprise-ai/solution-blueprints) are ready-made AI apps, from document Q&A to a podcast maker. On Lemonnetes, each one runs in its own namespace and calls your models through the gateway, with one person's key. Pick one below, set up its namespace, and follow its playbook.
 
-The playbooks were checked at AMD's commit `e2126f78c665c4fe9715a153b92ff795023e2c76`, or `bb233d0cc997c3da39fd8f5d1263103f2140c466` where a playbook says so.
-
 ## The blueprints
 
 Each uses Qwen3-VL-8B-Instruct unless it says otherwise:

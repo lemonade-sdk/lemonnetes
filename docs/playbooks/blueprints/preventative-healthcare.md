@@ -1,6 +1,6 @@
 # Preventative healthcare
 
-[Preventative healthcare](https://github.com/amd-enterprise-ai/solution-blueprints/tree/e2126f78c665c4fe9715a153b92ff795023e2c76/solution-blueprints/preventative-healthcare) drafts emails that invite patients to a screening, for a clinic's care team to review, edit, and download. You name a screening, such as `Colonoscopy screening`; three AutoGen agents agree on who should come, and the app writes to each patient in a CSV who matches. Its README says it's for research and education, not for diagnosis or treatment. Checked with its chart 0.3.1 and image 0.3.1, from the commit [Run AMD's solution blueprints](README.md) names. Before real patient data, read [Patient data](README.md#patient-data).
+[Preventative healthcare](https://github.com/amd-enterprise-ai/solution-blueprints/tree/e2126f78c665c4fe9715a153b92ff795023e2c76/solution-blueprints/preventative-healthcare) drafts emails that invite patients to a screening, for a clinic's care team to review, edit, and download. You name a screening, such as `Colonoscopy screening`; three AutoGen agents agree on who should come, and the app writes to each patient in a CSV who matches. Its README says it's for research and education, not for diagnosis or treatment. Checked with its chart 0.3.1 and image 0.3.1. Before real patient data, read [Patient data](README.md#patient-data).
 
 ## What it needs
 

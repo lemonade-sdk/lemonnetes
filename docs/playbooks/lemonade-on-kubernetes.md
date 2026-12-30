@@ -1,6 +1,10 @@
 # Run Lemonade on Kubernetes
 
-This playbook runs Lemonnetes day to day: its settings, people's keys, backups, metrics, and uninstall. It picks up after the [Quickstart](quickstart.md), and [design.md](../design.md) defines its terms, such as label, engine, Session, and control. Other tasks have their own playbooks: [Serve models](models.md), [Give keys shared tools](shared-tools.md), [Run it on several hosts](several-hosts.md), [Run it on other distributions and Windows](other-distributions.md), [Connect apps to the gateway](connect-apps.md), [Host agents with Coder](agents-with-coder.md), [Watch the hosts on a dashboard](dashboards.md), [Run AMD's solution blueprints](blueprints/README.md), [Run the demo](run-the-demo.md), [Troubleshooting and questions](troubleshooting.md), and [Upgrade from v0.1.0](upgrade.md).
+This playbook runs Lemonnetes day to day: its settings, people's keys, backups, metrics, and uninstall. It picks up after the [Quickstart](quickstart.md), and [design.md](../design.md) defines its terms, such as label, engine, Session, and control. Other playbooks:
+
+- **For people:** [Connect apps to the gateway](connect-apps.md), and [Run the demo](run-the-demo.md).
+- **For operators:** [Serve models](models.md), [Run it on several hosts](several-hosts.md), [Watch the hosts on a dashboard](dashboards.md), [Upgrade](upgrade.md), and [Troubleshooting and questions](troubleshooting.md).
+- **For builders:** [Host agents with Coder](agents-with-coder.md), [Give keys shared tools](shared-tools.md), [Run AMD's solution blueprints](blueprints/README.md), and [Run it on other distributions and Windows](other-distributions.md).
 
 ## Requirements
 
@@ -115,7 +119,7 @@ On Linux, `l8s install` keeps K3s's kubeconfig in l8s's directory. Point kubectl
 export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
 ```
 
-## How it compares with Lemonade on its own
+## Lemonade's pod
 
 Both run the same Lemonade server. Lemonade's Linux package runs it as `lemond`, a systemd service, at `localhost:13305` with no key by default. Lemonnetes runs it on K3s, behind a gateway:
 
@@ -229,7 +233,7 @@ A key carries the tags of the data in its conversations, and reaches only engine
    - **Node.js:** `l8s env` sets `NODE_EXTRA_CA_CERTS`, which Node adds to its own CAs.
    - **Other apps:** enter the URL, the key, and the CA file in the app's settings. [Connect apps](connect-apps.md) shows `l8s connect` for apps in the cluster, and Open WebUI, Continue, and n8n.
 
-   Apps name a model as `models` does, send the key as `Authorization: Bearer` or `x-api-key`, and use the routes the [features table](models.md#what-lemonade-features-work-and-how-to-set-them) marks Yes, and `/mcp` for [shared tools](shared-tools.md).
+   Apps name a model as `models` does, send the key as `Authorization: Bearer` or `x-api-key`, and use the routes the gateway [serves](models.md#what-lemonade-features-work-and-how-to-set-them), and `/mcp` for [shared tools](shared-tools.md).
 
 A namespace admin without cluster-wide rights follows [Install as a namespace admin](other-distributions.md#install-as-a-namespace-admin) instead.
 

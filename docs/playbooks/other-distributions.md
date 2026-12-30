@@ -1,6 +1,6 @@
 # Run it on other distributions and Windows
 
-Run the chart on another Kubernetes, on Windows, as a namespace admin, or from a GitOps tool. You need Kubernetes 1.36 to 1.37 with a default storage class; CI tests [these](../../.github/CONTRIBUTING.md#the-end-to-end-tests-on-the-cpu) on the CPU.
+Run the chart on another Kubernetes, on Windows, as a namespace admin, or from a GitOps tool. You need Kubernetes 1.36 or later, with a default storage class; CI tests 1.36 and 1.37 on [these](../../.github/CONTRIBUTING.md#the-end-to-end-tests-on-the-cpu), on the CPU.
 
 - **A GPU** needs its vendor's device plugin. Without `--cpu`, `l8s install --no-k3s` installs AMD's, unless a DaemonSet already runs it or a node already offers `amd.com/gpu`.
 - **Keeping other pods out** needs a network plugin that enforces NetworkPolicy. With Cilium, set `policyCIDRMatchMode` to `nodes`, so the gateway may reach the API server.

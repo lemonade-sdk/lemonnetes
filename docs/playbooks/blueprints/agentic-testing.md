@@ -1,6 +1,6 @@
 # Agentic testing
 
-[Agentic testing](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/agentic-testing) tests a website from plain-language scenarios, for people who test web apps. You write scenarios in Gherkin, such as "When I type Ryzen into the search field, Then the URL contains /wiki/Ryzen"; the model drives a headless Chromium through each one, says whether it passed, and writes a pytest module from the scenarios that finished. Checked with its chart 0.5.4, from the commit [Run AMD's solution blueprints](README.md) names.
+[Agentic testing](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/agentic-testing) tests a website from plain-language scenarios, for people who test web apps. You write scenarios in Gherkin, such as "When I type Ryzen into the search field, Then the URL contains /wiki/Ryzen"; the model drives a headless Chromium through each one, says whether it passed, and writes a pytest module from the scenarios that finished. Checked with its chart 0.5.4.
 
 ## What it needs
 

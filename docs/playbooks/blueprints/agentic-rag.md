@@ -1,6 +1,6 @@
 # Agentic RAG
 
-[Agentic RAG](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/agentic-rag) answers questions from documents you give it, with citations. You upload PDFs or text files into a collection and ask a question; an agent searches the collection as often as it needs, and answers from the passages it found. Checked with its chart 0.7.1, from the commit `bb233d0cc997c3da39fd8f5d1263103f2140c466`.
+[Agentic RAG](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/agentic-rag) answers questions from documents you give it, with citations. You upload PDFs or text files into a collection and ask a question; an agent searches the collection as often as it needs, and answers from the passages it found. Checked with its chart 0.7.1.
 
 ## What it needs
 

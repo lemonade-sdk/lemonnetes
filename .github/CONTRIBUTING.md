@@ -70,7 +70,7 @@ A CLI built this way has no release, so `l8s install` needs `--chart`. To follow
 
 ## Run the checks yourself
 
-CI runs every check, but run the ones that cover your change first. You need Docker, kubectl, [kind](https://kind.sigs.k8s.io) 0.33.0, [Helm](https://helm.sh/docs/intro/install/) 4.3.3, Python 3.12, `jq`, and `openssl`. Run the commands in one shell, from the repository's root. `pin` prints the image or URL CI uses, from [the pins file](pins/Dockerfile) or the file you name. On a shared host, delete each kind cluster when you're done, since kind turns off its node's image cleanup, and run `docker builder prune` after your builds.
+CI runs every check, but run the ones that cover your change first. You need Docker, kubectl, [kind](https://kind.sigs.k8s.io) 0.33.0, [Helm](https://helm.sh/docs/intro/install/) 4.3.3, Python 3.12, `jq`, and `openssl`. Run the commands in one shell, from the repository's root. `pin` prints the image or URL CI uses, from [the pins file](pins/Dockerfile) or the file you name. On a shared host, delete each kind cluster when you're done, since kind turns off its node's image cleanup.
 
 ### Spelling, Python, the docs' blocks, Markdown, and links
 
@@ -277,7 +277,7 @@ l8s: kernel.yama.ptrace_scope is 0, so an engine could read another engine's mem
 
 - **Never need `null` to turn a value off.** An upgrade with `--reset-then-reuse-values` drops it, and the default comes back. Use 0, `false`, or an empty string.
 - **Keep what an install of `main`'s chart relies on:** the values `main` accepts, the selector labels, the PersistentVolumeClaim's name, and the Secret's name and keys. The upgrade test checks them. Breaking one starts with an issue.
-- **Use only APIs that Kubernetes 1.36 serves.** Lemonnetes supports Kubernetes 1.36 to 1.37, and the chart's `kubeVersion` refuses older clusters.
+- **Use only APIs that Kubernetes 1.36 serves.** Lemonnetes supports Kubernetes 1.36 or later; CI tests 1.36 and 1.37, and the chart's `kubeVersion` refuses older clusters.
 
 ## AI tools
 
@@ -313,6 +313,8 @@ Jobs run on Linux in K3s, kind, k0s, minikube, RKE2, kubeadm, and k3d across hos
 - **The suites:** [Lemonade's tests](../tests/e2e/test_lemonade.py) on its pod, [the gateway's](../tests/e2e/test_gateway.py), and, with agent-sandbox, [the tools'](../tests/e2e/test_tools.py), over TLS.
 - **The agents demo:** [demo.sh](../deploy/coder/demo.sh), with [a small workspace](../tests/e2e/workspace): a streamed request with a tool gets its answer, and the internet and Lemonade's pod stay out of reach.
 
+Which jobs run where:
+
 - **Pull requests, on K3s and Windows:** `read`, `upgrade`, five `download-*` jobs (`upgrade`, `change`, `files`, `removal`, and `rollback`), and the demo, Open WebUI, and the dashboards: in one `apps` job on K3s, and on Windows in three, `apps-demo`, `apps-open-webui`, and `apps-dashboards`.
 - **Pull requests, on several hosts in k3d:** `tests`, `upgrade`, and `apps`: the demo and the playbook's check of zot.
 - **Pull requests, on kind, k0s, minikube, RKE2, and kubeadm:** one `smoke` job: the NetworkPolicy check, the demo, and the tests marked `smoke`.
@@ -343,21 +345,13 @@ These jobs run steps as written, with the pull request's chart and CLI, checking
 - **Several hosts:** the playbook's [Set up the hosts](../docs/playbooks/several-hosts.md#set-up-the-hosts), steps 1 to 4, on hosts in containers, one behind ufw.
 - **[The blueprints](../docs/playbooks/blueprints/README.md#the-blueprints):** on kind, with a small model, in bash, then in PowerShell 7 on Linux, checked with bob's key. Pull requests run MRI analysis, agentic RAG, AutoGen Studio, and chat; seven others run nightly. PDF to podcast runs in neither, since its outline takes Qwen3-4B more than the engine's 600 s on a runner.
 
-### The build, and its cache
-
-One job builds the images, the CLI for Linux and Windows, and a release's Linux CLI for the Quickstart's job. The gateway's [Dockerfile](../crates/Dockerfile) compiles the crates' dependencies in a layer of their own, cached from main's last build. Pull requests only read that cache, a run started by hand on a branch keeps its own, and releases use none. Install jobs wait for the build alone.
-
 ### The release's dry run
 
 Each pull request runs the [Release](workflows/release.yml) workflow's dry run, which publishes nothing. It builds the gateway's, the docs fetcher's, and the slim Lemonade images, for amd64 and arm64, the CLI for Linux, macOS, and Windows, and the third-party notices twice, on different runners, and they must match byte for byte. Then it runs each CLI on its platform.
 
 ### Every day, and every week
 
-Daily, and when `main`'s values.yaml or the chart's test values change, [a scan](workflows/scan.yml) runs Trivy on every image the chart runs, and the latest release's. It lists fixable HIGH and CRITICAL vulnerabilities on the **Security** tab, where it closes an image's alerts once it no longer scans that image, and those [trivyignore.yaml](trivyignore.yaml) doesn't list in an issue labeled `image-scan`: each image's count, due date, and what to do, and the accepted ones with their reasons and expiry dates. Within a week, bump the image or add a trivyignore.yaml entry, or the scan fails. Lint refuses an entry unless it has a statement saying why the risk is acceptable and an `expired_at` at most 45 days out.
-
-A pull request fails only on what it adds, compared with `main`'s images. Main's pushes and the nightly run fail on any in the images CI builds, and a release on every finding, with no trivyignore.yaml.
-
-Weekly and on each push to `main`, [OpenSSF Scorecard](workflows/scorecard.yml) scores the supply chain for the README's badge.
+Daily, [a scan](workflows/scan.yml) runs Trivy on every image the chart runs, and lists fixable HIGH and CRITICAL findings in an issue labeled `image-scan`. Within a week, bump the image or accept the finding in [trivyignore.yaml](trivyignore.yaml), with a reason and an `expired_at` at most 45 days out, or the scan fails. Weekly, [OpenSSF Scorecard](workflows/scorecard.yml) scores the supply chain.
 
 ## Pinned versions
 

@@ -1,6 +1,6 @@
 # How Lemonnetes works, and why
 
-This page explains how Lemonnetes fits together, and why. The first four sections give you the model in five minutes; the rest cover one part each. [security.md](security.md) covers the risks that remain, [findings.md](findings.md) every measurement, and [ROADMAP.md](../ROADMAP.md) what comes next. To try it, [run the demo](playbooks/run-the-demo.md).
+The first four sections give you the model in five minutes; the rest cover one part each. [security.md](security.md) covers the risks that remain, [findings.md](findings.md) every measurement, and [ROADMAP.md](../ROADMAP.md) what comes next. To try it, [run the demo](playbooks/run-the-demo.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/architecture.dark.svg">

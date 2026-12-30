@@ -28,7 +28,7 @@ Lemonade turns one computer into an AI server for you. Lemonnetes turns your com
 - **Deciding for a team?** Chat and coding assistants on computers you own, with no cloud model. Each person gets a key you can turn off, and you start with one machine and add more as you grow. [What it protects](docs/security.md)
 - **New to this?** Have a Linux PC with an AMD GPU, like a Strix Halo? Share its AI with your team, class, or household, and watch it work on a dashboard. [Quickstart](docs/playbooks/quickstart.md)
 - **Using Lemonade?** The Lemonade you know, for many people and machines: a key per person, one URL for several computers, and agents in hardened workspaces. [How it compares](docs/compare.md)
-- **Know Kubernetes?** A Helm chart and a Rust gateway for multi-tenant LLM serving on AMD GPUs: OpenAI and Anthropic APIs, routing by each key's label, MCP tools, and Prometheus metrics, on K3s or Kubernetes 1.36+ with NetworkPolicy. [How it works](docs/design.md)
+- **Know Kubernetes?** A Helm chart and a Rust gateway for multi-tenant LLM serving on AMD GPUs: OpenAI and Anthropic APIs, routing by each key's label, MCP tools, and Prometheus metrics, on K3s or Kubernetes 1.36 or later with NetworkPolicy. [How it works](docs/design.md)
 
 > [!WARNING]
 > 🍋 **Fresh-squeezed prototype.** Lemonnetes is great for homelabs and experiments, but it isn't ready for production yet. Releases may break things; their notes say how to upgrade.
@@ -90,15 +90,7 @@ Each has signed provenance; the CLI and images have SBOMs ([verify](docs/playboo
 
 ## Works with
 
-<p align="center">
-  <a href="docs/playbooks/connect-apps.md#open-webui" title="Open WebUI"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/open-webui/logo.png" alt="Open WebUI" width="60"></a>&nbsp;&nbsp;
-  <a href="docs/playbooks/blueprints/chat.md#what-librechat-needs" title="LibreChat"><img src="https://raw.githubusercontent.com/danny-avila/LibreChat/b3701195f68d16235f869d5ad83e0fd2b5adffb7/client/public/assets/logo.svg" alt="LibreChat" width="60"></a>&nbsp;&nbsp;
-  <a href="docs/playbooks/agents-with-coder.md#open-codex-or-claude-code" title="Claude Code"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/claude-code/logo.png" alt="Claude Code" width="60"></a>&nbsp;&nbsp;
-  <a href="docs/playbooks/agents-with-coder.md" title="Coder"><img src="https://raw.githubusercontent.com/coder/coder/09ef654097039b8e9fff74a8d310d280c1899822/site/static/apple-touch-icon.png" alt="Coder" width="60"></a>&nbsp;&nbsp;
-  <a href="docs/playbooks/connect-apps.md#continue" title="Continue"><img src="https://raw.githubusercontent.com/continuedev/continue/5522c6f44ca0ac3528b37244818fbfa39b5af470/extensions/vscode/media/icon.png" alt="Continue" width="60"></a>&nbsp;&nbsp;
-  <a href="docs/playbooks/connect-apps.md#n8n" title="n8n"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/n8n/logo.png" alt="n8n" width="60"></a>&nbsp;&nbsp;
-  <a href="docs/playbooks/blueprints/autogen-studio.md" title="AutoGen Studio"><img src="https://raw.githubusercontent.com/microsoft/autogen/8390985108cb1e3881f5f7297765758d8ad2540c/python/docs/src/_static/images/logo/logo.svg" alt="AutoGen Studio" width="60"></a>
-</p>
+[Open WebUI](docs/playbooks/connect-apps.md#open-webui) · [LibreChat](docs/playbooks/blueprints/chat.md#what-librechat-needs) · [Claude Code](docs/playbooks/agents-with-coder.md#open-codex-or-claude-code) · [Codex](docs/playbooks/agents-with-coder.md#open-codex-or-claude-code) · [Coder](docs/playbooks/agents-with-coder.md) · [Continue](docs/playbooks/connect-apps.md#continue) · [n8n](docs/playbooks/connect-apps.md#n8n) · [AutoGen Studio](docs/playbooks/blueprints/autogen-studio.md)
 
 Any app that speaks OpenAI's Chat Completions or Responses API, or Anthropic's Messages API, works with a key ([routes](docs/playbooks/models.md#what-lemonade-features-work-and-how-to-set-them)).
 

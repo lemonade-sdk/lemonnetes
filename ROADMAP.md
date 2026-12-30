@@ -12,8 +12,7 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 - **`flm` on the NPU,** when a team brings an NPU host. No pod gets `/dev/accel` yet ([#77](https://github.com/lemonade-sdk/lemonnetes/issues/77)).
 - **Several CPU architectures,** when a team brings arm64 and x86-64 hosts ([#78](https://github.com/lemonade-sdk/lemonnetes/issues/78)).
 - **ModelScope,** when a team's model is only there ([#79](https://github.com/lemonade-sdk/lemonnetes/issues/79)).
-- **Registry reads over mutual TLS,** when a team serves private models. Hosts pull from zot with their K3s client certificates, since reads need no credential ([#34](https://github.com/lemonade-sdk/lemonnetes/issues/34)).
-- **More for several hosts,** when hosts join without an operator, or a workstation joins: owner labels, with the owner's consent; a tag label checked against the owner's clearance; conformance; a Lemonade key per trust group; workloads kept off workstations; noticing a lost host, and saying why a label has no engine; an encrypted datastore with off-host snapshots; and the registry's egress capped ([#34](https://github.com/lemonade-sdk/lemonnetes/issues/34)).
+- **More for several hosts,** when hosts join without an operator, or a workstation joins: owner labels, with the owner's consent; a tag label checked against the owner's clearance; conformance; a Lemonade key per trust group; workloads kept off workstations; noticing a lost host, and saying why a label has no engine; an encrypted datastore with off-host snapshots; registry reads over mutual TLS, with hosts' K3s client certificates; and the registry's egress capped ([#34](https://github.com/lemonade-sdk/lemonnetes/issues/34)).
 - **Several kinds of hosts,** when a host has GPUs of two families: discrete GPUs, GPUs told apart by family, routing by measured speed, and NPU nodes once a DRA driver supports them. Waits on upstream ([#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
 - **Models larger than one host,** when a team needs one: split by layers over llama.cpp's RPC back end, on a private network, since it has [no authentication](https://github.com/ggml-org/llama.cpp/tree/master/tools/rpc).
 
@@ -29,7 +28,7 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 - **Wiping a workspace when its label changes,** when files a steered agent left behind turn up.
 - **Coder on the LAN over TLS,** when a team reaches Coder from several computers.
 - **Shared memory for agents,** when a team asks: notes an agent proposes and a person reviews, never memory agents write directly.
-- **Keys for agent hosts outside Lemonnetes,** when one, such as PrimusClaw, an agent-hosting platform, connects: one label, requests that wait behind people's, and no tools.
+- **Keys for agent hosts outside Lemonnetes,** when one, such as [PrimusClaw](https://github.com/AMD-AGI/PrimusClaw), an agent-hosting platform, connects: one label, requests that wait behind people's, and no tools.
 
 ## The gateway
 

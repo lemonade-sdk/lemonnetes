@@ -83,6 +83,6 @@ The run then pushes a branch, `manifests-v<version>`, with the formula in `Formu
 ## When something goes wrong
 
 - **Wrong version, before merging:** fix it on the pull request's branch, or close the pull request and delete its branch.
-- **Wrong version, after merging:** delete the draft, and prepare again with the version you meant. Don't revert the release pull request: before the first release, that restores a version that isn't an alpha, which Checks rejects.
+- **Wrong version, after merging:** delete the draft, and prepare again with the version you meant. Don't revert the release pull request.
 - **Missing labels:** add them, delete the draft, and re-run the merge commit's **Release** run.
 - **A failed Release run after publishing:** follow its error, then re-run the failed jobs. A published release can't change. If the release itself is wrong, or a file built from the tag differs from the draft's, which re-running can't fix, release the next patch.

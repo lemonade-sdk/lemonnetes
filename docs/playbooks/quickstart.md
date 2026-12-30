@@ -1,6 +1,6 @@
 # Quickstart
 
-This walk-through takes one computer from nothing to a private AI service that two people, alice and bob, share. Each step shows what you should see, so you know it worked. Type the commands in a **terminal**, the window where you type commands: bash on Linux, which Ubuntu opens with Ctrl+Alt+T, or PowerShell on Windows, from the Start menu. Where a block has no PowerShell twin, the same command works in both.
+This walk-through takes one computer from nothing to a private AI service that two people, alice and bob, share. Each step shows what you should see, so you know it worked. Type the commands in a **terminal**: bash on Linux, which Ubuntu opens with Ctrl+Alt+T, or PowerShell on Windows, from the Start menu. Where a block has no PowerShell twin, the same command works in both.
 
 A few words you'll meet: a **GPU**, the graphics chip, runs models fast, and without one they run more slowly on the **CPU**. **Kubernetes** starts programs, restarts them when they stop, and spreads them across computers; **K3s** is a small Kubernetes, and **Helm** installs software into it. `curl` downloads files, and `sudo` runs a command as the computer's administrator, asking for your password. If a step doesn't match what you see, or a word is new, ask in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
 
@@ -237,7 +237,7 @@ It prints `Removed User bob, and closed all of bob's keys.`, and deletes bob's s
 - **Reboots and updates:** K3s and Lemonnetes start again with the computer, but a port-forward doesn't. To update, put a newer release's `l8s` on your PATH, and run `l8s install` again: a newer CLI installs its own release's chart.
 - **From other computers:** apps must use an address the gateway's certificate names, such as the host's own, or a Tailscale name you add to `tls.dnsNames` ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key)).
 - **Open WebUI's volume** holds its accounts and chats, so back it up. Models download again.
-- **Coming from Lemonade:** [How it compares with Lemonade on its own](lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own). **From Kubernetes:** [Run it on other distributions](other-distributions.md), and [design.md](../design.md).
+- **Coming from Lemonade:** [How it compares](../compare.md). **From Kubernetes:** [Run it on other distributions](other-distributions.md), and [design.md](../design.md).
 
 ## Where next
 
