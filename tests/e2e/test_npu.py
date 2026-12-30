@@ -20,6 +20,8 @@ def npu_model(pytestconfig: pytest.Config) -> str:
 
 
 @pytest.mark.npu
+# FastFlowLM's own download as the model loads, then its first answer.
+@pytest.mark.timeout(2400, method="thread")
 def test_an_flm_model_runs_on_the_npu_and_answers(lemonade: Lemonade, npu_model: str) -> None:
     status, body, _ = lemonade.call("load", {"model_name": npu_model}, timeout=1800)
     assert status == 200, body
