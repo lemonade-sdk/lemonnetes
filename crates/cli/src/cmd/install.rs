@@ -406,6 +406,7 @@ impl Host {
             Vec::new()
         };
         if options.gpu_isolation == GpuIsolation::On
+            && !options.cpu
             && let Some(note) = gpu_isolation_note(&gpus)
         {
             eprintln!("l8s: {note}");
@@ -663,7 +664,10 @@ fn before_k3s(host: &Host, options: &Options, settings: &Settings, registry: &st
         copy.stdout = Some(kubeconfig.clone());
         steps.extend([Step::Run(copy), Step::NoLemonadeHere(kubeconfig)]);
     }
-    steps.extend(options.gpu_isolation.steps(&host.gpus, host.gpu_isolation_rule)?);
+    // A CPU install gets no device plugin, so no pod reaches a GPU; --no-gpu-isolation still removes l8s's rule.
+    if !options.cpu || options.gpu_isolation == GpuIsolation::Off {
+        steps.extend(options.gpu_isolation.steps(&host.gpus, host.gpu_isolation_rule)?);
+    }
     Ok(steps)
 }
 
@@ -1606,15 +1610,34 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn an_install_isolates_each_gpu_that_can_from_now_and_from_each_boot_whatever_its_engines() {
+    fn a_cpu_install_leaves_the_host_s_gpus_and_their_rule_alone() {
+        for rule in [GpuRule::Absent, GpuRule::Ours] {
+            let host = Host {
+                gpus: halo(),
+                gpu_isolation_rule: rule,
+                ..linux()
+            };
+            let options = Options {
+                cpu: true,
+                ..Options::default()
+            };
+            let planned = plan(&host, &options, &alice(local_chart()), None)
+                .unwrap()
+                .0
+                .to_string();
+            assert!(!planned.contains("enforce_isolation"), "{planned}");
+            assert!(!planned.contains(GPU_ISOLATION_RULE), "{planned}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_gpu_install_isolates_each_gpu_that_can_from_now_and_from_each_boot() {
         let host = Host {
             gpus: halo(),
             ..linux()
         };
-        let options = Options {
-            cpu: true,
-            ..Options::default()
-        };
+        let options = Options::default();
         let planned = plan(&host, &options, &alice(local_chart()), None).unwrap().0;
         assert!(
             planned.to_string().contains(&format!(
@@ -2890,7 +2913,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn a_rerun_keeps_the_registry_port_the_server_s_registries_yaml_names() {
-        // A server set up when the chart's default port was 30500, which joined hosts pull from.
+        // A server whose registries.yaml names another port, which joined hosts pull from.
         let rerun = |registries: Option<String>| {
             plan(
                 &Host {

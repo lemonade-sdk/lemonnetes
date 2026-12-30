@@ -20,7 +20,7 @@ This playbook runs Lemonnetes day to day: its settings, people's keys, backups, 
 
 - **K3s,** with WireGuard between hosts and K3s's embedded registry, and AMD's GPU device plugin.
 - **Reboot after a kernel panic,** as every kubelet sets; on a shared machine, pass `--no-panic-reboot` to `l8s install` and `l8s join` ([why](../security.md#the-clusters-own-hardening)).
-- **GPU isolation:** amdgpu's `enforce_isolation` and its cleaner shader on each GPU that offers them, so GPU processes take turns and local memory is cleared between them. On a GPU without either, Lemonade won't start engines of more than one label ([why, and its cost](../design.md#the-back-end-and-gpu-local-memory-cleared)). `--no-gpu-isolation` turns it off.
+- **GPU isolation,** except with `--cpu`: amdgpu's `enforce_isolation` and its cleaner shader on each GPU that offers them, so GPU processes take turns and local memory is cleared between them. On a GPU without either, Lemonade won't start engines of more than one label ([why, and its cost](../design.md#the-back-end-and-gpu-local-memory-cleared)). `--no-gpu-isolation` turns it off.
 
 ## Behind a corporate proxy
 
