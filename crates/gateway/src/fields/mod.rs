@@ -207,7 +207,11 @@ fn within_request_rules(route: Route, checked: &[(String, &RawValue)]) -> Result
 
 pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
     within_depth(body)?;
-    let fields = top_level(body)?;
+    let mut fields = top_level(body)?;
+    // The one operator field left out rather than refused: clients such as GAIA always send it,
+    // and llama-server picks the slot whose cache holds the longest part of the prompt anyway.
+    let dropped = fields.iter().any(|(k, _)| k == "id_slot").then_some("id_slot");
+    fields.retain(|(k, _)| k != "id_slot");
     let raw = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
     let model = raw("model")
         .and_then(|value| serde_json::from_str::<String>(value).ok())
@@ -221,11 +225,7 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
         Some(value) if value.starts_with('{') => top_level(value.as_bytes())?,
         _ => Vec::new(),
     };
-    // The one operator field left out rather than refused: clients such as GAIA always send it,
-    // and llama-server picks the slot whose cache holds the longest part of the prompt anyway.
-    let dropped = fields.iter().any(|(k, _)| k == "id_slot").then_some("id_slot");
-    let top: Vec<(String, &RawValue)> = fields.iter().filter(|(k, _)| k != "id_slot").cloned().collect();
-    for checked in [&top, &extra] {
+    for checked in [&fields, &extra] {
         within_request_rules(route, checked)?;
     }
     // Other template arguments change the prompt the engine renders, which is the operator's. In
@@ -323,7 +323,6 @@ impl Checked<'_> {
                     set.push(("store", Some("false".to_owned())));
                 }
                 set.extend(self.set.iter().cloned());
-                set.extend(self.dropped.map(|field| (field, None)));
                 object(fields, &set).into_bytes()
             }
             Body::Form { boundary, parts } => {

@@ -77,15 +77,23 @@ fn operator_fields_are_refused_on_every_route() {
 
 #[test]
 fn a_slot_a_request_picks_is_dropped_and_the_request_goes_on_on_every_route() {
-    for route in CHATS {
-        let body = r#"{"model": "m", "input": "hi", "messages": [], "id_slot": 2, "seed": 7}"#;
-        let checked = check(route, body.as_bytes()).unwrap();
+    for route in Route::ALL.into_iter().filter(|route| *route != Route::Transcriptions) {
+        let (body, plain) = if CHATS.contains(&route) {
+            (
+                r#"{"model": "m", "input": "hi", "messages": [], "id_slot": 2, "seed": 7}"#,
+                r#"{"model": "m", "input": "hi", "messages": []}"#,
+            )
+        } else {
+            (r#"{"model": "m", "id_slot": 2}"#, r#"{"model": "m"}"#)
+        };
+        let checked = check(route, body.as_bytes()).unwrap_or_else(|refusal| panic!("{route:?}: {refusal:?}"));
         assert_eq!(checked.dropped, Some("id_slot"), "{route:?}");
         let sent: Value = serde_json::from_slice(&checked.body_for("user.engine")).unwrap();
         assert!(sent.get("id_slot").is_none(), "{route:?}: {sent}");
-        assert_eq!(sent["seed"], 7, "{route:?}");
-        let plain = check(route, br#"{"model": "m", "input": "hi", "messages": []}"#).unwrap();
-        assert_eq!(plain.dropped, None, "{route:?}");
+        if CHATS.contains(&route) {
+            assert_eq!(sent["seed"], 7, "{route:?}");
+        }
+        assert_eq!(check(route, plain.as_bytes()).unwrap().dropped, None, "{route:?}");
     }
 }
 
