@@ -4,16 +4,16 @@
 
 ## The blueprints
 
-Each uses Qwen3-VL-8B-Instruct unless it says otherwise:
+Each uses Qwen3-VL-8B-Instruct-GGUF unless it says otherwise:
 
-- **[Agentic RAG](agentic-rag.md)** answers questions from your documents, citing the passages it used, with Qwen3-Embedding-0.6B too.
+- **[Agentic RAG](agentic-rag.md)** answers questions from your documents, citing the passages it used, with Qwen3-Embedding-0.6B-GGUF too.
 - **[Agentic testing](agentic-testing.md)** tests a website from plain-language scenarios, and writes a pytest module. It needs the internet, and an image you build.
 - **[Agentic translation](agentic-translation.md)** translates text with three agents that check each other. It needs an image you build.
 - **[AI report generator](ai-report-generator.md)** writes a technical report, with citations.
 - **[AutoGen Studio](autogen-studio.md)** builds teams of agents in the browser, and runs them. It needs an image you build.
 - **[Chat in the browser](chat.md)** is Open WebUI for one key, or LibreChat for several people, each with their own key, on any of the install's models.
 - **[Clinical diagnostic assistant](clinical-diagnostic-assistant.md)** proposes ranked diagnoses from a clinical note, with the evidence for each, on MedGemma 4B on the CPU. Google's terms apply. It needs the internet once, and images you build.
-- **[Deskside secure agent gateway](deskside-secure-agent-gateway.md)** runs Claude Code with each command in a sandbox, and audits every call, on Qwen3-Coder-30B-A3B-Instruct. It needs an image you build.
+- **[Deskside secure agent gateway](deskside-secure-agent-gateway.md)** runs Claude Code with each command in a sandbox, and audits every call, on Qwen3-Coder-30B-A3B-Instruct-GGUF. It needs an image you build.
 - **[Financial stock intelligence](financial-stock-intelligence.md)** writes a report on a stock from Yahoo Finance, and answers questions about it. It needs the internet, and an image you build.
 - **[MRI analysis](mri-analysis.md)** drafts a report on an MRI scan.
 - **[PDF to podcast](pdf-to-podcast.md)** turns a PDF into a podcast with two hosts, with kokoro-v1 for speech. It needs the internet once, and an image you build.

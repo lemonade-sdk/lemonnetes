@@ -26,7 +26,7 @@
 Lemonade turns one computer into an AI server for you. Lemonnetes turns your computers into one private AI service for everyone.
 
 - **Deciding for a team?** Chat and coding assistants on computers you own, with no cloud model. Each person gets a key you can turn off, and you start with one machine and add more as you grow. [What it protects](docs/security.md)
-- **New to this?** Have a Linux PC with an AMD GPU, like a Strix Halo? Share its AI with your team, class, or household, and watch it work on a dashboard. [Quickstart](docs/playbooks/quickstart.md)
+- **New to this?** Have a Linux PC with an AMD GPU, like a Strix Halo, or a Windows 11 PC? Share its AI with your team, class, or household, and watch it work on a dashboard. [Quickstart](docs/playbooks/quickstart.md)
 - **Using Lemonade?** The Lemonade you know, for many people and machines: a key per person, one URL for several computers, and agents in hardened workspaces. [How it compares](docs/compare.md)
 - **Know Kubernetes?** A Helm chart and a Rust gateway for multi-tenant LLM serving on AMD GPUs: OpenAI and Anthropic APIs, routing by each key's label, MCP tools, and Prometheus metrics, on K3s or Kubernetes 1.36 or later with NetworkPolicy. [How it works](docs/design.md)
 
@@ -99,8 +99,8 @@ Any app that speaks OpenAI's Chat Completions or Responses API, or Anthropic's M
 1. **Install** on [Linux](docs/playbooks/quickstart.md#on-linux) · [Windows](docs/playbooks/quickstart.md#on-windows) · [your own cluster](docs/playbooks/other-distributions.md)
 2. **Add models** from the catalog: `l8s models catalog`, then `l8s models add Qwen3-0.6B-GGUF`
 3. **Give alice a key, and say hello:** `l8s user add alice`, `l8s key create --user alice`, which saves it, then `l8s chat "Hello"`
-4. **Connect apps:** `eval "$(l8s env)"`, or in PowerShell, `l8s env | Invoke-Expression`, for apps on your computer ([Say hello](docs/playbooks/quickstart.md#2-say-hello)), or `l8s connect` for apps in the cluster
-5. **Grow:** `l8s node add host-2` on the first computer, then run the `l8s join` command it prints on the new host ([how](docs/playbooks/several-hosts.md#set-up-the-hosts))
+4. **Connect apps:** `eval "$(l8s env)"`, or in PowerShell, `l8s env | Invoke-Expression`, for apps on your computer ([Say hello](docs/playbooks/quickstart.md#2-say-hello)), or `l8s connect <namespace> --user alice` for apps in the cluster
+5. **Grow:** `l8s node add host-2` on the first computer, then run the `l8s join` command it prints on the new Linux host ([how](docs/playbooks/several-hosts.md#set-up-the-hosts))
 
 The [Quickstart](docs/playbooks/quickstart.md) walks through each step, with what you should see.
 

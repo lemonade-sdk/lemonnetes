@@ -62,7 +62,7 @@ $answer.answer
 $answer.citations.Count
 ```
 
-**What you should see:** on kind on the CPU, with engines of Qwen3-4B-Instruct-2507 (a `ctxSize` of 16,384) and Qwen3-Embedding-0.6B (8,192) for keys with no tags, the steps took 90 seconds, from the chart's download to the answer. The answer read "The on-call nurse at the Lemon Grove clinic on Tuesdays is alice, at extension 4417.", citing `roster.txt`'s one chunk.
+**What you should see:** on kind on the CPU, with engines of Qwen3-4B-Instruct-2507-GGUF (a `ctxSize` of 16,384) and Qwen3-Embedding-0.6B-GGUF (8,192) for keys with no tags, the steps took 90 seconds, from the chart's download to the answer. The answer read "The on-call nurse at the Lemon Grove clinic on Tuesdays is alice, at extension 4417.", citing `roster.txt`'s one chunk.
 
 ## How it's wired
 

@@ -26,7 +26,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
    engineParallel: 2
    ```
 
-   Each host's engine takes about 27.3 GiB of GPU memory, with [two slots](agents-with-coder.md#on-a-gpu). To issue keys as a cluster admin outside `l8s:operators`, act as a member:
+   The chart counts each host's engine at 28,967 MiB of GPU memory, with [two slots](agents-with-coder.md#on-a-gpu). To issue keys as a cluster admin outside `l8s:operators`, act as a member:
 
    ```bash
    export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators

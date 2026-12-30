@@ -1267,7 +1267,7 @@ mod tests {
             (
                 playbook,
                 Some("## Give each person a key"),
-                "Lemonade's pod asks Kubernetes for ",
+                "Lemonade's container asks Kubernetes for ",
                 " MiB of memory for the two",
                 false,
             ),

@@ -15,7 +15,7 @@ The gateway's Service is a LoadBalancer, which stays Pending unless the cluster 
 
 ## Windows
 
-On Windows, Lemonnetes runs on the CPU in Rancher Desktop, as the [Quickstart](quickstart.md#on-windows) installs it, with kubectl's and Helm's kubeconfig.
+On Windows, Lemonnetes runs on the CPU in Rancher Desktop, as the [Quickstart](quickstart.md#on-windows) installs it, where Rancher Desktop's kubectl and Helm need no setup.
 
 l8s keeps its settings, such as the namespace and release, `lemonade` by default, in `%LOCALAPPDATA%\l8s\config.json`; flags and `L8S_` variables override them. It keeps a chart or version only when you give one, with `--chart` or `L8S_CHART`, and `--version` or `L8S_CHART_VERSION`; otherwise `l8s install` and `l8s models` use the chart of the CLI's own release.
 

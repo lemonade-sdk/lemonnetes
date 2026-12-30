@@ -113,10 +113,11 @@ Only the Release workflow, run for a `v*` tag, makes these attestations, so a fi
 
 ## Point kubectl and Helm at the cluster
 
-On Linux, `l8s install` keeps K3s's kubeconfig in l8s's directory. Point kubectl and Helm at it, as these playbooks expect. On [Windows](other-distributions.md#windows), they need nothing more.
+On Linux, `l8s install` keeps K3s's kubeconfig in l8s's directory. Point kubectl at it, and put the Helm `l8s` fetched on your `PATH`, as these playbooks expect. On [Windows](other-distributions.md#windows), Rancher Desktop's kubectl and Helm need nothing more.
 
 ```bash
 export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
+export PATH=${XDG_CACHE_HOME:-$HOME/.cache}/l8s/helm-v4.3.3:$PATH
 ```
 
 ## Lemonade's pod
@@ -172,7 +173,7 @@ A key carries the tags of the data in its conversations, and reaches only engine
        tags: []
    ```
 
-   They take the default `ctxSize`, so on the CPU, Lemonade's pod asks Kubernetes for 10,194 MiB of memory for the two. [Size engines](models.md#size-engines) gives each engine's context and memory.
+   They take the default `ctxSize`, so on the CPU, Lemonade's container asks Kubernetes for 10,194 MiB of memory for the two. [Size engines](models.md#size-engines) gives each engine's context and memory.
 
 2. Upgrade with them, and check that each engine is ready. `--allow-removal` lets them replace the default engines:
 
@@ -215,23 +216,7 @@ A key carries the tags of the data in its conversations, and reaches only engine
 
    The answer lists the models alice's key reaches, here `Qwen3-4B-Instruct-2507-GGUF`.
 
-   `l8s env` sets `OPENAI_BASE_URL`; `L8S_MCP_URL`, the gateway's `/mcp`; `OPENAI_API_KEY`, from `L8S_KEY`, else the key `l8s key create` saved; and `L8S_CA`, the certificate's path: the CA with cert-manager, or else the gateway's own. On Windows it prints PowerShell, and sets nothing without a key. Apps trust the certificate for this URL only, never system-wide:
-
-   - **Python's OpenAI SDK** reads the URL and key from the same variables. Outside a namespace `l8s connect` set up, give it a client that trusts only `L8S_CA`, and leave Python's certificate bundle and `SSL_CERT_FILE` alone:
-
-     ```python
-     import os
-     import ssl
-
-     import httpx
-     from openai import OpenAI
-
-     trust = ssl.create_default_context(cafile=os.environ["L8S_CA"])
-     client = OpenAI(http_client=httpx.Client(verify=trust))
-     ```
-
-   - **Node.js:** `l8s env` sets `NODE_EXTRA_CA_CERTS`, which Node adds to its own CAs.
-   - **Other apps:** enter the URL, the key, and the CA file in the app's settings. [Connect apps](connect-apps.md) shows `l8s connect` for apps in the cluster, and Open WebUI, Continue, and n8n.
+   `l8s env` sets `OPENAI_BASE_URL`; `L8S_MCP_URL`, the gateway's `/mcp`; `OPENAI_API_KEY`, from `L8S_KEY`, else the key `l8s key create` saved; and `L8S_CA`, the certificate's path: the CA with cert-manager, or else the gateway's own. On Windows it prints PowerShell, and sets nothing without a key. Apps trust the certificate for this URL only, never system-wide. [Connect apps](connect-apps.md) shows Python's OpenAI SDK, Node.js, `l8s connect` for apps in the cluster, and Open WebUI, Continue, and n8n.
 
    Apps name a model as `models` does, send the key as `Authorization: Bearer` or `x-api-key`, and use the routes the gateway [serves](models.md#what-lemonade-features-work-and-how-to-set-them), and `/mcp` for [shared tools](shared-tools.md).
 
