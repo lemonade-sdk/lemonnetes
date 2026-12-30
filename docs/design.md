@@ -24,7 +24,7 @@ Lemonnetes's own core sits in a stack of pieces you can swap or leave out, each 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/layers.dark.svg">
-  <img alt="Lemonnetes's layers, from the bottom: hardware, with AMD GPUs and CPUs, and the NPU planned; Kubernetes, K3s or any Kubernetes 1.36 or 1.37, with AMD's device plugin or another, and DRA planned; engines, Lemonade in its slim image or its own, with replica engines such as Plasm coming; the core, which isn't swappable: the gateway, control, the custom resources, the l8s CLI, and the Helm chart; optional tools over MCP; and apps and agents, any client with a key, and optional Open WebUI, Coder, and blueprints. Beside them, optional Prometheus and Perses, or your own Prometheus." src="assets/layers.light.svg" width="720">
+  <img alt="Lemonnetes's layers, from the bottom: hardware, with AMD GPUs and CPUs, and the NPU planned; Kubernetes, K3s or any Kubernetes 1.36 or 1.37, with AMD's device plugin or another, and DRA as a prototype; engines, Lemonade in its slim image or its own, with replica engines such as Plasm coming; the core, which isn't swappable: the gateway, control, the custom resources, the l8s CLI, and the Helm chart; optional tools over MCP; and apps and agents, any client with a key, and optional Open WebUI, Coder, and blueprints. Beside them, optional Prometheus and Perses, or your own Prometheus." src="assets/layers.light.svg" width="720">
 </picture>
 
 **Words.** A **host** is a computer running Lemonnetes. A **workstation** is a host someone also uses day to day: its **owner**. On [several hosts](playbooks/several-hosts.md), the **K3s server** runs K3s's control plane, the gateway, and the registry. A **tag** names a kind of data, such as `research`. A **label** is the set of tags a conversation carries: `{research}`, `{research, hr}`, or the empty label for public data. An **operator**, in the `l8s:operators` Kubernetes group, issues keys.
@@ -79,7 +79,7 @@ A host routes its pods', Services', and Docker networks' addresses to them, so a
 
 ### The hardware
 
-Lemonade serves from a GPU (Vulkan, ROCm, or CUDA), an NPU, or the CPU, and the chart requests whatever a device plugin offers. Tested with AMD's device plugin on a Strix Halo's GPU, a Radeon Pro W7900 on ROCm, and Radeon 860M and 890M GPUs on Vulkan ([findings](findings.md#7-what-does-serving-from-several-hosts-take)), and on the CPU in CI. A Strix Halo's GPU maps system memory, GTT, which Kubernetes doesn't count ([below](#engines-sized-under-the-gpus-memory)).
+Lemonade serves from a GPU (Vulkan, ROCm, or CUDA), an NPU, or the CPU, and the chart requests whatever a device plugin offers, or with `gpuSharing`, a prototype, claims a share of one GPU's memory from AMD's DRA driver ([playbook](playbooks/gpu-sharing.md)). Tested with AMD's device plugin on a Strix Halo's GPU, a Radeon Pro W7900 on ROCm, and Radeon 860M and 890M GPUs on Vulkan ([findings](findings.md#7-what-does-serving-from-several-hosts-take)), and on the CPU in CI. A Strix Halo's GPU maps system memory, GTT, which Kubernetes doesn't count ([below](#engines-sized-under-the-gpus-memory)).
 
 ## Serving
 
@@ -346,7 +346,7 @@ With the gateway, Lemonade's pod requests 512 MiB of host memory plus `engineMem
 
 ### Engines sized under the GPU's memory
 
-The gateway loads every engine at once, so the chart refuses a host's engines whose weights, KV cache, and `engineOverheadMiB` together exceed its `gpuMemoryMiB`. `l8s install` reads that from amdgpu ([how](playbooks/models.md#on-a-gpu)). Kubernetes doesn't see that memory ([findings](findings.md#on-a-strix-halo-kubernetes-doesnt-see-the-gpus-memory)). Past the cap, an engine spilled silently into ordinary memory, decoding slower ([findings](findings.md#past-the-gtt-cap-a-new-engine-still-loads-with-no-warning-and-runs-slower-from-ordinary-memory)). The [GPU memory ledger](https://github.com/lemonade-sdk/lemonnetes/issues/32) proposes a GPU-memory resource Kubernetes counts.
+The gateway loads every engine at once, so the chart refuses a host's engines whose weights, KV cache, and `engineOverheadMiB` together exceed its `gpuMemoryMiB`. `l8s install` reads that from amdgpu ([how](playbooks/models.md#on-a-gpu)). Kubernetes doesn't see that memory ([findings](findings.md#on-a-strix-halo-kubernetes-doesnt-see-the-gpus-memory)), unless `gpuSharing` claims that total from AMD's DRA driver, and the scheduler counts it, though nothing caps it. Past the cap, an engine spilled silently into ordinary memory, decoding slower ([findings](findings.md#past-the-gtt-cap-a-new-engine-still-loads-with-no-warning-and-runs-slower-from-ordinary-memory)). The [GPU memory ledger](https://github.com/lemonade-sdk/lemonnetes/issues/32) proposes a GPU-memory resource Kubernetes counts.
 
 ### Under memory pressure
 

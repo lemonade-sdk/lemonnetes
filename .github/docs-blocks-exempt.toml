@@ -16,6 +16,15 @@
 ["docs/playbooks/dashboards.md"."## Open it"]
 "ssh -N -L 8081:localhost:8081" = "Forwards the port over SSH from another computer"
 
+["docs/playbooks/gpu-sharing.md"."## Build the driver's image"]
+"docker build -t l8s-amd-dra:f24346e deploy/amd-dra" = "Imports into K3s with sudo. The amd-dra-image job builds the same Dockerfile, scans it, and starts its plugin"
+
+["docs/playbooks/gpu-sharing.md"."## Swap the device plugin for the driver"]
+"helm uninstall amd-gpu -n kube-system" = "Needs an AMD GPU, which runners lack. The amd-dra-image job renders the driver's chart at the same commit with these values"
+
+["docs/playbooks/gpu-sharing.md"."## Claim the GPU"]
+"--set gpuSharing.deviceClassName=gpu.amd.com" = "Needs AMD's DRA driver on an AMD GPU. The gpu-sharing job installs the chart with gpuSharing on kind, from kubernetes-sigs' example driver"
+
 ["docs/playbooks/lemonade-on-kubernetes.md"."## Behind a corporate proxy"]
 "export HTTPS_PROXY=http://proxy.example.lan:3128" = "Sets the reader's own proxy. The kind job runs the download through a proxy of its own. The CLI's tests pass one to l8s install and l8s join, check the proxy file, Secret, and chart values they plan, run their K3s install command with that file to see the script get the proxy, and send l8s status to a remote cluster through one"
 
