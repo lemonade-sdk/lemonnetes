@@ -373,7 +373,7 @@ if [ "$issuer" != "$namespace" ] && [ -n "$session" ]; then
   "$l8s" -n "$issuer" key close --as l8s-demo --as-group l8s:operators "$old"
 fi
 if [ "$issuer" != "$namespace" ] || [ -z "$session" ]; then
-  "$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user alice --expires 7d --secret "agents/l8s-key-$alice_id"
+  "$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user alice --class agent --expires 7d --secret "agents/l8s-key-$alice_id"
 fi
 # Coder's terraform init downloads the providers from GitHub and doesn't retry a download; a push that fails changes nothing.
 for attempt in 1 2 3; do

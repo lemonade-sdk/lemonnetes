@@ -962,6 +962,8 @@ jobs:
           kubectl -n lemonade patch sessions.l8s.lemonade-server.ai "$old" --type=json -p '[{"op": "remove", "path": "/metadata/finalizers"}]'
           echo "alice's workspace key was $old, closing, and is now $new."
           [ "$new" != "$old" ]
+          # An agent's key, so people's requests go first.
+          [ "$(kubectl -n lemonade get sessions.l8s.lemonade-server.ai "$new" -o jsonpath='{.spec.class}')" = agent ]
 
       - name: The Connect apps playbook's Open WebUI as written, an answer through its API, and what its pod reaches
         if: matrix.shard == 'apps'
