@@ -446,6 +446,16 @@ fn an_answer_that_ends_after_a_later_one_of_its_session_neither_counts_nor_moves
         sticky.read_again("a", third, counted(1500, 4100)),
         "against the second's 4,000"
     );
+    for (cached, again) in [(2049, true), (2050, false), (4100, false)] {
+        let used = sticky.remember("a".to_owned(), "engine-a".to_owned(), 3);
+        sticky.read_again("a", used, counted(0, 4100));
+        let used = sticky.remember("a".to_owned(), "engine-a".to_owned(), 3);
+        assert_eq!(
+            sticky.read_again("a", used, counted(cached, 4200)),
+            again,
+            "{cached} of 4,100"
+        );
+    }
 }
 
 #[test]

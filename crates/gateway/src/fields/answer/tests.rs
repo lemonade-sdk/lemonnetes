@@ -287,6 +287,18 @@ fn an_answer_says_what_its_engines_cache_served_in_llama_servers_timings_lemonad
             Some((1, 3)),
         ),
         (r#"{"usage":{"prompt_tokens":2093,"completion_tokens":3}}"#.to_owned(), None),
+        (
+            r#"{"usage":{"prompt_tokens":2093,"prompt_tokens_details":{"cached_tokens":2093}}}"#.to_owned(),
+            Some((2093, 2093)),
+        ),
+        (
+            r#"{"usage":{"prompt_tokens":2093,"prompt_tokens_details":{"cached_tokens":2094}}}"#.to_owned(),
+            None,
+        ),
+        (
+            r#"{"timings":{"cache_n":"x"},"usage":{"input_tokens":5,"cache_read_input_tokens":2}}"#.to_owned(),
+            Some((2, 7)),
+        ),
         (r#"{"timings":{"cache_n":5}}"#.to_owned(), None),
         (r#"{"choices":[]}"#.to_owned(), None),
     ] {

@@ -476,3 +476,72 @@ async fn a_request_that_leaves_with_its_slot_untaken_leaves_no_lease() {
         "bob's went with him"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_second_session_takes_a_lease_still_free_at_once_and_a_busy_lease_outlasts_the_lease_time() {
+    let queue = Queue::new(Limits {
+        slots: 2,
+        kept: 0,
+        waiting: 8,
+        aging: AGING,
+        lease: LEASE,
+    });
+    let _alice = ask(&queue, "alice", Agent, 1).try_slot().unwrap();
+    tokio::time::advance(LEASE * 2).await;
+    drop(ask(&queue, "bob", Agent, 1).try_slot().expect("a lease is still free"));
+    assert_eq!(queue.leases(), BTreeMap::from([("a".to_owned(), 2)]), "alice's runs on");
+    assert!(ask(&queue, "carol", Agent, 1).try_slot().is_none(), "both leases held");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_idle_lease_ends_exactly_at_the_lease_time_and_wakes_who_waits_for_it() {
+    let lease = AGING / 2;
+    let queue = leased(lease);
+    drop(ask(&queue, "alice", Agent, 1).try_slot().unwrap());
+    let mut bob = ask(&queue, "bob", Agent, 1);
+    let started = Instant::now();
+    let slot = tokio::time::timeout(AGING * 2, bob.slot()).await;
+    assert!(slot.unwrap().is_some());
+    assert_eq!(started.elapsed(), lease, "at the lease's end, before an aging");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lease_idles_only_once_every_request_under_it_has_ended() {
+    let queue = Queue::new(Limits {
+        slots: 3,
+        kept: 0,
+        waiting: 8,
+        aging: AGING,
+        lease: LEASE,
+    });
+    let first = ask(&queue, "batch", Background, 1).try_slot().unwrap();
+    let second = ask(&queue, "batch", Background, 1).try_slot().unwrap();
+    drop(ask(&queue, "alice", Agent, 1).try_slot().unwrap());
+    drop(ask(&queue, "carol", Agent, 1).try_slot().unwrap());
+    let mut bob = ask(&queue, "bob", Agent, 1);
+    drop(first);
+    assert!(bob.try_slot().is_none(), "the batch still runs under its lease");
+    drop(second);
+    assert!(bob.try_slot().is_some(), "now idle, it yields to bob's better class");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_waits_at_the_engine_it_may_lease_on_and_joins_with_no_place_to_wait_if_it_runs_at_once() {
+    let queue = leased(LEASE);
+    drop(ask(&queue, "alice", Agent, 1).try_slot().unwrap());
+    let bob = Claim {
+        session: "bob".to_owned(),
+        ..claim(Agent)
+    };
+    let mut both = queue.join(&bob, on(&["a", "b"]), None, false).unwrap();
+    assert_eq!(both.home(), "b", "a's one lease is alice's");
+    assert_eq!(both.try_slot().unwrap().engine(), "b");
+    let placeless = Queue::new(Limits {
+        slots: 1,
+        kept: 0,
+        waiting: 0,
+        aging: AGING,
+        lease: LEASE,
+    });
+    assert!(placeless.join(&bob, on(&["a"]), None, false).is_some());
+}

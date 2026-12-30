@@ -170,7 +170,8 @@ impl State {
     }
 
     /// When the waiter numbered `number` may take a lease it can't now: at its next aging, or as
-    /// an idle lease ends.
+    /// an idle lease ends. A lease that ended already wakes it at once, and the pass that follows
+    /// drops it.
     fn wake(&self, number: u64, now: Instant) -> Option<Instant> {
         let waiter = self.waiters.get(&number)?;
         let aging = self.limits.aging.max(Duration::from_millis(1));
@@ -185,7 +186,6 @@ impl State {
             .flat_map(HashMap::values)
             .filter(|l| l.running == 0)
             .filter_map(|l| l.idle_since.checked_add(self.limits.lease))
-            .filter(|end| *end > now)
             .min();
         aged.into_iter().chain(ends).min()
     }
