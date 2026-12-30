@@ -254,7 +254,7 @@ fn a_call_of_a_namespaces_function_that_cant_be_read_to_name_back_is_unreadable(
 }
 
 #[test]
-fn an_answer_says_what_its_engines_cache_served_in_llama_servers_timings_or_else_lemonades_context() {
+fn an_answer_says_what_its_engines_cache_served_in_llama_servers_timings_lemonades_context_or_its_usage() {
     let context = r#"{"cached_prompt_tokens":1500,"uncached_prompt_tokens":593}"#;
     for (answer, said) in [
         (format!(r#"{{"choices":[],"timings":{TIMINGS}}}"#), Some((2092, 2093))),
@@ -270,6 +270,23 @@ fn an_answer_says_what_its_engines_cache_served_in_llama_servers_timings_or_else
             r#"{"choices":[{"delta":{"content":"\"cache_n\": 1"}}]}"#.to_owned(),
             None,
         ),
+        (
+            r#"{"usage":{"prompt_tokens":2093,"prompt_tokens_details":{"cached_tokens":2092}}}"#.to_owned(),
+            Some((2092, 2093)),
+        ),
+        (
+            r#"{"type":"response.completed","response":{"usage":{"input_tokens":2093,"input_tokens_details":{"cached_tokens":2092}}}}"#.to_owned(),
+            Some((2092, 2093)),
+        ),
+        (
+            r#"{"type":"message_start","message":{"usage":{"input_tokens":1,"cache_read_input_tokens":2000,"cache_creation_input_tokens":92}}}"#.to_owned(),
+            Some((2000, 2093)),
+        ),
+        (
+            r#"{"type":"error","message":"no","timings":{"cache_n":1,"prompt_n":2}}"#.to_owned(),
+            Some((1, 3)),
+        ),
+        (r#"{"usage":{"prompt_tokens":2093,"completion_tokens":3}}"#.to_owned(), None),
         (r#"{"timings":{"cache_n":5}}"#.to_owned(), None),
         (r#"{"choices":[]}"#.to_owned(), None),
     ] {

@@ -30,24 +30,6 @@ pub struct PromptCache {
 }
 
 #[derive(Deserialize)]
-struct Counted {
-    timings: Option<Timings>,
-    x_lemonade_context: Option<Context>,
-}
-
-#[derive(Deserialize)]
-struct Timings {
-    cache_n: u64,
-    prompt_n: u64,
-}
-
-#[derive(Deserialize)]
-struct Context {
-    cached_prompt_tokens: u64,
-    uncached_prompt_tokens: u64,
-}
-
-#[derive(Deserialize)]
 struct Generated {
     #[serde(rename = "type")]
     kind: Option<String>,
@@ -250,23 +232,53 @@ pub fn carries_output(event: &[u8]) -> bool {
 }
 
 /// What an answer, or a streamed event's data, says its engine's cache served: llama-server's
-/// `timings`, else Lemonade's `x_lemonade_context`.
+/// `timings`, else Lemonade's `x_lemonade_context`, else its `usage`, at the top or in a streamed
+/// `response` or `message`.
 pub fn prompt_cache(answer: &[u8]) -> Option<PromptCache> {
     let says = |field: &[u8]| answer.windows(field.len()).any(|w| w == field);
-    if !says(b"\"cache_n\"") && !says(b"\"cached_prompt_tokens\"") {
+    if ![
+        &b"\"cache_n\""[..],
+        b"\"cached_prompt_tokens\"",
+        b"\"cached_tokens\"",
+        b"\"cache_read_input_tokens\"",
+    ]
+    .into_iter()
+    .any(says)
+    {
         return None;
     }
-    let counted: Counted = serde_json::from_slice(answer).ok()?;
-    let timings = counted.timings.map(|t| PromptCache {
-        cached: t.cache_n,
-        prompt: t.cache_n.saturating_add(t.prompt_n),
-    });
-    timings.or_else(|| {
-        counted.x_lemonade_context.map(|c| PromptCache {
-            cached: c.cached_prompt_tokens,
-            prompt: c.cached_prompt_tokens.saturating_add(c.uncached_prompt_tokens),
+    let answer: Value = serde_json::from_slice(answer).ok()?;
+    let count = |pointer: &str| answer.pointer(pointer).and_then(Value::as_u64);
+    let counted = |cached: Option<u64>, rest: Option<u64>| {
+        let cached = cached?;
+        Some(PromptCache {
+            cached,
+            prompt: cached.saturating_add(rest?),
         })
-    })
+    };
+    let usage = |at: &str| {
+        let field = |name: &str| count(&format!("{at}/{name}"));
+        if let Some(read) = field("cache_read_input_tokens") {
+            let created = field("cache_creation_input_tokens").unwrap_or(0);
+            return counted(Some(read), Some(field("input_tokens")?.saturating_add(created)));
+        }
+        let cached =
+            field("prompt_tokens_details/cached_tokens").or_else(|| field("input_tokens_details/cached_tokens"))?;
+        let prompt = field("prompt_tokens").or_else(|| field("input_tokens"))?;
+        counted(Some(cached), prompt.checked_sub(cached))
+    };
+    counted(count("/timings/cache_n"), count("/timings/prompt_n"))
+        .or_else(|| {
+            counted(
+                count("/x_lemonade_context/cached_prompt_tokens"),
+                count("/x_lemonade_context/uncached_prompt_tokens"),
+            )
+        })
+        .or_else(|| {
+            ["/usage", "/response/usage", "/message/usage"]
+                .into_iter()
+                .find_map(usage)
+        })
 }
 
 pub fn engine_error(event: &[u8]) -> Option<String> {
