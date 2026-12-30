@@ -50,23 +50,12 @@ class Card:
         self.device = device
         hwmon = sorted(device.glob("hwmon/hwmon*")) if device else []
         self.power = next(
-            (
-                h / f
-                for h in hwmon
-                for f in ("power1_average", "power1_input")
-                if (h / f).exists()
-            ),
+            (h / f for h in hwmon for f in ("power1_average", "power1_input") if (h / f).exists()),
             None,
         )
 
     def read(self, name: str) -> float | None:
-        path = (
-            self.power
-            if name == "power"
-            else self.device / name
-            if self.device
-            else None
-        )
+        path = self.power if name == "power" else self.device / name if self.device else None
         try:
             return float(path.read_text().split()[0]) if path else None
         except (OSError, ValueError):
@@ -100,53 +89,26 @@ class Pod:
             return None
         if name == "cpu_usec":
             stat = (self.cgroup / "cpu.stat").read_text()
-            return float(
-                next(
-                    line.split()[1]
-                    for line in stat.splitlines()
-                    if line.startswith("usage_usec")
-                )
-            )
+            return float(next(line.split()[1] for line in stat.splitlines() if line.startswith("usage_usec")))
         if name == "memory_current":
             return float((self.cgroup / "memory.current").read_text())
         if name == "pgmajfault":
             stat = (self.cgroup / "memory.stat").read_text()
-            return float(
-                next(
-                    line.split()[1]
-                    for line in stat.splitlines()
-                    if line.startswith("pgmajfault ")
-                )
-            )
-        stat = dict(
-            line.split()
-            for line in (self.cgroup / "memory.stat").read_text().splitlines()
-        )
+            return float(next(line.split()[1] for line in stat.splitlines() if line.startswith("pgmajfault ")))
+        stat = dict(line.split() for line in (self.cgroup / "memory.stat").read_text().splitlines())
         return float(stat["anon"]) + float(stat["file_mapped"])
 
     def load_seconds(self) -> float | None:
         """For a replica's pod, its server's container start to its readiness, from the pod's own status."""
         status = self.object["status"]
-        started = (
-            status["containerStatuses"][0]
-            .get("state", {})
-            .get("running", {})
-            .get("startedAt")
-        )
+        started = status["containerStatuses"][0].get("state", {}).get("running", {}).get("startedAt")
         ready = next(
-            (
-                c["lastTransitionTime"]
-                for c in status.get("conditions", [])
-                if c["type"] == "Ready"
-            ),
+            (c["lastTransitionTime"] for c in status.get("conditions", []) if c["type"] == "Ready"),
             None,
         )
         if not (started and ready):
             return None
-        return (
-            datetime.datetime.fromisoformat(ready)
-            - datetime.datetime.fromisoformat(started)
-        ).total_seconds()
+        return (datetime.datetime.fromisoformat(ready) - datetime.datetime.fromisoformat(started)).total_seconds()
 
 
 class Sampler:
@@ -174,9 +136,7 @@ class Sampler:
                 )
             }
             if self.pod:
-                sample |= {
-                    n: self.pod.read(n) for n in ("cpu_usec", "memory_current", "rss")
-                }
+                sample |= {n: self.pod.read(n) for n in ("cpu_usec", "memory_current", "rss")}
             self.samples.append((time.perf_counter(), sample))
 
     def __enter__(self) -> Self:
@@ -193,18 +153,12 @@ class Sampler:
 
     def summary(self) -> dict[str, str]:
         """Each reading's peak and mean over the samples outside failed runs, and the pod's CPU, or "not exposed"."""
-        kept = [
-            (at, s)
-            for at, s in self.samples
-            if not any(start <= at <= end for start, end in self.excluded)
-        ]
+        kept = [(at, s) for at, s in self.samples if not any(start <= at <= end for start, end in self.excluded)]
         summary = {}
         for row, name, unit, size in READINGS:
             values = [s[name] / size for _, s in kept if s.get(name) is not None]
             summary[row] = (
-                f"{max(values):.1f} {unit} peak, {statistics.mean(values):.1f} mean"
-                if values
-                else "not exposed"
+                f"{max(values):.1f} {unit} peak, {statistics.mean(values):.1f} mean" if values else "not exposed"
             )
         # Over each pair of consecutive samples that no failed run overlaps, so its CPU time counts nowhere.
         pairs = [
@@ -215,11 +169,7 @@ class Sampler:
             and b[1].get("cpu_usec") is not None
         ]
         seconds = sum(t for t, _ in pairs)
-        summary["Pod CPU"] = (
-            f"{sum(u for _, u in pairs) / 1e6 / seconds:.2f} cores mean"
-            if seconds
-            else "not exposed"
-        )
+        summary["Pod CPU"] = f"{sum(u for _, u in pairs) / 1e6 / seconds:.2f} cores mean" if seconds else "not exposed"
         return summary
 
 
@@ -236,9 +186,7 @@ def ask(
     body = {
         "model": model,
         # A prompt of its own from its first token, so no engine's prompt cache serves any of it.
-        "messages": [
-            {"role": "user", "content": f"Request {secrets.token_hex(8)}. {prompt}"}
-        ],
+        "messages": [{"role": "user", "content": f"Request {secrets.token_hex(8)}. {prompt}"}],
         "max_tokens": max_tokens,
         "temperature": 0,
         "seed": 1,
@@ -266,14 +214,9 @@ def ask(
                     continue
                 event = json.loads(data)
                 if event.get("error") or event.get("type") == "error":
-                    failure = (
-                        failure or f"the engine sent an error event: {data.decode()}"
-                    )
+                    failure = failure or f"the engine sent an error event: {data.decode()}"
                 usage = event.get("usage") or usage
-                delta = "".join(
-                    c.get("delta", {}).get("content") or ""
-                    for c in event.get("choices", [])
-                )
+                delta = "".join(c.get("delta", {}).get("content") or "" for c in event.get("choices", []))
                 if delta and first is None:
                     first = time.perf_counter()
                 text += delta
@@ -290,12 +233,8 @@ def ask(
     return {
         "text": text,
         "ttft": first - sent,
-        "prompt_tps": usage.get("prompt_tokens", 0) / (first - sent)
-        if first > sent
-        else None,
-        "decode_tps": (completion - 1) / (ended - first)
-        if completion > 1 and ended > first
-        else None,
+        "prompt_tps": usage.get("prompt_tokens", 0) / (first - sent) if first > sent else None,
+        "decode_tps": (completion - 1) / (ended - first) if completion > 1 and ended > first else None,
         "prompt_tokens": usage.get("prompt_tokens", 0),
         "failure": failure,
     }
@@ -355,10 +294,7 @@ def speed(results: dict[str, list[dict]]) -> list[list[str]]:
 
 def table(rows: list[list[str]]) -> str:
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
-    return "\n".join(
-        "  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip()
-        for r in rows
-    )
+    return "\n".join("  ".join(c.ljust(w) for c, w in zip(r, widths, strict=True)).rstrip() for r in rows)
 
 
 def measure(
@@ -394,9 +330,7 @@ def measure(
                 continue
             answer["right"] = expected in answer["text"]
             after = pod.read("pgmajfault") if pod else None
-            answer["faults"] = (
-                after - faults if faults is not None and after is not None else None
-            )
+            answer["faults"] = after - faults if faults is not None and after is not None else None
             results[name].append(answer)
     return results, []
 
@@ -414,9 +348,7 @@ def main() -> None:
         required=True,
         help="a file holding a key whose label the engine serves",
     )
-    parser.add_argument(
-        "--model", required=True, help="the model's name, as clients ask for it"
-    )
+    parser.add_argument("--model", required=True, help="the model's name, as clients ask for it")
     parser.add_argument(
         "--pod",
         help="the engine's pod, as namespace/name, for its CPU, memory, and load time",
@@ -460,9 +392,7 @@ def main() -> None:
     print(f"Engine: {args.model}, through {args.gateway}, one request at a time")
     print(f"Host: Linux {platform.release()}, {time.strftime('%Y-%m-%d %H:%M %Z')}")
     gtt = card.read("mem_info_gtt_total")
-    print(
-        f"GPU: {args.card or 'none given'}, GTT total {f'{gtt / 2**30:.1f} GiB' if gtt else 'not exposed'}"
-    )
+    print(f"GPU: {args.card or 'none given'}, GTT total {f'{gtt / 2**30:.1f} GiB' if gtt else 'not exposed'}")
     for note in args.note:
         print(f"Note: {note}")
 
@@ -502,9 +432,7 @@ def main() -> None:
     print("\nSpeed, from the runs that ended whole")
     print(table(speed(results)))
     if failures:
-        print(
-            "\nThe failed run, in no figure above, after which it measured nothing more"
-        )
+        print("\nThe failed run, in no figure above, after which it measured nothing more")
         print("\n".join(failures))
         raise SystemExit("a run failed")
 

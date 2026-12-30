@@ -67,13 +67,7 @@ const MESSAGES_BLOCK_TYPES: [&str; 19] = [
 ];
 
 /// The block types Anthropic documents in a tool result's content.
-const TOOL_RESULT_BLOCK_TYPES: [&str; 5] = [
-    "text",
-    "image",
-    "document",
-    "search_result",
-    "tool_reference",
-];
+const TOOL_RESULT_BLOCK_TYPES: [&str; 5] = ["text", "image", "document", "search_result", "tool_reference"];
 
 /// The media types Anthropic documents for an image, which Lemonade puts in the data URL it gives
 /// llama-server, which names the URL's start in its error unless it's an image's.
@@ -89,14 +83,11 @@ struct AnthropicMessage<'a> {
 
 impl Shaped for AnthropicMessage<'_> {
     fn shaped(&self) -> bool {
-        matches!(
-            self.role.as_deref(),
-            None | Some("user" | "assistant" | "system")
-        ) && self.content.is_none_or(|content| {
-            content.get().starts_with('"')
-                || serde_json::from_str::<All<Entry<AnthropicBlock>>>(content.get())
-                    .is_ok_and(|all| all.0)
-        })
+        matches!(self.role.as_deref(), None | Some("user" | "assistant" | "system"))
+            && self.content.is_none_or(|content| {
+                content.get().starts_with('"')
+                    || serde_json::from_str::<All<Entry<AnthropicBlock>>>(content.get()).is_ok_and(|all| all.0)
+            })
     }
 }
 
@@ -126,8 +117,7 @@ impl Shaped for AnthropicBlock<'_> {
             && (kind != "tool_result"
                 || self.content.is_none_or(|content| {
                     content.get().starts_with('"')
-                        || serde_json::from_str::<All<Entry<ToolResultBlock>>>(content.get())
-                            .is_ok_and(|all| all.0)
+                        || serde_json::from_str::<All<Entry<ToolResultBlock>>>(content.get()).is_ok_and(|all| all.0)
                 }))
     }
 }
@@ -145,8 +135,7 @@ impl Shaped for ToolResultBlock {
         self.kind
             .as_deref()
             .is_some_and(|kind| TOOL_RESULT_BLOCK_TYPES.contains(&kind))
-            && (self.kind.as_deref() != Some("image")
-                || media.is_none_or(|media| IMAGE_MEDIA_TYPES.contains(&media)))
+            && (self.kind.as_deref() != Some("image") || media.is_none_or(|media| IMAGE_MEDIA_TYPES.contains(&media)))
     }
 }
 
@@ -182,20 +171,17 @@ struct MessagesTool<'a> {
 pub(crate) fn within_messages_shapes(fields: &[(String, &RawValue)]) -> Result<(), Refusal> {
     let raw = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
     let typed = |value: &str, known: &[&str]| {
-        serde_json::from_str::<Typed>(value).is_ok_and(|typed| {
-            typed
-                .kind
-                .is_some_and(|kind| known.contains(&kind.as_str()))
-        })
+        serde_json::from_str::<Typed>(value)
+            .is_ok_and(|typed| typed.kind.is_some_and(|kind| known.contains(&kind.as_str())))
     };
-    let shaped = raw("messages").is_none_or(|messages| {
-        serde_json::from_str::<All<Entry<AnthropicMessage>>>(messages).is_ok_and(|all| all.0)
-    }) && raw("system").is_none_or(|system| {
-        system.starts_with('"')
-            || serde_json::from_str::<Vec<&RawValue>>(system)
-                .is_ok_and(|blocks| blocks.iter().all(|b| typed(b.get(), &["text"])))
-    }) && raw("thinking")
-        .is_none_or(|thinking| typed(thinking, &["enabled", "disabled", "adaptive"]))
+    let shaped = raw("messages")
+        .is_none_or(|messages| serde_json::from_str::<All<Entry<AnthropicMessage>>>(messages).is_ok_and(|all| all.0))
+        && raw("system").is_none_or(|system| {
+            system.starts_with('"')
+                || serde_json::from_str::<Vec<&RawValue>>(system)
+                    .is_ok_and(|blocks| blocks.iter().all(|b| typed(b.get(), &["text"])))
+        })
+        && raw("thinking").is_none_or(|thinking| typed(thinking, &["enabled", "disabled", "adaptive"]))
         && raw("output_config").is_none_or(|config| {
             serde_json::from_str::<OutputConfig>(config).is_ok_and(|config| {
                 config
@@ -224,14 +210,11 @@ pub(crate) fn within_messages_shapes(fields: &[(String, &RawValue)]) -> Result<(
         .into_iter()
         .filter_map(|tool| serde_json::from_str::<String>(tool.name?.get()).ok())
         .collect();
-    let known = serde_json::from_str::<MessagesToolChoice>(choice).is_ok_and(|choice| match choice
-        .kind
-        .as_deref()
-    {
+    let known = serde_json::from_str::<MessagesToolChoice>(choice).is_ok_and(|choice| match choice.kind.as_deref() {
         None | Some("auto" | "any" | "none") => true,
-        Some("tool") => choice.name.is_some_and(|name| {
-            !name.is_empty() && supplied.iter().filter(|s| **s == name).count() == 1
-        }),
+        Some("tool") => choice
+            .name
+            .is_some_and(|name| !name.is_empty() && supplied.iter().filter(|s| **s == name).count() == 1),
         Some(_) => false,
     });
     if known {

@@ -39,8 +39,7 @@ fn a_message_with_the_system_role_is_refused_in_the_words_claude_code_retries_on
 
 #[test]
 fn a_messages_type_or_role_lemonade_would_log_as_it_ignored_it_is_refused() {
-    let content =
-        r#"{"model": "m", "max_tokens": 8, "messages": [{"role": "user", "content": $}]}"#;
+    let content = r#"{"model": "m", "max_tokens": 8, "messages": [{"role": "user", "content": $}]}"#;
     let top = r#"{"model": "m", "max_tokens": 8, "messages": [], $}"#;
     let parts = json!([
         {"type": "text", "text": "hi"},
@@ -72,8 +71,7 @@ fn a_messages_type_or_role_lemonade_would_log_as_it_ignored_it_is_refused() {
         r#"[{"type": "image", "source": {"type": "base64", "media_type": "secret", "data": "AA=="}}]"#,
     ];
     checks(Messages, content, "invalid_body", &refused);
-    let role =
-        r#"{"model": "m", "max_tokens": 8, "messages": [{"role": "secret", "content": "hi"}]}"#;
+    let role = r#"{"model": "m", "max_tokens": 8, "messages": [{"role": "secret", "content": "hi"}]}"#;
     assert_eq!(check_refused(Messages, role), "invalid_body");
     let refused = [
         r#""system": [{"type": "secret"}]"#,
@@ -104,7 +102,8 @@ fn a_messages_tool_choice_lemonade_or_llama_server_would_log_is_refused() {
         r#"{"type": 7}"#,
     ];
     checks(Messages, choice, "invalid_body", &refused);
-    let tools = r#"{"model": "m", "max_tokens": 8, "messages": [], "tools": $, "tool_choice": {"type": "tool", "name": "f"}}"#;
+    let tools =
+        r#"{"model": "m", "max_tokens": 8, "messages": [], "tools": $, "tool_choice": {"type": "tool", "name": "f"}}"#;
     checks(
         Messages,
         tools,

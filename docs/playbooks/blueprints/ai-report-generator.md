@@ -55,7 +55,7 @@ jq -r .final_report report.json | head -n 40
 ```powershell
 do { Start-Sleep 2; curl.exe -sf -o NUL http://localhost:8000/readiness } until ($LASTEXITCODE -eq 0)
 $report = Invoke-RestMethod -TimeoutSec 3600 -Method Post -ContentType "application/json" -Body '{"topic": "AMD EPYC CPUs and AMD Instinct GPUs for AI inference", "report_structure": "An introduction, a section on each of the two, and a conclusion that compares them in a table"}' http://localhost:8000/generate-report
-$report | Select-Object metadata, @{n = "sections"; e = { $_.sections.name }} | ConvertTo-Json
+$report | Select-Object metadata, @{n = "sections"; e = { $_.sections.name }} | ConvertTo-Json -Depth 10
 $report.final_report -split "`n" | Select-Object -First 40
 ```
 

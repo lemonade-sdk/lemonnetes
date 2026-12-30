@@ -29,8 +29,7 @@ kind: ConfigMap
 metadata:
   name: {{ .Release.Name }}-download
   labels:
-    {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "download") | nindent 4 }}
   annotations:
     helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-5"
@@ -83,8 +82,7 @@ kind: NetworkPolicy
 metadata:
   name: {{ .Release.Name }}-download
   labels:
-    {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "download") | nindent 4 }}
   annotations:
     helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "-5"
@@ -94,7 +92,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      {{- include "l8s.downloadSelectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "download") | nindent 6 }}
   policyTypes:
     - Ingress
     - Egress
@@ -134,8 +132,7 @@ kind: Job
 metadata:
   name: {{ .Release.Name }}-download
   labels:
-    {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "download") | nindent 4 }}
   annotations:
     helm.sh/hook: {{ include "l8s.downloadHooks" . }}
     helm.sh/hook-weight: "0"
@@ -156,7 +153,7 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "l8s.downloadSelectorLabels" . | nindent 8 }}
+        {{- include "l8s.podLabels" (list . "download") | nindent 8 }}
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false

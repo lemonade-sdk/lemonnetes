@@ -272,19 +272,19 @@ tests:
 
   - it: gives each engine exactly its tags, on the declared Node
     template: engines.yaml
-    documentSelector: {path: metadata.name, value: lemonade-finance-legal-770a1ab5}
+    documentSelector: {path: metadata.name, value: lemonade-finance-legal-15246bda}
     asserts:
       - equal:
           path: spec
           value:
-            node: node-a
-            model: lemonade-qwen3-0.6b-6791c231
+            nodeName: node-a
+            modelName: lemonade-qwen3-0.6b-2c16e166
             trustedFor: [finance, legal]
-            engineService: {name: lemonade-lemonade}
+            engineServiceName: lemonade-lemonade
 
   - it: labels each ModelDeployment with its release, which l8s's wait for engines selects by
     template: engines.yaml
-    documentSelector: {path: metadata.name, value: beta-finance-legal-18b9c55f}
+    documentSelector: {path: metadata.name, value: beta-finance-legal-9e995332}
     release:
       name: beta
     asserts:
@@ -317,7 +317,7 @@ tests:
         documentIndex: 0
       - notEqual:
           path: metadata.name
-          value: lemonade-qwen3-0.6b-6791c231
+          value: lemonade-qwen3-0.6b-2c16e166
         documentIndex: 0
       - matchRegex:
           path: metadata.name
@@ -325,7 +325,7 @@ tests:
         documentIndex: 1
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-4e883687
+          value: lemonade-finance-af982229
         documentIndex: 1
 
   - it: makes a new ModelDeployment when an engine's tags change, so it never serves two labels
@@ -343,7 +343,7 @@ tests:
           pattern: ^lemonade-finance-[0-9a-f]{8}$
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-4e883687
+          value: lemonade-finance-af982229
 
   - it: makes a new Model, and new ModelDeployments on it, when the model's approvals change, so no engine's label changes in place
     template: engines.yaml
@@ -354,15 +354,15 @@ tests:
     asserts:
       - notEqual:
           path: metadata.name
-          value: lemonade-qwen3-0.6b-6791c231
+          value: lemonade-qwen3-0.6b-2c16e166
         documentIndex: 0
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-4e883687
+          value: lemonade-finance-af982229
         documentIndex: 1
       - notEqual:
-          path: spec.model
-          value: lemonade-qwen3-0.6b-6791c231
+          path: spec.modelName
+          value: lemonade-qwen3-0.6b-2c16e166
         documentIndex: 1
 
   - it: keeps an engine's name and spec when its tags or its model's approvals are only reordered or repeated, since neither can change in place
@@ -383,7 +383,7 @@ tests:
         documentIndex: 0
       - equal:
           path: metadata.name
-          value: lemonade-finance-4e883687
+          value: lemonade-finance-af982229
         documentIndex: 1
       - equal:
           path: spec.trustedFor
@@ -412,11 +412,11 @@ tests:
     asserts:
       - equal:
           path: metadata.name
-          value: lemonade-qwen3-0.6b-8ec9dcc3
+          value: lemonade-qwen3-0.6b-099d41aa
         documentIndex: 0
       - equal:
           path: metadata.name
-          value: lemonade-qwen3-0.6b-05be2318
+          value: lemonade-qwen3-0.6b-6032a837
         documentIndex: 1
 
   - it: keeps a model's approvals empty when they're set empty
@@ -439,7 +439,7 @@ tests:
     asserts:
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-4e883687
+          value: lemonade-finance-af982229
 
   - it: approves a model for its engines' tags unless told otherwise
     template: engines.yaml
@@ -458,7 +458,7 @@ tests:
     asserts:
       - matchRegex:
           path: data["engine-1.json"]
-          pattern: '"model_name": "user.lemonade-finance-legal-770a1ab5"'
+          pattern: '"model_name": "user.lemonade-finance-legal-15246bda"'
       - matchRegex:
           path: data["engine-1.json"]
           pattern: '"ctx_size": 16384'
@@ -468,8 +468,8 @@ tests:
       - equal:
           path: data["engines.txt"]
           value: |
-            user.lemonade-finance-4e883687 engine-0.json user.Qwen3-0.6B model-0.json
-            user.lemonade-finance-legal-770a1ab5 engine-1.json user.Qwen3-0.6B model-0.json
+            user.lemonade-finance-af982229 engine-0.json user.Qwen3-0.6B model-0.json
+            user.lemonade-finance-legal-15246bda engine-1.json user.Qwen3-0.6B model-0.json
         template: configmap.yaml
       - notMatchRegex:
           path: data["defaults.json"]
@@ -484,7 +484,7 @@ tests:
     asserts:
       - notEqual:
           path: metadata.name
-          value: lemonade-finance-4e883687
+          value: lemonade-finance-af982229
       - equal:
           path: spec.trustedFor
           value: [finance]
@@ -512,7 +512,7 @@ tests:
         - Qwen3-0.6B-GGUF
         - name: own
           recipe: llamacpp
-          thinking: optional
+          thinking: Optional
           sampling: {temperature: 0.6, top_k: 20}
           recipeOptions: {llamacpp_args: "--reasoning on --temp 0.2"}
           checkpoints:
@@ -522,7 +522,7 @@ tests:
                 own.gguf: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
         - name: fork
           recipe: llamacpp-hrx
-          thinking: optional
+          thinking: Optional
           sampling: {temperature: 0.6}
           checkpoints:
             main:
@@ -562,7 +562,7 @@ tests:
     asserts:
       - equal:
           path: spec.thinking
-          value: optional
+          value: Optional
       - equal:
           path: spec.sampling
           value: {temperature: 0.7, top_p: 0.8, top_k: 20, min_p: 0, presence_penalty: 1.5}
@@ -690,7 +690,7 @@ tests:
       - equal:
           path: spec.checkpoints
           value:
-            main:
+            - role: main
               checkpoint: Qwen/Qwen3-0.6B
               revision: 0123456789abcdef0123456789abcdef01234567
               files:

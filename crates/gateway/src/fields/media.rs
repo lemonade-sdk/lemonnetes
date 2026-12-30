@@ -8,7 +8,7 @@ use http::StatusCode;
 use serde_json::value::RawValue;
 
 use crate::fields::chat::beyond_one_answer;
-use crate::fields::{Body, Checked, Route, field_not_served};
+use crate::fields::{Body, Checked, Namespaced, Route, field_not_served};
 use crate::refusal::Refusal;
 
 /// An image's pixels, at most: the largest default of Lemonade's stable-diffusion.cpp models,
@@ -46,9 +46,7 @@ pub(crate) fn within_bounds(route: Route, fields: &[(String, &RawValue)]) -> Res
                 return Err(Refusal::new(
                     StatusCode::BAD_REQUEST,
                     "prompt_control",
-                    format!(
-                        "the prompt holds {SD_CPP_CONTROL}, which stable-diffusion.cpp reads as its settings"
-                    ),
+                    format!("the prompt holds {SD_CPP_CONTROL}, which stable-diffusion.cpp reads as its settings"),
                 )
                 .param("prompt"));
             }
@@ -88,8 +86,7 @@ pub(crate) fn within_bounds(route: Route, fields: &[(String, &RawValue)]) -> Res
                     "size is WIDTHxHEIGHT, each a multiple of {IMAGE_SIDE_STEP} up to {MAX_IMAGE_SIDE}, at most {MAX_IMAGE_PIXELS} pixels in all, such as 1024x1024 or 1024x576"
                 ))
             } else if raw("steps").is_some_and(|steps| {
-                !serde_json::from_str::<i64>(steps)
-                    .is_ok_and(|steps| (1..=MAX_IMAGE_STEPS).contains(&steps))
+                !serde_json::from_str::<i64>(steps).is_ok_and(|steps| (1..=MAX_IMAGE_STEPS).contains(&steps))
             }) {
                 Some(format!("steps is an integer from 1 to {MAX_IMAGE_STEPS}"))
             } else {
@@ -98,15 +95,11 @@ pub(crate) fn within_bounds(route: Route, fields: &[(String, &RawValue)]) -> Res
         }
         Route::Speech => {
             if raw("input").is_some_and(|input| {
-                !serde_json::from_str::<String>(input)
-                    .is_ok_and(|text| text.chars().count() <= MAX_SPEECH_CHARS)
+                !serde_json::from_str::<String>(input).is_ok_and(|text| text.chars().count() <= MAX_SPEECH_CHARS)
             }) {
-                Some(format!(
-                    "input is text of at most {MAX_SPEECH_CHARS} characters"
-                ))
+                Some(format!("input is text of at most {MAX_SPEECH_CHARS} characters"))
             } else if raw("speed").is_some_and(|speed| {
-                !serde_json::from_str::<f64>(speed)
-                    .is_ok_and(|speed| SPEECH_SPEEDS.contains(&speed))
+                !serde_json::from_str::<f64>(speed).is_ok_and(|speed| SPEECH_SPEEDS.contains(&speed))
             }) {
                 Some(format!(
                     "speed is a number from {} to {}",
@@ -121,21 +114,13 @@ pub(crate) fn within_bounds(route: Route, fields: &[(String, &RawValue)]) -> Res
         _ => None,
     };
     match beyond {
-        Some(bound) => Err(Refusal::new(
-            StatusCode::BAD_REQUEST,
-            "field_out_of_range",
-            bound,
-        )),
+        Some(bound) => Err(Refusal::new(StatusCode::BAD_REQUEST, "field_out_of_range", bound)),
         None => Ok(()),
     }
 }
 
 /// `Checked::body_for` builds the form again, so what reaches Lemonade is only what was read here.
-pub async fn check_form(
-    route: Route,
-    content_type: Option<&str>,
-    body: Bytes,
-) -> Result<Checked<'static>, Refusal> {
+pub async fn check_form(route: Route, content_type: Option<&str>, body: Bytes) -> Result<Checked<'static>, Refusal> {
     let invalid = || {
         Refusal::new(
             StatusCode::BAD_REQUEST,
@@ -189,18 +174,15 @@ pub async fn check_form(
         .filter(|model| !model.is_empty())
         .map(str::to_owned)
         .ok_or_else(|| {
-            Refusal::new(
-                StatusCode::BAD_REQUEST,
-                "missing_model",
-                "the form names no model",
-            )
-            .param("model")
+            Refusal::new(StatusCode::BAD_REQUEST, "missing_model", "the form names no model").param("model")
         })?;
     Ok(Checked {
         route,
         body: Body::Form { boundary, parts },
         model,
         tools: false,
+        namespaced: Namespaced::default(),
+        set: Vec::new(),
     })
 }
 

@@ -109,8 +109,7 @@ fn a_tool_choice_among_many_tools_is_checked_in_time_linear_in_them() {
     let tools: Vec<Value> = (0..MAX_ENTRIES)
         .map(|n| json!({"type": "function", "function": {"name": format!("f{n}")}}))
         .collect();
-    let choice =
-        json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": tools}});
+    let choice = json!({"type": "allowed_tools", "allowed_tools": {"mode": "auto", "tools": tools}});
     let body = json!({"model": "m", "messages": [], "tools": tools, "tool_choice": choice});
     let (sent, checked) = std::sync::mpsc::channel();
     std::thread::spawn(move || _ = sent.send(check_refused(ChatCompletions, &body.to_string())));
@@ -122,8 +121,7 @@ fn a_tool_choice_among_many_tools_is_checked_in_time_linear_in_them() {
 fn a_chat_tool_choice_naming_a_function_not_supplied_once_is_refused() {
     let f = r#"{"type": "function", "function": {"name": "f"}}"#;
     let g = r#"{"type": "function", "function": {"name": "g"}}"#;
-    let around =
-        format!(r#"{{"model": "m", "messages": [], "tools": [{f}, {g}], "tool_choice": $}}"#);
+    let around = format!(r#"{{"model": "m", "messages": [], "tools": [{f}, {g}], "tool_choice": $}}"#);
     let served = [
         r#""none""#,
         r#""required""#,
@@ -133,7 +131,8 @@ fn a_chat_tool_choice_naming_a_function_not_supplied_once_is_refused() {
     ];
     checks(ChatCompletions, &around, "", &served);
     // llama-server names a chosen tool the request doesn't supply exactly once in its error.
-    let around = r#"{"model": "m", "messages": [], "tools": $, "tool_choice": {"type": "function", "function": {"name": "f"}}}"#;
+    let around =
+        r#"{"model": "m", "messages": [], "tools": $, "tool_choice": {"type": "function", "function": {"name": "f"}}}"#;
     let twice = format!("[{f}, {f}]");
     checks(ChatCompletions, around, "invalid_body", &[&twice]);
     let around = r#"{"model": "m", "messages": [], "tools": null, "tool_choice": $}"#;

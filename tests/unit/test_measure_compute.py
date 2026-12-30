@@ -18,19 +18,14 @@ def test_a_split_model_loads_from_its_first_shard_and_counts_every_shard(
     tmp_path: pathlib.Path,
 ) -> None:
     repo = "unsloth/Qwen3.5-122B-A10B-GGUF"
-    shards = [
-        f"UD-Q4_K_XL/Qwen3.5-122B-A10B-UD-Q4_K_XL-0000{n}-of-00003.gguf"
-        for n in (1, 2, 3)
-    ]
+    shards = [f"UD-Q4_K_XL/Qwen3.5-122B-A10B-UD-Q4_K_XL-0000{n}-of-00003.gguf" for n in (1, 2, 3)]
     pins = {}
     for size, shard in enumerate(shards, start=1):
         path = tmp_path / repo / shard
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(b"\0" * size)
         pins[shard] = hashlib.sha256(path.read_bytes()).hexdigest()
-    model = {
-        "checkpoints": {"main": {"checkpoint": f"{repo}:UD-Q4_K_XL", "files": pins}}
-    }
+    model = {"checkpoints": {"main": {"checkpoint": f"{repo}:UD-Q4_K_XL", "files": pins}}}
     paths = measure_compute.files(model, tmp_path)
     assert paths["main"] == [tmp_path / repo / shard for shard in shards]
     assert sum(path.stat().st_size for path in paths["main"]) == 6
@@ -66,9 +61,7 @@ def test_arguments_split_as_lemonade_splits_them(text: str, tokens: list[str]) -
         ),
     ],
 )
-def test_each_flag_keeps_its_last_values_as_lemonade_maps_them(
-    text: str, given: dict[str, list[str]]
-) -> None:
+def test_each_flag_keeps_its_last_values_as_lemonade_maps_them(text: str, given: dict[str, list[str]]) -> None:
     assert measure_compute.flags(measure_compute.custom_args(text)) == given
 
 
@@ -86,16 +79,12 @@ def test_the_batch_is_llama_cpp_s_own_after_it_caps_it() -> None:
         ({"checkpoints": {"main": {}, "mmproj": {}}, "labels": ["vision"]}, None),
     ],
 )
-def test_a_model_lemonade_decodes_speculatively_is_refused(
-    model: dict, reason: str | None
-) -> None:
+def test_a_model_lemonade_decodes_speculatively_is_refused(model: dict, reason: str | None) -> None:
     assert measure_compute.speculative(model) == reason
 
 
 def test_a_flag_s_value_goes_apart_since_llama_server_reads_no_equals() -> None:
-    tokens = measure_compute.custom_args(
-        "--ubatch-size=1024 --override-kv a=str:b --temp -0.5"
-    )
+    tokens = measure_compute.custom_args("--ubatch-size=1024 --override-kv a=str:b --temp -0.5")
     assert measure_compute.launched(tokens) == [
         "--ubatch-size",
         "1024",

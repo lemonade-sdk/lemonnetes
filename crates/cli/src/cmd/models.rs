@@ -167,8 +167,7 @@ impl Entry {
         if !CONTEXT_RECIPES.contains(&self.recipe.as_str()) {
             return Some(0);
         }
-        self.kv_cache
-            .map(|kib| (kib * context * parallel).div_ceil(1024))
+        self.kv_cache.map(|kib| (kib * context * parallel).div_ceil(1024))
     }
 
     /// What one engine of `parallel` slots of `context` tokens takes of the GPU's memory, as
@@ -294,8 +293,8 @@ pub fn catalog(settings: &Settings) -> Result<Catalog, String> {
 impl Catalog {
     /// This catalog's engine sizes with the models of `text`, another chart version's catalog.yaml.
     pub fn with_models_of(&self, text: &str) -> Result<Catalog, String> {
-        let file: CatalogFile = serde_saphyr::from_str(text)
-            .map_err(|e| format!("the deployed chart's catalog.yaml: {e}"))?;
+        let file: CatalogFile =
+            serde_saphyr::from_str(text).map_err(|e| format!("the deployed chart's catalog.yaml: {e}"))?;
         Ok(Catalog {
             models: file.models,
             parallel: self.parallel,
@@ -306,26 +305,17 @@ impl Catalog {
 
 /// The release's own values.
 pub fn release_values(settings: &Settings) -> Result<Value, String> {
-    let json = helm_output(
-        settings,
-        &["get", "values", &settings.release, "--output", "json"],
-    )?;
+    let json = helm_output(settings, &["get", "values", &settings.release, "--output", "json"])?;
     serde_json::from_str(&json).map_err(|e| e.to_string())
 }
 
 /// `values`' array `key`, such as `models`, each a catalog name or a full entry.
 fn array(values: &Value, key: &str) -> Vec<Value> {
-    values
-        .get(key)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
+    values.get(key).and_then(Value::as_array).cloned().unwrap_or_default()
 }
 
 fn name_of(model: &Value) -> Option<&str> {
-    model
-        .as_str()
-        .or_else(|| model.get("name").and_then(Value::as_str))
+    model.as_str().or_else(|| model.get("name").and_then(Value::as_str))
 }
 
 /// The models the release's `values` declare, with an engine or not, since the chart makes a
@@ -366,27 +356,15 @@ fn thousands(n: u64) -> String {
 /// The catalog's models with `recipe`, if given, and every one of Lemonade's `labels`, with their size and
 /// the memory one engine of each takes.
 pub fn catalog_table(catalog: &Catalog, labels: &[String]) -> String {
-    let mut rows = vec![
-        [
-            "NAME",
-            "RECIPE",
-            "FILES",
-            "ON THE CPU",
-            "ON A GPU",
-            "LEMONADE LABELS",
-        ]
-        .map(str::to_owned),
-    ];
+    let mut rows = vec![["NAME", "RECIPE", "FILES", "ON THE CPU", "ON A GPU", "LEMONADE LABELS"].map(str::to_owned)];
     for model in &catalog.models {
         if !labels.iter().all(|l| model.labels.contains(l)) {
             continue;
         }
-        let cpu = model
-            .cpu_mib(CPU_CONTEXT, CPU_ENGINE_PARALLEL.into())
-            .map_or_else(
-                || "not measured".to_owned(),
-                |parts| gib(model.weights + parts.iter().sum::<u64>()),
-            );
+        let cpu = model.cpu_mib(CPU_CONTEXT, CPU_ENGINE_PARALLEL.into()).map_or_else(
+            || "not measured".to_owned(),
+            |parts| gib(model.weights + parts.iter().sum::<u64>()),
+        );
         let gpu = if model.recipe == "kokoro" {
             "on the CPU".to_owned()
         } else {
@@ -428,25 +406,18 @@ pub fn show(catalog: &Catalog, name: &str) -> Result<String, String> {
         .models
         .iter()
         .find(|m| m.name == name)
-        .ok_or_else(|| {
-            format!("{name} isn't in the chart's catalog; l8s models catalog lists its models")
-        })?;
+        .ok_or_else(|| format!("{name} isn't in the chart's catalog; l8s models catalog lists its models"))?;
     let mut text = format!("{}\n  Recipe: {}\n", model.name, model.recipe);
     if !model.labels.is_empty() {
         let _ = writeln!(text, "  Lemonade labels: {}", model.labels.join(", "));
     }
     if model.moe {
-        let _ = writeln!(
-            text,
-            "  A mixture of experts, whose engines take a batch of 2,048"
-        );
+        let _ = writeln!(text, "  A mixture of experts, whose engines take a batch of 2,048");
     }
     text.push_str(&model.thinking_lines());
     let _ = writeln!(text, "  Files, each pinned by its SHA-256:");
     let roles = model.checkpoints.iter().filter(|(role, _)| *role == "main");
-    for (role, checkpoint) in
-        roles.chain(model.checkpoints.iter().filter(|(role, _)| *role != "main"))
-    {
+    for (role, checkpoint) in roles.chain(model.checkpoints.iter().filter(|(role, _)| *role != "main")) {
         let _ = writeln!(text, "    {role}: {}", checkpoint.checkpoint);
         for (path, sha256) in &checkpoint.files {
             let _ = writeln!(text, "      {path}  {sha256}");
@@ -535,10 +506,7 @@ pub fn add(
     names: &[String],
     tags: &[String],
 ) -> Result<(Plan, Option<String>), String> {
-    if array(values, "models")
-        .iter()
-        .any(|m| m.get("replica").is_some())
-    {
+    if array(values, "models").iter().any(|m| m.get("replica").is_some()) {
         return Err(format!(
             "release {} serves replica models, and a release serves Lemonade's or replicas, not both, for now: declare a replica model in its values, as docs/playbooks/plasm.md shows",
             settings.release
@@ -566,10 +534,7 @@ pub fn add(
             models.push(Value::String(name.clone()));
         }
     }
-    let mut set = vec![
-        "--set-json".to_owned(),
-        format!("models={}", Value::Array(models)),
-    ];
+    let mut set = vec!["--set-json".to_owned(), format!("models={}", Value::Array(models))];
     if !engines.is_empty() || !tags.is_empty() {
         let mut tags = tags.to_vec();
         tags.sort();
@@ -598,10 +563,7 @@ pub fn add(
             }
             engines.push(json!({"name": engine, "model": name, "tags": tags}));
         }
-        set.extend([
-            "--set-json".to_owned(),
-            format!("engines={}", Value::Array(engines)),
-        ]);
+        set.extend(["--set-json".to_owned(), format!("engines={}", Value::Array(engines))]);
     }
     Ok((install::upgrade_with(settings, version, set)?, note))
 }
@@ -613,22 +575,12 @@ fn default_engines(models: &[Value], catalog: &Catalog) -> Vec<Value> {
     for model in models {
         let (name, recipe, labels): (&str, &str, Vec<&str>) = match model.as_str() {
             Some(name) => match catalog.models.iter().find(|m| m.name == name) {
-                Some(entry) => (
-                    name,
-                    &entry.recipe,
-                    entry.labels.iter().map(String::as_str).collect(),
-                ),
+                Some(entry) => (name, &entry.recipe, entry.labels.iter().map(String::as_str).collect()),
                 None => continue,
             },
             None => (
-                model
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                model
-                    .get("recipe")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
+                model.get("name").and_then(Value::as_str).unwrap_or_default(),
+                model.get("recipe").and_then(Value::as_str).unwrap_or_default(),
                 model
                     .get("labels")
                     .and_then(Value::as_array)
@@ -652,10 +604,7 @@ fn default_engines(models: &[Value], catalog: &Catalog) -> Vec<Value> {
         }
         let mut engine = engine.trim_matches('-').to_owned();
         let hex_tail = engine.rsplit_once('-').is_some_and(|(_, tail)| {
-            tail.len() == 6
-                && tail
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            tail.len() == 6 && tail.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         });
         if engine != name || engine.len() > 40 || hex_tail {
             let hash = hex::encode(digest(&SHA256, name.as_bytes()));
@@ -671,18 +620,12 @@ fn default_engines(models: &[Value], catalog: &Catalog) -> Vec<Value> {
 }
 
 /// `add` for the release, refusing a name that's neither in the chart's catalog nor declared.
-pub fn add_plan(
-    settings: &Settings,
-    names: &[String],
-    tags: &[String],
-) -> Result<(Plan, Option<String>), String> {
+pub fn add_plan(settings: &Settings, names: &[String], tags: &[String]) -> Result<(Plan, Option<String>), String> {
     let values = release_values(settings)?;
     let declared = array(&values, "models");
     let catalog = catalog(settings)?;
     for name in names {
-        if !declared.iter().any(|m| name_of(m) == Some(name))
-            && !catalog.models.iter().any(|m| &m.name == name)
-        {
+        if !declared.iter().any(|m| name_of(m) == Some(name)) && !catalog.models.iter().any(|m| &m.name == name) {
             return Err(format!(
                 "{name} isn't in the chart's catalog; l8s models catalog lists its models, and the playbook's Declare models section declares others"
             ));
@@ -723,9 +666,7 @@ pub fn llama_server_slots(text: &str) -> Option<u64> {
     for (i, token) in tokens.iter().enumerate() {
         let value = match token.split_once('=') {
             Some((flag, value)) if ["--parallel", "-np"].contains(&flag) => Some(value),
-            None if ["--parallel", "-np"].contains(&token.as_str()) => {
-                tokens.get(i + 1).map(String::as_str)
-            }
+            None if ["--parallel", "-np"].contains(&token.as_str()) => tokens.get(i + 1).map(String::as_str),
             _ => continue,
         };
         slots = value.and_then(|n| n.parse().ok());
@@ -818,11 +759,10 @@ mod tests {
     /// chart's schema and catalog checks refuse it too.
     #[test]
     fn a_quoted_number_or_boolean_in_the_chart_s_files_is_refused_with_its_line() {
-        let refused =
-            serde_saphyr::from_str::<Values>("engineParallel: \"4\"\nengineOverheadMiB: 1536\n")
-                .err()
-                .unwrap()
-                .to_string();
+        let refused = serde_saphyr::from_str::<Values>("engineParallel: \"4\"\nengineOverheadMiB: 1536\n")
+            .err()
+            .unwrap()
+            .to_string();
         assert!(
             refused.contains("line 1") && refused.contains("invalid u64"),
             "{refused}"
@@ -833,11 +773,8 @@ mod tests {
                 .parallel,
             4
         );
-        let entry = |field: &str| {
-            format!(
-                "models:\n  - name: m\n    recipe: llamacpp\n    {field}\n    checkpoints: {{}}\n"
-            )
-        };
+        let entry =
+            |field: &str| format!("models:\n  - name: m\n    recipe: llamacpp\n    {field}\n    checkpoints: {{}}\n");
         for (field, refusal) in [
             ("weightsMiB: \"365\"", "invalid u64"),
             ("moe: \"true\"", "invalid boolean"),
@@ -846,10 +783,7 @@ mod tests {
                 .err()
                 .unwrap()
                 .to_string();
-            assert!(
-                refused.contains("line 4") && refused.contains(refusal),
-                "{refused}"
-            );
+            assert!(refused.contains("line 4") && refused.contains(refusal), "{refused}");
         }
         assert!(
             serde_saphyr::from_str::<CatalogFile>(&entry("moe: true"))
@@ -891,9 +825,7 @@ mod tests {
         let names = ["Qwen3-0.6B-GGUF", "Qwen3-30B-A3B-Instruct-2507-GGUF"].map(str::to_owned);
         golden(
             "models-add",
-            &add(&released(), None, &values, &repository_s(), &names, &[])
-                .unwrap()
-                .0,
+            &add(&released(), None, &values, &repository_s(), &names, &[]).unwrap().0,
         );
     }
 
@@ -914,17 +846,10 @@ mod tests {
             both.contains(r#"engines=[{"ctxSize":8192,"model":"Qwen3-4B-Instruct-2507-GGUF","name":"qwen-finance","tags":["finance"]},{"model":"Qwen3-4B-Instruct-2507-GGUF","name":"qwen3-4b-instruct-2507-gguf-finan-38c9d2","tags":["finance","legal"]},{"model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf-finance-legal","tags":["finance","legal"]}]"#),
             "{both}"
         );
-        let served = add(
-            &released(),
-            None,
-            &values,
-            &repository_s(),
-            &names[..1],
-            &tags[1..2],
-        )
-        .unwrap()
-        .0
-        .to_string();
+        let served = add(&released(), None, &values, &repository_s(), &names[..1], &tags[1..2])
+            .unwrap()
+            .0
+            .to_string();
         assert!(
             served.contains(r#"engines=[{"ctxSize":8192,"model":"Qwen3-4B-Instruct-2507-GGUF","name":"qwen-finance","tags":["finance"]}]"#),
             "{served}"
@@ -989,7 +914,9 @@ mod tests {
         .0
         .to_string();
         assert!(
-            plan.contains(r#"engines=[{"model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf-finance","tags":["finance"]}]"#),
+            plan.contains(
+                r#"engines=[{"model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf-finance","tags":["finance"]}]"#
+            ),
             "{plan}"
         );
     }
@@ -1015,9 +942,7 @@ mod tests {
         .0
         .to_string();
         assert!(
-            plan.contains(
-                r#"{"model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf-finance","tags":["finance"]}]"#
-            ),
+            plan.contains(r#"{"model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf-finance","tags":["finance"]}]"#),
             "{plan}"
         );
     }
@@ -1053,10 +978,7 @@ mod tests {
     fn an_engine_s_name_fits_the_chart_s_40_characters() {
         assert_eq!(engine_name("Qwen3-0.6B-GGUF", &[]), "qwen3-0-6b-gguf");
         assert_eq!(
-            engine_name(
-                "Qwen3-0.6B-GGUF",
-                &["finance".to_owned(), "legal".to_owned()]
-            ),
+            engine_name("Qwen3-0.6B-GGUF", &["finance".to_owned(), "legal".to_owned()]),
             "qwen3-0-6b-gguf-finance-legal"
         );
         let long = engine_name(
@@ -1081,14 +1003,10 @@ mod tests {
         .iter()
         .flat_map(|(name, context)| model(name).cpu_mib(*context, catalog.parallel).unwrap())
         .sum();
-        let files: u64 = [
-            "Qwen3-0.6B-GGUF",
-            "Qwen3-4B-Instruct-2507-GGUF",
-            "kokoro-v1",
-        ]
-        .iter()
-        .map(|name| model(name).weights)
-        .sum();
+        let files: u64 = ["Qwen3-0.6B-GGUF", "Qwen3-4B-Instruct-2507-GGUF", "kokoro-v1"]
+            .iter()
+            .map(|name| model(name).weights)
+            .sum();
         assert_eq!(512 + files + engines, 17827);
         // Its deployment_test.yaml case: 512 + 16,575 for the files + these, 35,599 MiB.
         assert_eq!(
@@ -1100,10 +1018,7 @@ mod tests {
             model("Qwen3.6-35B-A3B-GGUF").cpu_mib(4096, catalog.parallel),
             Some([22183, 576, 598])
         );
-        assert_eq!(
-            model("Qwen3-Coder-Next-GGUF").cpu_mib(4096, catalog.parallel),
-            None
-        );
+        assert_eq!(model("Qwen3-Coder-Next-GGUF").cpu_mib(4096, catalog.parallel), None);
     }
 
     #[test]
@@ -1152,7 +1067,12 @@ mod tests {
                 .contains("  Its engines think before answering, which max_tokens counts: its card says it always does, or gives no reliable way off\n")
         );
         assert!(!text.contains("Thinks"), "{text}");
-        assert!(text.contains("from its card, which a request's own fields override: temperature 0.7, top_p 0.8, top_k 20, min_p 0\n"), "{text}");
+        assert!(
+            text.contains(
+                "from its card, which a request's own fields override: temperature 0.7, top_p 0.8, top_k 20, min_p 0\n"
+            ),
+            "{text}"
+        );
         assert_eq!(
             show(&repository_s(), "Qwen3-5B").unwrap_err(),
             "Qwen3-5B isn't in the chart's catalog; l8s models catalog lists its models"
@@ -1166,12 +1086,7 @@ mod tests {
         let rows: Vec<Vec<&str>> = text
             .lines()
             .take_while(|l| !l.is_empty())
-            .map(|l| {
-                l.split("  ")
-                    .map(str::trim)
-                    .filter(|c| !c.is_empty())
-                    .collect()
-            })
+            .map(|l| l.split("  ").map(str::trim).filter(|c| !c.is_empty()).collect())
             .collect();
         assert_eq!(
             rows[1..],
@@ -1187,10 +1102,7 @@ mod tests {
         );
         // A GPU engine at the model's own ctxSize, 65,536 for Qwen3.6, as engine_fit_test.yaml counts it: 29,095 MiB.
         let chat = catalog_table(&catalog, &[]);
-        let qwen = chat
-            .lines()
-            .find(|l| l.starts_with("Qwen3.6-35B-A3B-GGUF "))
-            .unwrap();
+        let qwen = chat.lines().find(|l| l.starts_with("Qwen3.6-35B-A3B-GGUF ")).unwrap();
         assert!(qwen.contains("  28.5 GiB  "), "{qwen}");
         let all = catalog_table(&catalog, &[]);
         assert_eq!(
@@ -1244,11 +1156,7 @@ mod tests {
                 .output()
                 .unwrap()
         };
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let rendered = String::from_utf8(output.stdout).unwrap();
         let (_, memory) = rendered.split_once("memory-mib: \"").unwrap();
         let (memory, _) = memory.split_once('"').unwrap();
@@ -1259,16 +1167,10 @@ mod tests {
             .lines()
             .find(|l| l.starts_with("Qwen3-4B-Instruct-2507-GGUF "))
             .unwrap();
-        assert!(
-            row.contains(&format!("  {}  ", gib(engine))),
-            "{row}, {engine} MiB"
-        );
+        assert!(row.contains(&format!("  {}  ", gib(engine))), "{row}, {engine} MiB");
         let shown = show(&catalog, "Qwen3-4B-Instruct-2507-GGUF").unwrap();
         assert!(
-            shown.contains(&format!(
-                "adds {} MiB to Lemonade's memory request",
-                thousands(engine)
-            )),
+            shown.contains(&format!("adds {} MiB to Lemonade's memory request", thousands(engine))),
             "{shown}"
         );
     }
@@ -1301,10 +1203,7 @@ mod tests {
         );
         let catalog = catalog(&settings).unwrap();
         assert!(
-            catalog
-                .models
-                .iter()
-                .any(|m| m.name == "Qwen3-4B-Instruct-2507-GGUF"),
+            catalog.models.iter().any(|m| m.name == "Qwen3-4B-Instruct-2507-GGUF"),
             "{}",
             catalog.models.len()
         );

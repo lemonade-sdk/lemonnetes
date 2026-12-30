@@ -13,19 +13,13 @@ use std::process::Command;
 use std::time::Duration;
 
 use k8s_openapi::NamespaceResourceScope;
-use k8s_openapi::api::admissionregistration::v1::{
-    ValidatingAdmissionPolicy, ValidatingAdmissionPolicyBinding,
-};
+use k8s_openapi::api::admissionregistration::v1::{ValidatingAdmissionPolicy, ValidatingAdmissionPolicyBinding};
 use k8s_openapi::api::batch::v1::Job;
-use k8s_openapi::api::core::v1::{
-    ConfigMap, Namespace, Node, PersistentVolumeClaim, Pod, Secret, ServiceAccount,
-};
+use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, PersistentVolumeClaim, Pod, Secret, ServiceAccount};
 use k8s_openapi::api::networking::v1::NetworkPolicy;
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
-use kube::api::{
-    ApiResource, DeleteParams, DynamicObject, GroupVersionKind, ListParams, Patch, PatchParams,
-};
+use kube::api::{ApiResource, DeleteParams, DynamicObject, GroupVersionKind, ListParams, Patch, PatchParams};
 use kube::{Api, Client, Resource};
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -36,8 +30,8 @@ use crate::cmd::join::{K3S_PORTS, K3S_RANGES, TOKEN_FILE};
 use crate::config::Settings;
 use crate::host::gpu::{AmdGpu, GpuIsolation, GpuRule};
 use crate::host::k3s::{
-    K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_CURL_HOME, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE,
-    NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, kubelet_runs,
+    K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_CURL_HOME, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT,
+    NO_PANIC_REBOOT_UNIT, kubelet_runs,
 };
 use crate::host::proxy::K3S_PROXY_ENV;
 use crate::host::rancher_desktop::RANCHER_DESKTOP_CONTEXT;
@@ -69,10 +63,7 @@ const AGENT_SANDBOX: &str = "agent-sandbox-system";
 const POLL: Duration = Duration::from_secs(2);
 const PODS_END: Duration = Duration::from_mins(5);
 
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "each is one of l8s uninstall's flags"
-)]
+#[expect(clippy::struct_excessive_bools, reason = "each is one of l8s uninstall's flags")]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Options {
     pub remove_models: bool,
@@ -158,26 +149,18 @@ impl ThisHost {
         let copy = settings.dirs.config.join("kubeconfig");
         let ours = os == Os::Linux
             && settings.context.is_none()
-            && settings
-                .kubeconfig
-                .as_deref()
-                .or_else(|| kubeconfig_env.map(Path::new))
-                == Some(copy.as_path());
+            && settings.kubeconfig.as_deref().or_else(|| kubeconfig_env.map(Path::new)) == Some(copy.as_path());
         // Nothing names a cluster, yet K3s's server and l8s's record of the kernel's settings are
         // here: a first l8s install that stopped after starting K3s, before saving config.json.
-        let unsaved = os == Os::Linux
-            && settings.kubeconfig.is_none()
-            && settings.context.is_none()
-            && kubeconfig_env.is_none();
+        let unsaved =
+            os == Os::Linux && settings.kubeconfig.is_none() && settings.context.is_none() && kubeconfig_env.is_none();
         // Join's token first: config.json can outlast a server l8s uninstalled on a host since
         // joined to another.
         let k3s = if token || (agent && (before || panic_unit)) {
             K3s::Agent { present: agent }
         } else if ours || (unsaved && server && before) {
             K3s::Server { present: server }
-        } else if (before
-            || panic_unit
-            || (gpu_isolation_rule == GpuRule::Ours && settings.context.is_none()))
+        } else if (before || panic_unit || (gpu_isolation_rule == GpuRule::Ours && settings.context.is_none()))
             && !server
             && !agent
         {
@@ -186,8 +169,7 @@ impl ThisHost {
             K3s::Elsewhere
         };
         let registries = os == Os::Linux
-            && std::fs::read_to_string(root.join(REGISTRIES.trim_start_matches('/')))
-                .is_ok_and(|text| is_ours(&text));
+            && std::fs::read_to_string(root.join(REGISTRIES.trim_start_matches('/'))).is_ok_and(|text| is_ours(&text));
         Self {
             os,
             k3s,
@@ -246,10 +228,7 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Result<Pl
     } else {
         Vec::new()
     };
-    let present = matches!(
-        here.k3s,
-        K3s::Server { present: true } | K3s::Agent { present: true }
-    );
+    let present = matches!(here.k3s, K3s::Server { present: true } | K3s::Agent { present: true });
     if options.keep_k3s {
         if here.gateway_archive && here.k3s == (K3s::Server { present: true }) {
             steps.push(Step::Run(Run::root(["rm", "-f", GATEWAY_ARCHIVE])));
@@ -274,14 +253,7 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Result<Pl
     // What K3s's uninstall leaves, or all l8s wrote for K3s where it never started or is gone: an
     // install writes the server's before K3s's installer runs. The node password stays on an
     // agent, so it can join again while its Node stays on the server.
-    let mut files = vec![
-        "rm",
-        "-f",
-        TOKEN_FILE,
-        K3S_PROXY_ENV,
-        K3S_AUDIT_POLICY,
-        K3S_ADMISSION,
-    ];
+    let mut files = vec!["rm", "-f", TOKEN_FILE, K3S_PROXY_ENV, K3S_AUDIT_POLICY, K3S_ADMISSION];
     if !joined {
         files.push(K3S_NODE_PASSWORD);
     }
@@ -297,12 +269,7 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Result<Pl
     ]);
     if here.panic_unit {
         steps.extend([
-            Step::Run(Run::root([
-                "systemctl",
-                "disable",
-                "--now",
-                NO_PANIC_REBOOT,
-            ])),
+            Step::Run(Run::root(["systemctl", "disable", "--now", NO_PANIC_REBOOT])),
             Step::Run(Run::root(["rm", "-f", NO_PANIC_REBOOT_UNIT])),
             Step::Run(Run::root(["systemctl", "daemon-reload"])),
         ]);
@@ -388,19 +355,14 @@ fn release_steps(here: &ThisHost, options: Options, settings: &Settings) -> Vec<
 impl Options {
     /// Uninstalls, or with `dry_run`, prints how; then says what stays.
     pub async fn run(&self, settings: &Settings, dry_run: bool) -> Result<(), String> {
-        let here = ThisHost::this(
-            settings,
-            env::var_os("KUBECONFIG").as_deref(),
-            Path::new("/"),
-        );
+        let here = ThisHost::this(settings, env::var_os("KUBECONFIG").as_deref(), Path::new("/"));
         let options = *self;
         let plan = plan(&here, options, settings)?;
         if dry_run {
             out!("{plan}");
             return Ok(());
         }
-        if here.k3s == (K3s::Server { present: true }) && !options.keep_k3s && !options.force_agents
-        {
+        if here.k3s == (K3s::Server { present: true }) && !options.keep_k3s && !options.force_agents {
             let nodes = async {
                 Api::<Node>::all(settings.client(false).await?)
                     .list(&ListParams::default())
@@ -471,9 +433,7 @@ fn asks(plan: &Plan) -> Option<&'static str> {
 fn confirm(what: &str) -> Result<(), String> {
     match crate::progress::answer(&format!("l8s: this {what}. Type yes to go on: "))? {
         Some(answer) if answer == "yes" => Ok(()),
-        _ => Err(format!(
-            "l8s uninstall {what}: type yes when asked, or pass --yes"
-        )),
+        _ => Err(format!("l8s uninstall {what}: type yes when asked, or pass --yes")),
     }
 }
 
@@ -487,10 +447,7 @@ pub fn kept(here: &ThisHost, options: Options, settings: &Settings, sandbox: boo
         ""
     };
     let restart = here.restart().join(" ");
-    let present = matches!(
-        here.k3s,
-        K3s::Server { present: true } | K3s::Agent { present: true }
-    );
+    let present = matches!(here.k3s, K3s::Server { present: true } | K3s::Agent { present: true });
     let registries = if options.keep_k3s && present && here.registries {
         format!(
             "\nl8s: removed its registries.yaml, with the registry's CA it names, which K3s reads as it starts: sudo {restart} applies that now."
@@ -532,8 +489,7 @@ pub fn kept(here: &ThisHost, options: Options, settings: &Settings, sandbox: boo
             "K3s, as --keep-k3s asks, with the files l8s wrote for it, AMD's GPU device plugin, which helm -n kube-system uninstall amd-gpu removes, and the kernel's settings its kubelet needs; l8s uninstall without --keep-k3s removes them"
                 .to_owned(),
         );
-    } else if here.os == Os::Windows && settings.context.as_deref() == Some(RANCHER_DESKTOP_CONTEXT)
-    {
+    } else if here.os == Os::Windows && settings.context.as_deref() == Some(RANCHER_DESKTOP_CONTEXT) {
         kept.push(
             "Rancher Desktop and its Kubernetes, which Reset Kubernetes, on its Troubleshooting page, removes"
                 .to_owned(),
@@ -577,8 +533,7 @@ pub fn restore_kernel() -> Result<(), String> {
 /// settings file and the record; nothing, saying why, if
 /// there's no record, so that file isn't l8s's, or a kubelet still runs here, which may check them.
 fn kernel_restore(root: &Path) -> Vec<Run> {
-    let [record, sysctls] =
-        [KERNEL_BEFORE, KUBELET_SYSCTLS_FILE].map(|path| root.join(path.trim_start_matches('/')));
+    let [record, sysctls] = [KERNEL_BEFORE, KUBELET_SYSCTLS_FILE].map(|path| root.join(path.trim_start_matches('/')));
     if !record.exists() {
         if sysctls.exists() {
             eprintln!(
@@ -616,10 +571,7 @@ pub fn delete_join_firewall_rules() -> Result<(), String> {
         ));
     }
     // From the last, since each deletion renumbers the rules after it.
-    for number in join_rules(&String::from_utf8_lossy(&status.stdout))
-        .iter()
-        .rev()
-    {
+    for number in join_rules(&String::from_utf8_lossy(&status.stdout)).iter().rev() {
         Run::root(["ufw", "--force", "delete", &number.to_string()]).run(None)?;
     }
     Ok(())
@@ -671,12 +623,7 @@ pub async fn delete_service_lb_label(client: Client) -> Result<(), String> {
 /// they use; zot's volume; the policy that admits Prometheus, which you or l8s made beside the
 /// release; with `models`, the models' volume; and once no Helm release is left in `namespace`,
 /// `SHARED_SECRETS`.
-pub async fn delete_leftovers(
-    client: Client,
-    namespace: &str,
-    release: &str,
-    models: bool,
-) -> Result<(), String> {
+pub async fn delete_leftovers(client: Client, namespace: &str, release: &str, models: bool) -> Result<(), String> {
     let hooks = ListParams::default().labels(&format!(
         "app.kubernetes.io/name=l8s,app.kubernetes.io/instance={release},app.kubernetes.io/component in ({HOOK_COMPONENTS})"
     ));
@@ -701,9 +648,11 @@ pub async fn delete_leftovers(
             }
         }
     };
-    tokio::time::timeout(PODS_END, ended)
-        .await
-        .map_err(|_| format!("{release}'s pods in {namespace} were still there after 5 min; kubectl -n {namespace} get pods says which"))??;
+    tokio::time::timeout(PODS_END, ended).await.map_err(|_| {
+        format!(
+            "{release}'s pods in {namespace} were still there after 5 min; kubectl -n {namespace} get pods says which"
+        )
+    })??;
     let claims = Api::<PersistentVolumeClaim>::namespaced(client.clone(), namespace);
     let mut volumes = vec![format!("{release}-pvc-l8s-registry-0")];
     if models {
@@ -727,11 +676,7 @@ pub async fn delete_leftovers(
         .collect();
     if releases.is_empty() {
         for name in SHARED_SECRETS {
-            gone(
-                secrets.delete(name, &background).await.map(drop),
-                "Secret",
-                name,
-            )?;
+            gone(secrets.delete(name, &background).await.map(drop), "Secret", name)?;
         }
     } else {
         eprintln!(
@@ -760,10 +705,10 @@ pub async fn delete_leftovers(
             .await
             .map(drop),
     ];
-    for (deleted, kind) in deleted.into_iter().zip([
-        "ValidatingAdmissionPolicyBinding",
-        "ValidatingAdmissionPolicy",
-    ]) {
+    for (deleted, kind) in deleted
+        .into_iter()
+        .zip(["ValidatingAdmissionPolicyBinding", "ValidatingAdmissionPolicy"])
+    {
         match deleted {
             // A namespace's admin, who may not delete these, had a cluster admin apply them.
             Err(kube::Error::Api(status)) if status.code == 403 => eprintln!(
@@ -780,19 +725,12 @@ pub async fn delete_leftovers(
 /// for `release` in `namespace` as a hook, so Helm leaves them: the chart's `l8s.clusterName`, then
 /// -lemonade-pods-first.
 pub fn pods_first(namespace: &str, release: &str) -> String {
-    let cluster: String = format!("l8s-{namespace}-{release}")
-        .chars()
-        .take(63)
-        .collect();
+    let cluster: String = format!("l8s-{namespace}-{release}").chars().take(63).collect();
     format!("{}-lemonade-pods-first", cluster.trim_end_matches('-'))
 }
 
 /// Deletes every `K` in `namespace` that `labeled` selects, Jobs with their pods.
-async fn delete_labeled<K>(
-    client: &Client,
-    namespace: &str,
-    labeled: &ListParams,
-) -> Result<(), String>
+async fn delete_labeled<K>(client: &Client, namespace: &str, labeled: &ListParams) -> Result<(), String>
 where
     K: Resource<Scope = NamespaceResourceScope> + Clone + DeserializeOwned + Debug,
     K::DynamicType: Default,
@@ -817,31 +755,17 @@ async fn delete_certificate(client: Client, namespace: &str, release: &str) -> R
     let certificates = Api::<DynamicObject>::namespaced_with(
         client.clone(),
         namespace,
-        &ApiResource::from_gvk(&GroupVersionKind::gvk(
-            "cert-manager.io",
-            "v1",
-            "Certificate",
-        )),
+        &ApiResource::from_gvk(&GroupVersionKind::gvk("cert-manager.io", "v1", "Certificate")),
     );
     // First, so cert-manager can't issue its Secret again; a 404 also means no cert-manager.
     gone(
-        certificates
-            .delete(&certificate, &background)
-            .await
-            .map(drop),
+        certificates.delete(&certificate, &background).await.map(drop),
         "Certificate",
         &certificate,
     )?;
     let secrets = Api::<Secret>::namespaced(client.clone(), namespace);
-    for name in [
-        format!("{release}-gateway-tls"),
-        format!("{release}-gateway-ca"),
-    ] {
-        gone(
-            secrets.delete(&name, &background).await.map(drop),
-            "Secret",
-            &name,
-        )?;
+    for name in [format!("{release}-gateway-tls"), format!("{release}-gateway-ca")] {
+        gone(secrets.delete(&name, &background).await.map(drop), "Secret", &name)?;
     }
     Ok(())
 }
@@ -920,11 +844,7 @@ mod tests {
             os: Os::Linux,
             k3s,
             panic_unit: optional,
-            gpu_isolation_rule: if optional {
-                GpuRule::Ours
-            } else {
-                GpuRule::Absent
-            },
+            gpu_isolation_rule: if optional { GpuRule::Ours } else { GpuRule::Absent },
             gpus: if optional {
                 vec![AmdGpu {
                     device: PathBuf::from("/sys/class/drm/card1/device"),
@@ -967,12 +887,7 @@ mod tests {
                 &elsewhere,
                 K3s::Elsewhere,
             ),
-            (
-                "kubeadm",
-                &[KUBELET_SYSCTLS_FILE][..],
-                &elsewhere,
-                K3s::Elsewhere,
-            ),
+            ("kubeadm", &[KUBELET_SYSCTLS_FILE][..], &elsewhere, K3s::Elsewhere),
             (
                 "joined",
                 &[K3S_AGENT_UNINSTALL, TOKEN_FILE, KERNEL_BEFORE][..],
@@ -1034,11 +949,7 @@ mod tests {
             let here = ThisHost::this(settings, None, &root);
             fs::remove_dir_all(&root).unwrap();
             assert_eq!(here.k3s, k3s, "{name}");
-            assert_eq!(
-                here.panic_unit,
-                files.contains(&NO_PANIC_REBOOT_UNIT),
-                "{name}"
-            );
+            assert_eq!(here.panic_unit, files.contains(&NO_PANIC_REBOOT_UNIT), "{name}");
         }
     }
 
@@ -1048,8 +959,7 @@ mod tests {
     #[test]
     fn a_server_the_playbook_set_up_is_found_by_kubeconfig_naming_l8s_s_copy() {
         let root = root("playbook-server", &[K3S_UNINSTALL, KUBELET_SYSCTLS_FILE]);
-        let found =
-            |env: &str| ThisHost::this(&settings(None, None), Some(OsStr::new(env)), &root).k3s;
+        let found = |env: &str| ThisHost::this(&settings(None, None), Some(OsStr::new(env)), &root).k3s;
         let playbook = found("/home/alice/.config/l8s/kubeconfig");
         // l8s install --no-k3s records a context, even at l8s's own kubeconfig's path.
         let no_k3s = ThisHost::this(
@@ -1086,10 +996,8 @@ mod tests {
             "app.kubernetes.io/instance": "lemonade",
             "app.kubernetes.io/component": "test"
         });
-        let pins = fs::read_to_string(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.github/pins/Dockerfile"),
-        )
-        .unwrap();
+        let pins = fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.github/pins/Dockerfile"))
+            .unwrap();
         let busybox = pins
             .split_whitespace()
             .find(|word| word.starts_with("docker.io/library/busybox:"))
@@ -1124,18 +1032,14 @@ mod tests {
             .get_opt("lemonade-test")
             .await
             .unwrap();
-        namespaces
-            .delete(&name, &DeleteParams::default())
-            .await
-            .unwrap();
+        namespaces.delete(&name, &DeleteParams::default()).await.unwrap();
         deleted.unwrap();
         assert!(policy.is_none(), "{policy:?}");
     }
 
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
-    async fn the_gateway_s_certificate_goes_with_cert_manager_s_kept_ca_certificate_or_without_cert_manager()
-     {
+    async fn the_gateway_s_certificate_goes_with_cert_manager_s_kept_ca_certificate_or_without_cert_manager() {
         let client = test_cluster().await;
         let name = format!("l8s-certificate-test-{}", std::process::id());
         let namespaces: Api<Namespace> = Api::all(client.clone());
@@ -1151,8 +1055,7 @@ mod tests {
             secrets
                 .create(
                     &kube::api::PostParams::default(),
-                    &serde_json::from_value(serde_json::json!({"metadata": {"name": secret}}))
-                        .unwrap(),
+                    &serde_json::from_value(serde_json::json!({"metadata": {"name": secret}})).unwrap(),
                 )
                 .await
                 .unwrap();
@@ -1160,11 +1063,7 @@ mod tests {
         let certificates = Api::<DynamicObject>::namespaced_with(
             client.clone(),
             &name,
-            &ApiResource::from_gvk(&GroupVersionKind::gvk(
-                "cert-manager.io",
-                "v1",
-                "Certificate",
-            )),
+            &ApiResource::from_gvk(&GroupVersionKind::gvk("cert-manager.io", "v1", "Certificate")),
         );
         // As the chart leaves it after an uninstall, where the cluster has cert-manager.
         let made = certificates
@@ -1189,20 +1088,10 @@ mod tests {
             Err(kube::Error::Api(status)) if status.code == 404 => false,
             Err(e) => panic!("{e}"),
         };
-        delete_certificate(client.clone(), &name, "lemonade")
-            .await
-            .unwrap();
+        delete_certificate(client.clone(), &name, "lemonade").await.unwrap();
         let left = [
-            secrets
-                .get_opt("lemonade-gateway-tls")
-                .await
-                .unwrap()
-                .is_some(),
-            secrets
-                .get_opt("lemonade-gateway-ca")
-                .await
-                .unwrap()
-                .is_some(),
+            secrets.get_opt("lemonade-gateway-tls").await.unwrap().is_some(),
+            secrets.get_opt("lemonade-gateway-ca").await.unwrap().is_some(),
             cert_manager
                 && certificates
                     .get_opt("lemonade-gateway-ca")
@@ -1210,10 +1099,7 @@ mod tests {
                     .unwrap()
                     .is_some_and(|c| c.metadata.deletion_timestamp.is_none()),
         ];
-        namespaces
-            .delete(&name, &DeleteParams::default())
-            .await
-            .unwrap();
+        namespaces.delete(&name, &DeleteParams::default()).await.unwrap();
         assert_eq!(left, [false; 3], "cert-manager: {cert_manager}");
     }
 
@@ -1222,10 +1108,7 @@ mod tests {
     #[test]
     fn a_staged_image_l8s_can_t_look_for_is_removed_anyway() {
         use std::os::unix::fs::PermissionsExt;
-        let root = root(
-            "unreadable-images",
-            &[K3S_UNINSTALL, KERNEL_BEFORE, GATEWAY_ARCHIVE],
-        );
+        let root = root("unreadable-images", &[K3S_UNINSTALL, KERNEL_BEFORE, GATEWAY_ARCHIVE]);
         let images = root.join(GATEWAY_ARCHIVE.trim_start_matches('/'));
         let images = images.parent().unwrap();
         fs::set_permissions(images, fs::Permissions::from_mode(0o000)).unwrap();
@@ -1242,23 +1125,18 @@ mod tests {
             ..host(k3s, false)
         };
         let removes = |here: &ThisHost, options: Options| {
-            plan(here, options, &ours()).0.iter().any(|step| {
-                matches!(step, Step::Run(run) if run.argv.iter().any(|arg| arg == GATEWAY_ARCHIVE))
-            })
+            plan(here, options, &ours())
+                .0
+                .iter()
+                .any(|step| matches!(step, Step::Run(run) if run.argv.iter().any(|arg| arg == GATEWAY_ARCHIVE)))
         };
         let kept = Options {
             keep_k3s: true,
             ..Options::default()
         };
         assert!(removes(&staged(SERVER), kept));
-        assert!(removes(
-            &staged(K3s::Agent { present: false }),
-            Options::default()
-        ));
-        assert!(removes(
-            &staged(K3s::Server { present: false }),
-            Options::default()
-        ));
+        assert!(removes(&staged(K3s::Agent { present: false }), Options::default()));
+        assert!(removes(&staged(K3s::Server { present: false }), Options::default()));
         assert!(removes(&staged(SERVER), Options::default()));
         assert!(!removes(&host(SERVER, false), kept));
     }
@@ -1267,11 +1145,7 @@ mod tests {
     fn the_kernel_s_settings_go_back_only_by_l8s_s_record_and_once_no_kubelet_runs() {
         let root = root("kernel-restore", &[KUBELET_SYSCTLS_FILE]);
         assert_eq!(kernel_restore(&root), []);
-        fs::write(
-            root.join(KERNEL_BEFORE.trim_start_matches('/')),
-            "kernel.panic=0\n",
-        )
-        .unwrap();
+        fs::write(root.join(KERNEL_BEFORE.trim_start_matches('/')), "kernel.panic=0\n").unwrap();
         let process = root.join("proc/4242");
         fs::create_dir_all(&process).unwrap();
         fs::write(process.join("cmdline"), "/usr/bin/kubelet\0--v=2\0").unwrap();
@@ -1303,11 +1177,7 @@ mod tests {
     #[test]
     fn uninstall_asks_before_it_removes_k3s_or_every_user_and_key() {
         let asked = |here: &ThisHost, options: Options| asks(&plan(here, options, &ours()));
-        assert!(
-            asked(&host(SERVER, false), Options::default())
-                .unwrap()
-                .contains("K3s")
-        );
+        assert!(asked(&host(SERVER, false), Options::default()).unwrap().contains("K3s"));
         let keep = Options {
             keep_k3s: true,
             ..Options::default()
@@ -1323,10 +1193,7 @@ mod tests {
                 .contains("every Lemonnetes User and key")
         );
         assert_eq!(
-            asked(
-                &host(K3s::Agent { present: true }, false),
-                Options::default()
-            ),
+            asked(&host(K3s::Agent { present: true }, false), Options::default()),
             None
         );
     }
@@ -1375,10 +1242,7 @@ mod tests {
         ] {
             assert!(all.contains(removed), "{all}");
         }
-        assert!(
-            !all.contains("uninstall.sh") && !all.contains("amd-gpu"),
-            "{all}"
-        );
+        assert!(!all.contains("uninstall.sh") && !all.contains("amd-gpu"), "{all}");
     }
 
     #[cfg(unix)]
@@ -1392,10 +1256,7 @@ mod tests {
             // The release's own pods are gone, but another release's may still want them isolated.
             let kept = plan(&host(SERVER, true), options, &ours());
             assert_eq!(kept.0.last(), Some(&Step::GpuIsolationLeft), "{kept}");
-            assert!(
-                !kept.to_string().contains("enforce_isolation < [0]"),
-                "{kept}"
-            );
+            assert!(!kept.to_string().contains("enforce_isolation < [0]"), "{kept}");
             for here in [host(SERVER, false), host(K3s::Elsewhere, true)] {
                 let none = plan(&here, options, &settings(None, Some("remote"))).to_string();
                 assert!(!none.contains("GPU isolation"), "{none}");
@@ -1406,12 +1267,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn once_k3s_is_gone_a_rerun_finishes_the_host_files_alone() {
-        let rerun = plan(
-            &host(K3s::Server { present: false }, true),
-            Options::default(),
-            &ours(),
-        )
-        .to_string();
+        let rerun = plan(&host(K3s::Server { present: false }, true), Options::default(), &ours()).to_string();
         assert!(rerun.contains(" /etc/rancher/node/password\n"), "{rerun}");
         assert!(
             rerun.contains("sudo systemctl disable --now l8s-no-panic-reboot.service"),
@@ -1426,12 +1282,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn on_a_cluster_l8s_didn_t_install_it_removes_the_release_and_its_leftovers_alone() {
-        let elsewhere = plan(
-            &host(K3s::Elsewhere, true),
-            Options::default(),
-            &settings(None, None),
-        )
-        .to_string();
+        let elsewhere = plan(&host(K3s::Elsewhere, true), Options::default(), &settings(None, None)).to_string();
         assert!(
             elsewhere.contains("/helm-v4.3.3/helm uninstall lemonade --wait --cascade foreground --timeout 10m --ignore-not-found --namespace lemonade\n"),
             "{elsewhere}"
@@ -1442,11 +1293,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn on_a_joined_host_it_removes_k3s_s_agent_join_s_files_and_firewall_rules_and_no_release() {
-        let planned = plan(
-            &host(K3s::Agent { present: true }, true),
-            Options::default(),
-            &ours(),
-        );
+        let planned = plan(&host(K3s::Agent { present: true }, true), Options::default(), &ours());
         golden("uninstall-joined", &planned);
         let kept = Options {
             keep_k3s: true,
@@ -1578,18 +1425,13 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn keeping_k3s_it_removes_its_own_registries_yaml_and_leaves_anyone_else_s() {
-        const YOURS: &str =
-            "mirrors:\n  docker.io:\n    endpoint:\n      - \"https://mirror.example.lan:5000\"\n";
+        const YOURS: &str = "mirrors:\n  docker.io:\n    endpoint:\n      - \"https://mirror.example.lan:5000\"\n";
         let keep = Options {
             keep_k3s: true,
             ..Options::default()
         };
         for (name, text, kept) in [
-            (
-                "registries-ours",
-                registries_yaml("server.example.lan:30050"),
-                false,
-            ),
+            ("registries-ours", registries_yaml("server.example.lan:30050"), false),
             ("registries-yours", YOURS.to_owned(), true),
         ] {
             let root = root(name, &[K3S_UNINSTALL, KERNEL_BEFORE, REGISTRY_CA]);
@@ -1597,8 +1439,7 @@ mod tests {
             fs::write(&registries, &text).unwrap();
             let here = ThisHost::this(&ours(), None, &root);
             run_as_root(&root, &plan(&here, keep, &ours()).0);
-            let left = [REGISTRIES, REGISTRY_CA]
-                .map(|path| root.join(path.trim_start_matches('/')).exists());
+            let left = [REGISTRIES, REGISTRY_CA].map(|path| root.join(path.trim_start_matches('/')).exists());
             fs::remove_dir_all(&root).unwrap();
             assert_eq!(left, [kept; 2], "{name}");
         }
@@ -1615,24 +1456,16 @@ mod tests {
         };
         let kept_k3s = plan(&here, options, &ours()).to_string();
         assert!(
-            kept_k3s.contains("[sudo]  sudo rm -f /etc/rancher/k3s/registries.yaml /etc/rancher/k3s/l8s-registry-ca.crt"),
+            kept_k3s
+                .contains("[sudo]  sudo rm -f /etc/rancher/k3s/registries.yaml /etc/rancher/k3s/l8s-registry-ca.crt"),
             "{kept_k3s}"
         );
         assert!(!kept_k3s.contains("uninstall.sh"), "{kept_k3s}");
         let said = kept(&here, options, &ours(), false);
-        assert!(
-            said.contains("sudo systemctl restart k3s applies that now"),
-            "{said}"
-        );
-        let openrc = ThisHost {
-            systemd: false,
-            ..here
-        };
+        assert!(said.contains("sudo systemctl restart k3s applies that now"), "{said}");
+        let openrc = ThisHost { systemd: false, ..here };
         let said = kept(&openrc, options, &ours(), false);
-        assert!(
-            said.contains("sudo rc-service k3s restart applies"),
-            "{said}"
-        );
+        assert!(said.contains("sudo rc-service k3s restart applies"), "{said}");
     }
 
     #[test]
@@ -1694,10 +1527,7 @@ mod tests {
         assert!(
             matches!(
                 steps.as_slice(),
-                [
-                    Step::Helm(_),
-                    Step::Kube(Kube::Leftovers { models: false, .. })
-                ]
+                [Step::Helm(_), Step::Kube(Kube::Leftovers { models: false, .. })]
             ),
             "{steps:?}"
         );
@@ -1712,22 +1542,10 @@ mod tests {
     fn it_says_what_stays_and_that_kept_keys_keep_working_after_a_reinstall() {
         let elsewhere = host(K3s::Elsewhere, false);
         let said = kept(&elsewhere, Options::default(), &settings(None, None), true);
-        assert!(
-            said.contains("the models' volume, lemonade-models"),
-            "{said}"
-        );
-        assert!(
-            said.contains("every key still open keeps working"),
-            "{said}"
-        );
-        assert!(
-            said.contains("the cluster, which l8s didn't install"),
-            "{said}"
-        );
-        assert!(
-            said.contains("kubectl delete -f agent-sandbox.yaml"),
-            "{said}"
-        );
+        assert!(said.contains("the models' volume, lemonade-models"), "{said}");
+        assert!(said.contains("every key still open keeps working"), "{said}");
+        assert!(said.contains("the cluster, which l8s didn't install"), "{said}");
+        assert!(said.contains("kubectl delete -f agent-sandbox.yaml"), "{said}");
         let removed = Options {
             remove_models: true,
             keys: Keys::Remove,
@@ -1738,15 +1556,10 @@ mod tests {
         assert!(!said.contains("Users and keys"), "{said}");
         let said = kept(&host(SERVER, false), Options::default(), &ours(), false);
         assert!(
-            said.contains(
-                "removed K3s, if it was here, and with all it stored, lemonade, its models"
-            ),
+            said.contains("removed K3s, if it was here, and with all it stored, lemonade, its models"),
             "{said}"
         );
-        assert!(
-            said.contains("deleted the registry's CA, and its key"),
-            "{said}"
-        );
+        assert!(said.contains("deleted the registry's CA, and its key"), "{said}");
         let kept_k3s = Options {
             keep_k3s: true,
             ..Options::default()
@@ -1759,10 +1572,7 @@ mod tests {
             &ours(),
             false,
         );
-        assert!(
-            said.contains("removed K3s's agent, if it was here"),
-            "{said}"
-        );
+        assert!(said.contains("removed K3s's agent, if it was here"), "{said}");
     }
 
     #[test]

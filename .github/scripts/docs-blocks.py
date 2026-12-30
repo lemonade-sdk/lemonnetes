@@ -54,9 +54,7 @@ def fences(path):
     """
     heading = None
     fence = None
-    for number, line in enumerate(
-        pathlib.Path(path).read_text(encoding="utf-8").splitlines(), 1
-    ):
+    for number, line in enumerate(pathlib.Path(path).read_text(encoding="utf-8").splitlines(), 1):
         line = line.rstrip("\r")
         if fence is None:
             opened = re.fullmatch(r"( *)(```+)\s*([\w-]*)\s*", line)
@@ -140,9 +138,7 @@ def checked(lines, path, first):
             continue
         if depth == 0 and not line.rstrip().endswith(("|", "`")):
             text = line.strip().replace("'", "''")
-            out.append(
-                f"if ($LASTEXITCODE) {{ throw ('{path}:{number} exited with ' + $LASTEXITCODE + ': {text}') }}"
-            )
+            out.append(f"if ($LASTEXITCODE) {{ throw ('{path}:{number} exited with ' + $LASTEXITCODE + ': {text}') }}")
     return "\n".join(out) + "\n"
 
 
@@ -179,11 +175,7 @@ def chosen(args):
     picked = []
     for name, heading, number, lines in fences(args.file):
         held = args.containing is None or any(args.containing in line for line in lines)
-        if (
-            heading == args.heading
-            and held
-            and (args.command == "block" or name == args.language)
-        ):
+        if heading == args.heading and held and (args.command == "block" or name == args.language):
             picked.append((name, number, lines))
     return picked
 
@@ -196,9 +188,7 @@ def parser():
     """
     root = argparse.ArgumentParser(description=__doc__)
     commands = root.add_subparsers(dest="command", required=True)
-    commands.add_parser(
-        "check", help="Fail unless every bash and PowerShell block is run or exempt"
-    )
+    commands.add_parser("check", help="Fail unless every bash and PowerShell block is run or exempt")
     blocks = commands.add_parser(
         "blocks",
         help="Write a section's blocks in one language as 1.sh, 2.sh, and so on",
@@ -211,21 +201,13 @@ def parser():
         command.add_argument("file")
         command.add_argument("heading")
         command.add_argument("out", type=pathlib.Path)
-        command.add_argument(
-            "--drop", action="append", default=[], help="A line to leave out"
-        )
-        command.add_argument(
-            "--replace", nargs=2, action="append", default=[], metavar=("OLD", "NEW")
-        )
+        command.add_argument("--drop", action="append", default=[], help="A line to leave out")
+        command.add_argument("--replace", nargs=2, action="append", default=[], metavar=("OLD", "NEW"))
     blocks.add_argument("--language", choices=list(LANGUAGES), default="powershell")
     blocks.add_argument("--containing", help="Only the blocks that hold this text")
-    blocks.add_argument(
-        "--count", type=int, required=True, help="How many blocks the job runs"
-    )
+    blocks.add_argument("--count", type=int, required=True, help="How many blocks the job runs")
     block.add_argument("--containing", required=True)
-    wrap = commands.add_parser(
-        "wrap", help="Write standard input after the prelude, as a script to run"
-    )
+    wrap = commands.add_parser("wrap", help="Write standard input after the prelude, as a script to run")
     wrap.add_argument("out", type=pathlib.Path)
     return root
 
@@ -241,9 +223,7 @@ def extracted(read):
         it expects.
     """
     found, errors = set(), []
-    paths = subprocess.run(
-        ["git", "ls-files", *RUNNERS], capture_output=True, text=True, check=True
-    ).stdout.split()
+    paths = subprocess.run(["git", "ls-files", *RUNNERS], capture_output=True, text=True, check=True).stdout.split()
     for runner in paths:
         text = pathlib.Path(runner).read_text(encoding="utf-8").replace("\\\n", " ")
         for command in re.finditer(r"docs-blocks\.py (blocks?) ([^\n]*)", text):
@@ -278,18 +258,14 @@ def check(read):
         read: The parser, to read the runners' commands.
     """
     blocks = {}
-    for path in subprocess.run(
-        ["git", "ls-files", "*.md"], capture_output=True, text=True, check=True
-    ).stdout.split():
+    for path in subprocess.run(["git", "ls-files", "*.md"], capture_output=True, text=True, check=True).stdout.split():
         for name, heading, number, lines in fences(path):
             docs = path == "README.md" or path.startswith("docs/")
             if name == "powershell" or (name == "bash" and docs):
                 blocks[f"{path}:{number}"] = (path, heading, name, lines)
     run, errors = extracted(read)
     if not blocks:
-        errors.append(
-            "found no bash or PowerShell block in the repository's Markdown, so nothing was checked"
-        )
+        errors.append("found no bash or PowerShell block in the repository's Markdown, so nothing was checked")
     exempt = set()
     with open(EXEMPT, "rb") as file:
         listed = tomllib.load(file)
@@ -299,9 +275,7 @@ def check(read):
                 held = {
                     location
                     for location, (p, h, _, lines) in blocks.items()
-                    if p == path
-                    and h == heading
-                    and any(text in line for line in lines)
+                    if p == path and h == heading and any(text in line for line in lines)
                 }
                 if not held or not reason.strip():
                     errors.append(
@@ -325,9 +299,7 @@ def check(read):
         print(error if error.startswith("::") else f"::error::{error}")
     if errors:
         sys.exit(1)
-    print(
-        f"{len(blocks)} bash and PowerShell blocks: {len(run & blocks.keys())} run in CI, {len(exempt)} exempt"
-    )
+    print(f"{len(blocks)} bash and PowerShell blocks: {len(run & blocks.keys())} run in CI, {len(exempt)} exempt")
 
 
 def main():
@@ -340,21 +312,15 @@ def main():
 
     if args.command == "wrap":
         lines = sys.stdin.read().splitlines()
-        args.out.write_text(
-            PRELUDE + checked(lines, args.out.name, 1), encoding="utf-8-sig"
-        )
+        args.out.write_text(PRELUDE + checked(lines, args.out.name, 1), encoding="utf-8-sig")
         return
 
     picked = chosen(args)
     if args.command == "blocks" and len(picked) != args.count:
         held = f" holding {args.containing!r}" if args.containing else ""
-        sys.exit(
-            f"{args.file}'s {args.heading} has {len(picked)} {args.language} blocks{held}, not {args.count}"
-        )
+        sys.exit(f"{args.file}'s {args.heading} has {len(picked)} {args.language} blocks{held}, not {args.count}")
     if args.command == "block" and len(picked) != 1:
-        sys.exit(
-            f"{len(picked)} blocks in {args.file}'s {args.heading} hold {args.containing!r}, not one"
-        )
+        sys.exit(f"{len(picked)} blocks in {args.file}'s {args.heading} hold {args.containing!r}, not one")
     dropped, replaced = set(), set()
     if args.command == "blocks":
         args.out.mkdir(parents=True, exist_ok=True)
@@ -378,9 +344,7 @@ def main():
         old for old, _ in args.replace if old not in replaced
     ]
     if missing:
-        sys.exit(
-            f"{args.file}'s {args.heading} no longer holds {missing}; update the job with it"
-        )
+        sys.exit(f"{args.file}'s {args.heading} no longer holds {missing}; update the job with it")
 
 
 if __name__ == "__main__":

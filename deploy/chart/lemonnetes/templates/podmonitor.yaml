@@ -4,11 +4,11 @@ kind: PodMonitor
 metadata:
   name: {{ .Release.Name }}
   labels:
-    {{- merge (deepCopy (.Values.metrics.podMonitor.labels | default (dict))) (include "l8s.labels" . | fromYaml) | toYaml | nindent 4 }}
+    {{- merge (deepCopy (.Values.metrics.podMonitor.labels | default (dict))) (include "l8s.labels" (list . "lemonade") | fromYaml) | toYaml | nindent 4 }}
 spec:
   selector:
     matchLabels:
-      {{- include "l8s.selectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "lemonade") | nindent 6 }}
   podMetricsEndpoints:
     - port: http
       authorization:
@@ -27,11 +27,11 @@ kind: PodMonitor
 metadata:
   name: {{ .Release.Name }}-gateway
   labels:
-    {{- merge (deepCopy (.Values.metrics.podMonitor.labels | default (dict))) (include "l8s.gatewayLabels" . | fromYaml) | toYaml | nindent 4 }}
+    {{- merge (deepCopy (.Values.metrics.podMonitor.labels | default (dict))) (include "l8s.labels" (list . "gateway") | fromYaml) | toYaml | nindent 4 }}
 spec:
   selector:
     matchLabels:
-      {{- include "l8s.gatewaySelectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "gateway") | nindent 6 }}
   podMetricsEndpoints:
     - port: metrics
     {{- if not (include "l8s.replicaRelease" .) }}
@@ -48,7 +48,7 @@ kind: PrometheusRule
 metadata:
   name: {{ .Release.Name }}-gateway
   labels:
-    {{- merge (deepCopy (.Values.metrics.podMonitor.labels | default (dict))) (include "l8s.gatewayLabels" . | fromYaml) | toYaml | nindent 4 }}
+    {{- merge (deepCopy (.Values.metrics.podMonitor.labels | default (dict))) (include "l8s.labels" (list . "gateway") | fromYaml) | toYaml | nindent 4 }}
 spec:
   {{- .Files.Get "files/alerts.yaml" | replace "lemonade/lemonade-gateway" (printf "%s/%s-gateway" .Release.Namespace .Release.Name) | fromYaml | toYaml | nindent 2 }}
 {{- end }}

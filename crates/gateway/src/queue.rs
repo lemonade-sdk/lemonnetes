@@ -126,12 +126,11 @@ impl State {
             .collect();
         order.sort_unstable();
         for (_, number) in order {
-            let Some(engine) = self.waiters.get(&number).and_then(|w| {
-                w.engines
-                    .iter()
-                    .find(|engine| self.free(engine, w.class) > 0)
-                    .cloned()
-            }) else {
+            let Some(engine) = self
+                .waiters
+                .get(&number)
+                .and_then(|w| w.engines.iter().find(|engine| self.free(engine, w.class) > 0).cloned())
+            else {
                 continue;
             };
             let Some(waiter) = self.waiters.remove(&number) else {
@@ -190,11 +189,7 @@ impl Queue {
 
     /// For each of `engines`, the slots a request of `class` may take now, and the places it may
     /// take, running or waiting.
-    pub fn room<'a>(
-        &self,
-        engines: impl Iterator<Item = &'a str>,
-        class: Class,
-    ) -> HashMap<&'a str, (usize, usize)> {
+    pub fn room<'a>(&self, engines: impl Iterator<Item = &'a str>, class: Class) -> HashMap<&'a str, (usize, usize)> {
         let state = self.0.lock();
         engines
             .map(|engine| {
@@ -224,13 +219,7 @@ impl Queue {
     /// request had one already; or `None` when none of them has a slot or a place left. One that
     /// `stays` waits for the first alone while it has room, and is served by no engine that gets
     /// ready later; once it has none, the others serve it as if it didn't stay.
-    pub fn join(
-        &self,
-        class: Class,
-        mut engines: Vec<String>,
-        turn: Option<Turn>,
-        stays: bool,
-    ) -> Option<Ticket> {
+    pub fn join(&self, class: Class, mut engines: Vec<String>, turn: Option<Turn>, stays: bool) -> Option<Ticket> {
         let now = Instant::now();
         let mut state = self.0.lock();
         let room = |state: &State, engine: &str| {
@@ -318,11 +307,7 @@ impl Ticket {
             return;
         }
         let had = waiter.engines.clone();
-        let gone: Vec<String> = had
-            .iter()
-            .filter(|e| !engines.contains(&e.as_str()))
-            .cloned()
-            .collect();
+        let gone: Vec<String> = had.iter().filter(|e| !engines.contains(&e.as_str())).cloned().collect();
         let new: Vec<String> = engines
             .iter()
             .filter(|engine| !had.iter().any(|e| e == *engine))

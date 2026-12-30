@@ -1,7 +1,7 @@
 {{- /* Each replica engine: a server of its own in a pod of its own, serving one model to one label, behind a Service
 of its version alone, so a changed engine's ModelDeployment never names a Service that listed the pod it replaces. */}}
 {{- range include "l8s.replicas" . | fromJsonArray }}
-{{- $selector := merge (dict "l8s.lemonade-server.ai/engine" .name) (include "l8s.replicaSelectorLabels" $ | fromYaml) }}
+{{- $selector := merge (dict "l8s.lemonade-server.ai/engine" .name) (include "l8s.selectorLabels" (list $ "replica") | fromYaml) }}
 {{- $devices := dict }}
 {{- range $name, $count := ternary .replica.devices (dict "amd.com/gpu" 1) (hasKey .replica "devices") }}
 {{- if $count }}

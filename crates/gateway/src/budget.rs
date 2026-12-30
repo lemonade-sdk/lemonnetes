@@ -47,12 +47,38 @@ pub(crate) fn holding(body: Bytes, mut budget: Budget, size: usize) -> BoxBody<B
     for permit in [&mut budget.0, &mut budget.1] {
         drop(permit.split(permit.num_permits().saturating_sub(size)));
     }
-    Full::new(body)
-        .map_frame(move |frame| {
-            let _ = &budget;
-            frame
-        })
-        .boxed()
+    Held {
+        body: Full::new(body),
+        _budget: budget,
+    }
+    .boxed()
+}
+
+/// A body holding its share of the budget, which keeps its exact length, so it goes out with a
+/// `Content-Length`: Plasm's front, on Python's standard library, reads no chunked body.
+struct Held {
+    body: Full<Bytes>,
+    _budget: Budget,
+}
+
+impl http_body::Body for Held {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Bytes>, Infallible>>> {
+        std::pin::Pin::new(&mut self.body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.body.size_hint()
+    }
 }
 
 impl Gateway {
@@ -72,12 +98,7 @@ impl Gateway {
             .ok()
     }
 
-    pub(crate) async fn read<B>(
-        &self,
-        user: &str,
-        request: Request<B>,
-        max: usize,
-    ) -> Result<Received, Refusal>
+    pub(crate) async fn read<B>(&self, user: &str, request: Request<B>, max: usize) -> Result<Received, Refusal>
     where
         B: http_body::Body<Data = Bytes>,
         B::Error: Into<BoxError>,
@@ -124,12 +145,11 @@ impl Gateway {
             .ok()
             .and_then(Result::ok)
             .ok_or_else(user_busy)?;
-        let share =
-            tokio::time::timeout_at(deadline, share.acquire_many_owned(wanted.min(share_size)))
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .ok_or_else(user_busy)?;
+        let share = tokio::time::timeout_at(deadline, share.acquire_many_owned(wanted.min(share_size)))
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .ok_or_else(user_busy)?;
         let budget = tokio::time::timeout_at(
             deadline,
             self.body_budget
@@ -148,19 +168,16 @@ impl Gateway {
         })?;
         let accept = request.headers().get(ACCEPT).cloned();
         let content_type = request.headers().get(CONTENT_TYPE).cloned();
-        let collected = tokio::time::timeout(
-            BODY_TIMEOUT,
-            Limited::new(request.into_body(), max).collect(),
-        )
-        .await
-        .map_err(|_| {
-            Refusal::new(
-                StatusCode::REQUEST_TIMEOUT,
-                "body_timeout",
-                "the request body didn't arrive in time",
-            )
-        })?
-        .map_err(|_| too_large())?;
+        let collected = tokio::time::timeout(BODY_TIMEOUT, Limited::new(request.into_body(), max).collect())
+            .await
+            .map_err(|_| {
+                Refusal::new(
+                    StatusCode::REQUEST_TIMEOUT,
+                    "body_timeout",
+                    "the request body didn't arrive in time",
+                )
+            })?
+            .map_err(|_| too_large())?;
         drop(reading);
         Ok(Received {
             accept,

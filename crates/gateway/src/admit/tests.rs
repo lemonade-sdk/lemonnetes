@@ -123,13 +123,9 @@ fn lines_with(log: &str, event: &str) -> usize {
 #[tokio::test]
 async fn sessions_on_two_hosts_take_the_idler_engine_then_one_no_session_uses_and_keep_their_own() {
     let (world, engines) = World::hosts(2);
-    let opened = world.control.open_request(
-        &KeyHash::of(KEY),
-        TraceId::random(),
-        None,
-        None,
-        Class::default(),
-    );
+    let opened = world
+        .control
+        .open_request(&KeyHash::of(KEY), TraceId::random(), None, None, Class::default());
     let candidates = opened.unwrap().candidates;
     let gateway = world.gateway(config());
     let chosen = |session: &str| {
@@ -164,13 +160,9 @@ async fn sessions_on_two_hosts_take_the_idler_engine_then_one_no_session_uses_an
 #[tokio::test]
 async fn a_session_stays_on_its_engine_while_it_has_room_and_admission_takes_only_places_left() {
     let (world, _engines) = World::hosts(2);
-    let opened = world.control.open_request(
-        &KeyHash::of(KEY),
-        TraceId::random(),
-        None,
-        None,
-        Class::default(),
-    );
+    let opened = world
+        .control
+        .open_request(&KeyHash::of(KEY), TraceId::random(), None, None, Class::default());
     let candidates = opened.unwrap().candidates;
     let gateway = world.gateway(config());
     // Each engine with that many requests, running or waiting, until they're dropped.
@@ -195,17 +187,11 @@ async fn a_session_stays_on_its_engine_while_it_has_room_and_admission_takes_onl
         (new, [PARALLEL, 0], 1, "free slots over fewer sessions"),
     ] {
         let _loaded = load(requests);
-        assert_eq!(
-            choose(session).unwrap().deployment,
-            ENGINES[chosen],
-            "{why}"
-        );
+        assert_eq!(choose(session).unwrap().deployment, ENGINES[chosen], "{why}");
     }
 
     let _loaded = load([full - 1, full - 1]);
-    let admit = |session: &str, candidates: &[Candidate]| {
-        gateway.admit(session, Class::default(), candidates, None)
-    };
+    let admit = |session: &str, candidates: &[Candidate]| gateway.admit(session, Class::default(), candidates, None);
     let mut tickets = Vec::new();
     let on: Vec<String> = (0..3)
         .map(|i| match admit(&format!("session-{i}"), &candidates) {
@@ -247,10 +233,7 @@ async fn people_take_the_kept_slot_and_the_next_ones_before_agents_that_came_fir
         sent.json(ANSWER).await;
         let answer = tokio::time::timeout(Duration::from_secs(5), call).await;
         let answer = answer.expect("the engine answered this one").unwrap();
-        answer.unwrap().headers()[CLASS]
-            .to_str()
-            .unwrap()
-            .to_owned()
+        answer.unwrap().headers()[CLASS].to_str().unwrap().to_owned()
     };
 
     let agent = send("agent");
@@ -432,8 +415,7 @@ async fn a_request_waits_for_a_slot_as_long_as_the_slot_wait_and_no_longer_and_i
             tokio::time::sleep(wait / 2).await;
             end(first, streaming).await;
             let sent = engine.take().await;
-            sent.answer(200, "text/event-stream", "data: [DONE]\n\n")
-                .await;
+            sent.answer(200, "text/event-stream", "data: [DONE]\n\n").await;
             let answered = second.await.unwrap().unwrap();
             assert_eq!(answered.status(), StatusCode::OK);
             answered.into_body().collect().await.unwrap();
@@ -454,9 +436,7 @@ async fn a_request_waits_for_a_slot_as_long_as_the_slot_wait_and_no_longer_and_i
         r#"l8s_gateway_request_duration_seconds_bucket{le="1.0",route="chat_completions"} 2"#,
     ] {
         // A bucket's exemplar follows its count.
-        let found = text
-            .lines()
-            .any(|line| line.split(" # ").next() == Some(sample));
+        let found = text.lines().any(|line| line.split(" # ").next() == Some(sample));
         assert!(found, "{sample}\n{text}");
     }
 }
@@ -483,8 +463,7 @@ async fn a_request_whose_engine_isnt_ready_waits_for_it_through_the_hold_and_no_
 }
 
 #[test]
-fn a_padded_request_waiting_for_a_slot_goes_to_its_engines_replacement_charged_once_opened_once_and_named()
- {
+fn a_padded_request_waiting_for_a_slot_goes_to_its_engines_replacement_charged_once_opened_once_and_named() {
     for (label, replacement_full, old_ends_first) in [
         ("the replacement full at first", true, false),
         ("the old engine still answering", false, false),
@@ -505,10 +484,7 @@ fn a_padded_request_waiting_for_a_slot_goes_to_its_engines_replacement_charged_o
             let share = (ROOMY / WAITING_SHARE) as usize;
             let room = || {
                 let shares = gateway.waiting_shares.lock();
-                shares
-                    .values()
-                    .map(|s| s.available_permits())
-                    .sum::<usize>()
+                shares.values().map(|s| s.available_permits()).sum::<usize>()
             };
             assert_eq!(held(), charge, "{label}: its compact body's allocation");
             assert_eq!(room(), share - charge, "{label}: room in its label's share");
@@ -560,13 +536,18 @@ fn a_padded_request_waiting_for_a_slot_goes_to_its_engines_replacement_charged_o
 }
 
 #[tokio::test]
-async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_goes_to_the_replacement()
- {
+async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_goes_to_the_replacement() {
     let (mut world, engine, gateway, first, streaming) = held(SLOT_WAIT, HOLD).await;
     let key = KeyHash::of(KEY);
     let model = Name::new("Qwen3-0.6B").unwrap();
+    let caller = Caller {
+        user: "",
+        tags: "finance",
+        class: Class::default(),
+        route: PATH,
+    };
     let mut opened = gateway
-        .open_held(&key, TraceId::random(), &model, PATH, Class::default())
+        .open_held(&key, TraceId::random(), &model, &caller)
         .await
         .unwrap();
     let guard = Opened {
@@ -576,12 +557,6 @@ async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_g
         open: true,
     };
     upgrade(&mut world, &engine);
-    let caller = Caller {
-        user: "",
-        tags: "finance",
-        class: Class::default(),
-        route: PATH,
-    };
     let dispatched = gateway.dispatched(&key, &model, &caller, 1, &mut opened, guard);
     let dispatched = tokio::time::timeout(Duration::from_secs(5), dispatched)
         .await
@@ -632,12 +607,7 @@ fn a_request_whose_engine_or_session_goes_while_it_waits_is_refused_once_and_nev
         ("through the hold", SLOT_WAIT, ms(200), "not_ready"),
         ("past the slot wait", ms(1000), ms(10_000), "engine_busy"),
         ("session closed", SLOT_WAIT, ms(200), "session_closed"),
-        (
-            "clearance lowered",
-            SLOT_WAIT,
-            ms(200),
-            "label_exceeds_clearance",
-        ),
+        ("clearance lowered", SLOT_WAIT, ms(200), "label_exceeds_clearance"),
     ] {
         let closed = reason == "session_closed";
         let lowered = reason == "label_exceeds_clearance";
@@ -743,11 +713,7 @@ fn a_request_dropped_at_any_await_ends_once_and_gives_back_all_it_held() {
             actions.filter(|named| *named == action).count()
         };
         let ended = ["request_completed", "request_failed", "request_refused"].map(ends);
-        assert_eq!(
-            ended.iter().sum::<usize>(),
-            ends("request_opened"),
-            "{polls}: {log}"
-        );
+        assert_eq!(ended.iter().sum::<usize>(), ends("request_opened"), "{polls}: {log}");
         if answered {
             assert_eq!(ended, [1, 0, 0], "{log}");
             break;
@@ -760,18 +726,12 @@ fn a_request_dropped_at_any_await_ends_once_and_gives_back_all_it_held() {
 #[tokio::test]
 async fn sessions_racing_for_their_cache_engines_last_place_both_get_one() {
     let (world, _engines) = World::hosts(2);
-    let opened = world.control.open_request(
-        &KeyHash::of(KEY),
-        TraceId::random(),
-        None,
-        None,
-        Class::default(),
-    );
+    let opened = world
+        .control
+        .open_request(&KeyHash::of(KEY), TraceId::random(), None, None, Class::default());
     let candidates = opened.unwrap().candidates;
     let gateway = world.gateway(config());
-    let sessions = [
-        "uid-1", "uid-2", "uid-3", "uid-4", "uid-5", "uid-6", "uid-7", "uid-8",
-    ];
+    let sessions = ["uid-1", "uid-2", "uid-3", "uid-4", "uid-5", "uid-6", "uid-7", "uid-8"];
     for session in sessions {
         gateway.remember(session.to_owned(), ENGINES[0].to_owned());
     }
@@ -779,10 +739,7 @@ async fn sessions_racing_for_their_cache_engines_last_place_both_get_one() {
         // Every slot taken, and all but one of the cached engine's places, so it's chosen first.
         let join = |engine: &str| {
             let engines = vec![engine.to_owned()];
-            gateway
-                .queue
-                .join(Class::default(), engines, None, false)
-                .unwrap()
+            gateway.queue.join(Class::default(), engines, None, false).unwrap()
         };
         let _loaded: Vec<Ticket> = (0..PARALLEL + ENGINE_WAITING - 1)
             .map(|_| join(ENGINES[0]))
@@ -801,10 +758,7 @@ async fn sessions_racing_for_their_cache_engines_last_place_both_get_one() {
                 })
                 .into_iter()
                 .collect();
-            admits
-                .into_iter()
-                .map(|admit| admit.join().unwrap())
-                .collect()
+            admits.into_iter().map(|admit| admit.join().unwrap()).collect()
         });
         let turned_away = placed.iter().filter(|placed| !**placed).count();
         assert_eq!(
@@ -815,8 +769,7 @@ async fn sessions_racing_for_their_cache_engines_last_place_both_get_one() {
 }
 
 #[tokio::test]
-async fn an_engines_replacement_goes_to_the_first_served_though_a_later_one_hears_its_old_one_went()
-{
+async fn an_engines_replacement_goes_to_the_first_served_though_a_later_one_hears_its_old_one_went() {
     let (mut world, engine) = World::alice();
     let gateway = world.gateway(Config {
         engine_parallel: 1,
@@ -830,14 +783,8 @@ async fn an_engines_replacement_goes_to_the_first_served_though_a_later_one_hear
         .try_slot()
         .unwrap();
     // A person's request, and an agent's that came after.
-    let mut person = gateway
-        .queue
-        .join(Class::Interactive, on_old(), None, false)
-        .unwrap();
-    let mut agent = gateway
-        .queue
-        .join(Class::Agent, on_old(), None, false)
-        .unwrap();
+    let mut person = gateway.queue.join(Class::Interactive, on_old(), None, false).unwrap();
+    let mut agent = gateway.queue.join(Class::Agent, on_old(), None, false).unwrap();
     upgrade(&mut world, &engine);
     let model = Name::new("Qwen3-0.6B").unwrap();
     let until = Instant::now() + SLOT_WAIT;
@@ -864,10 +811,7 @@ async fn an_engines_replacement_goes_to_the_first_served_though_a_later_one_hear
 #[tokio::test]
 async fn a_key_that_no_longer_holds_takes_its_engine_from_no_one_else_waiting() {
     let (mut world, _engine) = World::alice();
-    put(
-        &mut world.sessions,
-        session(&objects(0).0, OTHER_KEY, "finance"),
-    );
+    put(&mut world.sessions, session(&objects(0).0, OTHER_KEY, "finance"));
     let gateway = world.gateway(Config {
         engine_parallel: 1,
         ..config()
@@ -879,14 +823,8 @@ async fn a_key_that_no_longer_holds_takes_its_engine_from_no_one_else_waiting() 
         .unwrap()
         .try_slot()
         .unwrap();
-    let mut closed = gateway
-        .queue
-        .join(Class::Interactive, on(), None, false)
-        .unwrap();
-    let mut other = gateway
-        .queue
-        .join(Class::Interactive, on(), None, false)
-        .unwrap();
+    let mut closed = gateway.queue.join(Class::Interactive, on(), None, false).unwrap();
+    let mut other = gateway.queue.join(Class::Interactive, on(), None, false).unwrap();
     world
         .sessions
         .apply_watcher_event(&watcher::Event::Delete(objects(0).1));
@@ -906,9 +844,7 @@ async fn a_key_that_no_longer_holds_takes_its_engine_from_no_one_else_waiting() 
     // Refused as it reads its engines again, it leaves the queue.
     drop(closed);
     drop(running);
-    let slot = other
-        .try_slot()
-        .expect("the engine is still ready for the other key");
+    let slot = other.try_slot().expect("the engine is still ready for the other key");
     assert_eq!(slot.engine(), ENGINES[0]);
 }
 
@@ -945,11 +881,7 @@ async fn a_replica_gets_its_model_s_own_name_and_no_lemonade_key() {
     let sent = engine.take().await;
     let text = sent.text.to_ascii_lowercase();
     assert!(!text.contains("lemonade-key"), "{}", sent.text);
-    assert!(
-        sent.text.contains(r#""model":"Qwen3-0.6B""#),
-        "{}",
-        sent.text
-    );
+    assert!(sent.text.contains(r#""model":"Qwen3-0.6B""#), "{}", sent.text);
     ok(call, sent).await;
 }
 
@@ -1032,14 +964,7 @@ async fn a_request_reading_its_engines_again_reads_only_those_that_serve_its_rou
     let gateway = world.gateway(config());
     let model = Name::new("Qwen3-0.6B").unwrap();
     let key = KeyHash::of(KEY);
-    assert_eq!(
-        gateway
-            .ready_held(&key, &model, Some(PATH))
-            .await
-            .unwrap()
-            .len(),
-        1
-    );
+    assert_eq!(gateway.ready_held(&key, &model, Some(PATH)).await.unwrap().len(), 1);
     let refused = gateway
         .ready_held(&key, &model, Some("/v1/messages"))
         .await

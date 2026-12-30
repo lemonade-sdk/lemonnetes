@@ -15,9 +15,7 @@ measure_engines = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(measure_engines)
 
 CONTENT = b'data: {"choices": [{"delta": {"content": "PLUM-4417"}}]}\n\n'
-USAGE = (
-    b'data: {"choices": [], "usage": {"prompt_tokens": 40, "completion_tokens": 3}}\n\n'
-)
+USAGE = b'data: {"choices": [], "usage": {"prompt_tokens": 40, "completion_tokens": 3}}\n\n'
 DONE = b"data: [DONE]\n\n"
 
 
@@ -53,26 +51,18 @@ def engine(request: pytest.FixtureRequest) -> Iterator[str]:
         (CONTENT + USAGE + DONE, None),
         (CONTENT + USAGE, "the stream ended without [DONE]"),
         (
-            CONTENT
-            + b'data: {"error": {"code": 500, "message": "failed", "type": "server_error"}}\n\n'
-            + DONE,
+            CONTENT + b'data: {"error": {"code": 500, "message": "failed", "type": "server_error"}}\n\n' + DONE,
             "the engine sent an error event",
         ),
         (
-            CONTENT
-            + b'event: error\ndata: {"type": "error", "error": {"type": "api_error"}}\n\n'
-            + DONE,
+            CONTENT + b'event: error\ndata: {"type": "error", "error": {"type": "api_error"}}\n\n' + DONE,
             "the engine sent an error event",
         ),
     ],
     indirect=["engine"],
 )
-def test_a_run_counts_only_once_its_stream_ends_with_done_and_no_error(
-    engine: str, failure: str | None
-) -> None:
-    answer = measure_engines.ask(
-        engine, ssl.create_default_context(), "key", "model", "prompt", 8
-    )
+def test_a_run_counts_only_once_its_stream_ends_with_done_and_no_error(engine: str, failure: str | None) -> None:
+    answer = measure_engines.ask(engine, ssl.create_default_context(), "key", "model", "prompt", 8)
     assert "PLUM-4417" in answer["text"]
     if failure is None:
         assert answer["failure"] is None
@@ -112,12 +102,8 @@ def test_a_failed_run_shows_in_the_table_and_in_no_figure() -> None:
     ],
     indirect=["engine"],
 )
-def test_a_broken_stream_or_a_dropped_connection_is_a_failed_run(
-    engine: str, failure: str
-) -> None:
-    answer = measure_engines.ask(
-        engine, ssl.create_default_context(), "key", "model", "prompt", 8
-    )
+def test_a_broken_stream_or_a_dropped_connection_is_a_failed_run(engine: str, failure: str) -> None:
+    answer = measure_engines.ask(engine, ssl.create_default_context(), "key", "model", "prompt", 8)
     assert answer["failure"].startswith(failure), answer["failure"]
 
 
@@ -190,12 +176,8 @@ def test_the_benchmark_stops_at_a_failed_run_whose_answer_may_still_run(
     ],
     indirect=["engine"],
 )
-def test_a_data_field_counts_with_or_without_its_space(
-    engine: str, failure: str | None
-) -> None:
-    answer = measure_engines.ask(
-        engine, ssl.create_default_context(), "key", "model", "prompt", 8
-    )
+def test_a_data_field_counts_with_or_without_its_space(engine: str, failure: str | None) -> None:
+    answer = measure_engines.ask(engine, ssl.create_default_context(), "key", "model", "prompt", 8)
     assert "PLUM-4417" in answer["text"]
     if failure is None:
         assert answer["failure"] is None, answer["failure"]

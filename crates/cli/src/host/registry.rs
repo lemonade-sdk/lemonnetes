@@ -8,8 +8,8 @@ use std::process::{Command, Stdio};
 
 use k8s_openapi::jiff::{Timestamp, ToSpan, Zoned, tz::TimeZone};
 use rcgen::{
-    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
-    Issuer, KeyPair, KeyUsagePurpose, PKCS_ECDSA_P256_SHA256, date_time_ymd,
+    BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
+    KeyUsagePurpose, PKCS_ECDSA_P256_SHA256, date_time_ymd,
 };
 
 use crate::cmd::join::registry_of;
@@ -51,9 +51,7 @@ pub fn read_root(path: &str) -> Result<Option<String>, String> {
                 .output()
                 .map_err(|e| format!("sudo cat {path}: {e}"))?;
             if !output.status.success() {
-                return Err(format!(
-                    "{path}: only root may read it, and sudo cat {path} failed"
-                ));
+                return Err(format!("{path}: only root may read it, and sudo cat {path} failed"));
             }
             String::from_utf8(output.stdout)
                 .map(Some)
@@ -81,9 +79,7 @@ pub fn registries_steps(existing: Option<&str>, registry: &str) -> Result<Vec<St
             let mut run = Run::root(["install", "-D", "-m", "0644", "/dev/stdin", REGISTRIES]);
             run.stdin = Some(Input::Bytes {
                 bytes: ours.into_bytes(),
-                shown: format!(
-                    "registries.yaml: pull from the other hosts, then from {registry} with that CA"
-                ),
+                shown: format!("registries.yaml: pull from the other hosts, then from {registry} with that CA"),
             });
             Ok(vec![Step::Run(run)])
         }
@@ -99,10 +95,7 @@ pub fn is_ours(text: &str) -> bool {
 fn valid_for(params: &mut CertificateParams, days: i64) -> Result<(), String> {
     let today = Zoned::new(Timestamp::now(), TimeZone::UTC);
     let [from, until] = [-1, days].map(|days| {
-        let date = today
-            .checked_add(days.days())
-            .map_err(|e| e.to_string())?
-            .date();
+        let date = today.checked_add(days.days()).map_err(|e| e.to_string())?.date();
         let month = u8::try_from(date.month()).map_err(|e| e.to_string())?;
         let day = u8::try_from(date.day()).map_err(|e| e.to_string())?;
         Ok::<_, String>(date_time_ymd(i32::from(date.year()), month, day))
@@ -145,9 +138,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     std::io::Write::write_all(
-        &mut options
-            .open(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?,
+        &mut options.open(path).map_err(|e| format!("{}: {e}", path.display()))?,
         bytes,
     )
     .map_err(|e| format!("{}: {e}", path.display()))
@@ -168,18 +159,13 @@ pub fn certificate(dir: &Path, host: &str, namespace: &str) -> Result<(String, S
     };
     let ca_key = KeyPair::from_pem(&key).map_err(|e| format!("{CA_KEY}: {e}"))?;
     let issuer = Issuer::new(ca_params(), ca_key);
-    let mut params = CertificateParams::new(vec![
-        host.to_owned(),
-        format!("l8s-registry.{namespace}.svc"),
-    ])
-    .map_err(|e| e.to_string())?;
+    let mut params = CertificateParams::new(vec![host.to_owned(), format!("l8s-registry.{namespace}.svc")])
+        .map_err(|e| e.to_string())?;
     params.distinguished_name.push(DnType::CommonName, host);
     params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     valid_for(&mut params, CERT_DAYS)?;
     let pair = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).map_err(|e| e.to_string())?;
-    let cert = params
-        .signed_by(&pair, &issuer)
-        .map_err(|e| e.to_string())?;
+    let cert = params.signed_by(&pair, &issuer).map_err(|e| e.to_string())?;
     Ok((cert.pem(), pair.serialize_pem()))
 }
 
@@ -196,8 +182,7 @@ mod tests {
     fn l8s_writes_its_own_registries_yaml_and_never_edits_another() {
         let registry = "server.example.lan:30050";
         let written = |existing: Option<&str>| {
-            registries_steps(existing, registry)
-                .map(|steps| steps.iter().map(ToString::to_string).collect::<Vec<_>>())
+            registries_steps(existing, registry).map(|steps| steps.iter().map(ToString::to_string).collect::<Vec<_>>())
         };
         let fresh = written(None).unwrap();
         assert_eq!(fresh.len(), 1);
@@ -228,23 +213,15 @@ mod tests {
         let ca = fs::read(dir.join(CA_CERT)).unwrap();
         webpki::anchor_from_trusted_cert(&CertificateDer::from_pem_slice(&ca).unwrap()).unwrap();
         make_ca(&dir).unwrap();
-        assert_eq!(
-            fs::read(dir.join(CA_CERT)).unwrap(),
-            ca,
-            "a second run keeps the CA"
-        );
+        assert_eq!(fs::read(dir.join(CA_CERT)).unwrap(), ca, "a second run keeps the CA");
         #[cfg(unix)]
         assert_eq!(
-            std::os::unix::fs::PermissionsExt::mode(
-                &fs::metadata(dir.join(CA_KEY)).unwrap().permissions()
-            ) & 0o777,
+            std::os::unix::fs::PermissionsExt::mode(&fs::metadata(dir.join(CA_KEY)).unwrap().permissions()) & 0o777,
             0o600
         );
         let (cert, _) = certificate(&dir, "192.0.2.10", "lemonade").unwrap();
         let anchor = CertificateDer::from_pem_slice(&ca).unwrap();
-        let anchors = [webpki::anchor_from_trusted_cert(&anchor)
-            .unwrap()
-            .to_owned()];
+        let anchors = [webpki::anchor_from_trusted_cert(&anchor).unwrap().to_owned()];
         let leaf = CertificateDer::from_pem_slice(cert.as_bytes()).unwrap();
         let end = webpki::EndEntityCert::try_from(&leaf).unwrap();
         end.verify_for_usage(

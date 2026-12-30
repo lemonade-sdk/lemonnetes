@@ -1,7 +1,7 @@
 {{- /* The engines' pods: Lemonade's, or in a release of replicas, theirs. */}}
-{{- $engines := include "l8s.selectorLabels" . }}
+{{- $engines := include "l8s.selectorLabels" (list . "lemonade") }}
 {{- if include "l8s.replicaRelease" . }}
-{{- $engines = include "l8s.replicaSelectorLabels" . }}
+{{- $engines = include "l8s.selectorLabels" (list . "replica") }}
 {{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -24,7 +24,7 @@ spec:
         - podSelector:
             matchLabels:
               {{- if .Values.gateway.enabled }}
-              {{- include "l8s.gatewaySelectorLabels" . | nindent 14 }}
+              {{- include "l8s.selectorLabels" (list . "gateway") | nindent 14 }}
               {{- else }}
               {{- dict "app.kubernetes.io/name" "l8s" "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "test" | toYaml | nindent 14 }}
               {{- end }}
@@ -37,11 +37,11 @@ kind: NetworkPolicy
 metadata:
   name: {{ .Release.Name }}-gateway
   labels:
-    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "l8s.gatewaySelectorLabels" . | nindent 6 }}
+      {{- include "l8s.selectorLabels" (list . "gateway") | nindent 6 }}
   policyTypes:
     - Ingress
     - Egress
@@ -72,7 +72,7 @@ spec:
     - to:
         - podSelector:
             matchLabels:
-              {{- include "l8s.agentgatewaySelectorLabels" . | nindent 14 }}
+              {{- include "l8s.selectorLabels" (list . "agentgateway") | nindent 14 }}
       ports:
         - port: {{ include "l8s.agentgatewayPort" . }}
     {{- end }}

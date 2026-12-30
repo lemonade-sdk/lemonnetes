@@ -20,8 +20,7 @@ use crate::plan::{Input, Run, Step};
 
 pub const K3S_VERSION: &str = "v1.37.2+k3s1";
 /// K3s's install script at `K3S_VERSION`'s tag.
-pub const K3S_INSTALL_SH_SHA256: &str =
-    "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
+pub const K3S_INSTALL_SH_SHA256: &str = "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
 pub const K3S_DATA: &str = "/var/lib/rancher/k3s";
 pub const K3S_BINARY: &str = "/usr/local/bin/k3s";
@@ -68,8 +67,7 @@ pub const AUDIT_NAMESPACES: &str = r#"namespaces: ["lemonade", ""]"#;
 pub const ADMISSION: &str = include_str!("../host/k3s/psa.yaml");
 /// The pods' and Services' networks, in 198.18.0.0/15, which RFC 2544 reserves for benchmarking: no
 /// VPN or Wi-Fi hands a client an address there, so no client's replies take the host's route to them.
-pub const K3S_NETWORKS: &str =
-    "--cluster-cidr=198.18.0.0/16 --service-cidr=198.19.0.0/17 --cluster-dns=198.19.0.10";
+pub const K3S_NETWORKS: &str = "--cluster-cidr=198.18.0.0/16 --service-cidr=198.19.0.0/17 --cluster-dns=198.19.0.10";
 /// What a kernel panic or oops does to a host running K3s, whose kubelet sets `kernel.panic=10` and
 /// `kernel.panic_on_oops=1` as it starts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -99,12 +97,7 @@ impl Panic {
     pub fn steps(self, service: &str, unit_here: bool) -> Vec<Step> {
         match self {
             Panic::Reboot => [
-                Step::Run(Run::root([
-                    "systemctl",
-                    "disable",
-                    "--now",
-                    NO_PANIC_REBOOT,
-                ])),
+                Step::Run(Run::root(["systemctl", "disable", "--now", NO_PANIC_REBOOT])),
                 Step::Run(Run::root(["rm", "-f", NO_PANIC_REBOOT_UNIT])),
             ]
             .into_iter()
@@ -153,8 +146,7 @@ pub fn no_panic_reboot_unit(service: &str) -> String {
 pub const K3S_CURL_HOME: &str = "/etc/rancher/k3s/l8s-curl";
 /// curl's retries for a download that GitHub, say, fails or stalls for a while, which K3s's install
 /// script doesn't ask for itself: a transfer under 1 KiB/s for 20 s stops, and is tried again.
-const CURL_RETRIES: &str =
-    "retry = 5\nretry-all-errors\nconnect-timeout = 20\nspeed-limit = 1024\nspeed-time = 20\n";
+const CURL_RETRIES: &str = "retry = 5\nretry-all-errors\nconnect-timeout = 20\nspeed-limit = 1024\nspeed-time = 20\n";
 /// `CURL_RETRIES` as flags, for l8s's own downloads.
 pub const CURL_RETRY_FLAGS: [&str; 9] = [
     "--retry",
@@ -232,10 +224,7 @@ pub fn k3s_release(version: &str) -> (u32, u32, u32) {
         .trim_start_matches('v')
         .split_once("+k3s")
         .unwrap_or((version, "0"));
-    let mut numbers = kubernetes
-        .split('.')
-        .skip(1)
-        .map(|number| number.parse().unwrap_or(0));
+    let mut numbers = kubernetes.split('.').skip(1).map(|number| number.parse().unwrap_or(0));
     (
         numbers.next().unwrap_or(0),
         numbers.next().unwrap_or(0),
@@ -246,9 +235,7 @@ pub fn k3s_release(version: &str) -> (u32, u32, u32) {
 /// Refuses a hang on a host without `systemd` running, which runs its unit.
 pub fn check_panic(panic: Panic, systemd: bool) -> Result<(), String> {
     if panic == Panic::Hang && !systemd {
-        return Err(
-            "--no-panic-reboot runs a systemd unit, and this host doesn't run systemd".to_owned(),
-        );
+        return Err("--no-panic-reboot runs a systemd unit, and this host doesn't run systemd".to_owned());
     }
     Ok(())
 }
@@ -268,8 +255,8 @@ pub fn panic_unit_here() -> bool {
 /// settings still are, the kernel's defaults; or none, where `KERNEL_BEFORE` holds them already, from an earlier install
 /// or join, or `KUBELET_SYSCTLS_FILE` is someone else's.
 pub fn kernel_before(root: &Path) -> Option<String> {
-    let [record, sysctls, k3s] = [KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, K3S_BINARY]
-        .map(|path| root.join(path.trim_start_matches('/')));
+    let [record, sysctls, k3s] =
+        [KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, K3S_BINARY].map(|path| root.join(path.trim_start_matches('/')));
     if record.exists() || sysctls.exists() {
         return None;
     }
@@ -371,11 +358,7 @@ pub fn on_k3s_networks(nodes: &[Node], services: &ServiceCIDR) -> bool {
             .all(|range| within(range, k3s_network("--service-cidr")))
         && nodes
             .iter()
-            .flat_map(|node| {
-                node.spec
-                    .iter()
-                    .flat_map(|spec| spec.pod_cidrs.iter().flatten())
-            })
+            .flat_map(|node| node.spec.iter().flat_map(|spec| spec.pod_cidrs.iter().flatten()))
             .all(|range| within(range, k3s_network("--cluster-cidr")))
 }
 
@@ -385,9 +368,7 @@ pub fn route_source() -> Result<String, String> {
     let output = Command::new("ip")
         .args(["-j", "-4", "route", "get", "192.0.2.1"])
         .output()
-        .map_err(|e| {
-            format!("ip, from iproute2, which l8s install reads this host's address with: {e}")
-        })?;
+        .map_err(|e| format!("ip, from iproute2, which l8s install reads this host's address with: {e}"))?;
     let routes: Value = serde_json::from_slice(&output.stdout).unwrap_or_default();
     routes
         .pointer("/0/prefsrc")
@@ -406,10 +387,7 @@ pub fn render_gid() -> Result<u32, String> {
         .split(':')
         .nth(2)
         .and_then(|gid| gid.trim().parse().ok())
-        .ok_or_else(|| {
-            "this host has no render group to open the GPU with; pass --cpu to run on the CPU"
-                .to_owned()
-        })
+        .ok_or_else(|| "this host has no render group to open the GPU with; pass --cpu to run on the CPU".to_owned())
 }
 
 /// K3s's install script at `K3S_VERSION`, downloaded, then the steps `before` it, such as an image
@@ -606,12 +584,7 @@ pub fn k3s_server_steps(
 }
 
 /// Root writes `text` to `path` with `mode`, which the plan names as `shown`.
-pub fn root_file(
-    path: &str,
-    mode: &str,
-    text: impl Into<String>,
-    shown: impl Into<String>,
-) -> Step {
+pub fn root_file(path: &str, mode: &str, text: impl Into<String>, shown: impl Into<String>) -> Step {
     let mut run = Run::root(["install", "-D", "-m", mode, "/dev/stdin", path]);
     run.stdin = Some(Input::Bytes {
         bytes: text.into().into_bytes(),

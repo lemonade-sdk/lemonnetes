@@ -87,7 +87,7 @@ Nothing downloads a replica's files yet: place them on the models' volume, in th
 kubectl -n lemonade wait --for=jsonpath='{.status.phase}'=Bound pvc/lemonade-models --timeout=10m
 volume=$(kubectl -n lemonade get pvc lemonade-models -o jsonpath='{.spec.volumeName}')
 dir=$(kubectl get pv "$volume" -o jsonpath='{.spec.local.path}{.spec.hostPath.path}')
-kubectl -n lemonade get l8smodel -o go-template='{{range .items}}{{if eq .spec.engine "replica"}}{{$main := .spec.checkpoints.main}}{{range $path, $sha256 := $main.files}}{{$main.checkpoint}} {{$main.revision}} {{$sha256}} {{$path}}{{"\n"}}{{end}}{{end}}{{end}}' |
+kubectl -n lemonade get l8smodel -o go-template='{{range .items}}{{if eq .spec.engine "Replica"}}{{range .spec.checkpoints}}{{if eq .role "main"}}{{$main := .}}{{range $path, $sha256 := .files}}{{$main.checkpoint}} {{$main.revision}} {{$sha256}} {{$path}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}{{end}}' |
   while read -r checkpoint revision sha256 path; do
     repo=${checkpoint%%:*}
     file=$dir/.cache/huggingface/hub/models--${repo//\//--}/snapshots/$revision/$path

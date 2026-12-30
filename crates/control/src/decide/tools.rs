@@ -28,11 +28,8 @@ const AGENTGATEWAY_PORT: u16 = 3000;
 
 impl Control {
     /// The tool's `Ready` condition, as (type, status, reason, message).
-    pub(crate) fn tool_conditions(
-        &self,
-        tool: &Tool,
-    ) -> (&'static str, bool, &'static str, String) {
-        let service = &tool.spec.server.service.name;
+    pub(crate) fn tool_conditions(&self, tool: &Tool) -> (&'static str, bool, &'static str, String) {
+        let service = &tool.spec.server.service_name;
         let slices = self.slices(service);
         let any_ready = slices
             .iter()
@@ -60,10 +57,9 @@ impl Control {
     /// clearance, as for listing models. Returns the label.
     pub fn check_tools(&self, key: &KeyHash, trace_id: TraceId) -> Result<Label, ErrorReply> {
         let holder = self.holder(key)?;
-        policy::within_clearance(&holder.label, &Label::new(&holder.user.spec.clearance))
-            .inspect_err(|denial| {
-                Audit::of("tools_listed", &holder, trace_id).write(Err(denial));
-            })?;
+        policy::within_clearance(&holder.label, &Label::new(&holder.user.spec.clearance)).inspect_err(|denial| {
+            Audit::of("tools_listed", &holder, trace_id).write(Err(denial));
+        })?;
         Ok(holder.label)
     }
 
@@ -86,21 +82,17 @@ impl Control {
             ..Audit::of("tool_call", &holder, trace_id)
         };
         let decided =
-            policy::within_clearance(&holder.label, &Label::new(&holder.user.spec.clearance))
-                .and_then(|()| {
-                    let found = self
-                        .get(&self.inner.stores.tools, tool.as_str())
-                        .filter(|t| {
-                            t.metadata.deletion_timestamp.is_none()
-                                && t.spec.tools.iter().any(|t| t.name == name)
-                        })
-                        .ok_or(Denial::UnknownTool)?;
-                    policy::tool_receives(
-                        &holder.label,
-                        &Label::new(&found.spec.approved_for),
-                        found.spec.capabilities.internet,
-                    )
-                });
+            policy::within_clearance(&holder.label, &Label::new(&holder.user.spec.clearance)).and_then(|()| {
+                let found = self
+                    .get(&self.inner.stores.tools, tool.as_str())
+                    .filter(|t| t.metadata.deletion_timestamp.is_none() && t.spec.tools.iter().any(|t| t.name == name))
+                    .ok_or(Denial::UnknownTool)?;
+                policy::tool_receives(
+                    &holder.label,
+                    &Label::new(&found.spec.approved_for),
+                    found.spec.capabilities.internet,
+                )
+            });
         match decided {
             Ok(()) => {
                 audit.write(Ok(()));
@@ -115,13 +107,7 @@ impl Control {
 
     /// Records that `key`'s `call`, decided, was refused with `code` for the key's calls running,
     /// naming it as its decision did.
-    pub fn refused_tool_call(
-        &self,
-        key: &KeyHash,
-        trace_id: TraceId,
-        call: ToolCall<'_>,
-        code: &'static str,
-    ) {
+    pub fn refused_tool_call(&self, key: &KeyHash, trace_id: TraceId, call: ToolCall<'_>, code: &'static str) {
         if let Ok(holder) = self.holder(key) {
             Audit {
                 mcp_session: call.mcp_session,
@@ -159,7 +145,7 @@ impl Control {
                 "name": name,
                 "mcp": {"host": format!(
                     "http://{}.{namespace}.svc.{cluster_domain}.:{}{}",
-                    server.service.name, server.port, server.path
+                    server.service_name, server.port, server.path
                 )},
             }));
             let approved = Label::new(&tool.spec.approved_for);
@@ -195,7 +181,8 @@ impl Control {
                 .flat_map(|tool| {
                     tool.spec.tools.iter().map(move |t| {
                         let listed = format!("{}_{}", tool.name_any(), t.name);
-                        let entry = json!({"name": listed, "description": t.description, "inputSchema": t.input_schema});
+                        let entry =
+                            json!({"name": listed, "description": t.description, "inputSchema": t.input_schema});
                         (listed, entry)
                     })
                 })
@@ -208,10 +195,7 @@ impl Control {
                     let entry = entries.fold(last.to_string(), |rest, (name, entry)| {
                         format!("t.name == {} ? {entry} : {rest}", json!(name))
                     });
-                    format!(
-                        "mcp.result.tools.filter(t, t.name in {}).map(t, {entry})",
-                        json!(names)
-                    )
+                    format!("mcp.result.tools.filter(t, t.name in {}).map(t, {entry})", json!(names))
                 },
             );
             // A server's instructions reach the model as its own, so none passes.
@@ -312,7 +296,7 @@ mod tests {
                 },
                 spec: SessionSpec {
                     label: label.iter().map(|t| (*t).to_owned()).collect(),
-                    expires_at: Time(Timestamp::now() + SignedDuration::from_mins(30)),
+                    expiration_time: Time(Timestamp::now() + SignedDuration::from_mins(30)),
                     class: crate::crd::Class::default(),
                 },
             };
@@ -337,10 +321,10 @@ mod tests {
         serde_json::from_value(json!({
             "metadata": meta(name),
             "spec": {
-                "server": {"service": {"name": name}, "port": 8080},
+                "server": {"serviceName": name, "port": 8080},
                 "capabilities": {"internet": internet},
                 "approvedFor": approved_for,
-                "isolation": "perCall",
+                "isolation": "PerCall",
                 "tools": [{"name": "run", "description": "Runs code.", "inputSchema": {"type": "object", "properties": {"code": {"type": "string"}}, "required": ["code"]}}],
             },
         }))
@@ -363,22 +347,14 @@ mod tests {
     #[tokio::test]
     async fn a_tool_serves_a_session_whose_every_tag_it_is_approved_for() {
         let mut world = world(&[&[], &["finance"], &["finance", "legal"]]);
-        world.tools.apply_watcher_event(&watcher::Event::Apply(tool(
-            "runner",
-            &["finance"],
-            false,
-        )));
+        world
+            .tools
+            .apply_watcher_event(&watcher::Event::Apply(tool("runner", &["finance"], false)));
 
         assert_eq!(denial(&world.control, 0, "runner"), None);
         assert_eq!(denial(&world.control, 1, "runner"), None);
-        assert_eq!(
-            denial(&world.control, 2, "runner"),
-            Some(Denial::ToolServesOtherLabel)
-        );
-        assert_eq!(
-            denial(&world.control, 1, "absent"),
-            Some(Denial::UnknownTool)
-        );
+        assert_eq!(denial(&world.control, 2, "runner"), Some(Denial::ToolServesOtherLabel));
+        assert_eq!(denial(&world.control, 1, "absent"), Some(Denial::UnknownTool));
     }
 
     #[tokio::test]
@@ -424,13 +400,11 @@ mod tests {
         let mut world = world(&[&[]]);
         let mut fetch = tool("fetch", &[], true);
         fetch.spec.isolation = crate::crd::Isolation::PerLabel;
-        world
-            .tools
-            .apply_watcher_event(&watcher::Event::Apply(fetch));
+        world.tools.apply_watcher_event(&watcher::Event::Apply(fetch));
         assert_eq!(denial(&world.control, 0, "fetch"), None);
         assert_eq!(
-            world.control.tools_config("cluster.local")["binds"][0]["listeners"][0]["routes"][0]["backends"]
-                [0]["mcp"]["targets"][0]["name"],
+            world.control.tools_config("cluster.local")["binds"][0]["listeners"][0]["routes"][0]["backends"][0]["mcp"]
+                ["targets"][0]["name"],
             "fetch"
         );
     }
@@ -446,12 +420,10 @@ mod tests {
         }]))
         .unwrap();
         for tool in [fetch, tool("runner", &[], false)] {
-            world
-                .tools
-                .apply_watcher_event(&watcher::Event::Apply(tool));
+            world.tools.apply_watcher_event(&watcher::Event::Apply(tool));
         }
-        let policies = &world.control.tools_config("cluster.local")["binds"][0]["listeners"][0]["routes"]
-            [0]["policies"];
+        let policies =
+            &world.control.tools_config("cluster.local")["binds"][0]["listeners"][0]["routes"][0]["policies"];
         assert_eq!(
             policies["mcpGuardrails"],
             json!({"processors": [{
@@ -472,14 +444,9 @@ mod tests {
         let mut deleting = tool("runner", &[], false);
         deleting.metadata.deletion_timestamp = Some(Time(Timestamp::now()));
         deleting.metadata.finalizers = Some(vec!["example.com/hold".to_owned()]);
-        world
-            .tools
-            .apply_watcher_event(&watcher::Event::Apply(deleting));
+        world.tools.apply_watcher_event(&watcher::Event::Apply(deleting));
 
-        assert_eq!(
-            denial(&world.control, 0, "runner"),
-            Some(Denial::UnknownTool)
-        );
+        assert_eq!(denial(&world.control, 0, "runner"), Some(Denial::UnknownTool));
         assert_eq!(
             world.control.tools_config("cluster.local")["binds"][0]["listeners"][0]["routes"],
             json!([])
@@ -501,13 +468,9 @@ mod tests {
             }))
             .unwrap()
         };
-        world
-            .slices
-            .apply_watcher_event(&watcher::Event::Apply(slice(false)));
+        world.slices.apply_watcher_event(&watcher::Event::Apply(slice(false)));
         assert_eq!(ready(&world), "EndpointNotReady");
-        world
-            .slices
-            .apply_watcher_event(&watcher::Event::Apply(slice(true)));
+        world.slices.apply_watcher_event(&watcher::Event::Apply(slice(true)));
         assert_eq!(ready(&world), "ToolReady");
     }
 
@@ -519,9 +482,7 @@ mod tests {
             tool("search", &["finance"], true),
             tool("notes", &[], false),
         ] {
-            world
-                .tools
-                .apply_watcher_event(&watcher::Event::Apply(tool));
+            world.tools.apply_watcher_event(&watcher::Event::Apply(tool));
         }
 
         assert_eq!(

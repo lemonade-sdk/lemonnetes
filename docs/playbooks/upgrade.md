@@ -8,8 +8,23 @@ Bring a v0.1.0 install up to this release. Here's what changed, and what to do:
 - **Several hosts:** zot's default port moved from 30500 to 30050, and the chart refuses a release whose `registry.address` names 30500, since every host's `registries.yaml` pulls from it. Keep it in `upgrade.yaml`, as [Upgrade](several-hosts.md#upgrade) shows.
 - **GPU isolation:** where engines of more than one set of tags share a host with an amdgpu GPU, Lemonade's pod now starts only once amdgpu's `enforce_isolation` is 1 ([why](../security.md#threats)). Before upgrading, write `ACTION=="add|bind", SUBSYSTEM=="pci", DRIVER=="amdgpu", TEST=="enforce_isolation", TEST=="run_cleaner_shader", PROGRAM=="/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation", ATTR{enforce_isolation}="%c"` to `/etc/udev/rules.d/90-gpu-isolation.rules` on the host, and set it now with `for d in /sys/class/drm/card*/device; do [ -e "$d/run_cleaner_shader" ] && [ -e "$d/enforce_isolation" ] || continue; v=$(sed s/[0-3]/1/g "$d/enforce_isolation"); echo "$v" | sudo tee "$d/enforce_isolation"; done`.
 - **Slim image:** Lemonade's pods run Lemonnetes's slim image, except with a vLLM engine ([why](../design.md#lemonades-image)). To keep Lemonade's own, add `slim: false` to your upgrade's values.
+- **`top_k`:** the chart and Kubernetes refuse a `top_k` above 2147483647 in a model's `sampling` or `thinkingSampling`, so lower it in `upgrade.yaml`.
+- **Restarts:** the upgrade restarts every pod once, Lemonade's included, for the `app.kubernetes.io/part-of` and `managed-by` labels Kubernetes recommends on every object.
+- **Helm:** running Helm yourself takes 3.17.0 or later; `l8s` fetches its own.
+- **Saved keys:** `l8s key create` saves the key for `l8s env` and prints its path. A script that reads the key from its output adds `--print`.
+- **K3s:** `l8s install` sets up again only a K3s it installed. Over another, install with `--no-k3s`, and remove `"k3s": "adopted"` from l8s's `config.json`, which l8s no longer reads.
+- **registries.yaml:** `l8s install` refuses a host whose `/etc/rancher/k3s/registries.yaml` it didn't write. Add l8s's entries to it by hand, as the refusal says.
+- **CLI flags:** `l8s uninstall --remove-k3s` and `--restart-k3s`, `l8s join --time-server`, `l8s install --server-kind`, `--device-group` (put `deviceGroups` in `upgrade.yaml`), `l8s models catalog --recipe`, and `--quiet` go. `l8s uninstall --yes` takes `--remove-keys` too.
+- **Helm upgrades:** a plain `helm upgrade --reuse-values` from v0.1.0 is refused, naming a missing value. Upgrade with `--reset-then-reuse-values`, as `l8s install` does.
+- **Dashboards and alerts:** the gateway's `l8s_gateway_tokens_total` goes, for Lemonade's own token counters, which the gateway relays. A ModelDeployment that isn't accepted reads `Ready=False` with reason `NotAccepted`, not `NotAdmitted`.
+- **Keys:** a Session's `spec.expiresAt` is `spec.expirationTime`, so keys issued before this release stop working. Before upgrading, delete the Sessions with `kubectl delete sessions.l8s.lemonade-server.ai -A --all`, and afterwards issue new keys with `l8s key create --user <name>`. `l8s install` refuses while old Sessions exist. A namespace admin's install skips that check, so the cluster admin deletes the Sessions before applying the new definitions.
+- **Tools:** `spec.isolation` is `PerCall` or `PerLabel`, and `spec.server.service.name` is `spec.server.serviceName`. Before upgrading, delete every Tool with `kubectl delete tools.l8s.lemonade-server.ai -A --all`; the chart creates its own again, and you apply yours in the new shape. `l8s install` refuses until they're gone.
+- **Models:** `thinking` is `Optional` or `Always`, in your `models` values too, where the schema refuses `optional`. A Model's `spec.checkpoints` is a list, each entry with its `role`; values keep their map. A ModelDeployment's `spec.node`, `spec.model`, and `spec.engineService.name` are `spec.nodeName`, `spec.modelName`, and `spec.engineServiceName`. The chart creates every Model and ModelDeployment again.
+- **Monitoring:** apply deploy/monitoring again, whose kube-state-metrics reads `spec.nodeName`.
+- **The chart's Tools:** a Tool's server, capabilities, `approvedFor`, and isolation never change in place, so where `tools` values change one, `l8s install` deletes that Tool and the upgrade creates it again. With Helm alone, the chart refuses and names the `kubectl delete tool` to run first. Rolling such an upgrade back meets the same rule: l8s does it itself when Helm's rollback fails, and with Helm alone, run `kubectl delete tool <name> -n lemonade` before `helm rollback`.
+- **With Helm alone or GitOps,** run the two deletes above before upgrading the CRD chart.
 
-Then [upgrade in place](#upgrade-in-place), on Linux or Windows. Everything stays: Users, keys, the certificate apps trust, Open WebUI, Coder, and the models, and the cluster keeps its old networks.
+Then [upgrade in place](#upgrade-in-place), on Linux or Windows. Everything stays but keys: Users, the certificate apps trust, Open WebUI, Coder, and the models, and the cluster keeps its old networks. Issue each person a new key with `l8s key create --user <name>`.
 
 To move to the new networks instead, as when a computer on a VPN or Wi-Fi gets an address in 10.42.0.0/16 or 10.43.0.0/16 and loses its replies from the host, reinstall: `l8s uninstall` removes K3s with everything it stored, keys, models, and Open WebUI's chats included, then install as the [Quickstart](quickstart.md) does. People need new keys, and their apps the new certificate.
 
@@ -51,18 +66,24 @@ Rename them in each app's settings too. A model you declared with its own pins k
 
 ## Upgrade in place
 
-In the folder with v0.1.0's `l8s`, download the new one over it, and upgrade with `upgrade.yaml`, keeping the install's other settings:
+In the folder with v0.1.0's `l8s`, download the new one over it, delete the Sessions and Tools it can't read, and upgrade with `upgrade.yaml`, keeping the install's other settings. Then issue each person a new key, as for alice here, and drop an `L8S_KEY` that holds the old one, since `l8s env` prefers it to a saved key:
 
 ```bash
 curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64 && chmod +x l8s
+kubectl delete sessions.l8s.lemonade-server.ai,tools.l8s.lemonade-server.ai -A --all
 ./l8s install --values upgrade.yaml --allow-removal
+./l8s key create --user alice
+unset L8S_KEY
 ```
 
 ```powershell
 curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
 New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\l8s" | Out-Null
 Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force
+kubectl delete sessions.l8s.lemonade-server.ai,tools.l8s.lemonade-server.ai -A --all
 .\l8s.exe install --values upgrade.yaml --allow-removal
+.\l8s.exe key create --user alice
+Remove-Item Env:L8S_KEY -ErrorAction SilentlyContinue
 ```
 
 On Windows, l8s now keeps its settings in `%LOCALAPPDATA%\l8s`, not `%APPDATA%\l8s`, so the `New-Item` and `Move-Item` lines move v0.1.0-alpha's there first.

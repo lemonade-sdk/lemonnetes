@@ -31,11 +31,7 @@ const STREAMED: &str = r#"{"model": "Qwen3-0.6B", "input": "hi", "messages": [],
 type Call = JoinHandle<Result<Response<Body>, Infallible>>;
 
 /// Sends `request` through `gateway`, and returns the call and the request as `engine` took it.
-async fn through(
-    gateway: &Arc<Gateway>,
-    engine: &Engine,
-    request: Request<Full<Bytes>>,
-) -> (Call, Sent) {
+async fn through(gateway: &Arc<Gateway>, engine: &Engine, request: Request<Full<Bytes>>) -> (Call, Sent) {
     let call = tokio::spawn(gateway.clone().handle(request));
     (call, engine.take().await)
 }
@@ -158,10 +154,9 @@ fn an_answer_ending_after_its_keys_close_is_withheld_unless_sent_and_audited_as_
 async fn an_answer_the_gateway_cant_read_to_strip_ends_as_an_engine_failure_never_relayed() {
     let (world, engine) = World::alice();
     let gateway = world.gateway(config());
-    let duplicated = r#"{"model":"x","model":"y","choices":[],"timings":{"cache_n":2092,"prompt_n":1,"prompt_ms":17.0}}"#;
-    let events = format!(
-        "data: {{\"model\":\"x\",\"choices\":[]}}\n\ndata: {duplicated}\n\ndata: [DONE]\n\n"
-    );
+    let duplicated =
+        r#"{"model":"x","model":"y","choices":[],"timings":{"cache_n":2092,"prompt_n":1,"prompt_ms":17.0}}"#;
+    let events = format!("data: {{\"model\":\"x\",\"choices\":[]}}\n\ndata: {duplicated}\n\ndata: [DONE]\n\n");
     // Longer than the largest JSON answer, as audio may be.
     let long = "x".repeat(MAX_ANSWER + 1);
     for (path, body, media, answer, refused) in [
@@ -246,10 +241,7 @@ fn an_engine_that_fails_a_request_gets_the_gateways_own_refusal_and_ends_it_as_f
             assert_eq!(typed, "application/json", "{code}");
             let retries = response.headers().contains_key(RETRY_AFTER);
             assert_eq!(retries, status == 503, "{status}");
-            let fails_again = response
-                .headers()
-                .get(SHOULD_RETRY)
-                .map(|v| v.to_str().unwrap());
+            let fails_again = response.headers().get(SHOULD_RETRY).map(|v| v.to_str().unwrap());
             let misconfigured = code == "engine_misconfigured";
             assert_eq!(fails_again, misconfigured.then_some("false"), "{code}");
             let body = response.into_body().collect().await.unwrap().to_bytes();
@@ -269,9 +261,7 @@ fn an_engine_that_fails_a_request_gets_the_gateways_own_refusal_and_ends_it_as_f
     let actions: Vec<&Value> = audits.iter().map(|l| &l["fields"]["l8s.action"]).collect();
     let each = ["request_opened", "granted", "request_failed"];
     assert_eq!(actions, each.repeat(failures.len()), "{log}");
-    let forbids = audits
-        .iter()
-        .any(|l| l["fields"]["l8s.decision"] == "forbid");
+    let forbids = audits.iter().any(|l| l["fields"]["l8s.decision"] == "forbid");
     assert!(!forbids, "{log}");
 }
 
@@ -389,15 +379,12 @@ async fn a_messages_stream_with_its_length_set_goes_on_unsized_with_its_pings() 
 async fn every_streamed_answer_names_only_the_model_the_client_asked_for() {
     let (world, engine) = World::alice();
     let gateway = world.gateway(config());
-    let gguf = "/var/lib/lemonade/.cache/huggingface/hub/models--unsloth--Qwen3-0.6B-GGUF/snapshots/1/Qwen3-0.6B-Q4_0.gguf";
+    let gguf =
+        "/var/lib/lemonade/.cache/huggingface/hub/models--unsloth--Qwen3-0.6B-GGUF/snapshots/1/Qwen3-0.6B-Q4_0.gguf";
     let chat = "data: {\"object\":\"chat.completion.chunk\",\"model\":\"GGUF\",\"system_fingerprint\":\"b1-abc\",\"choices\":[{\"delta\":{\"content\":\"42\"}}]}\n\ndata: [DONE]\n\n";
     let message = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"user.engine-finance\",\"content\":[]}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
     let response = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"GGUF\",\"output\":[]}}\n\ndata: [DONE]\n\n";
-    for (path, answer) in [
-        (CHATS, chat),
-        ("/v1/messages", message),
-        ("/v1/responses", response),
-    ] {
+    for (path, answer) in [(CHATS, chat), ("/v1/messages", message), ("/v1/responses", response)] {
         let answer = answer.replace("GGUF", gguf);
         let (call, mut sent) = through(&gateway, &engine, post(path, KEY, STREAMED)).await;
         // Split inside the model's name, as an engine's writes may be.
@@ -454,13 +441,7 @@ async fn a_messages_request_keyed_by_x_api_key_reaches_its_engine_as_it_came() {
         .collect();
     assert_eq!(
         headers.keys().map(String::as_str).collect::<Vec<_>>(),
-        [
-            "accept",
-            "authorization",
-            "content-length",
-            "content-type",
-            "host"
-        ],
+        ["accept", "authorization", "content-length", "content-type", "host"],
         "{head}"
     );
     assert_eq!(headers["authorization"], "Bearer lemonade-key");
@@ -504,8 +485,7 @@ async fn the_other_engines_routes_reach_the_engine_and_answer_as_it_does() {
     let gateway = world.gateway(config());
     let form = "--b0\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nQwen3-0.6B\r\n--b0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"speech.wav\"\r\n\r\nRIFF\r\n--b0--\r\n";
     let formed: &[u8] = b"--b0\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nuser.engine-finance\r\n--b0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\nContent-Type: application/octet-stream\r\n\r\nRIFF\r\n--b0--\r\n";
-    let transcript: &[u8] =
-        br#"{"model": "user.engine-finance", "text": "a transcript that reads as JSON"}"#;
+    let transcript: &[u8] = br#"{"model": "user.engine-finance", "text": "a transcript that reads as JSON"}"#;
     // Bytes that read as JSON, past the largest JSON answer.
     let mut audio = b"\x00\x01\xff{\"model\"".to_vec();
     audio.resize(MAX_ANSWER + (1 << 20), 7);
@@ -571,11 +551,7 @@ async fn the_other_engines_routes_reach_the_engine_and_answer_as_it_does() {
         let body = response.into_body().collect().await.unwrap().to_bytes();
         assert!(body == given, "{path}: {} bytes", body.len());
         let ended = world.control.fail_request(&key, id as u64, None);
-        assert_eq!(
-            ended.unwrap_err().denial,
-            denied,
-            "{path}: completed at its end"
-        );
+        assert_eq!(ended.unwrap_err().denial, denied, "{path}: completed at its end");
     }
 }
 
@@ -652,9 +628,7 @@ async fn an_engines_slot_comes_back_once_its_engine_ends_and_at_most_its_tail_wa
 /// The requests engine-finance runs.
 fn running(gateway: &Gateway) -> usize {
     let loads = gateway.queue.loads();
-    loads
-        .get("engine-finance")
-        .map_or(0, |(running, _)| *running)
+    loads.get("engine-finance").map_or(0, |(running, _)| *running)
 }
 
 /// Waits up to 5 s for all of engine-finance's slots to come back.
@@ -673,7 +647,8 @@ fn a_streamed_answer_that_errs_or_ends_short_reaches_its_client_as_sent_and_ends
     // As Lemonade ends a stream when it stops, its watchdog resets, or llama-server refuses it.
     let stopped = "data: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\ndata: {\"error\":{\"code\":503,\"message\":\"server is shutting down\",\"type\":\"unavailable_error\"}}\n\ndata: [DONE]\n\n";
     let unsupported = "data: {\"error\":{\"code\":400,\"message\":\"unsupported content[].type\",\"status_code\":400,\"type\":\"invalid_request_error\"}}\n\n";
-    let failed = "data: {\"error\":{\"code\":500,\"message\":\"failed\",\"type\":\"server_error\"}}\n\ndata: [DONE]\n\n";
+    let failed =
+        "data: {\"error\":{\"code\":500,\"message\":\"failed\",\"type\":\"server_error\"}}\n\ndata: [DONE]\n\n";
     let unresponsive = "event: error\ndata: {\"error\":{\"message\":\"llama-server was unresponsive\",\"type\":\"api_error\"},\"type\":\"error\"}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
     let shutting_down = "event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"server is shutting down\"}\n\ndata: [DONE]\n\n";
     let response_failed = "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"failed\"}}}\n\n";
@@ -683,7 +658,8 @@ fn a_streamed_answer_that_errs_or_ends_short_reaches_its_client_as_sent_and_ends
     // And as an engine ends one cleanly before its last event.
     let chat_delta = "data: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\n";
     let messages_delta = "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"4\"}}\n\n";
-    let responses_delta = "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"4\"}\n\n";
+    let responses_delta =
+        "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"4\"}\n\n";
     let answers = [
         (CHATS, 200, stopped, Some("unavailable_error")),
         (CHATS, 200, unsupported, Some("invalid_request_error")),
@@ -705,8 +681,7 @@ fn a_streamed_answer_that_errs_or_ends_short_reaches_its_client_as_sent_and_ends
             let response = call.await.unwrap().unwrap();
             assert_eq!(response.status(), status, "{path}");
             let (given, cut) = read(response.into_body()).await;
-            let given =
-                String::from_utf8_lossy(&given).replace(std::str::from_utf8(PING).unwrap(), "");
+            let given = String::from_utf8_lossy(&given).replace(std::str::from_utf8(PING).unwrap(), "");
             assert_eq!(given, answer, "{path}");
             assert_eq!(cut, kind.is_none(), "{path}: cut, though {answer}");
         }
@@ -714,12 +689,7 @@ fn a_streamed_answer_that_errs_or_ends_short_reaches_its_client_as_sent_and_ends
     let ended: Vec<(Value, Value)> = log
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .map(|l| {
-            (
-                l["fields"]["l8s.action"].clone(),
-                l["fields"]["error.type"].clone(),
-            )
-        })
+        .map(|l| (l["fields"]["l8s.action"].clone(), l["fields"]["error.type"].clone()))
         .filter(|(action, _)| action == "request_completed" || action == "request_failed")
         .collect();
     let expected: Vec<(Value, Value)> = answers
@@ -727,4 +697,143 @@ fn a_streamed_answer_that_errs_or_ends_short_reaches_its_client_as_sent_and_ends
         .map(|(.., kind)| (json!("request_failed"), json!(kind)))
         .collect();
     assert_eq!(ended, expected, "{log}");
+}
+
+#[tokio::test]
+async fn a_codex_namespace_tool_reaches_the_engine_flat_and_its_call_comes_back_namespaced() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
+    let tools = r#"[{"type":"namespace","name":"mcp__l8s","tools":[{"type":"function","name":"run_code","parameters":{"type":"object"}}]}]"#;
+    let call = |name: &str| {
+        format!(r#"{{"type":"function_call","id":"fc_1","call_id":"c1","name":"{name}","arguments":"{{}}"}}"#)
+    };
+    let (flat, back) = (
+        call("mcp__l8s__run_code"),
+        r#""name":"run_code","arguments":"{}","namespace":"mcp__l8s""#,
+    );
+    let json = format!(r#"{{"id":"resp_1","object":"response","model":"x","output":[{flat}]}}"#);
+    let events = format!(
+        "event: response.output_item.done\ndata: {{\"type\":\"response.output_item.done\",\"item\":{flat}}}\n\nevent: response.completed\ndata: {{\"type\":\"response.completed\",\"response\":{{\"id\":\"resp_1\",\"model\":\"x\",\"output\":[{flat}]}}}}\n\n"
+    );
+    for (stream, media, answer) in [(false, "application/json", json), (true, "text/event-stream", events)] {
+        let body = format!(r#"{{"model":"Qwen3-0.6B","input":"run it","stream":{stream},"tools":{tools}}}"#);
+        let (call, sent) = through(&gateway, &engine, post("/v1/responses", KEY, body)).await;
+        assert!(sent.text.contains(r#""name":"mcp__l8s__run_code""#), "{}", sent.text);
+        assert!(!sent.text.contains("namespace"), "{}", sent.text);
+        sent.answer(200, media, &answer).await;
+        let response = call.await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{media}");
+        let given = response.into_body().collect().await.unwrap().to_bytes();
+        let given = String::from_utf8(given.to_vec()).unwrap();
+        assert_eq!(given.matches(back).count(), if stream { 2 } else { 1 }, "{given}");
+        assert!(!given.contains("mcp__l8s__run_code"), "{given}");
+    }
+}
+
+#[tokio::test]
+async fn a_streams_namespace_names_hold_their_share_of_the_body_budget_until_it_ends() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
+    let full = gateway.body_budget.available_permits();
+    let functions: Vec<String> = (0..1000)
+        .map(|i| format!(r#"{{"type":"function","name":"run_code_{i:0>40}"}}"#))
+        .collect();
+    let tools = format!(
+        r#"[{{"type":"namespace","name":"mcp__l8s","tools":[{}]}}]"#,
+        functions.join(",")
+    );
+    let body = format!(r#"{{"model":"Qwen3-0.6B","input":"run it","stream":true,"tools":{tools}}}"#);
+    let (call, mut sent) = through(&gateway, &engine, post("/v1/responses", KEY, body)).await;
+    sent.socket
+        .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n")
+        .await
+        .unwrap();
+    let response = call.await.unwrap().unwrap();
+    let held = full - gateway.body_budget.available_permits();
+    // Each name kept three ways, so an answer's calls go back as the client named them.
+    assert!(held > 1000 * 3 * 40, "{held} bytes held while the stream runs");
+    sent.socket
+        .write_all(b"e\r\ndata: [DONE]\n\n\r\n0\r\n\r\n")
+        .await
+        .unwrap();
+    response.into_body().collect().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(
+        gateway.body_budget.available_permits(),
+        full,
+        "given back once it ended"
+    );
+}
+
+#[tokio::test]
+async fn a_queued_requests_namespace_names_count_toward_its_labels_waiting_share() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let functions: Vec<String> = (0..1000)
+        .map(|i| format!(r#"{{"type":"function","name":"run_code_{i:0>40}"}}"#))
+        .collect();
+    let tools = format!(
+        r#"[{{"type":"namespace","name":"mcp__l8s","tools":[{}]}}]"#,
+        functions.join(",")
+    );
+    let body = format!(r#"{{"model":"Qwen3-0.6B","input":"run it","tools":{tools}}}"#);
+    let (first, running) = through(&gateway, &engine, post(CHATS, KEY, CHAT)).await;
+    let waiting = tokio::spawn(gateway.clone().handle(post("/v1/responses", KEY, body.clone())));
+    waits_at(&gateway, "engine-finance").await;
+    let share = (ROOMY / crate::budget::WAITING_SHARE) as usize;
+    let held: usize = gateway
+        .waiting_shares
+        .lock()
+        .values()
+        .map(|s| share - s.available_permits())
+        .sum();
+    // The names alone, each kept three ways, past what its body takes.
+    assert!(
+        held > body.len() + 1000 * 3 * 40,
+        "{held} bytes of the label's share for a {}-byte body",
+        body.len()
+    );
+    running.json(r#"{"model": "x", "choices": []}"#).await;
+    first.await.unwrap().unwrap().into_body().collect().await.unwrap();
+    waiting.abort();
+}
+
+#[tokio::test]
+async fn a_body_its_namespaces_lengthen_holds_the_budget_for_what_it_sends() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let full = gateway.body_budget.available_permits();
+    // A long namespace name and short tool names: each tool grows by the namespace's 66 bytes.
+    let functions: Vec<String> = (0..2000)
+        .map(|i| format!(r#"{{"type":"function","name":"f{i}"}}"#))
+        .collect();
+    let namespace = "n".repeat(64);
+    let tools = format!(
+        r#"[{{"type":"namespace","name":"{namespace}","tools":[{}]}}]"#,
+        functions.join(",")
+    );
+    let body = format!(r#"{{"model":"Qwen3-0.6B","input":"run it","tools":{tools}}}"#);
+    let names = crate::fields::check(Route::Responses, body.as_bytes())
+        .unwrap()
+        .namespaced
+        .bytes();
+    let sent = 2000 * (64 + 2) + body.len();
+    let (first, running) = through(&gateway, &engine, post(CHATS, KEY, CHAT)).await;
+    let waiting = tokio::spawn(gateway.clone().handle(post("/v1/responses", KEY, body.clone())));
+    waits_at(&gateway, "engine-finance").await;
+    let held = full - gateway.body_budget.available_permits();
+    let read = body.len();
+    assert!(
+        held >= sent + names,
+        "{held} bytes held for {sent} to send and {names} of names, read {read}"
+    );
+    running.json(r#"{"model": "x", "choices": []}"#).await;
+    first.await.unwrap().unwrap().into_body().collect().await.unwrap();
+    waiting.abort();
 }

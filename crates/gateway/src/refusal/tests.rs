@@ -8,9 +8,7 @@ use super::*;
 #[test]
 fn a_refused_key_learns_where_its_fix_is_documented() {
     for denial in [
-        Denial::NoDeploymentForLabel {
-            model: "m".to_owned(),
-        },
+        Denial::NoDeploymentForLabel { model: "m".to_owned() },
         Denial::ToolServesOtherLabel,
     ] {
         let refusal = Refusal::from(ErrorReply::from(denial));
@@ -41,11 +39,7 @@ fn only_the_429s_and_503s_say_when_to_retry() {
         (StatusCode::SERVICE_UNAVAILABLE, "engine_busy", Some(1)),
         (StatusCode::TOO_MANY_REQUESTS, "user_bodies_busy", Some(1)),
         (StatusCode::SERVICE_UNAVAILABLE, "gateway_busy", Some(1)),
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            "deployment_not_ready",
-            Some(5),
-        ),
+        (StatusCode::SERVICE_UNAVAILABLE, "deployment_not_ready", Some(5)),
         (StatusCode::SERVICE_UNAVAILABLE, "node_not_ready", Some(5)),
         (StatusCode::SERVICE_UNAVAILABLE, "not_ready", Some(5)),
         (StatusCode::SERVICE_UNAVAILABLE, "unavailable", Some(5)),
@@ -112,9 +106,11 @@ fn arguments(text: &str, open: usize) -> Vec<&str> {
 /// The codes the string literals in `argument` spell, as `"engine_busy"` or the fallback of
 /// `reason.unwrap_or("denied")`.
 fn spelled(argument: &str) -> impl Iterator<Item = &str> {
-    argument.split('"').skip(1).step_by(2).filter(|word| {
-        !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-    })
+    argument
+        .split('"')
+        .skip(1)
+        .step_by(2)
+        .filter(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
 }
 
 /// Every code a call of `new` in `source` names, directly or through a closure that passes its
@@ -129,11 +125,7 @@ fn named(source: &str, new: &str) -> BTreeSet<String> {
         }
         let closure = source[..at]
             .rfind(&format!("= |{code},"))
-            .and_then(|end| {
-                source[..end]
-                    .rfind("let ")
-                    .map(|start| &source[start + 4..end])
-            })
+            .and_then(|end| source[..end].rfind("let ").map(|start| &source[start + 4..end]))
             .unwrap_or_else(|| panic!("no closure passes {code} to Refusal::new"))
             .trim();
         let call = format!("{closure}(");
@@ -154,32 +146,22 @@ fn denials() -> Vec<Denial> {
     let after = |denial: &Denial| match denial {
         Denial::UserRevoked => Some(Denial::SessionClosed),
         Denial::SessionClosed => Some(Denial::SessionExpired),
-        Denial::SessionExpired => Some(Denial::ExpiryBeyondMaximum {
-            latest: String::new(),
-        }),
+        Denial::SessionExpired => Some(Denial::ExpiryBeyondMaximum { latest: String::new() }),
         Denial::ExpiryBeyondMaximum { .. } => Some(Denial::LabelExceedsClearance {
             requested: Label::public(),
             clearance: Label::public(),
         }),
         Denial::LabelExceedsClearance { .. } => Some(Denial::UnknownDeployment),
         Denial::UnknownDeployment => Some(Denial::DeploymentServesOtherLabel),
-        Denial::DeploymentServesOtherLabel => Some(Denial::NoDeploymentForLabel {
-            model: String::new(),
-        }),
+        Denial::DeploymentServesOtherLabel => Some(Denial::NoDeploymentForLabel { model: String::new() }),
         Denial::NoDeploymentForLabel { .. } => Some(Denial::RouteNotServed {
             model: String::new(),
             route: String::new(),
             served: Vec::new(),
         }),
-        Denial::RouteNotServed { .. } => Some(Denial::DeploymentServesOtherModel {
-            model: String::new(),
-        }),
-        Denial::DeploymentServesOtherModel { .. } => Some(Denial::NodeNotReady {
-            node: String::new(),
-        }),
-        Denial::NodeNotReady { .. } => Some(Denial::NodeNotTrusted {
-            node: String::new(),
-        }),
+        Denial::RouteNotServed { .. } => Some(Denial::DeploymentServesOtherModel { model: String::new() }),
+        Denial::DeploymentServesOtherModel { .. } => Some(Denial::NodeNotReady { node: String::new() }),
+        Denial::NodeNotReady { .. } => Some(Denial::NodeNotTrusted { node: String::new() }),
         Denial::NodeNotTrusted { .. } => Some(Denial::DeploymentNotReady {
             deployment: String::new(),
         }),
@@ -199,14 +181,9 @@ fn denials() -> Vec<Denial> {
 #[test]
 fn the_troubleshooting_table_lists_every_code_the_gateway_refuses_with() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let reasons =
-        std::fs::read_to_string(root.join("crates/control/src/policy/denial.rs")).unwrap();
+    let reasons = std::fs::read_to_string(root.join("crates/control/src/policy/denial.rs")).unwrap();
     let denials = denials();
-    assert_eq!(
-        denials.len(),
-        reasons.matches("=> \"").count(),
-        "a denial is skipped"
-    );
+    assert_eq!(denials.len(), reasons.matches("=> \"").count(), "a denial is skipped");
     let mut sent: BTreeSet<String> = denials
         .into_iter()
         .map(|denial| Refusal::from(ErrorReply::from(denial)).code.to_owned())
@@ -214,11 +191,7 @@ fn the_troubleshooting_table_lists_every_code_the_gateway_refuses_with() {
     let mut sources = vec![root.join("crates/gateway/src")];
     while let Some(path) = sources.pop() {
         if path.is_dir() {
-            sources.extend(
-                std::fs::read_dir(&path)
-                    .unwrap()
-                    .map(|entry| entry.unwrap().path()),
-            );
+            sources.extend(std::fs::read_dir(&path).unwrap().map(|entry| entry.unwrap().path()));
         } else if path.extension().is_some_and(|e| e == "rs")
             && !["tests.rs", "harness.rs"].contains(&path.file_name().unwrap().to_str().unwrap())
         {
@@ -240,14 +213,8 @@ fn the_troubleshooting_table_lists_every_code_the_gateway_refuses_with() {
         .filter_map(|row| row.split('|').nth(2))
         .flat_map(|codes| codes.split('`').skip(1).step_by(2))
         .collect();
-    let missing: Vec<&String> = sent
-        .iter()
-        .filter(|c| !listed.contains(c.as_str()))
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "troubleshooting.md doesn't list {missing:?}"
-    );
+    let missing: Vec<&String> = sent.iter().filter(|c| !listed.contains(c.as_str())).collect();
+    assert!(missing.is_empty(), "troubleshooting.md doesn't list {missing:?}");
     for found in [
         "template_argument",
         "engine_timeout",

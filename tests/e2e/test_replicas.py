@@ -16,9 +16,7 @@ MODEL = "Qwen3-0.6B-Replica"
 # Long enough that an answer is still streaming while a test acts on its engine.
 LONG = {
     "model": MODEL,
-    "messages": [
-        {"role": "user", "content": "Count from 1 to 400, one number per line."}
-    ],
+    "messages": [{"role": "user", "content": "Count from 1 to 400, one number per line."}],
     "max_tokens": 600,
     # Qwen3 thinks first by default, into reasoning_content.
     "chat_template_kwargs": {"enable_thinking": False},
@@ -84,9 +82,7 @@ def streamed(gateway: Lemonade, key: str, body: dict) -> list[dict]:
     """
     request = gateway.request("/v1/chat/completions", {**body, "stream": True}, key=key)
     events = []
-    with urllib.request.urlopen(
-        request, timeout=600, context=gateway.context
-    ) as answer:
+    with urllib.request.urlopen(request, timeout=600, context=gateway.context) as answer:
         for line in answer:
             if line.startswith(b"data: "):
                 events.append(line.removeprefix(b"data: ").strip())
@@ -95,9 +91,7 @@ def streamed(gateway: Lemonade, key: str, body: dict) -> list[dict]:
 
 
 @pytest.mark.smoke
-def test_a_replica_answers_through_the_gateway_with_the_client_s_model_name(
-    gateway, key
-):
+def test_a_replica_answers_through_the_gateway_with_the_client_s_model_name(gateway, key):
     status, body, headers = gateway.call(
         "/v1/chat/completions",
         {
@@ -114,9 +108,7 @@ def test_a_replica_answers_through_the_gateway_with_the_client_s_model_name(
     assert {k.lower(): v for k, v in headers.items()}["l8s-cold-start"] == "false"
 
 
-def test_a_replica_takes_as_many_requests_at_once_as_its_slots_and_the_rest_wait(
-    gateway, key
-):
+def test_a_replica_takes_as_many_requests_at_once_as_its_slots_and_the_rest_wait(gateway, key):
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         first = pool.submit(streamed, gateway, key, LONG)
         while engine_requests("running") < 1:
@@ -125,9 +117,7 @@ def test_a_replica_takes_as_many_requests_at_once_as_its_slots_and_the_rest_wait
         second = pool.submit(streamed, gateway, key, LONG)
         deadline = time.monotonic() + 30
         while engine_requests("waiting") < 1:
-            assert time.monotonic() < deadline, (
-                "the second request never waited for the slot"
-            )
+            assert time.monotonic() < deadline, "the second request never waited for the slot"
             time.sleep(0.2)
         assert engine_requests("running") == 1
         assert first.result()
@@ -137,28 +127,20 @@ def test_a_replica_takes_as_many_requests_at_once_as_its_slots_and_the_rest_wait
 def test_a_replica_s_stream_frees_its_slot_when_its_client_leaves(gateway, key):
     request = gateway.request("/v1/chat/completions", {**LONG, "stream": True}, key=key)
     # The client reads one event and leaves; the gateway closes the replica's connection, which cancels it.
-    with urllib.request.urlopen(
-        request, timeout=600, context=gateway.context
-    ) as answer:
+    with urllib.request.urlopen(request, timeout=600, context=gateway.context) as answer:
         answer.readline()
     deadline = time.monotonic() + 5
     while engine_requests("running") > 0:
-        assert time.monotonic() < deadline, (
-            "the stream's slot stayed taken after its client left"
-        )
+        assert time.monotonic() < deadline, "the stream's slot stayed taken after its client left"
         time.sleep(0.2)
     assert streamed(gateway, key, LONG)
 
 
-def test_a_replica_s_slot_stays_taken_until_an_answer_not_streamed_ends_though_its_client_left(
-    gateway, key
-):
+def test_a_replica_s_slot_stays_taken_until_an_answer_not_streamed_ends_though_its_client_left(gateway, key):
     request = gateway.request("/v1/chat/completions", LONG, key=key)
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         # The client gives up after 3 s and leaves; a replica can't cancel an answer it isn't streaming.
-        first = pool.submit(
-            urllib.request.urlopen, request, timeout=3, context=gateway.context
-        )
+        first = pool.submit(urllib.request.urlopen, request, timeout=3, context=gateway.context)
         while engine_requests("running") < 1:
             assert not first.done(), first.result()
             time.sleep(0.2)
@@ -167,12 +149,8 @@ def test_a_replica_s_slot_stays_taken_until_an_answer_not_streamed_ends_though_i
         second = pool.submit(streamed, gateway, key, LONG)
         deadline = time.monotonic() + 30
         while engine_requests("waiting") < 1:
-            assert not second.done(), (
-                "the second request ran before the first's answer ended"
-            )
-            assert time.monotonic() < deadline, (
-                "the second request never waited for the slot"
-            )
+            assert not second.done(), "the second request ran before the first's answer ended"
+            assert time.monotonic() < deadline, "the second request never waited for the slot"
             time.sleep(0.2)
         assert second.result()
 
@@ -180,9 +158,7 @@ def test_a_replica_s_slot_stays_taken_until_an_answer_not_streamed_ends_though_i
 @pytest.mark.smoke
 def test_a_route_the_replica_doesn_t_serve_is_refused_at_once(gateway, key):
     started = time.monotonic()
-    status, body, _ = gateway.call(
-        "/v1/responses", {"model": MODEL, "input": "Say hi."}, key=key
-    )
+    status, body, _ = gateway.call("/v1/responses", {"model": MODEL, "input": "Say hi."}, key=key)
     assert time.monotonic() - started < 5
     assert status == 400, body
     assert body["error"]["code"] == "route_not_served", body
@@ -198,12 +174,7 @@ def test_an_answer_streaming_from_a_replica_ends_whole_across_its_rollout(gatewa
             time.sleep(0.2)
         kubectl("rollout", "restart", "deploy/lemonade-replica-replica")
         events = answer.result()
-    finished = [
-        c["finish_reason"]
-        for e in events
-        for c in e["choices"]
-        if c.get("finish_reason")
-    ]
+    finished = [c["finish_reason"] for e in events for c in e["choices"] if c.get("finish_reason")]
     assert finished in (["stop"], ["length"]), events[-3:]
     kubectl("rollout", "status", "deploy/lemonade-replica-replica", "--timeout=10m")
     deadline = time.monotonic() + 180

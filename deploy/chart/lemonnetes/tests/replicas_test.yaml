@@ -245,14 +245,14 @@ tests:
     asserts:
       - equal:
           path: spec.template.metadata.labels["l8s.lemonade-server.ai/version"]
-          value: "0f20ec7b"
+          value: "43d0bccf"
         template: replicas.yaml
         documentSelector:
           path: kind
           value: Deployment
       - equal:
           path: spec.selector["l8s.lemonade-server.ai/version"]
-          value: "0f20ec7b"
+          value: "43d0bccf"
         template: replicas.yaml
         documentSelector:
           path: kind
@@ -267,14 +267,14 @@ tests:
     asserts:
       - notEqual:
           path: spec.selector["l8s.lemonade-server.ai/version"]
-          value: "0f20ec7b"
+          value: "43d0bccf"
         template: replicas.yaml
         documentSelector:
           path: kind
           value: Service
       - notEqual:
           path: metadata.name
-          value: lemonade-replica-chat-0f20ec7b
+          value: lemonade-replica-chat-43d0bccf
         template: replicas.yaml
         documentSelector:
           path: kind
@@ -291,14 +291,14 @@ tests:
     asserts:
       - equal:
           path: metadata.name
-          value: lemonade-replica-chat-0f20ec7b
+          value: lemonade-replica-chat-43d0bccf
         template: replicas.yaml
         documentSelector:
           path: kind
           value: Service
       - equal:
-          path: spec.engineService.name
-          value: lemonade-replica-chat-0f20ec7b
+          path: spec.engineServiceName
+          value: lemonade-replica-chat-43d0bccf
         template: engines.yaml
         documentSelector:
           path: kind
@@ -310,18 +310,17 @@ tests:
       - equal:
           path: spec
           value:
-            node: host-1
-            model: lemonade-qwen3-0.6b-replica-f75d0497
+            nodeName: host-1
+            modelName: lemonade-qwen3-0.6b-replica-4a3bf637
             trustedFor: [finance]
-            engineService:
-              name: lemonade-replica-chat-0f20ec7b
+            engineServiceName: lemonade-replica-chat-43d0bccf
             slots: 1
         documentSelector:
           path: kind
           value: ModelDeployment
       - equal:
           path: spec.engine
-          value: replica
+          value: Replica
         documentSelector:
           path: kind
           value: Model
@@ -344,8 +343,8 @@ tests:
           path: spec.trustedFor
           value: []
       - equal:
-          path: spec.engineService.name
-          value: lemonade-replica-qwen3-0-6b-replica-9541c1-92672595
+          path: spec.engineServiceName
+          value: lemonade-replica-qwen3-0-6b-replica-9541c1-3a117a31
 
   - it: lets only the gateway reach a replica, and a replica reach nothing
     template: networkpolicy.yaml
@@ -422,4 +421,4 @@ tests:
     asserts:
       - notEqual:
           path: spec.template.metadata.labels["l8s.lemonade-server.ai/version"]
-          value: "0f20ec7b"
+          value: "43d0bccf"

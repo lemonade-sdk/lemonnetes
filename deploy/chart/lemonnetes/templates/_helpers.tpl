@@ -190,14 +190,20 @@ memory, 4,096. With hostKinds, l8s.lemonades sets it on each host, from the host
 
 {{- define "l8s.selectorLabels" -}}
 app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: lemonade
+app.kubernetes.io/instance: {{ (index . 0).Release.Name }}
+app.kubernetes.io/component: {{ index . 1 }}
 {{- end }}
 
-{{- define "l8s.replicaSelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: replica
+{{- /* Without the chart's version, so a chart release alone restarts no pod. */}}
+{{- define "l8s.podLabels" -}}
+{{ include "l8s.selectorLabels" . }}
+app.kubernetes.io/part-of: l8s
+app.kubernetes.io/managed-by: {{ (index . 0).Release.Service }}
+{{- end }}
+
+{{- define "l8s.labels" -}}
+{{ include "l8s.selectorLabels" . }}
+{{ include "l8s.chartLabels" (index . 0) }}
 {{- end }}
 
 {{- define "l8s.chartLabels" -}}
@@ -207,31 +213,31 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 helm.sh/chart: {{ .Chart.Name }}-{{ .Chart.Version | replace "+" "_" }}
 {{- end }}
 
-{{- define "l8s.labels" -}}
-{{ include "l8s.selectorLabels" . }}
-{{ include "l8s.chartLabels" . }}
-{{- end }}
-
 {{- /* The image a Lemonade pod with these engines runs, or a Job, given every engine: slimImage with slim,
 but image for an engine of vLLM, whose Triton compiles at runtime, which slimImage has no compiler for, and without
 the gateway, whose clients reach every declared model, for any vLLM model; and in a release of replicas, which runs
 no Lemonade, image, for helm test's pod alone. */}}
+{{- /* Whether a pod serves vLLM: one of its engines, `index . 1`, serves a vllm model, or without the gateway, which
+serves every model, values declare one. */}}
+{{- define "l8s.servesVllm" -}}
+{{- $root := index . 0 }}
+{{- $recipes := dict }}
+{{- range include "l8s.models" $root | fromJsonArray }}
+{{- $_ := set $recipes .name .recipe }}
+{{- if and (not $root.Values.gateway.enabled) (eq .recipe "vllm") }}true{{ end }}
+{{- end }}
+{{- range index . 1 }}
+{{- if eq (get $recipes .model) "vllm" }}true{{ end }}
+{{- end }}
+{{- end }}
+
 {{- define "l8s.lemonadeImage" -}}
 {{- $root := index . 0 }}
 {{- $image := $root.Values.image }}
 {{- if and $root.Values.slim (not (include "l8s.replicaRelease" $root)) }}
 {{- $image = required "set slimImage: a released chart pins it, and a chart from the repository needs one built from deploy/lemonade; or set slim=false to run image" $root.Values.slimImage }}
-{{- $recipes := dict }}
-{{- range include "l8s.models" $root | fromJsonArray }}
-{{- $_ := set $recipes .name .recipe }}
-{{- if and (not $root.Values.gateway.enabled) (eq .recipe "vllm") }}
+{{- if include "l8s.servesVllm" . }}
 {{- $image = $root.Values.image }}
-{{- end }}
-{{- end }}
-{{- range index . 1 }}
-{{- if eq (get $recipes .model) "vllm" }}
-{{- $image = $root.Values.image }}
-{{- end }}
 {{- end }}
 {{- end }}
 {{- $image }}
@@ -291,16 +297,16 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- $lemonades = append $lemonades (dict "name" .Release.Name "node" $node "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "backend" .Values.backend "gpuMemoryMiB" (.Values.gpuMemoryMiB | default 0) "engines" $engines) }}
 {{- else }}
 {{- include "l8s.zotOnServer" . }}
-{{- /* Helm installs crds/ only on a first install, and an older definition would drop spec.hostKind, the field control's trust check reads. */}}
+{{- /* Helm installs crds/ only on a first install, and an older definition would drop spec.nodeName and spec.hostKind, which control reads. */}}
 {{- with lookup "apiextensions.k8s.io/v1" "CustomResourceDefinition" "" "modeldeployments.l8s.lemonade-server.ai" }}
 {{- $current := false }}
 {{- range .spec.versions }}
-{{- if and (eq .name "v1alpha1") (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" dict .) "hostKind") }}
+{{- if and (eq .name "v1alpha1") (hasKey (dig "schema" "openAPIV3Schema" "properties" "spec" "properties" dict .) "nodeName") }}
 {{- $current = true }}
 {{- end }}
 {{- end }}
 {{- if not $current }}
-{{- fail (printf "this cluster's ModelDeployment CRD predates hostKinds and would drop spec.hostKind: first run helm show crds <this chart> --version %s | kubectl apply --server-side --force-conflicts --field-manager=helm -f -" $.Chart.Version) }}
+{{- fail (printf "this cluster's ModelDeployment CRD is older than this chart's and would drop its fields: first run helm show crds <this chart> --version %s | kubectl apply --server-side --force-conflicts --field-manager=helm -f -" $.Chart.Version) }}
 {{- end }}
 {{- end }}
 {{- $settings := .Values.settings | default dict }}
@@ -642,12 +648,6 @@ but not to their own Lemonade, the registry, or any Service. */}}
       protocol: TCP
 {{- end }}
 
-{{- define "l8s.downloadSelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: download
-{{- end }}
-
 {{- /* Whether an install downloads before Helm makes the release's resources, so Helm 4's --wait sees the engines serve: on
 one host, with Helm 4, whose server-side apply takes over the volume the volume Job makes first. Helm 3 creates each
 resource, and fails on one a hook made; with hostKinds, the download pushes to the registry the install makes. */}}
@@ -657,12 +657,6 @@ resource, and fails on one a hook made; with hostKinds, the download pushes to t
 
 {{- define "l8s.downloadHooks" -}}
 {{- ternary "pre-install,pre-upgrade,pre-rollback" "post-install,pre-upgrade,pre-rollback" (eq (include "l8s.downloadsFirst" .) "true") }}
-{{- end }}
-
-{{- define "l8s.scaleSelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: scale
 {{- end }}
 
 {{- /* Egress to the API server: its addresses and ports from values, or else from the default
@@ -740,17 +734,6 @@ change the builds, models, or record the next Job and the next start use. */}}
   mountPath: /tmp
 {{- end }}
 
-{{- define "l8s.gatewaySelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: gateway
-{{- end }}
-
-{{- define "l8s.gatewayLabels" -}}
-{{ include "l8s.gatewaySelectorLabels" . }}
-{{ include "l8s.chartLabels" . }}
-{{- end }}
-
 {{- /* A Model's source, checkpoints, and approvals can't change, nor can any of a ModelDeployment,
 whose Service is the release's, so their names carry a hash of the rest: changing one in values makes
 new objects in place of the old, and no live object changes its label. */}}
@@ -760,9 +743,10 @@ new objects in place of the old, and no live object changes its label. */}}
 {{- $fixed := "" }}
 {{- range include "l8s.models" $root | fromJsonArray }}
 {{- if eq .name $name }}
-{{- $object := dict "name" $name "source" (.source | default "huggingface") "checkpoints" .checkpoints "approvedFor" (include "l8s.approvedFor" (list $root $name) | fromJsonArray) }}
+{{- /* checkpointsAs renames a Model whose checkpoints were a map, which can't become a list in place. */}}
+{{- $object := dict "name" $name "source" (.source | default "huggingface") "checkpoints" .checkpoints "checkpointsAs" "list" "approvedFor" (include "l8s.approvedFor" (list $root $name) | fromJsonArray) }}
 {{- if .replica }}
-{{- $_ := set $object "engine" "replica" }}
+{{- $_ := set $object "engine" "Replica" }}
 {{- end }}
 {{- $fixed = toJson $object }}
 {{- end }}
@@ -797,7 +781,7 @@ otherwise every tag its engines serve. */}}
 {{- define "l8s.deploymentSpec" -}}
 {{- $root := index . 0 }}
 {{- $engine := index . 1 }}
-{{- $spec := dict "node" $engine.node "model" (include "l8s.modelObject" (list $root $engine.model)) "trustedFor" ($engine.tags | default list | uniq | sortAlpha) "engineService" (dict "name" $engine.service) }}
+{{- $spec := dict "nodeName" $engine.node "modelName" (include "l8s.modelObject" (list $root $engine.model)) "trustedFor" ($engine.tags | default list | uniq | sortAlpha) "engineServiceName" $engine.service }}
 {{- with $engine.hostKind }}
 {{- $_ := set $spec "hostKind" . }}
 {{- end }}
@@ -868,8 +852,8 @@ changed engine is a new one, and Lemonade never reloads a name with other option
 {{- $batch = printf "-b %s -ub %s" $ubatch $ubatch }}
 {{- end }}
 {{- $_ := set $options "ctx_size" (mul $engine.ctxSize $root.Values.engineParallel) }}
-{{- if and $engine.thinking (ne ($model.thinking | default "") "optional") }}
-{{- fail (printf "engine %s sets thinking, but its model, %s, isn't marked thinking: optional, as a model whose chat template takes enable_thinking is" $engine.name $model.name) }}
+{{- if and $engine.thinking (ne ($model.thinking | default "") "Optional") }}
+{{- fail (printf "engine %s sets thinking, but its model, %s, isn't marked thinking: Optional, as a model whose chat template takes enable_thinking is" $engine.name $model.name) }}
 {{- end }}
 {{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" (list $model ($engine.thinking | default false))) $args $batch $flashAttention $cache $slots))) }}
 {{- end }}
@@ -1115,7 +1099,7 @@ is llama-server's default, which a request's own fields override. */}}
 {{- $thinks := index . 1 }}
 {{- if eq $model.recipe "llamacpp" }}
 {{- $args := list }}
-{{- if and (eq ($model.thinking | default "") "optional") (not $thinks) }}
+{{- if and (eq ($model.thinking | default "") "Optional") (not $thinks) }}
 {{- $args = append $args "--reasoning off" }}
 {{- end }}
 {{- $flags := dict "temperature" "--temp" "top_p" "--top-p" "top_k" "--top-k" "min_p" "--min-p" "presence_penalty" "--presence-penalty" }}
@@ -1316,31 +1300,9 @@ Otherwise empty. */}}
 {{- end }}
 {{- end }}
 
-{{- define "l8s.agentgatewaySelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: agentgateway
-{{- end }}
-
-{{- define "l8s.agentgatewayLabels" -}}
-{{ include "l8s.agentgatewaySelectorLabels" . }}
-{{ include "l8s.chartLabels" . }}
-{{- end }}
-
 {{- /* The port agentgateway serves MCP on: control's AGENTGATEWAY_PORT, which its configuration binds. */}}
 {{- define "l8s.agentgatewayPort" -}}
 3000
-{{- end }}
-
-{{- define "l8s.codeRunnerSelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: code-runner
-{{- end }}
-
-{{- define "l8s.codeRunnerLabels" -}}
-{{ include "l8s.codeRunnerSelectorLabels" . }}
-{{ include "l8s.chartLabels" . }}
 {{- end }}
 
 {{- /* zot, on the server's Node by its name, since a host's kubelet may set its own labels,
@@ -1398,34 +1360,6 @@ sandboxes alone. */}}
 {{- fail (printf "tools.sandboxNamespace can't be %s: the code runner may exec in every pod of its namespace, which holds sandboxes alone" $namespace) }}
 {{- end }}
 {{- $namespace }}
-{{- end }}
-
-{{- define "l8s.sandboxSelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: sandbox
-{{- end }}
-
-{{- define "l8s.docsFetchSelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: docs-fetch
-{{- end }}
-
-{{- define "l8s.docsFetchLabels" -}}
-{{ include "l8s.docsFetchSelectorLabels" . }}
-{{ include "l8s.chartLabels" . }}
-{{- end }}
-
-{{- define "l8s.docsFetchProxySelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: docs-fetch-proxy
-{{- end }}
-
-{{- define "l8s.docsFetchProxyLabels" -}}
-{{ include "l8s.docsFetchProxySelectorLabels" . }}
-{{ include "l8s.chartLabels" . }}
 {{- end }}
 
 {{- /* Envoy as an HTTPS-only forward proxy: CONNECT to port 443 of a listed host, and 403 for anything else.
@@ -1690,7 +1624,9 @@ no revision since the last successful one declares. */}}
         done
         [ ! -f /tmp/pending/record.txt ] || pending=$(tr '\n' ' ' < /tmp/pending/record.txt)
       fi
-      if [ -f /tmp/committed/record.txt ]; then
+      {{- /* Only after a successful run of this chart at the revision before, so never after a rollback, which reuses an older
+      revision's render, as one to a chart without the record, whose images the record doesn't name. */}}
+      if [ -f /tmp/committed/record.txt ] && [ "$(cat /tmp/committed/revision.txt 2>/dev/null || true)" = {{ sub .Release.Revision 1 }} ]; then
         kept="$declared$(tr '\n' ' ' < /tmp/committed/record.txt) $pending "
         for prefix in l8s/models l8s/builds; do
           listed=$(oras repo ls --ca-file /etc/l8s-registry/ca.crt "$registry/$prefix") ||
@@ -1711,10 +1647,13 @@ no revision since the last successful one declares. */}}
             echo "l8s: deleted $repository from the registry, which no revision since the last that succeeded declares"
           done
         done
+      elif [ -f /tmp/committed/record.txt ]; then
+        echo "l8s: the last revision this chart recorded as successful isn't {{ sub .Release.Revision 1 }}, as after a rollback or a failed upgrade, so the registry deletes nothing this time"
       fi
       {{- /* The registry-record Job commits it once the release and every other post hook succeed, so a failed upgrade's retry still keeps what's deployed. */}}
       printf '%s\n' $declared $pending | sort -u > /tmp/record.txt
-      (cd /tmp && oras push --ca-file /etc/l8s-registry/ca.crt --username {{ $user }} --password-stdin "$record:pending" record.txt \
+      echo {{ .Release.Revision }} > /tmp/revision.txt
+      (cd /tmp && oras push --ca-file /etc/l8s-registry/ca.crt --username {{ $user }} --password-stdin "$record:pending" record.txt revision.txt \
         < /etc/l8s-registry-push/password > /dev/null) ||
         { echo "l8s: the registry didn't take the record of what it keeps, for the reason ORAS gives above"; exit 1; }
       {{- end }}
@@ -1787,8 +1726,18 @@ of that family, unless every one of its builds runs, ready, on some host, as Hel
 {{- toJson $needed }}
 {{- end }}
 
-{{- define "l8s.statusSelectorLabels" -}}
-app.kubernetes.io/name: l8s
-app.kubernetes.io/instance: {{ .Release.Name }}
-app.kubernetes.io/component: registry-status
+{{- /* Refuses an upgrade that would change the named Tool's server, capabilities, approvals, or isolation, which a
+Tool never changes in place. l8s install deletes such a Tool first, so only Helm alone meets this; only l8s's own dry
+runs set toolsReplacedByL8s. */}}
+{{- define "l8s.toolFixed" -}}
+{{- $root := index . 0 }}
+{{- $name := index . 1 }}
+{{- $fixed := index . 2 }}
+{{- with lookup "l8s.lemonade-server.ai/v1alpha1" "Tool" $root.Release.Namespace $name }}
+{{- /* approvedFor is a set, so its order is no change. */}}
+{{- $live := set (pick .spec "server" "capabilities" "isolation") "approvedFor" (.spec.approvedFor | default list | sortAlpha) }}
+{{- if and (not $root.Values.toolsReplacedByL8s) (ne (toJson $live) (toJson $fixed)) }}
+{{- fail (printf "Tool %s's server, capabilities, approvedFor, or isolation would change, which a Tool never does in place: run kubectl delete tool %s -n %s, then upgrade again; l8s install does this itself" $name $name $root.Release.Namespace) }}
+{{- end }}
+{{- end }}
 {{- end }}

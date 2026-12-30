@@ -5,7 +5,7 @@
 # The third-party notices alone: docker build --target notices --output <directory> crates
 # The image and the CLI cross-compile, so --platform linux/amd64,linux/arm64 builds both on either.
 # Rust's image for the crates' tests, as CONTRIBUTING runs them: docker build --target test -t l8s-crates-test crates
-FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e288aac99f327706f918a578 AS debian
+FROM --platform=$BUILDPLATFORM docker.io/library/rust:1.101.0-slim-trixie@sha256:80ef3a39857119e38e07dec5b547e64e0834a0454a94786fd3b4addf82d18f97 AS debian
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 # Packages come from the Debian snapshot the base image was built from, so a rebuild matches byte for byte.
 RUN echo "APT::Snapshot \"$(sed -n 's|^# http://snapshot.debian.org/archive/debian/||p' /etc/apt/sources.list.d/debian.sources)\"; Acquire::Check-Valid-Until \"false\";" \

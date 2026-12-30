@@ -79,7 +79,7 @@ async def main():
             if messages[-1]["type"] in ("result", "completion", "error"):
                 return
 asyncio.run(main())
-json.dump({"run": call(f"/runs/{run}"), "messages": messages}, sys.stdout)
+json.dump({"messages": messages}, sys.stdout)
 EOF
 jq -c '.messages[] | select(.type == "message") | {source: .data.source, type: .data.type, content: .data.content}' team.json
 ```
@@ -105,7 +105,7 @@ async def main():
             if messages[-1]["type"] in ("result", "completion", "error"):
                 return
 asyncio.run(main())
-json.dump({"run": call(f"/runs/{run}"), "messages": messages}, sys.stdout)
+json.dump({"messages": messages}, sys.stdout)
 '@
 $team = $script | kubectl -n $ns exec -i deployment/aimsb-autogenstudio-ag -c aimsb-autogenstudio -- python3 - | ConvertFrom-Json
 $team.messages | Where-Object type -eq "message" | ForEach-Object { $_.data | Select-Object source, type, content }

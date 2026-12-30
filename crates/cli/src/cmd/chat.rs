@@ -27,11 +27,7 @@ impl Gateway {
         let (url, forwarded) = app_url(settings).await?;
         let ca = match &settings.ca {
             Some(path) => std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?,
-            None => {
-                gateway_certificates(settings.client(false).await?, settings)
-                    .await?
-                    .0
-            }
+            None => gateway_certificates(settings.client(false).await?, settings).await?.0,
         };
         let url: Uri = url.parse().map_err(|e| format!("{url}: {e}"))?;
         if forwarded {
@@ -42,11 +38,7 @@ impl Gateway {
 
     /// Sends `body`, or a GET without one, to `path` under the gateway's URL, and returns its
     /// answer, refusing one that isn't a success with what the gateway said.
-    async fn send(
-        &self,
-        path: &str,
-        body: Option<&Value>,
-    ) -> Result<hyper::Response<hyper::body::Incoming>, String> {
+    async fn send(&self, path: &str, body: Option<&Value>) -> Result<hyper::Response<hyper::body::Incoming>, String> {
         let host = self.url.host().ok_or("the gateway's URL has no host")?;
         let port = self.url.port_u16().unwrap_or(443);
         // An IPv6 address, as a URL holds it in brackets.
@@ -66,18 +58,12 @@ impl Gateway {
             .map_err(|e| e.to_string())?;
         tokio::spawn(connection);
         let request = Request::builder()
-            .method(if body.is_some() {
-                Method::POST
-            } else {
-                Method::GET
-            })
+            .method(if body.is_some() { Method::POST } else { Method::GET })
             .uri(format!("{}{path}", self.url.path().trim_end_matches('/')))
             .header(HOST, self.url.authority().map_or(host, |a| a.as_str()))
             .header(AUTHORIZATION, format!("Bearer {}", self.key))
             .header(CONTENT_TYPE, "application/json")
-            .body(Full::new(Bytes::from(
-                body.map_or_else(String::new, Value::to_string),
-            )))
+            .body(Full::new(Bytes::from(body.map_or_else(String::new, Value::to_string))))
             .map_err(|e| e.to_string())?;
         let answer = sender
             .send_request(request)
@@ -87,27 +73,23 @@ impl Gateway {
             return Ok(answer);
         }
         let status = answer.status();
-        let said = answer
-            .into_body()
-            .collect()
-            .await
-            .map_err(|e| e.to_string())?;
+        let said = answer.into_body().collect().await.map_err(|e| e.to_string())?;
         Err(format!(
             "the gateway answered {status}: {}",
             String::from_utf8_lossy(&said.to_bytes()).trim()
         ))
     }
 
-    /// The models the key reaches, as the gateway lists them.
+    /// The models the key reaches, as the gateway lists them, within 10 s.
     async fn models(&self) -> Result<Vec<String>, String> {
-        let answer = self.send("/models", None).await?;
-        let listed = answer
-            .into_body()
-            .collect()
+        let listing = async {
+            let answer = self.send("/models", None).await?;
+            answer.into_body().collect().await.map_err(|e| e.to_string())
+        };
+        let listed = tokio::time::timeout(std::time::Duration::from_secs(10), listing)
             .await
-            .map_err(|e| e.to_string())?;
-        let listed: Value =
-            serde_json::from_slice(&listed.to_bytes()).map_err(|e| e.to_string())?;
+            .map_err(|_| "listing the models the key reaches: no answer in 10 s".to_owned())??;
+        let listed: Value = serde_json::from_slice(&listed.to_bytes()).map_err(|e| e.to_string())?;
         Ok(listed
             .get("data")
             .and_then(Value::as_array)
@@ -129,7 +111,9 @@ impl Events {
     fn take(&mut self, data: &[u8]) -> (String, Option<String>) {
         let mut text = String::new();
         self.pending.extend_from_slice(data);
-        while let Some(end) = self.pending.iter().position(|b| *b == b'\n') {
+        // A line ends at a carriage return, a line feed, or both; the empty line between a
+        // carriage return and its line feed is an event's end, which reads as nothing.
+        while let Some(end) = self.pending.iter().position(|b| matches!(b, b'\r' | b'\n')) {
             let line: Vec<u8> = self.pending.drain(..=end).collect();
             let Some(event) = String::from_utf8_lossy(&line)
                 .trim()
@@ -141,15 +125,9 @@ impl Events {
             if let Some(error) = event.get("error").filter(|error| !error.is_null()) {
                 let said = error.get("message").and_then(Value::as_str);
                 let said = said.map_or_else(|| error.to_string(), str::to_owned);
-                return (
-                    text,
-                    Some(format!("the model's answer ended in an error: {said}")),
-                );
+                return (text, Some(format!("the model's answer ended in an error: {said}")));
             }
-            if let Some(piece) = event
-                .pointer("/choices/0/delta/content")
-                .and_then(Value::as_str)
-            {
+            if let Some(piece) = event.pointer("/choices/0/delta/content").and_then(Value::as_str) {
                 text.push_str(piece);
             }
         }
@@ -176,16 +154,15 @@ pub async fn chat(
     let text = text.ok_or("say what to ask, such as l8s chat \"Hello\"")?;
     let model = match model {
         Some(model) => model,
-        None => gateway.models().await?.into_iter().next().ok_or(
-            "this key reaches no model yet: l8s status says which engines serve which tags",
-        )?,
+        None => gateway
+            .models()
+            .await?
+            .into_iter()
+            .next()
+            .ok_or("this key reaches no model yet: l8s status says which engines serve which tags")?,
     };
-    let body =
-        json!({"model": model, "stream": true, "messages": [{"role": "user", "content": text}]});
-    let mut answer = gateway
-        .send("/chat/completions", Some(&body))
-        .await?
-        .into_body();
+    let body = json!({"model": model, "stream": true, "messages": [{"role": "user", "content": text}]});
+    let mut answer = gateway.send("/chat/completions", Some(&body)).await?.into_body();
     let mut events = Events::default();
     while let Some(frame) = answer.frame().await {
         let frame = frame.map_err(|e| e.to_string())?;
@@ -224,11 +201,7 @@ mod tests {
             ca: include_bytes!("../../tests/fixtures/gateway.pem").to_vec(),
             key: "l8s-example".to_owned(),
         };
-        let asked = tokio::time::timeout(
-            std::time::Duration::from_secs(30),
-            gateway.send("/models", None),
-        )
-        .await;
+        let asked = tokio::time::timeout(std::time::Duration::from_secs(30), gateway.send("/models", None)).await;
         silent.abort();
         let Ok(Err(refused)) = asked else {
             panic!("reached it, or still waiting after 30 s");
@@ -237,9 +210,50 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn a_gateway_that_finishes_tls_but_never_lists_the_models_is_named_within_seconds() {
+        let made = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+        let tls = rustls::ServerConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![made.cert.der().clone()],
+                rustls_pki_types::PrivateKeyDer::Pkcs8(made.signing_key.serialize_der().into()),
+            )
+            .unwrap();
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        // Finishes each TLS handshake, then holds the connection, sending no headers.
+        let silent = tokio::spawn(async move {
+            let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
+            let mut held = Vec::new();
+            while let Ok((tcp, _)) = listener.accept().await {
+                if let Ok(stream) = acceptor.accept(tcp).await {
+                    held.push(stream);
+                }
+            }
+        });
+        let gateway = Gateway {
+            url: format!("https://127.0.0.1:{port}/v1").parse().unwrap(),
+            ca: made.cert.pem().into_bytes(),
+            key: "l8s-example".to_owned(),
+        };
+        let listed = tokio::time::timeout(std::time::Duration::from_secs(60), gateway.models()).await;
+        silent.abort();
+        let Ok(Err(refused)) = listed else {
+            panic!("listed them, or still waiting after 60 s");
+        };
+        assert!(
+            refused.starts_with("listing the models the key reaches: no answer in 10 s"),
+            "{refused}"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn a_gateway_at_an_ipv6_address_is_reached_there() {
-        let Ok(listener) = tokio::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)).await
-        else {
+        let Ok(listener) = tokio::net::TcpListener::bind((std::net::Ipv6Addr::LOCALHOST, 0)).await else {
             return;
         };
         let port = listener.local_addr().unwrap().port();
@@ -265,6 +279,13 @@ mod tests {
         let (mut printed, _) = events.take(&bytes[..split]);
         printed.push_str(&events.take(&bytes[split..]).0);
         assert_eq!(printed, "na\u{ef}ve \u{1f34b}");
+    }
+
+    #[test]
+    fn events_end_their_lines_with_a_carriage_return_alone_too() {
+        let mut events = Events::default();
+        let answer = "data: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\r\rdata: {\"choices\":[{\"delta\":{\"content\":\"2\"}}]}\r\n\r\n";
+        assert_eq!(events.take(answer.as_bytes()), ("42".to_owned(), None));
     }
 
     #[test]

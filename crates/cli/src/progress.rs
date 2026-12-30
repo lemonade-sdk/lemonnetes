@@ -32,9 +32,7 @@ pub fn answer(prompt: &str) -> Result<Option<String>, String> {
     }
     eprint!("{prompt}");
     let mut answer = String::new();
-    std::io::stdin()
-        .read_line(&mut answer)
-        .map_err(|e| e.to_string())?;
+    std::io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
     Ok(Some(answer.trim().to_owned()))
 }
 
@@ -117,10 +115,7 @@ impl Waiting {
     pub fn update(&self, reason: &str) {
         // A reason from a log or an event may hold a carriage return or a newline, which would
         // break the line a terminal redraws.
-        let reason: String = reason
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect();
+        let reason: String = reason.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
         let reason = reason.as_str();
         *lock(&self.0.seen) = Some(reason.to_owned());
         if let Shown::Lines { throttle, out } = &mut *lock(&self.0.shown) {
@@ -244,9 +239,7 @@ fn tick(inner: &Weak<Inner>) {
         let Some(inner) = inner.upgrade() else {
             return;
         };
-        let text = lock(&inner.seen)
-            .clone()
-            .unwrap_or_else(|| inner.what.clone());
+        let text = lock(&inner.seen).clone().unwrap_or_else(|| inner.what.clone());
         let mut shown = lock(&inner.shown);
         let Shown::Line {
             drawn,
@@ -296,12 +289,7 @@ impl Throttle {
 
 /// `n` bytes, to a tenth of the largest binary unit under it, such as `1.2 GiB`.
 pub fn bytes(n: u64) -> String {
-    let units = [
-        (1 << 40, "TiB"),
-        (1 << 30, "GiB"),
-        (1 << 20, "MiB"),
-        (1 << 10, "KiB"),
-    ];
+    let units = [(1 << 40, "TiB"), (1 << 30, "GiB"), (1 << 20, "MiB"), (1 << 10, "KiB")];
     match units.into_iter().find(|(size, _)| n >= *size) {
         Some((size, unit)) => {
             let tenths = (u128::from(n) * 10 + u128::from(size) / 2) / u128::from(size);
@@ -398,15 +386,10 @@ pub fn pull(log: &str) -> Option<String> {
             && let Ok(percent) = percent.parse::<u64>()
             && let Some((sizes, speed)) = rest.split_once(')')
             && let Some((done, size)) = sizes.trim_end_matches(" MB").split_once('/')
-            && let (Some(done), Some(size)) =
-                (lemonade_size(done, 1 << 20), lemonade_size(size, 1 << 20))
+            && let (Some(done), Some(size)) = (lemonade_size(done, 1 << 20), lemonade_size(size, 1 << 20))
         {
             let speed = lemonade_bytes(speed).map_or(String::new(), |s| format!(" at {}", rate(s)));
-            progress = Some(format!(
-                "{} of {} ({percent}%){speed}",
-                bytes(done),
-                bytes(size)
-            ));
+            progress = Some(format!("{} of {} ({percent}%){speed}", bytes(done), bytes(size)));
             last = None;
         } else if let Some(name) = segment.strip_prefix("Model pulled successfully: ") {
             last = Some(format!("downloaded {}", name.trim_start_matches("user.")));
@@ -421,12 +404,7 @@ pub fn pull(log: &str) -> Option<String> {
     }
     let parts: Vec<String> = [progress, file, total].into_iter().flatten().collect();
     match doing {
-        Some(doing) => Some(
-            std::iter::once(doing)
-                .chain(parts)
-                .collect::<Vec<_>>()
-                .join(", "),
-        ),
+        Some(doing) => Some(std::iter::once(doing).chain(parts).collect::<Vec<_>>().join(", ")),
         // A log's tail may start past the pull's first lines, in its percents.
         None if !parts.is_empty() => Some(format!("downloading {}", parts.join(", "))),
         None => None,
@@ -461,12 +439,7 @@ pub async fn pod_state(client: &Client, pod: &Pod) -> Option<String> {
 /// The pods of `release` in `namespace`.
 async fn release_pods(pods: &Api<Pod>, release: &str) -> Option<Vec<Pod>> {
     let selector = format!("app.kubernetes.io/name=l8s,app.kubernetes.io/instance={release}");
-    Some(
-        pods.list(&ListParams::default().labels(&selector))
-            .await
-            .ok()?
-            .items,
-    )
+    Some(pods.list(&ListParams::default().labels(&selector)).await.ok()?.items)
 }
 
 /// The names of the pods of `release` in `namespace` that have ended, such as an earlier upgrade's
@@ -500,12 +473,7 @@ pub async fn release_state(
     let listed: Vec<Pod> = release_pods(&pods, release)
         .await?
         .into_iter()
-        .filter(|pod| {
-            pod.metadata
-                .name
-                .as_ref()
-                .is_none_or(|name| !ended.contains(name))
-        })
+        .filter(|pod| pod.metadata.name.as_ref().is_none_or(|name| !ended.contains(name)))
         .collect();
     let job = |pod: &Pod| {
         let labels = pod.metadata.labels.as_ref()?;
@@ -533,9 +501,7 @@ pub async fn release_state(
             containers
                 .clone()
                 .find(|c| state(c).running.is_some())
-                .or_else(|| {
-                    containers.find(|c| state(c).terminated.is_some_and(|t| t.exit_code != 0))
-                })
+                .or_else(|| containers.find(|c| state(c).terminated.is_some_and(|t| t.exit_code != 0)))
                 .map(|c| c.name.clone())
         });
         let Some(container) = speaking else {
@@ -583,8 +549,7 @@ mod tests {
         let client = test_cluster().await;
         let namespace = "l8s-progress-test-release";
         let apply = PatchParams::apply("l8s-progress-test").force();
-        let ns: Namespace =
-            serde_json::from_value(serde_json::json!({"metadata": {"name": namespace}})).unwrap();
+        let ns: Namespace = serde_json::from_value(serde_json::json!({"metadata": {"name": namespace}})).unwrap();
         Api::<Namespace>::all(client.clone())
             .patch(namespace, &apply, &Patch::Apply(&ns))
             .await
@@ -614,9 +579,10 @@ mod tests {
         let mut said = None;
         while started.elapsed() < Duration::from_secs(90) {
             said = release_state(&client, namespace, "narrate", &BTreeSet::new()).await;
-            if said.as_deref().is_some_and(|s| {
-                s.contains("Failed to pull image") || s.contains("Back-off pulling image")
-            }) {
+            if said
+                .as_deref()
+                .is_some_and(|s| s.contains("Failed to pull image") || s.contains("Back-off pulling image"))
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
@@ -631,13 +597,7 @@ mod tests {
             .next()
             .and_then(|p| p.metadata.name)
             .unwrap();
-        let ended = release_state(
-            &client,
-            namespace,
-            "narrate",
-            &BTreeSet::from([pod.clone()]),
-        )
-        .await;
+        let ended = release_state(&client, namespace, "narrate", &BTreeSet::from([pod.clone()])).await;
         Api::<Namespace>::all(client)
             .delete(namespace, &DeleteParams::default())
             .await
@@ -716,16 +676,10 @@ mod tests {
         assert_eq!(pull(at_44), want);
         // As Lemonade writes it, each percent after a carriage return, before the chart makes them lines.
         let (lines, percents) = at_44.split_once("\n\n").unwrap();
-        assert_eq!(
-            pull(&format!("{lines}\n{}", percents.replace('\n', "\r"))),
-            want
-        );
+        assert_eq!(pull(&format!("{lines}\n{}", percents.replace('\n', "\r"))), want);
         // A log's tail that starts in the percents still says how far along.
         let tail = &at_44[at_44.find("  Progress: 43%").unwrap()..];
-        assert_eq!(
-            pull(tail),
-            said("downloading 32.8 MiB of 74.5 MiB (44%) at 3.1 MiB/s")
-        );
+        assert_eq!(pull(tail), said("downloading 32.8 MiB of 74.5 MiB (44%) at 3.1 MiB/s"));
         // The server's lines after the file say nothing of the pull's progress.
         assert!(
             pull(upto("Loading \"user_models.json\""))
@@ -742,7 +696,8 @@ mod tests {
         );
         let pulling = &failed[..failed.find("2026-12-16 17:47:22.945").unwrap()];
         assert_eq!(pull(pulling), said("downloading Missing-GGUF"));
-        let several = "Pulling model: user.Qwen3-1.7B-GGUF\nTotal: 1.0 GB, 2 files\n[1/2] Qwen3-1.7B-Q4_0.gguf (1007.8 MB)\n";
+        let several =
+            "Pulling model: user.Qwen3-1.7B-GGUF\nTotal: 1.0 GB, 2 files\n[1/2] Qwen3-1.7B-Q4_0.gguf (1007.8 MB)\n";
         assert_eq!(
             pull(several),
             said("downloading Qwen3-1.7B-GGUF, file 1 of 2, Qwen3-1.7B-Q4_0.gguf, 1.0 GiB in all")

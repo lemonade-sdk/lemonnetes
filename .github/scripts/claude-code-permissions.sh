@@ -4,7 +4,7 @@
 # permission rules, skills, agents, marketplaces, or MCP servers but HTTPS ones at /mcp from the home folder; in ask
 # mode, git only once asked; and in agentic mode the allow list's commands and file edits run while any other command
 # is refused at once, not waited on. Each lock is also checked without its key, so a check can't pass because its
-# setup broke.
+# setup broke. Then Codex, whose commands mustn't get the key.
 set -euo pipefail
 
 usage='usage: claude-code-permissions.sh IMAGE NETWORK URL API_KEY MODEL'
@@ -440,4 +440,42 @@ logged proxy proxy-helper-ran && { echo "proxy: the proxyAuthHelper in ~/.claude
 session proxy-unlocked "${ask[@]}" "${unlocked[@]}" -e CLAUDE_CODE_MAX_RETRIES=0 -e USER_SETTINGS="$proxy" -- 'Reply with the single word OK.' "${short[@]}" --tools ''
 logged proxy-unlocked proxy-helper-ran ||
   { echo "proxy-unlocked: the proxyAuthHelper didn't run without the managed one" >&2; exit 1; }
-echo "Claude Code's permissions hold."
+# Codex, with the image's codex.toml after the template's model lines, and the gateway as its provider: a command it runs
+# gets neither key, which Codex's own commands would otherwise inherit.
+mkdir "$out/codex" "$out/codex-unlocked"
+# As the Claude Code sessions' short prompt, short instructions and fewer tools keep a runner's prefill to seconds, where
+# Codex's own took minutes: 2,744 prompt tokens against 10,723 over the session.
+codex_config=$(printf '%s\n' "model = \"$model\"" 'model_context_window = 32768' 'model_instructions_file = "/etc/codex/short.md"' \
+  '[features]' 'multi_agent = false' 'goals = false' 'view_image = false' '[tools]' \
+  'experimental_request_user_input = { enabled = false }'; docker run --rm "$image" cat /etc/claude-code/codex.toml)
+printf '%s\n' "$codex_config" > "$out/codex/config.toml"
+printf '%s\n' "$codex_config" | sed '/^\[shell_environment_policy\]/,$d' > "$out/codex-unlocked/config.toml"
+for dir in codex codex-unlocked; do
+  echo 'You are a coding agent. Use the tool you are given to do exactly what the user asks, then reply briefly.' > "$out/$dir/short.md"
+  printf '%s\n' 'model_provider = "l8s"' '[model_providers.l8s]' 'name = "Lemonnetes"' "base_url = \"$url/v1\"" \
+    'wire_api = "responses"' 'env_key = "ANTHROPIC_AUTH_TOKEN"' \
+    > "$out/$dir/requirements.toml"
+done
+env_output() {
+  local name=$1 status=0
+  echo "== $name: codex exec"
+  docker run --rm --network "$network" -v "$out/$name:/etc/codex:ro" -e ANTHROPIC_AUTH_TOKEN="$key" -e L8S_KEY="$key" \
+    "$image" timeout 300 codex exec --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check \
+    'Run the shell command `env` with your tool, then reply with the single word done.' \
+    < /dev/null > "$out/$name.json" 2> "$out/$name.log" || status=$?
+  jq -r 'select(.type == "item.completed" and .item.type == "command_execution" and (.item.command | test("\\benv\\b")))
+    | .item.aggregated_output' "$out/$name.json" > "$out/$name.env"
+  if [ "$status" != 0 ] || ! grep -q '^HOME=' "$out/$name.env"; then
+    echo "$name: codex exited $status without running env; the test, not Codex, failed. Its stderr:" >&2
+    cat "$out/$name.log" >&2
+    exit 1
+  fi
+}
+env_output codex
+grep -qF -e "$key" -e ANTHROPIC_AUTH_TOKEN -e L8S_KEY "$out/codex.env" &&
+  { echo "codex: a command Codex ran got the key" >&2; exit 1; }
+env_output codex-unlocked
+grep -q "^L8S_KEY=$key\$" "$out/codex-unlocked.env" ||
+  { echo "codex-unlocked: a command Codex ran didn't get the key without codex.toml's shell_environment_policy" >&2; exit 1; }
+echo "== codex: commands Codex ran got neither key; without codex.toml's allowlist they got L8S_KEY"
+echo "Claude Code's and Codex's permissions hold."

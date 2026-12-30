@@ -84,9 +84,8 @@ pub fn joined(
 /// Whether `node` is admitted: `admitted` holds the join ID it reports and its UID, so a Node made
 /// again under its name isn't.
 fn is_admitted(node: &Node, admitted: &BTreeMap<String, Admission>) -> bool {
-    Admission::of(node).is_some_and(|admission| {
-        admitted.get(node.metadata.name.as_deref().unwrap_or_default()) == Some(&admission)
-    })
+    Admission::of(node)
+        .is_some_and(|admission| admitted.get(node.metadata.name.as_deref().unwrap_or_default()) == Some(&admission))
 }
 
 /// The Nodes that joined, reporting their hardware, with no kind and not admitted, by name.
@@ -98,11 +97,7 @@ pub fn unadmitted(nodes: &[Node], admitted: &BTreeMap<String, Admission>) -> Vec
                 .annotations
                 .as_ref()
                 .is_some_and(|a| a.contains_key(HARDWARE))
-                && !node
-                    .metadata
-                    .labels
-                    .as_ref()
-                    .is_some_and(|l| l.contains_key(HOST_KIND))
+                && !node.metadata.labels.as_ref().is_some_and(|l| l.contains_key(HOST_KIND))
                 && !is_admitted(node, admitted)
         })
         .filter_map(|node| node.metadata.name.clone())
@@ -118,9 +113,7 @@ pub fn offered(node: &Node) -> Vec<(String, u64)> {
         .and_then(|status| status.allocatable.as_ref())
         .into_iter()
         .flatten()
-        .filter(|(resource, _)| {
-            resource.as_str() == GPU_RESOURCE || resource.starts_with(&format!("{GPU_RESOURCE}-"))
-        })
+        .filter(|(resource, _)| resource.as_str() == GPU_RESOURCE || resource.starts_with(&format!("{GPU_RESOURCE}-")))
         .filter_map(|(resource, count)| Some((resource.clone(), count.0.parse::<u64>().ok()?)))
         .filter(|(_, count)| *count > 0)
         .collect()
@@ -215,8 +208,7 @@ mod tests {
             .collect()
     }
 
-    const HALO: &str =
-        r#"{"backend":"vulkan","family":"gfx1151","renderGid":992,"gpuMemoryMiB":64042}"#;
+    const HALO: &str = r#"{"backend":"vulkan","family":"gfx1151","renderGid":992,"gpuMemoryMiB":64042}"#;
 
     #[test]
     fn hosts_of_the_same_hardware_share_a_kind_named_for_its_product_or_family() {
@@ -261,8 +253,7 @@ mod tests {
             "gfx1151": {"backend": "rocm", "family": "gfx1151"},
         });
         let existing = existing.as_object().unwrap();
-        let smaller =
-            r#"{"backend":"vulkan","family":"gfx1151","renderGid":992,"gpuMemoryMiB":32768}"#;
+        let smaller = r#"{"backend":"vulkan","family":"gfx1151","renderGid":992,"gpuMemoryMiB":32768}"#;
         let nodes = [
             node("host-2", HALO, &[("amd.com/gpu", "1")], None),
             node("host-3", smaller, &[("amd.com/gpu", "1")], None),
@@ -271,8 +262,7 @@ mod tests {
         assert_eq!(found.kinds.keys().collect::<Vec<_>>(), ["gfx1151-32g"]);
         assert_eq!(
             found.labels,
-            [("host-2", "halo"), ("host-3", "gfx1151-32g")]
-                .map(|(node, kind)| (node.to_owned(), kind.to_owned()))
+            [("host-2", "halo"), ("host-3", "gfx1151-32g")].map(|(node, kind)| (node.to_owned(), kind.to_owned()))
         );
     }
 
@@ -288,10 +278,7 @@ mod tests {
         // Node was made again, under its name, reporting the join ID admitted for the one before.
         let mut admitted = admitted(&["host-4"]);
         admitted.insert("host-3".to_owned(), admission("id-host-2", "uid-host-3"));
-        admitted.insert(
-            "host-5".to_owned(),
-            admission("id-host-5", "uid-of-the-node-before"),
-        );
+        admitted.insert("host-5".to_owned(), admission("id-host-5", "uid-of-the-node-before"));
         let found = joined(&nodes, "server", &Map::new(), &admitted).unwrap();
         assert_eq!(found.labels, [("host-2".to_owned(), "gfx1151".to_owned())]);
         assert_eq!(found.unadmitted, ["host-3", "host-4", "host-5"]);

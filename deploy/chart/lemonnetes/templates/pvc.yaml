@@ -4,7 +4,7 @@ kind: PersistentVolumeClaim
 metadata:
   name: {{ .Release.Name }}-models
   labels:
-    {{- include "l8s.labels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "lemonade") | nindent 4 }}
   annotations:
     helm.sh/resource-policy: keep
     {{- /* Argo CD makes it in the download's wave: a volume that binds at its first pod never turns healthy in a wave of its own. */}}
@@ -37,8 +37,7 @@ kind: ValidatingAdmissionPolicy
 metadata:
   name: {{ $name }}-volume
   labels:
-    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "scale") | nindent 4 }}
   annotations:
     helm.sh/hook: pre-install
     helm.sh/hook-weight: "-31"
@@ -65,8 +64,7 @@ kind: ValidatingAdmissionPolicyBinding
 metadata:
   name: {{ $name }}-volume
   labels:
-    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "scale") | nindent 4 }}
   annotations:
     helm.sh/hook: pre-install
     helm.sh/hook-weight: "-30"
@@ -86,8 +84,7 @@ kind: Role
 metadata:
   name: {{ .Release.Name }}-volume
   labels:
-    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "scale") | nindent 4 }}
   annotations:
     helm.sh/hook: pre-install
     helm.sh/hook-weight: "-20"
@@ -103,8 +100,7 @@ kind: RoleBinding
 metadata:
   name: {{ .Release.Name }}-volume
   labels:
-    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "scale") | nindent 4 }}
   annotations:
     helm.sh/hook: pre-install
     helm.sh/hook-weight: "-20"
@@ -124,8 +120,7 @@ kind: Job
 metadata:
   name: {{ .Release.Name }}-volume
   labels:
-    {{- include "l8s.scaleSelectorLabels" . | nindent 4 }}
-    {{- include "l8s.chartLabels" . | nindent 4 }}
+    {{- include "l8s.labels" (list . "scale") | nindent 4 }}
   annotations:
     helm.sh/hook: pre-install
     helm.sh/hook-weight: "-10"
@@ -136,7 +131,7 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "l8s.scaleSelectorLabels" . | nindent 8 }}
+        {{- include "l8s.podLabels" (list . "scale") | nindent 8 }}
     spec:
       restartPolicy: Never
       serviceAccountName: {{ .Release.Name }}-scale

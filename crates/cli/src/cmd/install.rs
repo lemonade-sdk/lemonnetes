@@ -16,19 +16,15 @@ use crate::cluster::helm::{check_release, fetch_helm, helm, helm_output, install
 use crate::cmd::join::registry_of;
 use crate::cmd::models;
 use crate::config::{Chart, File, K3sOrigin, OPERATORS, RELEASE_VERSION, Settings};
-use crate::host::gpu::{
-    AmdGpu, GPU_ISOLATION_RULE, GpuIsolation, GpuRule, NOT_HERE, gpu_isolation_note,
-};
+use crate::host::gpu::{AmdGpu, GPU_ISOLATION_RULE, GpuIsolation, GpuRule, NOT_HERE, gpu_isolation_note};
 use crate::host::k3s::{
-    AUDIT_DAYS, CURL_RETRY_FLAGS, K3S_KUBECONFIG, K3S_SERVER, K3sHere, Panic, check_panic,
-    check_ptrace_scope, k3s_here_steps, k3s_server_flags, k3s_server_steps, kernel_before,
-    panic_unit_here, render_gid, route_source, systemd,
+    AUDIT_DAYS, CURL_RETRY_FLAGS, K3S_KUBECONFIG, K3S_SERVER, K3sHere, Panic, check_panic, check_ptrace_scope,
+    k3s_here_steps, k3s_server_flags, k3s_server_steps, kernel_before, panic_unit_here, render_gid, route_source,
+    systemd,
 };
 use crate::host::proxy::Proxy;
 use crate::host::rancher_desktop::{RANCHER_DESKTOP_CONTEXT, rancher_desktop_steps};
-use crate::host::registry::{
-    CA_CERT, REGISTRIES, REGISTRY_CA, REGISTRY_PORT, read_root, registries_steps,
-};
+use crate::host::registry::{CA_CERT, REGISTRIES, REGISTRY_CA, REGISTRY_PORT, read_root, registries_steps};
 use crate::plan::{DevicePlugin, Input, Kube, Plan, Run, Step};
 
 /// Where `--image-archive` puts the gateway's image, for K3s to import as it starts.
@@ -47,8 +43,7 @@ pub const DEVICE_PLUGIN_RELEASE: &str = "amd-gpu";
 pub const INSTALLED_BY: &str = "l8s.lemonade-server.ai/installed-by";
 /// The device plugin's chart archive at `DEVICE_PLUGIN_VERSION`, as its Helm repository's index
 /// lists it.
-const DEVICE_PLUGIN_CHART_SHA256: &str =
-    "791ada88f09b5159ad89f2c006b61079d075d020f924cafd5fe3e31712232695";
+const DEVICE_PLUGIN_CHART_SHA256: &str = "791ada88f09b5159ad89f2c006b61079d075d020f924cafd5fe3e31712232695";
 const DEVICE_PLUGIN_IMAGE_TAG: &str =
     "1.31.0.9@sha256:26212c665aab415019cfca7a7f1a5c495a306c1e1e03c88f67dfcfda8e81b6e5";
 
@@ -170,10 +165,7 @@ impl Options {
             // Hosts as they are, from their labels, as after a host is removed.
             let plan = upgrade_with(settings, RELEASE_VERSION, std::iter::empty::<String>())?;
             if self.run_plan(&plan, settings, dry_run).await? {
-                eprintln!(
-                    "l8s: upgraded {} for its hosts as they are.",
-                    settings.release
-                );
+                eprintln!("l8s: upgraded {} for its hosts as they are.", settings.release);
             }
             return Ok(());
         }
@@ -280,26 +272,14 @@ impl Options {
     /// or not.
     async fn next_steps(&self, installed: &Settings) -> String {
         let model = self.models.first().map(String::as_str);
-        let notes = helm(
-            installed,
-            ["get", "notes", &installed.release],
-            &installed.namespace,
-        );
-        next_steps(
-            Os::this(),
-            model,
-            has_gateway(installed).await,
-            &notes.to_string(),
-        )
+        let notes = helm(installed, ["get", "notes", &installed.release], &installed.namespace);
+        next_steps(Os::this(), model, has_gateway(installed).await, &notes.to_string())
     }
 
     /// The K3s server's flags, with its audit log kept `--audit-days`, else the last install's in
     /// `settings`, else 14 days, which `file` records.
     fn k3s_server_flags(&self, settings: &Settings, file: &mut File) -> Vec<String> {
-        let days = self
-            .audit_days
-            .or(settings.file.audit_days)
-            .unwrap_or(AUDIT_DAYS);
+        let days = self.audit_days.or(settings.file.audit_days).unwrap_or(AUDIT_DAYS);
         file.audit_days = Some(days);
         k3s_server_flags(self.panic, days)
     }
@@ -325,12 +305,7 @@ impl Options {
 
     /// Prints `plan`, an upgrade that leaves this host as it is, after its cluster, with `dry_run`, or
     /// else names its cluster and runs it, and says whether it ran.
-    async fn run_plan(
-        &self,
-        plan: &Plan,
-        installed: &Settings,
-        dry_run: bool,
-    ) -> Result<bool, String> {
+    async fn run_plan(&self, plan: &Plan, installed: &Settings, dry_run: bool) -> Result<bool, String> {
         if self.gpu_isolation == GpuIsolation::Off {
             return Err(format!(
                 "release {} exists, so this l8s install only upgrades it and leaves the host as it is: run l8s install --no-gpu-isolation on a release that serves one host without --values, or remove {GPU_ISOLATION_RULE} and write 0 to each GPU's enforce_isolation yourself",
@@ -394,7 +369,10 @@ fn confirm(yes: bool) -> Result<(), String> {
         return Ok(());
     }
     match crate::progress::answer("Switch now? [y/N] ")? {
-        None => Err("l8s install --several-hosts pauses requests, as it says above: pass --yes to switch without asking".to_owned()),
+        None => Err(
+            "l8s install --several-hosts pauses requests, as it says above: pass --yes to switch without asking"
+                .to_owned(),
+        ),
         Some(answer) if matches!(answer.as_str(), "y" | "Y" | "yes") => Ok(()),
         Some(_) => Err("not switched".to_owned()),
     }
@@ -404,13 +382,8 @@ impl Host {
     /// This host, checked for what the install needs, with its GPU memory from `sysfs`.
     pub fn this(options: &Options, sysfs: &Path) -> Result<Self, String> {
         let os = Os::this();
-        let variable = if os == Os::Windows {
-            "USERNAME"
-        } else {
-            "USER"
-        };
-        let login = std::env::var(variable)
-            .map_err(|_| format!("can't tell who you are: set {variable}"))?;
+        let variable = if os == Os::Windows { "USERNAME" } else { "USER" };
+        let login = std::env::var(variable).map_err(|_| format!("can't tell who you are: set {variable}"))?;
         let local_gpu = os == Os::Linux && !options.cpu && !options.no_k3s;
         if os == Os::Linux && !options.no_k3s {
             check_ptrace_scope()?;
@@ -449,12 +422,8 @@ impl Host {
             } else {
                 GpuRule::Absent
             },
-            kernel_before: (os == Os::Linux)
-                .then(|| kernel_before(Path::new("/")))
-                .flatten(),
-            gpu_memory_mib: local_gpu
-                .then(|| crate::cluster::live::gpu_memory_mib(sysfs))
-                .flatten(),
+            kernel_before: (os == Os::Linux).then(|| kernel_before(Path::new("/"))).flatten(),
+            gpu_memory_mib: local_gpu.then(|| crate::cluster::live::gpu_memory_mib(sysfs)).flatten(),
             address,
             registries,
             proxy: Proxy::from_env(),
@@ -480,9 +449,7 @@ pub fn device_plugin_runs(
         Ok(revisions) => revisions,
         // Without its release, a plugin found is someone's, and none found could be l8s's own.
         Err(e) => {
-            return amd_device_plugin(nodes, daemon_sets, false)
-                .map(Some)
-                .ok_or(e.clone());
+            return amd_device_plugin(nodes, daemon_sets, false).map(Some).ok_or(e.clone());
         }
     };
     // Helm keeps an uninstalled release's history for helm install --replace, so only the newest
@@ -521,10 +488,8 @@ pub fn amd_device_plugin(nodes: &[Node], daemon_sets: &[DaemonSet], own: bool) -
         .iter()
         .filter(|daemon_set| {
             !(own
-                && annotation(daemon_set, "meta.helm.sh/release-name").as_deref()
-                    == Some(DEVICE_PLUGIN_RELEASE)
-                && annotation(daemon_set, "meta.helm.sh/release-namespace").as_deref()
-                    == Some("kube-system"))
+                && annotation(daemon_set, "meta.helm.sh/release-name").as_deref() == Some(DEVICE_PLUGIN_RELEASE)
+                && annotation(daemon_set, "meta.helm.sh/release-namespace").as_deref() == Some("kube-system"))
         })
         .find(|daemon_set| {
             daemon_set
@@ -551,9 +516,7 @@ pub fn amd_device_plugin(nodes: &[Node], daemon_sets: &[DaemonSet], own: bool) -
                     node.status
                         .iter()
                         .flat_map(|status| status.allocatable.iter().flatten())
-                        .any(|(resource, quantity)| {
-                            resource.starts_with("amd.com/gpu") && quantity.0 != "0"
-                        })
+                        .any(|(resource, quantity)| resource.starts_with("amd.com/gpu") && quantity.0 != "0")
                 })
                 .map(|node| format!("Node {}", node.metadata.name.as_deref().unwrap_or_default()))
         })
@@ -605,9 +568,17 @@ pub fn plan(
     };
     if k3s {
         let flags = options.k3s_server_flags(settings, &mut file);
+        let kubeconfig = settings.dirs.config.join("kubeconfig");
+        file.kubeconfig = Some(kubeconfig.clone());
+        file.context = None;
         if let K3sHere::Server(_) = host.k3s {
             steps.extend(k3s_here_steps(settings));
         }
+        // Before K3s's installer starts it, so a run stopped after that finds K3s l8s's own.
+        steps.push(Step::Write {
+            path: settings.dirs.file(),
+            file: Box::new(file.clone()),
+        });
         let registry = options
             .registry_host
             .as_deref()
@@ -621,22 +592,20 @@ pub fn plan(
             registry,
             &flags,
         ));
-        let kubeconfig = settings.dirs.config.join("kubeconfig");
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
-        copy.stdout = Some(kubeconfig.clone());
+        copy.stdout = Some(kubeconfig);
         steps.push(Step::Run(copy));
-        file.kubeconfig = Some(kubeconfig);
-        file.context = None;
         steps.push(Step::Kube(Kube::EnableLb));
+    } else {
+        if rancher_desktop {
+            steps.extend(rancher_desktop_steps(settings));
+            file.context = Some(RANCHER_DESKTOP_CONTEXT.to_owned());
+        }
+        steps.push(Step::Write {
+            path: settings.dirs.file(),
+            file: Box::new(file.clone()),
+        });
     }
-    if rancher_desktop {
-        steps.extend(rancher_desktop_steps(settings));
-        file.context = Some(RANCHER_DESKTOP_CONTEXT.to_owned());
-    }
-    steps.push(Step::Write {
-        path: settings.dirs.file(),
-        file: Box::new(file.clone()),
-    });
     let installed = Settings {
         kubeconfig: file.kubeconfig.clone(),
         context: file.context.clone(),
@@ -646,15 +615,11 @@ pub fn plan(
         ..settings.clone()
     };
     // The proxy the cluster's Jobs reach the internet through, as this host does; Rancher Desktop proxies its own.
-    let proxy = host
-        .proxy
-        .as_ref()
-        .filter(|_| !rancher_desktop)
-        .map(|proxy| {
-            let path = settings.dirs.cache.join("proxy-values.json");
-            steps.push(proxy.chart_values(path.clone()));
-            (path, proxy)
-        });
+    let proxy = host.proxy.as_ref().filter(|_| !rancher_desktop).map(|proxy| {
+        let path = settings.dirs.cache.join("proxy-values.json");
+        steps.push(proxy.chart_values(path.clone()));
+        (path, proxy)
+    });
     steps.extend(chart_steps(
         &installed,
         chart,
@@ -671,12 +636,7 @@ pub fn plan(
 /// on the port the file names already, else the chart's, so a later join needs no restart of the
 /// server; then the image archive for K3s to import, if any;
 /// then this host's GPU isolation, as `options` asks.
-fn before_k3s(
-    host: &Host,
-    options: &Options,
-    settings: &Settings,
-    registry: &str,
-) -> Result<Vec<Step>, String> {
+fn before_k3s(host: &Host, options: &Options, settings: &Settings, registry: &str) -> Result<Vec<Step>, String> {
     // Hosts that joined pull from the port registries.yaml names, an earlier release's default among them.
     let port = host
         .registries
@@ -687,10 +647,7 @@ fn before_k3s(
     let registry = format!("{registry}:{port}");
     let mut ca = Run::root(["install", "-D", "-m", "0644", "/dev/stdin", REGISTRY_CA]);
     ca.stdin = Some(Input::File(settings.dirs.config.join(CA_CERT)));
-    let mut steps = vec![
-        Step::RegistryCa(settings.dirs.config.clone()),
-        Step::Run(ca),
-    ];
+    let mut steps = vec![Step::RegistryCa(settings.dirs.config.clone()), Step::Run(ca)];
     steps.extend(registries_steps(host.registries.as_deref(), &registry)?);
     if let Some(archive) = &options.image_archive {
         let mut import = Run::root(["install", "-D", "-m", "0600", "/dev/stdin", GATEWAY_ARCHIVE]);
@@ -706,11 +663,7 @@ fn before_k3s(
         copy.stdout = Some(kubeconfig.clone());
         steps.extend([Step::Run(copy), Step::NoLemonadeHere(kubeconfig)]);
     }
-    steps.extend(
-        options
-            .gpu_isolation
-            .steps(&host.gpus, host.gpu_isolation_rule)?,
-    );
+    steps.extend(options.gpu_isolation.steps(&host.gpus, host.gpu_isolation_rule)?);
     Ok(steps)
 }
 
@@ -771,11 +724,7 @@ pub fn device_plugin_steps(installed: &Settings, no_k3s: bool) -> Vec<Step> {
 /// Refuses `options` this host can't install: K3s or Rancher Desktop off Linux and Windows, Rancher
 /// Desktop off x86-64, K3s off x86-64 but on the CPU, since Lemonade's GPU builds are x86-64 only;
 /// settings for a K3s l8s doesn't install here; and a K3s here l8s can't set up again.
-fn refuse_what_doesnt_apply(
-    host: &Host,
-    options: &Options,
-    recorded: Option<K3sOrigin>,
-) -> Result<(), String> {
+fn refuse_what_doesnt_apply(host: &Host, options: &Options, recorded: Option<K3sOrigin>) -> Result<(), String> {
     let k3s = !options.no_k3s && host.os == Os::Linux;
     if host.os == Os::Other && !options.no_k3s {
         return Err("l8s installs K3s on Linux and Rancher Desktop on Windows; here, pass --no-k3s to install on the cluster your kubeconfig reaches".to_owned());
@@ -787,10 +736,15 @@ fn refuse_what_doesnt_apply(
         ));
     }
     if options.panic == Panic::Hang && !k3s {
-        return Err("--no-panic-reboot sets up the kubelet of the K3s l8s installs on Linux, and this install runs none".to_owned());
+        return Err(
+            "--no-panic-reboot sets up the kubelet of the K3s l8s installs on Linux, and this install runs none"
+                .to_owned(),
+        );
     }
     if options.audit_days.is_some() && !k3s {
-        return Err("--audit-days sets the audit log of the K3s l8s installs on Linux, and this install runs none".to_owned());
+        return Err(
+            "--audit-days sets the audit log of the K3s l8s installs on Linux, and this install runs none".to_owned(),
+        );
     }
     if options.gpu_isolation == GpuIsolation::Off && !k3s {
         return Err(NOT_HERE.to_owned());
@@ -821,8 +775,7 @@ fn chart_steps(
     // Security first, so a cluster l8s refuses gets nothing; then the definitions the upgrade's
     // dry run needs, and only once it fits, the device plugin and the proxy's Secret.
     let mut steps = vec![Step::Kube(Kube::WaitNode), Step::Release(None)];
-    let [show_crds, show_chart, version, apply] =
-        crd_steps(installed, &chart, installed.chart_version.as_ref());
+    let [show_crds, show_chart, version, apply] = crd_steps(installed, &chart, installed.chart_version.as_ref());
     steps.extend([
         show_crds,
         show_chart,
@@ -848,14 +801,9 @@ fn chart_steps(
         chart_args.extend(["--version".to_owned(), version.clone()]);
     }
     chart_args.extend(
-        [
-            "--reset-then-reuse-values",
-            "--hide-notes",
-            "--timeout",
-            "30m",
-        ]
-        .into_iter()
-        .map(str::to_owned),
+        ["--reset-then-reuse-values", "--hide-notes", "--timeout", "30m"]
+            .into_iter()
+            .map(str::to_owned),
     );
     let mut set = |key: &str, value: serde_json::Value| {
         chart_args.extend(["--set-json".to_owned(), format!("{key}={value}")]);
@@ -884,10 +832,10 @@ fn chart_steps(
     // A file, not --set-json, so the values files given after it can still set engineParallel; one
     // for each release, as another's install may run at once. A namespace's name holds no dot.
     let cpu = cpu.then(|| {
-        let path = installed.dirs.cache.join(format!(
-            "cpu-values.{}.{}.json",
-            installed.namespace, installed.release
-        ));
+        let path = installed
+            .dirs
+            .cache
+            .join(format!("cpu-values.{}.{}.json", installed.namespace, installed.release));
         steps.push(Step::CpuSlots(path.clone()));
         path
     });
@@ -899,11 +847,20 @@ fn chart_steps(
             .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
     );
     let upgrade = helm(installed, chart_args, &installed.namespace);
-    steps.push(Step::Fits(Box::new(Fits::before(
-        &upgrade,
-        local_disk(installed),
-    ))));
+    let fits = Fits::before(&upgrade, local_disk(installed));
+    let replace = Step::Kube(Kube::ReplaceTools {
+        namespace: installed.namespace.clone(),
+        release: installed.release.clone(),
+        rendered: Box::new(fits.dry_run.clone()),
+        status: Box::new(helm(
+            installed,
+            ["status", &installed.release, "-o", "json"],
+            &installed.namespace,
+        )),
+    });
+    steps.push(Step::Fits(Box::new(fits)));
     steps.extend(fitted);
+    steps.push(replace);
     steps.push(Step::Helm(upgrade));
     steps.extend(rollout_steps(installed));
     steps
@@ -976,9 +933,7 @@ pub fn upgrades(options: &Options, settings: &Settings, k3s_server: &Path) -> Re
 /// kubeconfig reaches with `--no-k3s`: none on a first run, or where config.json records a K3s
 /// l8s created whose datastore, `k3s_server`, is gone, as after `k3s-uninstall.sh`.
 fn on_release(options: &Options, settings: &Settings, k3s_server: &Path) -> Result<bool, String> {
-    if !options.no_k3s
-        && (!settings.dirs.file().exists() || (settings.file.k3s.is_some() && !k3s_server.exists()))
-    {
+    if !options.no_k3s && (!settings.dirs.file().exists() || (settings.file.k3s.is_some() && !k3s_server.exists())) {
         return Ok(false);
     }
     installed(settings).map_err(|e| {
@@ -992,11 +947,7 @@ fn on_release(options: &Options, settings: &Settings, k3s_server: &Path) -> Resu
 
 /// Upgrades the existing release with `options.values` alone, from the chart and version it
 /// already uses, keeping its other settings.
-pub fn upgrade(
-    options: &Options,
-    settings: &Settings,
-    version: Option<&str>,
-) -> Result<Plan, String> {
+pub fn upgrade(options: &Options, settings: &Settings, version: Option<&str>) -> Result<Plan, String> {
     let (flag, does) = if options.values.is_empty() {
         ("--several-hosts", "only switches it to several hosts")
     } else {
@@ -1051,11 +1002,7 @@ pub fn upgrade_with(
     }
     // A release Helm holds pending first, before the definitions change.
     let mut steps = vec![Step::Release(None)];
-    steps.extend(crd_steps(
-        settings,
-        &chart.reference,
-        chart.version.as_ref(),
-    ));
+    steps.extend(crd_steps(settings, &chart.reference, chart.version.as_ref()));
     // The cluster, namespace, and release upgraded, an explicit --chart, named here or already in
     // config.json, and an explicit --version stay set after this upgrade, as after an install, so
     // later commands reach the same release with the same chart, not a saved or default one.
@@ -1076,11 +1023,7 @@ pub fn upgrade_with(
             ..settings.file.clone()
         }),
     });
-    let mut args = vec![
-        "upgrade".to_owned(),
-        settings.release.clone(),
-        chart.reference,
-    ];
+    let mut args = vec!["upgrade".to_owned(), settings.release.clone(), chart.reference];
     if let Some(version) = &chart.version {
         args.extend(["--version".to_owned(), version.clone()]);
     }
@@ -1097,10 +1040,19 @@ pub fn upgrade_with(
     );
     args.extend(values);
     let upgrade = helm(settings, args, &settings.namespace);
-    steps.push(Step::Fits(Box::new(Fits::before(
-        &upgrade,
-        local_disk(settings),
-    ))));
+    let fits = Fits::before(&upgrade, local_disk(settings));
+    let replace = Step::Kube(Kube::ReplaceTools {
+        namespace: settings.namespace.clone(),
+        release: settings.release.clone(),
+        rendered: Box::new(fits.dry_run.clone()),
+        status: Box::new(helm(
+            settings,
+            ["status", &settings.release, "-o", "json"],
+            &settings.namespace,
+        )),
+    });
+    steps.push(Step::Fits(Box::new(fits)));
+    steps.push(replace);
     steps.push(Step::HelmUpgrade(upgrade));
     // --rollback-on-failure has Helm wait for the release's Deployments; the engines' Ready, which
     // the gateway sets later, it can't wait for.
@@ -1149,15 +1101,15 @@ impl Removals {
         let upgrade = plan
             .upgrade()
             .ok_or("the plan has no one helm upgrade of the release")?;
-        let (program, args) = upgrade.argv.split_first().ok_or("no helm")?;
+        let dry_run = Fits::before(upgrade, None).dry_run;
+        let (program, args) = dry_run.argv.split_first().ok_or("no helm")?;
         let output = Command::new(program)
             .args(args)
-            .args(["--dry-run=server", "--output", "json"])
             .output()
             .map_err(|e| format!("{program}: {e}"))?;
         if !output.status.success() {
             return Err(format!(
-                "{upgrade} --dry-run=server failed: {}",
+                "{dry_run} failed: {}",
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
@@ -1170,12 +1122,7 @@ impl Removals {
 
     /// The models in `values` but not in `new`'s config, and the engines in `manifest` but not in
     /// `new`'s, where `new` is a Helm release as `helm upgrade --output json` prints it.
-    pub fn between(
-        release: &str,
-        values: &Value,
-        manifest: &str,
-        new: &Value,
-    ) -> Result<Self, String> {
+    pub fn between(release: &str, values: &Value, manifest: &str, new: &Value) -> Result<Self, String> {
         let models = |values: &Value| -> Vec<String> {
             values["models"]
                 .as_array()
@@ -1186,8 +1133,8 @@ impl Removals {
                 .collect()
         };
         let engines = |manifest: &str| -> Result<Vec<String>, String> {
-            let objects: Vec<Option<ManifestObject>> = serde_saphyr::from_multiple(manifest)
-                .map_err(|e| format!("the release's manifest: {e}"))?;
+            let objects: Vec<Option<ManifestObject>> =
+                serde_saphyr::from_multiple(manifest).map_err(|e| format!("the release's manifest: {e}"))?;
             Ok(objects
                 .into_iter()
                 .flatten()
@@ -1196,12 +1143,7 @@ impl Removals {
                 // Named release-engine-hash, where the hash is of the engine's spec.
                 .filter_map(|name| {
                     let engine = name.strip_prefix(&format!("{release}-"))?;
-                    Some(
-                        engine
-                            .rsplit_once('-')
-                            .map_or(engine, |(engine, _)| engine)
-                            .to_owned(),
-                    )
+                    Some(engine.rsplit_once('-').map_or(engine, |(engine, _)| engine).to_owned())
                 })
                 .collect())
         };
@@ -1236,10 +1178,7 @@ impl Removals {
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .filter_map(|item| {
-                    item.as_str()
-                        .or_else(|| item.get("name").and_then(Value::as_str))
-                })
+                .filter_map(|item| item.as_str().or_else(|| item.get("name").and_then(Value::as_str)))
                 .map(str::to_owned)
                 .collect()
         };
@@ -1336,10 +1275,10 @@ mod tests {
     use crate::config::{Dirs, Flags, RELEASED_CHART};
     use crate::host::gpu::{GPU_ISOLATION_UDEV, Here, left_steps, local_node, running};
     use crate::host::k3s::{
-        ADMISSION, AUDIT_GATEWAY, AUDIT_NAMESPACES, AUDIT_POLICY, K3S_ADMISSION, K3S_AUDIT_POLICY,
-        K3S_CURL_HOME, K3S_SERVER_ARGS, K3S_VERSION, KERNEL_DEFAULTS, KUBELET_SYSCTLS,
-        KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT, NO_PANIC_REBOOT_UNIT, audit_policy, k3s_release,
-        k3s_steps, kubelet_runs, no_panic_reboot_unit, on_k3s_networks,
+        ADMISSION, AUDIT_GATEWAY, AUDIT_NAMESPACES, AUDIT_POLICY, K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_CURL_HOME,
+        K3S_SERVER_ARGS, K3S_VERSION, KERNEL_DEFAULTS, KUBELET_SYSCTLS, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT,
+        NO_PANIC_REBOOT_UNIT, audit_policy, k3s_release, k3s_steps, kubelet_runs, no_panic_reboot_unit,
+        on_k3s_networks,
     };
     use crate::host::proxy::{K3S_PROXY_ENV, PROXY_SECRET, redacted, without_credentials};
     use crate::host::rancher_desktop::check_rancher_desktop;
@@ -1361,8 +1300,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_first_install_narrates_helm_s_install_of_the_release_alone() {
-        let (planned, installed) =
-            plan(&linux(), &Options::default(), &alice(local_chart()), None).unwrap();
+        let (planned, installed) = plan(&linux(), &Options::default(), &alice(local_chart()), None).unwrap();
         let narrated: Vec<String> = planned
             .0
             .iter()
@@ -1371,9 +1309,7 @@ mod tests {
             .collect();
         assert_eq!(narrated.len(), 1, "{narrated:?}");
         assert!(
-            narrated[0].starts_with(
-                "/home/alice/.cache/l8s/helm-v4.3.3/helm upgrade --install --skip-crds lemonade "
-            ),
+            narrated[0].starts_with("/home/alice/.cache/l8s/helm-v4.3.3/helm upgrade --install --skip-crds lemonade "),
             "{narrated:?}"
         );
     }
@@ -1406,6 +1342,39 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn config_json_records_the_k3s_l8s_creates_before_its_installer_starts_it() {
+        let (planned, installed) = plan(&linux(), &Options::default(), &alice(local_chart()), None).unwrap();
+        let at = |found: &dyn Fn(&Step) -> bool| planned.0.iter().position(found);
+        let recorded = at(
+            &|s| matches!(s, Step::Write { path, file } if *path == installed.dirs.file() && file.k3s == Some(K3sOrigin::Created)),
+        );
+        let started = at(&|s| matches!(s, Step::Run(run) if run.root && run.stdin_sha256.is_some()));
+        assert!(
+            recorded.is_some() && started.is_some() && recorded < started,
+            "{planned}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn changed_tools_go_only_once_every_check_before_the_upgrade_passed() {
+        let (installing, _) = plan(&linux(), &Options::default(), &alice(local_chart()), None).unwrap();
+        let options = Options {
+            values: vec![PathBuf::from("tools.yaml")],
+            ..Options::default()
+        };
+        let upgrading = upgrade(&options, &alice(released()), None).unwrap();
+        for planned in [&installing, &upgrading] {
+            let at = |found: &dyn Fn(&Step) -> bool| planned.0.iter().position(found);
+            let fits = at(&|s| matches!(s, Step::Fits(_)));
+            let replaced = at(&|s| matches!(s, Step::Kube(Kube::ReplaceTools { .. })));
+            let upgraded = at(&|s| s.upgrades("lemonade"));
+            assert!(fits.is_some() && fits < replaced && replaced < upgraded, "{planned}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_proxy_s_secret_waits_for_the_check_that_the_models_fit() {
         let host = Host {
             proxy: Some(proxy()),
@@ -1429,10 +1398,7 @@ mod tests {
         let quickstart = include_str!("../../../../docs/playbooks/quickstart.md");
         for os in [Os::Linux, Os::Windows] {
             let text = next_steps(os, Some("Qwen3-4B-Instruct-2507-GGUF"), true, "");
-            let commands: Vec<&str> = text
-                .lines()
-                .filter_map(|line| line.strip_prefix("  "))
-                .collect();
+            let commands: Vec<&str> = text.lines().filter_map(|line| line.strip_prefix("  ")).collect();
             assert_eq!(commands.len(), 3, "{text}");
             for command in commands {
                 assert!(
@@ -1440,10 +1406,7 @@ mod tests {
                     "the Quickstart's Say hello doesn't run: {command}"
                 );
             }
-            assert!(
-                text.ends_with("/docs/playbooks/connect-apps.md\n"),
-                "{text}"
-            );
+            assert!(text.ends_with("/docs/playbooks/connect-apps.md\n"), "{text}");
         }
         let unmodeled = next_steps(Os::Linux, None, true, "");
         assert!(
@@ -1458,8 +1421,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn an_install_that_succeeded_still_says_its_next_steps_when_the_api_server_doesn_t_answer()
-     {
+    async fn an_install_that_succeeded_still_says_its_next_steps_when_the_api_server_doesn_t_answer() {
         let dir = std::env::temp_dir().join(format!("l8s-next-steps-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let kubeconfig = dir.join("kubeconfig");
@@ -1492,10 +1454,7 @@ mod tests {
             rollout_steps(&installed)
                 .into_iter()
                 .find_map(|step| match step {
-                    Step::Kube(Kube::Engines {
-                        namespace,
-                        selector,
-                    }) => Some((namespace, selector)),
+                    Step::Kube(Kube::Engines { namespace, selector }) => Some((namespace, selector)),
                     _ => None,
                 })
                 .unwrap()
@@ -1514,8 +1473,7 @@ mod tests {
     }
 
     #[test]
-    fn the_kernel_s_settings_before_the_kubelet_s_are_read_from_proc_sys_unless_a_kubelet_was_there()
-     {
+    fn the_kernel_s_settings_before_the_kubelet_s_are_read_from_proc_sys_unless_a_kubelet_was_there() {
         let root = std::env::temp_dir().join(format!("l8s-kernel-before-{}", std::process::id()));
         let write = |path: &str, text: &str| {
             let file = root.join(path);
@@ -1635,9 +1593,7 @@ mod tests {
         };
         golden(
             "install-linux",
-            &plan(&linux(), &options, &alice(local_chart()), None)
-                .unwrap()
-                .0,
+            &plan(&linux(), &options, &alice(local_chart()), None).unwrap().0,
         );
     }
 
@@ -1660,9 +1616,7 @@ mod tests {
             cpu: true,
             ..Options::default()
         };
-        let planned = plan(&host, &options, &alice(local_chart()), None)
-            .unwrap()
-            .0;
+        let planned = plan(&host, &options, &alice(local_chart()), None).unwrap().0;
         assert!(
             planned.to_string().contains(&format!(
                 "[sudo]  sudo install -D -m 0644 /dev/stdin {GPU_ISOLATION_RULE} < [a udev rule that sets amdgpu's enforce_isolation to 1, on each of a GPU's partitions, as it binds]\n  [sudo]  sudo tee /sys/class/drm/card1/device/enforce_isolation < [1]\n"
@@ -1731,10 +1685,7 @@ mod tests {
             .unwrap();
         assert!(check < reset);
         // With no K3s here, no Lemonade runs here; with no rule of l8s's, nothing is reset.
-        for (k3s, rule) in [
-            (K3sHere::None, GpuRule::Ours),
-            (K3sHere::Server(None), GpuRule::Absent),
-        ] {
+        for (k3s, rule) in [(K3sHere::None, GpuRule::Ours), (K3sHere::Server(None), GpuRule::Absent)] {
             assert!(
                 !planned(k3s, rule)
                     .iter()
@@ -1751,9 +1702,7 @@ mod tests {
             panic: Panic::Hang,
             ..Options::default()
         };
-        let hang = plan(&linux(), &options, &alice(local_chart()), None)
-            .unwrap()
-            .0;
+        let hang = plan(&linux(), &options, &alice(local_chart()), None).unwrap().0;
         assert!(
             hang.to_string()
                 .contains("sudo systemctl enable l8s-no-panic-reboot.service")
@@ -1795,9 +1744,7 @@ mod tests {
             cpu: true,
             ..Options::default()
         };
-        let undone = plan(&host, &options, &alice(local_chart()), None)
-            .unwrap()
-            .0;
+        let undone = plan(&host, &options, &alice(local_chart()), None).unwrap().0;
         let undone = undone.to_string();
         let removed = undone
             .find("sudo rm -f /etc/systemd/system/l8s-no-panic-reboot.service")
@@ -1968,10 +1915,8 @@ mod tests {
     #[test]
     fn this_host_s_node_is_the_one_alone_k3s_annotates_with_its_hostname_and_running_pods_count() {
         let node = |name: &str, hostname: &str| -> Node {
-            serde_json::from_value(
-                json!({"metadata": {"name": name, "annotations": {"k3s.io/hostname": hostname}}}),
-            )
-            .unwrap()
+            serde_json::from_value(json!({"metadata": {"name": name, "annotations": {"k3s.io/hostname": hostname}}}))
+                .unwrap()
         };
         let nodes = [
             node("host-1", "server"),
@@ -1983,8 +1928,10 @@ mod tests {
         assert_eq!(local_node(&nodes, "laptop"), None);
         assert_eq!(local_node(&nodes, "twin"), None);
         let pod = |name: &str, phase: &str| -> Pod {
-            serde_json::from_value(json!({"metadata": {"namespace": "lemonade", "name": name}, "status": {"phase": phase}}))
-                .unwrap()
+            serde_json::from_value(
+                json!({"metadata": {"namespace": "lemonade", "name": name}, "status": {"phase": phase}}),
+            )
+            .unwrap()
         };
         assert_eq!(
             running(&[
@@ -2045,19 +1992,12 @@ mod tests {
             let namespace = pod.metadata.namespace.clone().unwrap();
             if namespace.starts_with("l8s-gpu-test-") {
                 gone(client, &namespace, &pod.metadata.name.unwrap()).await;
-                let _ = namespaces
-                    .delete(&namespace, &DeleteParams::default())
-                    .await;
+                let _ = namespaces.delete(&namespace, &DeleteParams::default()).await;
             }
         }
-        let namespace =
-            json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": name}});
+        let namespace = json!({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": name}});
         namespaces
-            .patch(
-                name,
-                &PatchParams::apply("l8s-cli-test"),
-                &Patch::Apply(namespace),
-            )
+            .patch(name, &PatchParams::apply("l8s-cli-test"), &Patch::Apply(namespace))
             .await
             .unwrap();
         name.to_owned()
@@ -2069,11 +2009,7 @@ mod tests {
         pods.delete(name, &kube::api::DeleteParams::default().grace_period(0))
             .await
             .unwrap();
-        let deleted = kube::runtime::wait::await_condition(
-            pods,
-            name,
-            kube::runtime::wait::conditions::is_deleted(""),
-        );
+        let deleted = kube::runtime::wait::await_condition(pods, name, kube::runtime::wait::conditions::is_deleted(""));
         tokio::time::timeout(Duration::from_secs(60), deleted)
             .await
             .unwrap()
@@ -2083,8 +2019,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
-    async fn an_uninstall_that_keeps_k3s_resets_this_host_s_gpus_only_once_no_lemonade_runs_on_its_node()
-     {
+    async fn an_uninstall_that_keeps_k3s_resets_this_host_s_gpus_only_once_no_lemonade_runs_on_its_node() {
         use k8s_openapi::api::core::v1::Namespace;
         use kube::api::{DeleteParams, Patch, PatchParams};
         let client = test_cluster().await;
@@ -2094,9 +2029,7 @@ mod tests {
         let node = names.first().expect("the test cluster has no Node").clone();
         // K3s annotates its Node with its host's name; the first Node takes one made up here.
         let hostname = format!("l8s-gpu-test-{}", std::process::id());
-        let annotate = |value: Value| {
-            Patch::Merge(json!({"metadata": {"annotations": {"k3s.io/hostname": value}}}))
-        };
+        let annotate = |value: Value| Patch::Merge(json!({"metadata": {"annotations": {"k3s.io/hostname": value}}}));
         nodes
             .patch(&node, &PatchParams::default(), &annotate(json!(hostname)))
             .await
@@ -2132,9 +2065,7 @@ mod tests {
             Ok(vec![
                 format!(
                     "sudo tee {} < [0]",
-                    here.sysfs
-                        .join("class/drm/card1/device/enforce_isolation")
-                        .display()
+                    here.sysfs.join("class/drm/card1/device/enforce_isolation").display()
                 ),
                 format!("sudo rm -f {GPU_ISOLATION_RULE}"),
             ])
@@ -2171,10 +2102,7 @@ mod tests {
             .await
             .unwrap();
         for (name, value) in before {
-            match nodes
-                .patch(&name, &PatchParams::default(), &annotate(value))
-                .await
-            {
+            match nodes.patch(&name, &PatchParams::default(), &annotate(value)).await {
                 Ok(_) => {}
                 // Gone since the list, as another test's Node may be.
                 Err(kube::Error::Api(status)) if status.code == 404 => {}
@@ -2277,10 +2205,7 @@ mod tests {
         );
         assert_eq!(
             written(&reboot),
-            [(
-                KUBELET_SYSCTLS_FILE.to_owned(),
-                KUBELET_SYSCTLS.as_bytes().to_vec()
-            )]
+            [(KUBELET_SYSCTLS_FILE.to_owned(), KUBELET_SYSCTLS.as_bytes().to_vec())]
         );
         assert_eq!(
             commands(&Panic::Reboot.steps("k3s", false)),
@@ -2291,11 +2216,7 @@ mod tests {
                 .kubelet_flags()
                 .starts_with("--protect-kernel-defaults --kubelet-arg=")
         );
-        assert!(
-            !Panic::Hang
-                .kubelet_flags()
-                .contains("protect-kernel-defaults")
-        );
+        assert!(!Panic::Hang.kubelet_flags().contains("protect-kernel-defaults"));
     }
 
     fn proxy() -> Proxy {
@@ -2318,9 +2239,7 @@ mod tests {
             cpu: true,
             ..Options::default()
         };
-        let planned = plan(&host, &options, &alice(local_chart()), None)
-            .unwrap()
-            .0;
+        let planned = plan(&host, &options, &alice(local_chart()), None).unwrap().0;
         assert!(!planned.to_string().contains("s3cret"), "{planned}");
         let written = planned
             .0
@@ -2348,9 +2267,7 @@ mod tests {
     /// script downloads K3s as install.sh does, with `curl -o $1 -sfL $2` to a file, which curl can
     /// start again where it couldn't standard output, from a server on localhost that `serve` runs.
     #[cfg(target_os = "linux")]
-    fn installer_download(
-        serve: impl FnOnce(TcpListener) + Send + 'static,
-    ) -> std::process::Output {
+    fn installer_download(serve: impl FnOnce(TcpListener) + Send + 'static) -> std::process::Output {
         use std::io::Write as _;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
@@ -2456,8 +2373,7 @@ mod tests {
         });
         let dir = std::env::temp_dir().join(format!("l8s-plugin-fetch-{}", std::process::id()));
         let installed = alice(local_chart());
-        let Some(Step::Kube(Kube::DevicePlugin(plugin))) =
-            device_plugin_steps(&installed, true).into_iter().next()
+        let Some(Step::Kube(Kube::DevicePlugin(plugin))) = device_plugin_steps(&installed, true).into_iter().next()
         else {
             panic!("no device plugin step")
         };
@@ -2471,9 +2387,7 @@ mod tests {
                 url if url.starts_with("https://") => {
                     format!("http://127.0.0.1:{port}/amd-gpu.tgz")
                 }
-                path if *path == plugin.archive.display().to_string() => {
-                    archive.display().to_string()
-                }
+                path if *path == plugin.archive.display().to_string() => archive.display().to_string(),
                 other => other.clone(),
             })
             .collect();
@@ -2493,11 +2407,7 @@ mod tests {
         // As GitHub's release CDN did for 5 minutes on 2026-12-18: part of the file, then nothing.
         let output = installer_download(|listener| {
             let mut stalled = requested(listener.accept().unwrap().0);
-            write!(
-                stalled.get_mut(),
-                "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nk3s"
-            )
-            .unwrap();
+            write!(stalled.get_mut(), "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nk3s").unwrap();
             let mut whole = requested(listener.accept().unwrap().0);
             write!(
                 whole.get_mut(),
@@ -2609,15 +2519,11 @@ mod tests {
     #[test]
     fn a_proxy_without_a_scheme_is_http_and_its_password_still_goes_to_a_secret() {
         let given = Proxy::from_vars(|name| {
-            (name == "HTTPS_PROXY" || name == "HTTP_PROXY")
-                .then(|| "alice:s3cret@10.1.2.3:3128".to_owned())
+            (name == "HTTPS_PROXY" || name == "HTTP_PROXY").then(|| "alice:s3cret@10.1.2.3:3128".to_owned())
         })
         .unwrap();
         assert_eq!(given.https, "http://alice:s3cret@10.1.2.3:3128");
-        assert_eq!(
-            given.http.as_deref(),
-            Some("http://alice:s3cret@10.1.2.3:3128")
-        );
+        assert_eq!(given.http.as_deref(), Some("http://alice:s3cret@10.1.2.3:3128"));
         assert_eq!(given.addresses, ["10.1.2.3".parse::<IpAddr>().unwrap()]);
         let Step::Private { text, .. } = given.chart_values(PathBuf::from("v.json")) else {
             unreachable!()
@@ -2634,8 +2540,7 @@ mod tests {
     #[test]
     fn a_proxy_s_password_goes_to_a_secret_and_never_into_helm_s_values() {
         let values = |proxy: &Proxy| {
-            let Step::Private { text, shown, .. } = proxy.chart_values(PathBuf::from("v.json"))
-            else {
+            let Step::Private { text, shown, .. } = proxy.chart_values(PathBuf::from("v.json")) else {
                 unreachable!()
             };
             assert_eq!(text, shown);
@@ -2672,10 +2577,7 @@ mod tests {
         assert!(token.secret("ai").is_some());
         assert!(!format!("{}", token.k3s_env(&[])).contains("TOKEN"));
         for (url, bare) in [
-            (
-                "http://alice:s3cret@proxy:3128/",
-                Some("http://proxy:3128/"),
-            ),
+            ("http://alice:s3cret@proxy:3128/", Some("http://proxy:3128/")),
             ("http://TOKEN@proxy:3128", Some("http://proxy:3128")),
             ("http://proxy:3128", None),
             ("proxy:3128", None),
@@ -2693,10 +2595,7 @@ mod tests {
             ),
             ("http://alice:p@ss@proxy:3128/", "http://***@proxy:3128/"),
             ("http://TOKEN@proxy:3128", "http://***@proxy:3128"),
-            (
-                "http://proxy.example.lan:3128",
-                "http://proxy.example.lan:3128",
-            ),
+            ("http://proxy.example.lan:3128", "http://proxy.example.lan:3128"),
             ("proxy:3128", "proxy:3128"),
         ] {
             assert_eq!(redacted(url), shown);
@@ -2740,9 +2639,7 @@ mod tests {
             assert!(flags(AUDIT_DAYS).contains(&line.to_owned()), "{line}");
         }
         assert!(flags(AUDIT_DAYS).contains(&"--kube-apiserver-arg=audit-log-maxage=14".to_owned()));
-        assert!(
-            flags(AUDIT_DAYS).contains(&"--kube-apiserver-arg=audit-log-maxbackup=22".to_owned())
-        );
+        assert!(flags(AUDIT_DAYS).contains(&"--kube-apiserver-arg=audit-log-maxbackup=22".to_owned()));
         let thirty = flags(30);
         assert!(thirty.contains(&"--kube-apiserver-arg=audit-log-maxage=30".to_owned()));
         assert!(thirty.contains(&"--kube-apiserver-arg=audit-log-maxbackup=46".to_owned()));
@@ -2772,10 +2669,7 @@ mod tests {
             ..Options::default()
         };
         let refused = plan(&linux(), &elsewhere, &alice(local_chart()), None).unwrap_err();
-        assert!(
-            refused.starts_with("--audit-days sets the audit log"),
-            "{refused}"
-        );
+        assert!(refused.starts_with("--audit-days sets the audit log"), "{refused}");
         let upgrading = upgrade(&given, &alice(released()), None).unwrap_err();
         assert!(
             upgrading.contains("l8s install --audit-days without --values"),
@@ -2863,17 +2757,10 @@ mod tests {
             (K3S_AUDIT_POLICY, AUDIT_POLICY, "audit-policy-file"),
             (K3S_ADMISSION, ADMISSION, "admission-control-config-file"),
         ] {
-            assert!(
-                written.contains(&(path, text.as_bytes().to_vec())),
-                "{path}"
-            );
+            assert!(written.contains(&(path, text.as_bytes().to_vec())), "{path}");
             assert!(flags.contains(&format!("{flag}={path} ")), "{flags}");
         }
-        assert!(
-            written
-                .iter()
-                .any(|(path, _)| *path == KUBELET_SYSCTLS_FILE)
-        );
+        assert!(written.iter().any(|(path, _)| *path == KUBELET_SYSCTLS_FILE));
         let admission: Value = serde_saphyr::from_str(ADMISSION).unwrap();
         let plugins: Vec<&str> = admission["plugins"]
             .as_array()
@@ -2929,8 +2816,7 @@ mod tests {
     }
 
     #[test]
-    fn the_docs_and_lemonade_s_check_give_the_gpu_isolation_rule_install_writes_at_an_admin_s_path()
-    {
+    fn the_docs_and_lemonade_s_check_give_the_gpu_isolation_rule_install_writes_at_an_admin_s_path() {
         // l8s removes its own file only, so an admin writes the same rule to another.
         let line = GPU_ISOLATION_UDEV.lines().nth(1).unwrap();
         let rule = format!("`{line}` to `/etc/udev/rules.d/90-gpu-isolation.rules`");
@@ -2945,8 +2831,7 @@ mod tests {
             line.replace('"', "\\\"")
         );
         assert!(
-            include_str!("../../../../deploy/chart/lemonnetes/templates/deployment.yaml")
-                .contains(&check),
+            include_str!("../../../../deploy/chart/lemonnetes/templates/deployment.yaml").contains(&check),
             "{check}"
         );
     }
@@ -2960,10 +2845,7 @@ mod tests {
                 .collect()
         };
         let services = |cidrs: &[&str]| -> ServiceCIDR {
-            serde_json::from_value(
-                json!({"metadata": {"name": "kubernetes"}, "spec": {"cidrs": cidrs}}),
-            )
-            .unwrap()
+            serde_json::from_value(json!({"metadata": {"name": "kubernetes"}, "spec": {"cidrs": cidrs}})).unwrap()
         };
         let ours = services(&["198.19.0.0/17"]);
         assert!(on_k3s_networks(
@@ -2987,18 +2869,12 @@ mod tests {
             &nodes(&[&["198.18.0.0/24"]]),
             &services(&["198.19.0.0/16"])
         ));
-        assert!(!on_k3s_networks(
-            &nodes(&[&["198.18.0.0/24", "fd00:42::/64"]]),
-            &ours
-        ));
+        assert!(!on_k3s_networks(&nodes(&[&["198.18.0.0/24", "fd00:42::/64"]]), &ours));
         assert!(!on_k3s_networks(
             &nodes(&[&["198.18.0.0/24"]]),
             &services(&["198.19.0.0/17", "fd00:43::/112"])
         ));
-        assert!(!on_k3s_networks(
-            &nodes(&[&["198.18.0.0/24"]]),
-            &services(&[])
-        ));
+        assert!(!on_k3s_networks(&nodes(&[&["198.18.0.0/24"]]), &services(&[])));
     }
 
     #[test]
@@ -3043,31 +2919,18 @@ mod tests {
             None,
         )
         .unwrap();
-        let release = steps
-            .iter()
-            .position(|step| matches!(step, Step::Release(_)));
+        let release = steps.iter().position(|step| matches!(step, Step::Release(_)));
         // The first step that changes the host: anything run as root but the read of K3s's kubeconfig.
-        let change = steps.iter().position(|step| {
-            matches!(step, Step::Run(run) if run.root && run.argv != ["cat", K3S_KUBECONFIG])
-        });
-        assert!(
-            release.is_some() && release < change,
-            "{}",
-            Plan(steps.clone())
-        );
+        let change = steps
+            .iter()
+            .position(|step| matches!(step, Step::Run(run) if run.root && run.argv != ["cat", K3S_KUBECONFIG]));
+        assert!(release.is_some() && release < change, "{}", Plan(steps.clone()));
     }
 
     #[test]
     #[cfg(unix)]
     fn a_k3s_server_already_here_is_set_up_again_only_if_l8s_created_it() {
-        let plan_on = |k3s, settings: &Settings| {
-            plan(
-                &Host { k3s, ..linux() },
-                &Options::default(),
-                settings,
-                None,
-            )
-        };
+        let plan_on = |k3s, settings: &Settings| plan(&Host { k3s, ..linux() }, &Options::default(), settings, None);
         let (here_plan, _) = plan_on(K3sHere::Server(None), &rerun_settings()).unwrap();
         let Plan(steps) = here_plan;
         let here = PathBuf::from("/home/alice/.cache/l8s/k3s-here.yaml");
@@ -3082,11 +2945,7 @@ mod tests {
             ]
         );
         let fresh = plan_on(K3sHere::None, &alice(local_chart())).unwrap().0.0;
-        assert!(
-            !fresh
-                .iter()
-                .any(|step| matches!(step, Step::Release(Some(_))))
-        );
+        assert!(!fresh.iter().any(|step| matches!(step, Step::Release(Some(_)))));
         let recorded = |steps: &[Step]| {
             steps.iter().find_map(|step| match step {
                 Step::Write { file, .. } => Some(file.k3s),
@@ -3103,14 +2962,11 @@ mod tests {
 
     #[test]
     fn l8s_s_own_k3s_is_refused_a_version_back_or_more_than_one_minor_on() {
-        let check =
-            |version| K3sHere::Server(Some(k3s_release(version))).check(Some(K3sOrigin::Created));
+        let check = |version| K3sHere::Server(Some(k3s_release(version))).check(Some(K3sOrigin::Created));
         for version in ["v1.37.2+k3s1", "v1.36.4+k3s1", "v1.37.1+k3s2"] {
             check(version).unwrap();
         }
-        K3sHere::Server(None)
-            .check(Some(K3sOrigin::Created))
-            .unwrap();
+        K3sHere::Server(None).check(Some(K3sOrigin::Created)).unwrap();
         for (version, refused) in [
             (
                 "v1.37.2+k3s2",
@@ -3162,10 +3018,7 @@ mod tests {
         };
         let settings = alice(released());
         let steps = plan(&linux(), &options, &settings, None).unwrap().0.0;
-        let cpu = settings
-            .dirs
-            .cache
-            .join("cpu-values.lemonade.lemonade.json");
+        let cpu = settings.dirs.cache.join("cpu-values.lemonade.lemonade.json");
         assert!(
             steps
                 .iter()
@@ -3175,8 +3028,7 @@ mod tests {
             .iter()
             .find_map(|step| match step {
                 Step::Helm(run)
-                    if run.argv.contains(&"--install".to_owned())
-                        && run.argv.contains(&"lemonade".to_owned()) =>
+                    if run.argv.contains(&"--install".to_owned()) && run.argv.contains(&"lemonade".to_owned()) =>
                 {
                     Some(run.argv.join(" "))
                 }
@@ -3184,14 +3036,8 @@ mod tests {
             })
             .unwrap();
         let ours = install.find(&format!("-f {}", cpu.display())).unwrap();
-        assert!(
-            ours < install.find("-f /home/alice/tools.yaml").unwrap(),
-            "{install}"
-        );
-        let gpu = plan(&linux(), &Options::default(), &settings, None)
-            .unwrap()
-            .0
-            .0;
+        assert!(ours < install.find("-f /home/alice/tools.yaml").unwrap(), "{install}");
+        let gpu = plan(&linux(), &Options::default(), &settings, None).unwrap().0.0;
         assert!(
             !gpu.iter()
                 .any(|step| matches!(step, Step::CpuSlots(path) if *path == cpu))
@@ -3268,10 +3114,7 @@ mod tests {
         assert_eq!(fresh, Ok(false));
         let refused = unreachable.unwrap_err();
         assert!(refused.contains("cluster unreachable"), "{refused}");
-        assert!(
-            refused.ends_with("start it, and run l8s install again."),
-            "{refused}"
-        );
+        assert!(refused.ends_with("start it, and run l8s install again."), "{refused}");
     }
 
     /// `--no-k3s` pins the context of the kubeconfig it used, which may sit where l8s keeps the
@@ -3325,9 +3168,7 @@ mod tests {
             ],
             ..Options::default()
         };
-        let upgraded = upgrade(&options, &alice(released()), None)
-            .unwrap()
-            .to_string();
+        let upgraded = upgrade(&options, &alice(released()), None).unwrap().to_string();
         assert!(
             upgraded.contains("/helm-v4.3.3/helm upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --hide-notes --rollback-on-failure --timeout 30m -f /home/alice/tools.yaml -f /home/alice/docs-fetch.yaml --namespace lemonade "),
             "{upgraded}"
@@ -3375,16 +3216,10 @@ mod tests {
                 engines: Vec::new(),
             }
         );
-        let refused = dropped
-            .clone()
-            .allowed(Plan(Vec::new()), false)
-            .unwrap_err();
+        let refused = dropped.clone().allowed(Plan(Vec::new()), false).unwrap_err();
         assert!(refused.contains("removes models Whisper-Tiny"), "{refused}");
         let allowed = dropped.allowed(Plan(Vec::new()), true).unwrap();
-        assert!(
-            matches!(allowed.0.first(), Some(Step::Removes(_))),
-            "{allowed}"
-        );
+        assert!(matches!(allowed.0.first(), Some(Step::Removes(_))), "{allowed}");
         let engines = Removals::dropped(&current, &json!({"engines": [{"name": "public"}]}));
         assert_eq!(engines.engines, ["finance"]);
         assert_eq!(
@@ -3424,9 +3259,7 @@ mod tests {
     fn a_gpu_install_here_reads_the_gpu_memory() {
         let sysfs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sysfs-strix-halo");
         assert_eq!(
-            Host::this(&Options::default(), &sysfs)
-                .unwrap()
-                .gpu_memory_mib,
+            Host::this(&Options::default(), &sysfs).unwrap().gpu_memory_mib,
             Some(64_042)
         );
         let cpu = Options {
@@ -3447,9 +3280,7 @@ mod tests {
             values: vec![PathBuf::from("tools.yaml")],
             ..Options::default()
         };
-        let named = upgrade(&options, &alice(released()), None)
-            .unwrap()
-            .to_string();
+        let named = upgrade(&options, &alice(released()), None).unwrap().to_string();
         assert!(named.contains(
             r#"config.json: {"namespace":"lemonade","release":"lemonade","chart":"oci://ghcr.io/lemonade-sdk/charts/lemonnetes","chartVersion":"0.1.0-alpha"}"#
         ), "{named}");
@@ -3475,13 +3306,8 @@ mod tests {
             release: Some("custom".to_owned()),
             ..released()
         };
-        let plan = upgrade(&options, &alice(elsewhere), None)
-            .unwrap()
-            .to_string();
-        assert!(
-            plan.contains(r#""namespace":"ai","release":"custom""#),
-            "{plan}"
-        );
+        let plan = upgrade(&options, &alice(elsewhere), None).unwrap().to_string();
+        assert!(plan.contains(r#""namespace":"ai","release":"custom""#), "{plan}");
         assert!(plan.contains(r#"cluster.yaml","namespace""#), "{plan}");
         assert!(!plan.contains(r#""kubeconfig":"cluster.yaml""#), "{plan}");
     }
@@ -3495,11 +3321,7 @@ mod tests {
     impl UnreachableCluster {
         fn new() -> Self {
             static MADE: AtomicUsize = AtomicUsize::new(0);
-            let port = TcpListener::bind("127.0.0.1:0")
-                .unwrap()
-                .local_addr()
-                .unwrap()
-                .port();
+            let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
             // A directory of its own, since tests in one process run several at once.
             let dir = std::env::temp_dir().join(format!(
                 "l8s-install-unreachable-{}-{}",
@@ -3561,10 +3383,7 @@ mod tests {
     #[test]
     fn cpu_skips_the_device_plugin_and_runs_lemonade_on_the_cpu() {
         let options = Options {
-            models: vec![
-                "Qwen3-0.6B-GGUF".to_owned(),
-                "Qwen3-4B-Instruct-2507-GGUF".to_owned(),
-            ],
+            models: vec!["Qwen3-0.6B-GGUF".to_owned(), "Qwen3-4B-Instruct-2507-GGUF".to_owned()],
             cpu: true,
             ..Options::default()
         };
@@ -3578,10 +3397,7 @@ mod tests {
             chart_version: Some("0.1.0-alpha".to_owned()),
             ..Flags::default()
         };
-        let planned = plan(&host, &options, &alice(released), None)
-            .unwrap()
-            .0
-            .to_string();
+        let planned = plan(&host, &options, &alice(released), None).unwrap().0.to_string();
         assert!(
             planned.contains(r#"--set-json 'devices={"amd.com/gpu":0}'"#),
             "{planned}"
@@ -3636,10 +3452,7 @@ mod tests {
                 r"C:\Users\alice\AppData\Local\l8s",
             )
         };
-        golden(
-            "install-windows",
-            &plan(&host, &options, &settings, None).unwrap().0,
-        );
+        golden("install-windows", &plan(&host, &options, &settings, None).unwrap().0);
     }
 
     #[test]
@@ -3715,14 +3528,8 @@ mod tests {
             cpu: true,
             ..Options::default()
         };
-        let cpu = plan(&linux(), &cpu, &alice(local_chart()), None)
-            .unwrap()
-            .0
-            .to_string();
-        assert!(
-            cpu.contains(r#"--set-json 'devices={"amd.com/gpu":0}'"#),
-            "{cpu}"
-        );
+        let cpu = plan(&linux(), &cpu, &alice(local_chart()), None).unwrap().0.to_string();
+        assert!(cpu.contains(r#"--set-json 'devices={"amd.com/gpu":0}'"#), "{cpu}");
     }
 
     #[test]
@@ -3743,9 +3550,7 @@ mod tests {
             };
             let refused = plan(&arm, &Options::default(), &alice(local_chart()), None).unwrap_err();
             assert!(
-                refused.contains("x86-64 only")
-                    && refused.contains("--cpu")
-                    && refused.contains("--no-k3s"),
+                refused.contains("x86-64 only") && refused.contains("--cpu") && refused.contains("--no-k3s"),
                 "{refused}"
             );
             assert!(plan(&arm, &elsewhere, &alice(local_chart()), None).is_ok());
@@ -3809,19 +3614,11 @@ mod tests {
             r"-f '/home/alice/.cache/l8s\proxy-values.json'"
         );
         assert!(!elsewhere.contains("l8s-proxy.env"), "{elsewhere}");
-        let rancher_desktop = plan(
-            &behind(Os::Windows),
-            &Options::default(),
-            &alice(local_chart()),
-            None,
-        )
-        .unwrap()
-        .0
-        .to_string();
-        assert!(
-            !rancher_desktop.contains("proxy-values"),
-            "{rancher_desktop}"
-        );
+        let rancher_desktop = plan(&behind(Os::Windows), &Options::default(), &alice(local_chart()), None)
+            .unwrap()
+            .0
+            .to_string();
+        assert!(!rancher_desktop.contains("proxy-values"), "{rancher_desktop}");
     }
 
     #[test]
@@ -3846,15 +3643,10 @@ mod tests {
             models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
             ..Options::default()
         };
-        let planned = plan(
-            &linux(),
-            &options,
-            &alice(Flags::default()),
-            Some("0.1.0-alpha"),
-        )
-        .unwrap()
-        .0
-        .to_string();
+        let planned = plan(&linux(), &options, &alice(Flags::default()), Some("0.1.0-alpha"))
+            .unwrap()
+            .0
+            .to_string();
         assert!(
             planned.contains(" upgrade --install --skip-crds lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha "),
             "{planned}"
@@ -3903,10 +3695,7 @@ mod tests {
             chart_version: Some("0.1.1-alpha".to_owned()),
             ..Flags::default()
         };
-        assert_eq!(
-            kept(version, "0.1.0-alpha"),
-            (None, Some("0.1.1-alpha".to_owned()))
-        );
+        assert_eq!(kept(version, "0.1.0-alpha"), (None, Some("0.1.1-alpha".to_owned())));
         let named = Flags {
             chart: Some(RELEASED_CHART.to_owned()),
             chart_version: Some("0.1.0-alpha".to_owned()),
@@ -3914,10 +3703,7 @@ mod tests {
         };
         assert_eq!(
             kept(named, "0.2.0-alpha"),
-            (
-                Some(RELEASED_CHART.to_owned()),
-                Some("0.1.0-alpha".to_owned())
-            )
+            (Some(RELEASED_CHART.to_owned()), Some("0.1.0-alpha".to_owned()))
         );
     }
 
@@ -3933,14 +3719,8 @@ mod tests {
                 .unwrap()
                 .0
                 .to_string();
-            let (_, chart) = steps
-                .split_once("upgrade --install --skip-crds lemonade ")
-                .unwrap();
-            chart
-                .split(" --reset-then-reuse-values")
-                .next()
-                .unwrap()
-                .to_owned()
+            let (_, chart) = steps.split_once("upgrade --install --skip-crds lemonade ").unwrap();
+            chart.split(" --reset-then-reuse-values").next().unwrap().to_owned()
         };
         let version = File {
             chart_version: Some("0.1.1-alpha".to_owned()),
@@ -3985,20 +3765,11 @@ mod tests {
                 .arg(r#"gateway.apiServer={"cidrs":["198.19.0.1/32"],"ports":[6443]}"#)
                 .args(["--set-json", &format!("models={}", values["models"])])
                 .args(["--set-json", &format!("engines={}", values["engines"])])
-                .args([
-                    "--set",
-                    "backend=cpu",
-                    "--set-json",
-                    r#"devices={"amd.com/gpu":0}"#,
-                ])
+                .args(["--set", "backend=cpu", "--set-json", r#"devices={"amd.com/gpu":0}"#])
                 .output()
                 .unwrap()
         };
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         String::from_utf8(output.stdout).unwrap()
     }
 
@@ -4006,12 +3777,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_values_file_that_leaves_out_a_model_removes_it_and_its_engine_and_l8s_refuses_it() {
-        let old =
-            json!({"models": ["Qwen3-0.6B-GGUF", "Qwen3-Embedding-0.6B-GGUF"], "engines": []});
+        let old = json!({"models": ["Qwen3-0.6B-GGUF", "Qwen3-Embedding-0.6B-GGUF"], "engines": []});
         let release = |values: &Value| json!({"config": values, "manifest": rendered(values)});
         let only_new = json!({"models": ["Qwen3-Embedding-0.6B-GGUF"], "engines": []});
-        let removed =
-            Removals::between("lemonade", &old, &rendered(&old), &release(&only_new)).unwrap();
+        let removed = Removals::between("lemonade", &old, &rendered(&old), &release(&only_new)).unwrap();
         assert_eq!(removed.models, ["Qwen3-0.6B-GGUF"]);
         assert_eq!(removed.engines, ["qwen3-0-6b-gguf-cbe189"]);
         let refused = removed.clone().allowed(Plan::default(), false).unwrap_err();
@@ -4053,15 +3822,10 @@ mod tests {
         let forbidden = "secrets is forbidden".to_owned();
         assert_eq!(
             device_plugin_runs(&[], std::slice::from_ref(&rocm), Err(&forbidden)),
-            Ok(Some(
-                "DaemonSet gpu-operator/amdgpu-device-plugin-daemonset".to_owned()
-            ))
+            Ok(Some("DaemonSet gpu-operator/amdgpu-device-plugin-daemonset".to_owned()))
         );
         // With no plugin found, a release l8s can't read could be one it would upgrade over.
-        assert_eq!(
-            device_plugin_runs(&[], &[], Err(&forbidden)),
-            Err(forbidden)
-        );
+        assert_eq!(device_plugin_runs(&[], &[], Err(&forbidden)), Err(forbidden));
         assert_eq!(device_plugin_runs(&[], &[], Ok(&[])), Ok(None));
     }
 
@@ -4079,10 +3843,7 @@ mod tests {
                 "name": format!("sh.helm.release.v1.amd-gpu.v{version}"), "labels": labels}}))
             .unwrap()
         };
-        let replaced = [
-            revision(2, "deployed", false),
-            revision(1, "uninstalled", true),
-        ];
+        let replaced = [revision(2, "deployed", false), revision(1, "uninstalled", true)];
         assert!(
             device_plugin_runs(&[], &[], Ok(&replaced)).is_err(),
             "l8s would upgrade over an operator's amd-gpu"
@@ -4125,35 +3886,19 @@ mod tests {
         }))
         .unwrap();
         let rocm = daemon_set("kube-system", "amdgpu-device-plugin-daemonset", None);
-        let ours = daemon_set(
-            "kube-system",
-            "amd-gpu-device-plugin-daemonset",
-            Some("amd-gpu"),
-        );
+        let ours = daemon_set("kube-system", "amd-gpu-device-plugin-daemonset", Some("amd-gpu"));
         let cpu = node("cpu", json!({"cpu": "16"}));
         let gpu = node("gpu", json!({"amd.com/gpu-pro-w7900": "1"}));
         assert_eq!(
-            amd_device_plugin(
-                std::slice::from_ref(&cpu),
-                std::slice::from_ref(&other),
-                false
-            ),
+            amd_device_plugin(std::slice::from_ref(&cpu), std::slice::from_ref(&other), false),
             None
         );
         assert_eq!(
-            amd_device_plugin(
-                std::slice::from_ref(&cpu),
-                &[other.clone(), rocm.clone()],
-                false
-            ),
+            amd_device_plugin(std::slice::from_ref(&cpu), &[other.clone(), rocm.clone()], false),
             Some("DaemonSet kube-system/amdgpu-device-plugin-daemonset".to_owned())
         );
         assert_eq!(
-            amd_device_plugin(
-                &[cpu.clone(), gpu.clone()],
-                std::slice::from_ref(&other),
-                false
-            ),
+            amd_device_plugin(&[cpu.clone(), gpu.clone()], std::slice::from_ref(&other), false),
             Some("Node gpu".to_owned())
         );
         assert_eq!(
@@ -4170,17 +3915,10 @@ mod tests {
             "status": {"capacity": {"amd.com/gpu": "1"}, "allocatable": {"amd.com/gpu": "0"}}
         }))
         .unwrap();
-        assert_eq!(
-            amd_device_plugin(&[stale], std::slice::from_ref(&other), false),
-            None
-        );
+        assert_eq!(amd_device_plugin(&[stale], std::slice::from_ref(&other), false), None);
         // l8s's own release, labeled so, is upgraded: neither its DaemonSet nor the GPU it offers counts.
         assert_eq!(
-            amd_device_plugin(
-                std::slice::from_ref(&gpu),
-                std::slice::from_ref(&ours),
-                true
-            ),
+            amd_device_plugin(std::slice::from_ref(&gpu), std::slice::from_ref(&ours), true),
             None
         );
         assert_eq!(
@@ -4189,11 +3927,7 @@ mod tests {
         );
         // A release named amd-gpu that l8s didn't label is someone else's.
         assert_eq!(
-            amd_device_plugin(
-                std::slice::from_ref(&gpu),
-                std::slice::from_ref(&ours),
-                false
-            ),
+            amd_device_plugin(std::slice::from_ref(&gpu), std::slice::from_ref(&ours), false),
             Some("DaemonSet kube-system/amd-gpu-device-plugin-daemonset".to_owned())
         );
     }
@@ -4248,12 +3982,7 @@ mod tests {
             )),
             "{advice}"
         );
-        let advice = release_advice(
-            "uninstalling",
-            &history(&["uninstalling"]),
-            &pinned("ai"),
-            false,
-        );
+        let advice = release_advice("uninstalling", &history(&["uninstalling"]), &pinned("ai"), false);
         assert!(
             advice.contains("as uninstalling")
                 && advice.contains(&format!(
@@ -4262,12 +3991,7 @@ mod tests {
                 )),
             "{advice}"
         );
-        let advice = release_advice(
-            "pending-install",
-            &history(&["pending-install"]),
-            &pinned("ai"),
-            false,
-        );
+        let advice = release_advice("pending-install", &history(&["pending-install"]), &pinned("ai"), false);
         assert!(
             advice.contains(&format!(
                 "remove it with /home/alice/.cache/l8s/helm-v4.3.3/helm uninstall lemonade {}",
@@ -4296,8 +4020,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG, and Helm"]
     async fn a_cpu_install_again_keeps_the_slots_the_release_s_values_gave() {
-        let kubeconfig = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let kubeconfig = std::env::var("L8S_KUBECONFIG").expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
         let dir = std::env::temp_dir().join(format!("l8s-cpu-slots-{}", std::process::id()));
         let installed = settings(
             Flags {
@@ -4344,11 +4067,7 @@ mod tests {
         .unwrap();
         let chart = dir.join("chart").display().to_string();
         let release = installed.release.clone();
-        helm_output(
-            &installed,
-            &["install", &release, &chart, "--set", "engineParallel=8"],
-        )
-        .unwrap();
+        helm_output(&installed, &["install", &release, &chart, "--set", "engineParallel=8"]).unwrap();
         let again = written().await;
         helm_output(&installed, &["uninstall", &release]).unwrap();
         let _ = fs::remove_dir_all(&dir);
@@ -4359,8 +4078,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG, and Helm"]
     async fn no_k3s_installs_no_device_plugin_where_it_can_t_list_daemon_sets() {
-        let kubeconfig = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let kubeconfig = std::env::var("L8S_KUBECONFIG").expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
         let dir = std::env::temp_dir().join(format!("l8s-unlisted-{}", std::process::id()));
         let user = format!("l8s-no-daemon-sets-{}", std::process::id());
         let admin = settings(
@@ -4381,44 +4099,49 @@ mod tests {
                 _ => json!([{"apiGroups": [""], "resources": ["secrets"], "verbs": ["list"]}]),
             }
         };
-        let subjects =
-            json!([{"kind": "User", "name": user, "apiGroup": "rbac.authorization.k8s.io"}]);
+        let subjects = json!([{"kind": "User", "name": user, "apiGroup": "rbac.authorization.k8s.io"}]);
         let cluster_roles = Api::<k8s_openapi::api::rbac::v1::ClusterRole>::all(client.clone());
-        let cluster_bindings =
-            Api::<k8s_openapi::api::rbac::v1::ClusterRoleBinding>::all(client.clone());
-        let roles =
-            Api::<k8s_openapi::api::rbac::v1::Role>::namespaced(client.clone(), "kube-system");
-        let bindings = Api::<k8s_openapi::api::rbac::v1::RoleBinding>::namespaced(
-            client.clone(),
-            "kube-system",
-        );
+        let cluster_bindings = Api::<k8s_openapi::api::rbac::v1::ClusterRoleBinding>::all(client.clone());
+        let roles = Api::<k8s_openapi::api::rbac::v1::Role>::namespaced(client.clone(), "kube-system");
+        let bindings = Api::<k8s_openapi::api::rbac::v1::RoleBinding>::namespaced(client.clone(), "kube-system");
         let post = kube::api::PostParams::default();
         let role_ref = |kind: &str| json!({"kind": kind, "name": user, "apiGroup": "rbac.authorization.k8s.io"});
         cluster_roles
             .create(
                 &post,
-                &serde_json::from_value(
-                    json!({"metadata": {"name": user}, "rules": allowed("cluster")}),
-                )
-                .unwrap(),
+                &serde_json::from_value(json!({"metadata": {"name": user}, "rules": allowed("cluster")})).unwrap(),
             )
             .await
             .unwrap();
-        cluster_bindings.create(&post, &serde_json::from_value(json!({"metadata": {"name": user}, "subjects": subjects, "roleRef": role_ref("ClusterRole")})).unwrap()).await.unwrap();
-        roles
+        cluster_bindings
             .create(
                 &post,
                 &serde_json::from_value(
-                    json!({"metadata": {"name": user}, "rules": allowed("kube-system")}),
+                    json!({"metadata": {"name": user}, "subjects": subjects, "roleRef": role_ref("ClusterRole")}),
                 )
                 .unwrap(),
             )
             .await
             .unwrap();
-        bindings.create(&post, &serde_json::from_value(json!({"metadata": {"name": user}, "subjects": subjects, "roleRef": role_ref("Role")})).unwrap()).await.unwrap();
+        roles
+            .create(
+                &post,
+                &serde_json::from_value(json!({"metadata": {"name": user}, "rules": allowed("kube-system")})).unwrap(),
+            )
+            .await
+            .unwrap();
+        bindings
+            .create(
+                &post,
+                &serde_json::from_value(
+                    json!({"metadata": {"name": user}, "subjects": subjects, "roleRef": role_ref("Role")}),
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
         // The test cluster's kubeconfig, as that user.
-        let mut config: Value =
-            serde_saphyr::from_str(&fs::read_to_string(&kubeconfig).unwrap()).unwrap();
+        let mut config: Value = serde_saphyr::from_str(&fs::read_to_string(&kubeconfig).unwrap()).unwrap();
         for entry in config["users"].as_array_mut().unwrap() {
             entry["user"]["as"] = json!(user);
         }
@@ -4440,9 +4163,7 @@ mod tests {
             panic!("no device plugin step")
         };
         let archive = plugin.archive.clone();
-        let ran = Plan(vec![Step::Kube(Kube::DevicePlugin(plugin))])
-            .run(&installed)
-            .await;
+        let ran = Plan(vec![Step::Kube(Kube::DevicePlugin(plugin))]).run(&installed).await;
         let delete = kube::api::DeleteParams::default();
         cluster_bindings.delete(&user, &delete).await.unwrap();
         cluster_roles.delete(&user, &delete).await.unwrap();
@@ -4451,10 +4172,7 @@ mod tests {
         let fetched = archive.exists();
         let _ = fs::remove_dir_all(&dir);
         let refused = ran.unwrap_err();
-        assert!(
-            refused.contains("as listing DaemonSets failed"),
-            "{refused}"
-        );
+        assert!(refused.contains("as listing DaemonSets failed"), "{refused}");
         assert!(
             !fetched,
             "l8s fetched the plugin's chart though it couldn't tell none runs"
@@ -4464,8 +4182,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG, Helm, and the internet"]
     async fn no_k3s_installs_amd_s_device_plugin_only_where_none_runs() {
-        let kubeconfig = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let kubeconfig = std::env::var("L8S_KUBECONFIG").expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
         let dir = std::env::temp_dir().join(format!("l8s-device-plugin-{}", std::process::id()));
         let flags = Flags {
             kubeconfig: Some(PathBuf::from(kubeconfig)),
@@ -4570,8 +4287,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG, and Helm"]
     async fn a_release_a_killed_helm_left_pending_install_is_named_with_how_to_free_it() {
-        let kubeconfig = std::env::var("L8S_KUBECONFIG")
-            .expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
+        let kubeconfig = std::env::var("L8S_KUBECONFIG").expect("set L8S_KUBECONFIG to the test cluster's kubeconfig");
         let dir = std::env::temp_dir().join(format!("l8s-pending-{}", std::process::id()));
         let chart = dir.join("stuck");
         fs::create_dir_all(chart.join("templates")).unwrap();
@@ -4602,12 +4318,7 @@ mod tests {
             )
         };
         let mut install = Command::new(&settings.helm)
-            .args([
-                "install",
-                "stuck",
-                &chart.display().to_string(),
-                "--create-namespace",
-            ])
+            .args(["install", "stuck", &chart.display().to_string(), "--create-namespace"])
             .args(settings.helm_flags())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -4642,42 +4353,28 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let refused = refused.unwrap_err();
         assert!(
-            refused.contains(&format!(
-                "Helm holds release stuck in {namespace} as pending-install"
-            )),
+            refused.contains(&format!("Helm holds release stuck in {namespace} as pending-install")),
             "{refused}"
         );
         assert!(
-            refused.contains(&format!(
-                "helm uninstall stuck --namespace {namespace} --kubeconfig "
-            )),
+            refused.contains(&format!("helm uninstall stuck --namespace {namespace} --kubeconfig ")),
             "{refused}"
         );
         let refused_here = refused_here.unwrap_err();
         assert!(
-            refused_here.contains(&format!(
-                "Helm holds release stuck in {namespace} as pending-install"
-            )) && refused_here.contains(&format!(
-                "sudo {} uninstall stuck --namespace {namespace} --kubeconfig {K3S_KUBECONFIG}",
-                settings.helm.display()
-            )),
+            refused_here.contains(&format!("Helm holds release stuck in {namespace} as pending-install"))
+                && refused_here.contains(&format!(
+                    "sudo {} uninstall stuck --namespace {namespace} --kubeconfig {K3S_KUBECONFIG}",
+                    settings.helm.display()
+                )),
             "{refused_here}"
         );
-        assert!(
-            !copy_left,
-            "the copy of the kubeconfig stayed after the refusal"
-        );
+        assert!(!copy_left, "the copy of the kubeconfig stayed after the refusal");
     }
 
     #[test]
     fn a_development_build_names_its_chart() {
-        let refused = plan(
-            &linux(),
-            &Options::default(),
-            &alice(Flags::default()),
-            None,
-        )
-        .unwrap_err();
+        let refused = plan(&linux(), &Options::default(), &alice(Flags::default()), None).unwrap_err();
         golden("install-development-build", &format!("{refused}\n"));
     }
 }

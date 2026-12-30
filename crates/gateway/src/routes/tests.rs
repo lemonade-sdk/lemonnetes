@@ -5,9 +5,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use control::policy::Label;
-use http::header::{
-    ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, RETRY_AFTER, WWW_AUTHENTICATE,
-};
+use http::header::{ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, RETRY_AFTER, WWW_AUTHENTICATE};
 use http::{HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Empty, Full};
 use serde_json::{Value, json};
@@ -26,11 +24,7 @@ const ANSWER: &str = r#"{"model": "user.engine-finance", "choices": []}"#;
 
 /// Holds each of `gateway`'s slots at `engine` with a request it never answers, and returns once
 /// `queued` all wait for one.
-async fn busy(
-    gateway: &Arc<Gateway>,
-    engine: &Engine,
-    queued: Vec<Request<Full<Bytes>>>,
-) -> Vec<Sent> {
+async fn busy(gateway: &Arc<Gateway>, engine: &Engine, queued: Vec<Request<Full<Bytes>>>) -> Vec<Sent> {
     let mut held = Vec::new();
     for _ in 0..gateway.config.engine_parallel {
         tokio::spawn(gateway.clone().handle(post(CHAT_PATH, KEY, CHAT)));
@@ -87,21 +81,14 @@ async fn a_path_not_served_or_a_method_its_route_doesnt_take_is_refused_closing_
         };
         assert_eq!(response.status(), status, "{shown}");
         let headers = response.headers();
-        assert_eq!(
-            headers.get(ALLOW).map(|v| v.to_str().unwrap()),
-            allowed,
-            "{shown}"
-        );
+        assert_eq!(headers.get(ALLOW).map(|v| v.to_str().unwrap()), allowed, "{shown}");
         assert_eq!(headers[CONNECTION], "close", "{shown}");
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let refused: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(refused["error"]["code"], code, "{shown}");
         if allowed.is_none() {
             let message = refused["error"]["message"].as_str().unwrap();
-            assert!(
-                Route::ALL.iter().all(|r| message.contains(r.path())),
-                "{message}"
-            );
+            assert!(Route::ALL.iter().all(|r| message.contains(r.path())), "{message}");
             assert!(
                 message.ends_with(
                     ", /v1/models, /v1/models/{id}, and /mcp, and all but /v1/messages and /mcp also under /api"
@@ -158,10 +145,7 @@ async fn each_route_lemonade_serves_under_api_v1_answers_there_as_under_v1() {
 
 #[tokio::test]
 async fn one_model_is_answered_only_to_a_key_whose_label_may_use_it() {
-    let people: &[(&str, &str, &[&str])] = &[
-        ("alice", "finance", &["l8s-a"]),
-        ("bob", "legal", &["l8s-b"]),
-    ];
+    let people: &[(&str, &str, &[&str])] = &[("alice", "finance", &["l8s-a"]), ("bob", "legal", &["l8s-b"])];
     let (world, _engines) = World::labels(&["finance"], people, false);
     let gateway = world.gateway(config());
     // Another label's model, and one that doesn't exist, are refused alike.
@@ -196,8 +180,7 @@ async fn every_answer_carries_the_label_once_the_session_is_known_and_none_befor
     let send = |path, body| gateway.clone().handle(post(path, KEY, body));
     let refused = send(CHAT_PATH, "not json").await.unwrap();
     assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
-    let value: Value =
-        serde_json::from_str(refused.headers()[LABEL_HEADER].to_str().unwrap()).unwrap();
+    let value: Value = serde_json::from_str(refused.headers()[LABEL_HEADER].to_str().unwrap()).unwrap();
     assert_eq!(
         value,
         json!({"version": 1, "confidentiality": ["finance"], "integrity": "untrusted"})
@@ -215,9 +198,7 @@ async fn the_gateways_own_answers_are_never_stored_and_an_engines_pass_as_it_sen
         .header("x-api-key", KEY)
         .body(Full::new(Bytes::new()))
         .unwrap();
-    let ready = Request::get("/readyz")
-        .body(Full::new(Bytes::new()))
-        .unwrap();
+    let ready = Request::get("/readyz").body(Full::new(Bytes::new())).unwrap();
     for request in [
         models,
         ready,
@@ -285,11 +266,7 @@ async fn a_bearer_key_is_read_whatever_the_schemes_case_and_every_401_asks_for_o
         let shown = format!("{request:?}");
         let response = gateway.clone().handle(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED, "{shown}");
-        assert_eq!(
-            response.headers()[WWW_AUTHENTICATE],
-            r#"Bearer realm="l8s""#,
-            "{shown}"
-        );
+        assert_eq!(response.headers()[WWW_AUTHENTICATE], r#"Bearer realm="l8s""#, "{shown}");
     }
 }
 
@@ -310,9 +287,7 @@ async fn a_refusal_says_to_retry_in_1_second_when_busy_in_5_when_not_ready_and_e
     let unready = World::unlisted().gateway(config());
     let (world, engine) = World::alice();
     let gateway = world.gateway(config());
-    let queued = (0..ENGINE_WAITING)
-        .map(|_| post(CHAT_PATH, KEY, CHAT))
-        .collect();
+    let queued = (0..ENGINE_WAITING).map(|_| post(CHAT_PATH, KEY, CHAT)).collect();
     let _held = busy(&gateway, &engine, queued).await;
     let full = "every engine serving Qwen3-0.6B at this key's label is full: each has all its slots running and 32 more waiting; try again shortly";
     let missing = r#"{"messages": []}"#;
@@ -388,27 +363,9 @@ async fn the_messages_api_refuses_in_anthropics_shape_with_the_code_in_its_messa
     let operator = r#"{"model": "Qwen3-0.6B", "messages": [], "ctx_size": 4096}"#;
     let other = r#"{"model": "Other", "messages": []}"#;
     for (key, body, status, kind, code) in [
-        (
-            KEY,
-            operator,
-            400,
-            "invalid_request_error",
-            "operator_field",
-        ),
-        (
-            "l8s-unknown",
-            "{}",
-            401,
-            "authentication_error",
-            "invalid_api_key",
-        ),
-        (
-            KEY,
-            other,
-            403,
-            "permission_error",
-            "no_deployment_for_label",
-        ),
+        (KEY, operator, 400, "invalid_request_error", "operator_field"),
+        ("l8s-unknown", "{}", 401, "authentication_error", "invalid_api_key"),
+        (KEY, other, 403, "permission_error", "no_deployment_for_label"),
     ] {
         let (got, refusal, id, anthropics) = call(MESSAGES, key, body).await;
         assert_eq!(got.as_u16(), status, "{code}");
@@ -468,19 +425,10 @@ fn the_audit_lines_of_one_request_share_its_request_id_as_their_trace_id() {
         let gateway = world.gateway(config());
         let operator = r#"{"model": "Qwen3-0.6B", "messages": [], "id_slot": 0}"#;
         let other = r#"{"model": "Other", "messages": []}"#;
-        for (body, answer) in [
-            (CHAT, Some(200)),
-            (CHAT, Some(500)),
-            (operator, None),
-            (other, None),
-        ] {
+        for (body, answer) in [(CHAT, Some(200)), (CHAT, Some(500)), (operator, None), (other, None)] {
             let call = tokio::spawn(gateway.clone().handle(post(CHAT_PATH, KEY, body)));
             if let Some(status) = answer {
-                engine
-                    .take()
-                    .await
-                    .answer(status, "application/json", ANSWER)
-                    .await;
+                engine.take().await.answer(status, "application/json", ANSWER).await;
             }
             sent.push(request_id(&call.await.unwrap().unwrap()));
         }
@@ -491,10 +439,7 @@ fn the_audit_lines_of_one_request_share_its_request_id_as_their_trace_id() {
         .map(|line| serde_json::from_str::<Value>(line).unwrap())
         .filter(|line| line["target"] == "audit")
     {
-        let trace = line["fields"]["trace_id"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
+        let trace = line["fields"]["trace_id"].as_str().unwrap_or_default().to_owned();
         let action = line["fields"]["l8s.action"].as_str().unwrap().to_owned();
         match traced.last_mut() {
             Some((last, actions)) if *last == trace => actions.push(action),
@@ -550,11 +495,7 @@ async fn an_openai_shape_refusal_names_the_field_it_refuses_as_its_param() {
             json!("id_slot"),
         ),
         (CHAT_PATH, r#"{"messages": []}"#, json!("model")),
-        (
-            CHAT_PATH,
-            r#"{"model": "Qwen 3", "messages": []}"#,
-            json!("model"),
-        ),
+        (CHAT_PATH, r#"{"model": "Qwen 3", "messages": []}"#, json!("model")),
         (
             CHAT_PATH,
             r#"{"model": "Qwen3-0.6B", "model": "Qwen3-0.6B"}"#,
@@ -601,8 +542,7 @@ fn every_refusal_after_the_key_check_writes_one_audit_line_naming_its_code() {
         let mut beyond = session(&alice, OTHER_KEY, "finance");
         beyond.spec.label.push("legal".to_owned());
         put(&mut world.sessions, beyond);
-        let (cordoned, _cordoned) =
-            World::labels(&["finance"], &[("bob", "finance", &[KEY])], true);
+        let (cordoned, _cordoned) = World::labels(&["finance"], &[("bob", "finance", &[KEY])], true);
         let cordoned = cordoned.gateway(Config {
             hold: Duration::from_millis(100),
             ..config()
@@ -655,9 +595,7 @@ fn every_refusal_after_the_key_check_writes_one_audit_line_naming_its_code() {
         let admitting = one_slot(&world, ROOMY, SLOT_WAIT);
         let waited = one_slot(&world, ROOMY, Duration::from_millis(100));
         let sharing = one_slot(&shared, 4 << 10, SLOT_WAIT);
-        let queued: Vec<_> = (0..ENGINE_WAITING)
-            .map(|_| post(CHAT_PATH, KEY, CHAT))
-            .collect();
+        let queued: Vec<_> = (0..ENGINE_WAITING).map(|_| post(CHAT_PATH, KEY, CHAT)).collect();
         let mut held = busy(&admitting, &engine, queued).await;
         held.extend(busy(&waited, &engine, Vec::new()).await);
         let prompt = format!(
@@ -691,16 +629,11 @@ fn every_refusal_after_the_key_check_writes_one_audit_line_naming_its_code() {
 
 #[test]
 fn the_label_header_lists_the_tags_in_order_in_the_fields_and_constants_of_the_charts_schema() {
-    let schema: Value = serde_json::from_str(include_str!(
-        "../../../../deploy/chart/lemonnetes/label.schema.json"
-    ))
-    .unwrap();
+    let schema: Value =
+        serde_json::from_str(include_str!("../../../../deploy/chart/lemonnetes/label.schema.json")).unwrap();
     let properties = schema["properties"].as_object().unwrap();
     for (label, tags) in [
-        (
-            Label::new(["legal", "finance"]),
-            json!(["finance", "legal"]),
-        ),
+        (Label::new(["legal", "finance"]), json!(["finance", "legal"])),
         (Label::public(), json!([])),
     ] {
         let value: Value = serde_json::from_str(&label_value(&label)).unwrap();
