@@ -257,6 +257,9 @@ spec:
     {{- include "l8s.clusterDNS" . | nindent 4 }}
     {{- include "l8s.apiServerEgress" . | nindent 4 }}
 ---
+{{- if has "public" (.Values.tools.codeRunner.approvedFor | default list) }}
+{{- fail "tools.codeRunner: public is the empty label: use approvedFor: []" }}
+{{- end }}
 {{- $fixed := (dict "server" (dict "serviceName" $runner "port" 8080 "path" "/mcp") "capabilities" (dict "internet" false) "approvedFor" (.Values.tools.codeRunner.approvedFor | default list | uniq | sortAlpha) "isolation" "PerCall") }}
 {{- include "l8s.toolFixed" (list . "code-runner" $fixed) }}
 apiVersion: l8s.lemonade-server.ai/v1alpha1

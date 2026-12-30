@@ -44,10 +44,10 @@ The last line prints `true` for each GPU.
 
 ## Claim the GPU
 
-Not yet: the released chart below has no `gpuSharing`, so this upgrade waits for the first release that carries it, with that release's version. It shows the form: Lemonnetes, upgraded with its values kept, so its pod and the download Job claim the GPU from the driver in place of `devices`:
+Not yet: this upgrade needs a released chart that carries `gpuSharing`, with that release's version; until then, it shows the form: Lemonnetes, upgraded with its values kept, so its pod and the download Job claim the GPU from the driver in place of `devices`:
 
 ```bash
-helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --set devices=null --set gpuSharing.deviceClassName=gpu.amd.com
+helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values --set devices=null --set gpuSharing.deviceClassName=gpu.amd.com
 kubectl -n lemonade get resourceclaims
 ```
 

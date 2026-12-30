@@ -43,6 +43,9 @@ from a model's own registration by name, so no model takes an engine's name. */}
 {{- if regexMatch (printf "^%s-.+-[0-9a-f]{8}$" (regexQuoteMeta $.Release.Name)) .name }}
 {{- fail (printf "models names %s, which has the shape of an engine's name in Lemonade, %s-<engine>-<8 hex digits>; give the model another name" .name $.Release.Name) }}
 {{- end }}
+{{- if has "public" (.approvedFor | default list) }}
+{{- fail (printf "model %s: public is the empty label: use approvedFor: []" .name) }}
+{{- end }}
 {{- end }}
 {{- toJson $models }}
 {{- end }}
@@ -65,6 +68,9 @@ memory, 4,096. With hostKinds, l8s.lemonades sets it on each host, from the host
 {{- fail (printf "engines lists %s twice" .name) }}
 {{- end }}
 {{- $_ := set $names .name true }}
+{{- if has "public" .tags }}
+{{- fail (printf "engine %s: public is the empty label: use tags: []" .name) }}
+{{- end }}
 {{- $model := get $models .model | required (printf "engine %s serves %s, which models doesn't list" .name .model) }}
 {{- if and (not $.Values.hostKinds) (not (hasKey . "ctxSize")) (has $model.recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) }}
 {{- $engines = append $engines (merge (dict "ctxSize" (ternary 4096 ($model.ctxSize | default 16384) $onCPU)) .) }}

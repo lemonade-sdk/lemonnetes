@@ -116,10 +116,10 @@ The [Quickstart](docs/playbooks/quickstart.md) walks through each step, with wha
 
 | Host | Engines | Get `l8s` |
 | --- | --- | --- |
-| ![Linux x86-64](https://img.shields.io/badge/Linux-x86--64-FCC624?logo=linux&logoColor=black) | An AMD GPU, with Vulkan or ROCm, or the CPU | [Download](docs/playbooks/quickstart.md#on-linux) |
-| ![Linux Arm64](https://img.shields.io/badge/Linux-Arm64-FCC624?logo=linux&logoColor=black) | The CPU, for `llamacpp` models | [Download](docs/playbooks/quickstart.md#on-linux) |
-| ![Windows 11](https://img.shields.io/badge/Windows-11-0078D6) | The CPU, in Rancher Desktop, on x64 | [.exe](docs/playbooks/quickstart.md#on-windows) |
-| ![macOS](https://img.shields.io/badge/macOS-CLI_only-999999?logo=apple&logoColor=white) | None: it manages a cluster elsewhere | [Download](docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) |
+| ![Linux x86-64](https://img.shields.io/badge/Linux-x86--64-FCC624?logo=linux&logoColor=black) | An AMD GPU, with Vulkan or ROCm, or the CPU | [Download](docs/playbooks/quickstart.md#on-linux) · [.deb · .rpm · Homebrew](docs/playbooks/quickstart.md#with-a-package-manager) |
+| ![Linux Arm64](https://img.shields.io/badge/Linux-Arm64-FCC624?logo=linux&logoColor=black) | The CPU, for `llamacpp` models | [Download](docs/playbooks/quickstart.md#on-linux) · [.deb · .rpm · Homebrew](docs/playbooks/quickstart.md#with-a-package-manager) |
+| ![Windows 11](https://img.shields.io/badge/Windows-11-0078D6) | The CPU, in Rancher Desktop, on x64 | [.exe](docs/playbooks/quickstart.md#on-windows) · [Scoop](docs/playbooks/quickstart.md#with-a-package-manager) |
+| ![macOS](https://img.shields.io/badge/macOS-CLI_only-999999?logo=apple&logoColor=white) | None: it manages a cluster elsewhere | [Download](docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) · [Homebrew](docs/playbooks/quickstart.md#with-a-package-manager) |
 
 ## Contributing
 

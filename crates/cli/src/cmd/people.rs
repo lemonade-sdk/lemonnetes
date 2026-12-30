@@ -33,6 +33,14 @@ const EXPIRES: &str = "l8s.lemonade-server.ai/expires-at";
 /// `sessions.maxLifetimeDays`.
 const MAX_DAYS: &str = "L8S_MAX_SESSION_DAYS";
 
+/// A tag of a clearance or a label, which is never public, the empty label's name.
+pub fn tag(text: &str) -> Result<String, String> {
+    if text == "public" {
+        return Err("public is the empty label: leave the flag out".to_owned());
+    }
+    Ok(text.to_owned())
+}
+
 /// A positive lifetime such as `90m`, `8h`, or `30d`, a day being 24 hours.
 pub fn lifetime(text: &str) -> Result<SignedDuration, String> {
     let duration = text
@@ -685,6 +693,15 @@ pub async fn remove_user(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_tag_is_public_the_empty_label() {
+        assert_eq!(tag("finance").unwrap(), "finance");
+        assert_eq!(
+            tag("public").unwrap_err(),
+            "public is the empty label: leave the flag out"
+        );
+    }
 
     #[test]
     fn lifetimes_are_positive_spans_longer_than_the_clock_skew_margin() {
