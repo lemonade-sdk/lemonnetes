@@ -696,6 +696,11 @@ jobs:
             echo "::error file=docs/playbooks/upgrade.md,line=1::The upgrade playbook's title doesn't name v${latest%%-*}, the latest release: upgrade from it, or remove the playbook"
             exit 1
           fi
+          # upgrade-windows installs the latest release first, so the playbook must upgrade from that one.
+          if ! grep -qF "Bring a v$latest install up to this release." docs/playbooks/upgrade.md; then
+            echo "::error file=docs/playbooks/upgrade.md,line=3::The upgrade playbook doesn't upgrade from v$latest, the latest release, which upgrade-windows installs first: upgrade from it"
+            exit 1
+          fi
           echo "upgrade-from=$latest" >> "$GITHUB_OUTPUT"
 
       - name: No TODO markers, which a release would publish
@@ -964,11 +969,6 @@ jobs:
           [ "$new" != "$old" ]
           # An agent's key, so people's requests go first.
           [ "$(kubectl -n lemonade get sessions.l8s.lemonade-server.ai "$new" -o jsonpath='{.spec.class}')" = agent ]
-
-      - name: The Connect apps playbook's Open WebUI as written, an answer through its API, and what its pod reaches
-        if: matrix.shard == 'apps'
-        timeout-minutes: 20
-        run: |
           # A live key at the interactive class, as a demo before agents' keys issued, gives way to an agent's.
           L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators l8s -n lemonade key create --user alice --expires 1h --secret "agents/${secret#secret/}"
           interactive=$(key_id)
@@ -977,6 +977,11 @@ jobs:
           echo "alice's interactive workspace key $interactive is now $replaced."
           [ "$replaced" != "$interactive" ]
           [ "$(kubectl -n lemonade get sessions.l8s.lemonade-server.ai "$replaced" -o jsonpath='{.spec.class}')" = agent ]
+
+      - name: The Connect apps playbook's Open WebUI as written, an answer through its API, and what its pod reaches
+        if: matrix.shard == 'apps'
+        timeout-minutes: 20
+        run: |
           source .github/scripts/annotate-failures.sh "Open WebUI"
           script=$RUNNER_TEMP/open-webui.sh
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
@@ -2233,19 +2238,21 @@ jobs:
           tr -d '\r' < docs/playbooks/upgrade.md > "$doc"
           # The playbook's own lines, each checked here, so a change to them fails this job until it's updated.
           block() { awk -v section="$1" -v fence="$2" '/^## /{on = $0 == section} on && /^```$/{code = 0} on && code{print} on && $0 == fence{code = 1}' "$doc"; }
-          download="curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
-          upgrade='.\l8s.exe install'
-          load='.\l8s.exe env | Invoke-Expression'
+          # shellcheck disable=SC2016 # PowerShell's $env: variables.
+          download='curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$env:LOCALAPPDATA\Programs\l8s\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v'"$version"'/l8s-windows-amd64.exe'
+          upgrade='l8s install'
+          load='l8s env | Invoke-Expression'
           [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$upgrade"$'\n'"$load" ] ||
             { echo "::error::Upgrade in place no longer runs '$download', '$upgrade', then '$load' in PowerShell; update this job with it"; exit 1; }
-          # The base release's CLI, checked against its SHA256SUMS, in the folder the README downloaded it to.
+          # The base release's CLI, checked against its SHA256SUMS, in the folder the Quickstart puts it in, on PATH.
           work=$RUNNER_TEMP/upgrade && mkdir -p "$work"
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/SHA256SUMS" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/SHA256SUMS"
           # v0.1.0-alpha.1's CLI can't read Helm's release after an oci:// chart's pull lines, so its install takes the release's chart file.
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/lemonnetes-$BASE.tgz" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/lemonnetes-$BASE.tgz"
+          bin="$(cygpath "$LOCALAPPDATA")/Programs/l8s"
           (cd "$work" && [ "$(sha256sum -c SHA256SUMS --ignore-missing | grep -cxE "(l8s-windows-amd64\.exe|lemonnetes-${BASE//./\\.}\.tgz): OK")" = 2 ] &&
-            mv l8s-windows-amd64.exe l8s.exe && mkdir base && mv "lemonnetes-$BASE.tgz" base/)
+            mkdir -p "$bin" base && mv l8s-windows-amd64.exe "$bin/l8s.exe" && mv "lemonnetes-$BASE.tgz" base/)
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/lemonade.tar"
           bash .github/scripts/package-ci-chart.sh -d "$work"
@@ -2259,19 +2266,25 @@ jobs:
             Write-Output "::error title=Upgrade step failed::$message"
             exit 1
           }
-          $env:Path = "$env:SystemRoot\System32;$env:Path"
+          $env:Path = "$env:SystemRoot\System32;$env:Path;$env:LOCALAPPDATA\Programs\l8s"
           if ($PSVersionTable.PSVersion.Major -ne 5) { Write-Output 'Not Windows PowerShell 5.1'; exit 1 }
           EOF
-            # The base release's README install, and a key it saves before the upgrade, which the upgrade keeps.
+            # The base release's README install, and a key it saves before the upgrade, which the upgrade keeps. Then the
+            # playbook's lines, with the build job's CLI in place of the download, and the gateway's certificate checked: the
+            # base's is its own CA, and the upgrade's is a leaf its separate CA signs.
+            # shellcheck disable=SC2016 # PowerShell's $ variables.
             printf '%s\n' \
-              "if ('$BASE' -eq '0.1.0-alpha.1') { .\\l8s.exe install --chart 'base\\lemonnetes-$BASE.tgz' } else { .\\l8s.exe install }" \
-              '.\l8s.exe user add alice' \
-              '.\l8s.exe key create --user alice' \
+              "if ('$BASE' -eq '0.1.0-alpha.1') { l8s install --chart 'base\\lemonnetes-$BASE.tgz' } else { l8s install }" \
+              'l8s user add alice' \
+              'l8s key create --user alice' \
+              '$before = kubectl -n lemonade get secret lemonade-gateway-tls -o json | ConvertFrom-Json' \
               "\$env:L8S_CHART = 'lemonnetes-$version.tgz'" \
-              "Copy-Item '$build' l8s.exe" \
+              "Copy-Item '$build' \"\$env:LOCALAPPDATA\\Programs\\l8s\\l8s.exe\"" \
               "$upgrade" \
               "$load" \
-              '.\l8s.exe key list' \
+              '$after = kubectl -n lemonade get secret lemonade-gateway-tls -o json | ConvertFrom-Json' \
+              'if (-not $after.data."ca.crt" -or $after.data."ca.crt" -eq $after.data."tls.crt" -or $after.data."tls.crt" -eq $before.data."tls.crt") { throw "the upgrade kept the old certificate, or made one that is its own CA" }' \
+              'l8s key list' \
               "Set-Content hello.json '{\"model\": \"Qwen3-4B-Instruct-2507-GGUF\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}]}'" \
               "curl.exe --ssl-revoke-best-effort --fail-with-body --cacert \$env:L8S_CA \"\$env:OPENAI_BASE_URL/chat/completions\" --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' -H \"Content-Type: application/json\" --data-binary \"@hello.json\"" |
               while IFS= read -r line; do

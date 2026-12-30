@@ -19,7 +19,7 @@ annotations:
   artifacthub.io/prerelease: "true"
   artifacthub.io/changes: |
     - kind: security
-      description: "Breaking: without cert-manager, a CA the chart makes signs the gateway's certificate, and no Secret keeps its key, so Python apps on Windows trust it. The upgrade replaces the certificate once: run l8s connect again for each app namespace and restart its pods, and l8s env again for apps outside the cluster"
+      description: "Breaking: without cert-manager, a CA the chart makes signs the gateway's certificate, and no Secret keeps its key, so Python apps on Windows trust it. The upgrade replaces the certificate once: run each l8s connect again as you first ran it and restart that namespace's pods, demo.sh again for Coder's workspaces, and l8s env again for apps outside the cluster"
     - kind: security
       description: "Breaking: the chart refuses llama-server's --cache-reuse in a model's arguments and in settings, beside the other cache flags"
     - kind: fixed
