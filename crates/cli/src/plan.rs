@@ -300,8 +300,9 @@ fn release_values(settings: &Settings) -> Result<Option<Value>, String> {
 }
 
 /// The values that give Lemonade `devices` `wanted`, with each other device of `release`, the
-/// release's own values, at 0, in its devices and in its resources' limits and requests, since
-/// Helm merges a map it's given over the release's.
+/// release's own values, at 0, in its devices, and each device in its resources' limits and
+/// requests at its count in `wanted`, else 0, since Helm merges a map it's given over the
+/// release's and Kubernetes holds a device's request equal to its limit.
 fn device_values(wanted: &Value, release: Option<&Value>) -> Value {
     let given = |path: &str| {
         release
@@ -318,17 +319,18 @@ fn device_values(wanted: &Value, release: Option<&Value>) -> Value {
     }
     let mut resources = serde_json::Map::new();
     for kind in ["limits", "requests"] {
-        let zeroed: serde_json::Map<String, Value> = given(&format!("/resources/{kind}"))
+        let counted: serde_json::Map<String, Value> = given(&format!("/resources/{kind}"))
             .into_iter()
             .filter(|name| {
-                !["cpu", "memory", "ephemeral-storage"].contains(&name.as_str())
-                    && !name.starts_with("hugepages-")
-                    && wanted.get(name).is_none_or(|count| count == &json!(0))
+                !["cpu", "memory", "ephemeral-storage"].contains(&name.as_str()) && !name.starts_with("hugepages-")
             })
-            .map(|name| (name, json!(0)))
+            .map(|name| {
+                let count = wanted.get(&name).cloned().unwrap_or(json!(0));
+                (name, count)
+            })
             .collect();
-        if !zeroed.is_empty() {
-            resources.insert(kind.to_owned(), Value::Object(zeroed));
+        if !counted.is_empty() {
+            resources.insert(kind.to_owned(), Value::Object(counted));
         }
     }
     if resources.is_empty() {
@@ -2166,9 +2168,12 @@ mod tests {
                 "resources": {"limits": {"amd.com/gpu": 0}, "requests": {"example.com/gpu": 0}}
             })
         );
-        // The NPU asked for keeps its own requests, which Kubernetes holds equal to the limit devices set.
-        let npu_requested = json!({"resources": {"requests": {"devic.es/npu": 1}}});
-        assert_eq!(device_values(&wanted, Some(&npu_requested)), json!({"devices": wanted}));
+        // A device asked for takes its count in resources too, which Kubernetes holds equal to the limit devices set.
+        let npu_zeroed = json!({"resources": {"requests": {"devic.es/npu": 0}}});
+        assert_eq!(
+            device_values(&wanted, Some(&npu_zeroed)),
+            json!({"devices": wanted, "resources": {"requests": {"devic.es/npu": 1}}})
+        );
         assert_eq!(device_values(&wanted, None), json!({"devices": wanted}));
         assert_eq!(
             device_values(&wanted, Some(&json!({"devices": null}))),
