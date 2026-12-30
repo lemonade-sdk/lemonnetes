@@ -367,8 +367,13 @@ else
 fi
 alice_id=$("$coder" users show alice -o json | jq -b -e -r .id)
 # A key works only at the gateway in the namespace that issued it, so a run for another namespace issues another,
-# as does a run after the key closed or expired.
+# as does a run after the key closed or expired, or one whose key an earlier demo issued at the interactive class.
 live_key "l8s-key-$alice_id"
+if [ -n "$session" ] && [ "$issuer" = "$namespace" ] &&
+  [ "$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" -o jsonpath='{.spec.class}')" != agent ]; then
+  "$l8s" -n "$issuer" key close --as l8s-demo --as-group l8s:operators "$old"
+  session=
+fi
 if [ "$issuer" != "$namespace" ] && [ -n "$session" ]; then
   "$l8s" -n "$issuer" key close --as l8s-demo --as-group l8s:operators "$old"
 fi

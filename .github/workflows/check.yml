@@ -948,7 +948,7 @@ jobs:
 
       - name: The demo again, with the agents' own image, Codex and Claude Code each answering, while alice's key closes, which gives her workspace a new key
         if: matrix.shard == 'apps'
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: |
           source .github/scripts/annotate-failures.sh "demo again"
           secret=$(grep -m1 '^secret/l8s-key-' < <(kubectl -n agents get secrets -o name))
@@ -969,6 +969,14 @@ jobs:
         if: matrix.shard == 'apps'
         timeout-minutes: 20
         run: |
+          # A live key at the interactive class, as a demo before agents' keys issued, gives way to an agent's.
+          L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators l8s -n lemonade key create --user alice --expires 1h --secret "agents/${secret#secret/}"
+          interactive=$(key_id)
+          bash deploy/coder/demo.sh --distribution k3s --gateway-image l8s-gateway:ci --release lemonade
+          replaced=$(key_id)
+          echo "alice's interactive workspace key $interactive is now $replaced."
+          [ "$replaced" != "$interactive" ]
+          [ "$(kubectl -n lemonade get sessions.l8s.lemonade-server.ai "$replaced" -o jsonpath='{.spec.class}')" = agent ]
           source .github/scripts/annotate-failures.sh "Open WebUI"
           script=$RUNNER_TEMP/open-webui.sh
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)

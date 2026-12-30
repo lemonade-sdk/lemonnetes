@@ -50,7 +50,7 @@ jobs:
       - name: Trivy's secret scan, without the CLI tests' fixture key
         run: |
           docker run --rm -v "$PWD:/repo:ro" "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
-            fs --quiet --scanners secret --exit-code 1 --skip-dirs /repo/crates/cli/tests/fixtures /repo
+            fs --quiet --scanners secret --exit-code 1 --skip-files /repo/crates/cli/tests/fixtures/gateway.key /repo
 
   images:
     name: The chart's images
