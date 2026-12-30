@@ -133,33 +133,34 @@ impl Gateway {
         let url = format!("http://{endpoint}{path}");
         let asked = (self.asking.lock().entry(url.clone()))
             .or_insert_with(|| {
-                let (client, key, url) = (self.client.clone(), self.config.lemonade_key.clone(), url.clone());
-                async move {
-                    let request = Request::get(url)
-                        .header(AUTHORIZATION, format!("Bearer {key}"))
-                        .body(Empty::new().boxed())
-                        .ok()?;
-                    let response = tokio::time::timeout(ASK_TIMEOUT, async {
-                        let response = client.request(request).await.ok()?;
-                        if !response.status().is_success() {
-                            return None;
-                        }
-                        Limited::new(response.into_body(), MAX_ANSWER).collect().await.ok()
-                    })
-                    .await
-                    .ok()??;
-                    Some(response.to_bytes())
-                }
-                .boxed()
-                .shared()
+                let (client, key) = (self.client.clone(), self.config.lemonade_key.clone());
+                let (asking, url) = (Arc::clone(&self.asking), url.clone());
+                // Its own task, so it ends, and is forgotten, though every caller leaves.
+                let task = tokio::spawn(async move {
+                    let answer = async {
+                        let request = Request::get(&url)
+                            .header(AUTHORIZATION, format!("Bearer {key}"))
+                            .body(Empty::new().boxed())
+                            .ok()?;
+                        let response = tokio::time::timeout(ASK_TIMEOUT, async {
+                            let response = client.request(request).await.ok()?;
+                            if !response.status().is_success() {
+                                return None;
+                            }
+                            Limited::new(response.into_body(), MAX_ANSWER).collect().await.ok()
+                        })
+                        .await
+                        .ok()??;
+                        Some(response.to_bytes())
+                    }
+                    .await;
+                    asking.lock().remove(&url);
+                    answer
+                });
+                task.map(|joined| joined.ok().flatten()).boxed().shared()
             })
             .clone();
-        let answer = asked.clone().await;
-        let mut asking = self.asking.lock();
-        if asking.get(&url).is_some_and(|current| current.ptr_eq(&asked)) {
-            asking.remove(&url);
-        }
-        answer
+        asked.await
     }
 
     async fn load(self: Arc<Self>, engine: String, endpoint: String) {

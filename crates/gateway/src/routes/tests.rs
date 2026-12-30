@@ -1034,3 +1034,34 @@ async fn health_asked_at_once_by_two_callers_asks_lemonade_once() {
         assert_eq!(call.await.unwrap().0, StatusCode::OK);
     }
 }
+
+#[tokio::test]
+async fn a_health_check_whose_caller_left_leaves_no_answer_behind_for_the_next() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
+    let ask = || {
+        let request = Request::get("/api/v1/health")
+            .header(AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Empty::<Bytes>::new())
+            .unwrap();
+        let gateway = gateway.clone();
+        tokio::spawn(async move { called(&gateway, request).await })
+    };
+    let first = ask();
+    let asked = engine.take().await;
+    first.abort();
+    asked
+        .json(&loaded("2026.44.1", "engine-finance", 16384, 4).to_string())
+        .await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let second = ask();
+    let again = tokio::time::timeout(Duration::from_secs(2), engine.take())
+        .await
+        .expect("the next health check took the answer its caller left");
+    again
+        .json(&loaded("2026.52.0", "engine-finance", 16384, 4).to_string())
+        .await;
+    let (status, body) = second.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("2026.52.0"), "{body}");
+}
