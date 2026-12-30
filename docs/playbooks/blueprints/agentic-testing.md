@@ -32,13 +32,13 @@
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-agentic-testing.tar,rewrite-timestamp=true,name=l8s-bp-agentic-testing:0.5.4 deploy/blueprints/agentic-testing/image
-   tar -xOf l8s-bp-agentic-testing.tar index.json | jq -e '.manifests[0].digest == "sha256:38ddd481a2384998517b47aa6b85b8c177d2150f17e5dea87ca395b34136b1ff"'
+   tar -xOf l8s-bp-agentic-testing.tar index.json | jq -e '.manifests[0].digest == "sha256:d37f79d3ed2bcbc381af18fdbc4d872fe3d39e8978f16da1ee0c423097d2e456"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-agentic-testing.tar,rewrite-timestamp=true,name=l8s-bp-agentic-testing:0.5.4 deploy/blueprints/agentic-testing/image
-   if ((tar -xOf l8s-bp-agentic-testing.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:38ddd481a2384998517b47aa6b85b8c177d2150f17e5dea87ca395b34136b1ff") { throw "l8s-bp-agentic-testing.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-agentic-testing.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:d37f79d3ed2bcbc381af18fdbc4d872fe3d39e8978f16da1ee0c423097d2e456") { throw "l8s-bp-agentic-testing.tar isn't the image this playbook names" }
    ```
 
 4. Install it, and wait for it. The same lines run in either shell:
