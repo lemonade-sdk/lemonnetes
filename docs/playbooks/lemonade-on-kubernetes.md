@@ -214,7 +214,7 @@ A key carries the tags of the data in its conversations, and reaches only engine
    curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
    ```
 
-   The answer lists the models alice's key reaches, here `Qwen3-4B-Instruct-2507-GGUF`.
+   The answer lists the models alice's key reaches, here `Qwen3-4B-Instruct-2507-GGUF`. Windows's `curl.exe` checks whether a certificate was revoked, which the gateway's CA can't say, so it needs `--ssl-revoke-best-effort`.
 
    `l8s env` sets `OPENAI_BASE_URL`; `L8S_MCP_URL`, the gateway's `/mcp`; `OPENAI_API_KEY`, from `L8S_KEY`, else the key `l8s key create` saved; and `L8S_CA`, the certificate's path: the CA with cert-manager, or else the gateway's own. On Windows it prints PowerShell, and sets nothing without a key. Apps trust the certificate for this URL only, never system-wide. [Connect apps](connect-apps.md) shows Python's OpenAI SDK, Node.js, `l8s connect` for apps in the cluster, and Open WebUI, Continue, and n8n.
 
