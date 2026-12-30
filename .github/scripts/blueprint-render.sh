@@ -19,7 +19,13 @@ for folder in deploy/blueprints/*/; do
   playbook=docs/playbooks/blueprints/$name.md
   namespace=$(yq '.namespace' "$folder/kustomization.yaml")
   blocks=$(mktemp -d)
-  bash "$(dirname "$0")/blueprint-blocks.sh" "$name" "$blocks"
+  if [ "$name" = pdf-to-podcast ]; then
+    # No job runs this playbook, so only its download step comes out, for the render.
+    python3 .github/scripts/docs-blocks.py blocks docs/playbooks/blueprints/pdf-to-podcast.md "## Install it" "$blocks/install-bash" \
+      --language bash --containing 'helm pull' --count 1
+  else
+    bash "$(dirname "$0")/blueprint-blocks.sh" "$name" "$blocks"
+  fi
   # A secret in a command's arguments shows in ps and /proc to everyone on the host.
   leaks=$(grep -hE -- '--arg (password|key|token) |Bearer \$' "$blocks"/*-bash/*.sh || true)
   if [ -n "$leaks" ]; then
