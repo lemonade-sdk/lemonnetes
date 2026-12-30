@@ -234,7 +234,7 @@ To test the Quickstart's install on a GPU, port-forward to Lemonade's pod as abo
 .venv/bin/pytest tests/e2e/test_lemonade.py --backend vulkan --model Qwen3-4B-Instruct-2507-GGUF
 ```
 
-CI runs the end-to-end tests only on the CPU. When you change the chart, state the GPU backends and hardware the tests passed on, installed with `--set backend=<name>` and run with `--backend <name>`. Without a GPU, say so, and a maintainer will run them.
+CI runs the end-to-end tests only on the CPU. When you change the chart, state the GPU backends and hardware the tests passed on, installed with `--set backend=<name>` and run with `--backend <name>`. After `l8s install --npu`, add `tests/e2e/test_npu.py --npu-model <an flm model you declared>`. Without the hardware, say so, and a maintainer will run them.
 
 To try an upgrade, use a test cluster with a namespace `lemonade` labeled `pod-security.kubernetes.io/enforce=restricted`, and `l8s-lemonade:ci` built and loaded as above:
 
