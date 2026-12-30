@@ -176,3 +176,4 @@ gpuSharing claims the GPU from DeviceClass gpu.amd.com, and devices requests {"a
 gpuSharing claims a GPU from DeviceClass gpu.amd.com, but backend is cpu, whose engines use none	{"gpuSharing": {"deviceClassName": "gpu.amd.com"}, "backend": "cpu"}
 at '/gpuSharing/deviceClassName'	{"gpuSharing": {"deviceClassName": "GPU.AMD.com"}}
 gpuSharing serves one host for now; with hostKinds, give each kind its devices instead	{"gpuSharing": {"deviceClassName": "gpu.amd.com"}, "renderWithoutCluster": true}	-f tests/hosts-values.yaml
+gpuSharing.requests sets memory, which the chart counts from the engines	{"gpuSharing": {"deviceClassName": "gpu.amd.com", "requests": {"memory": "1Gi"}}}

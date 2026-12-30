@@ -181,6 +181,9 @@ gpuSharing, none: the pods claim the GPU from its DeviceClass instead. */}}
 {{- if $.Values.hostKinds }}
 {{- fail "gpuSharing serves one host for now; with hostKinds, give each kind its devices instead" }}
 {{- end }}
+{{- if hasKey ($.Values.gpuSharing.requests | default dict) "memory" }}
+{{- fail "gpuSharing.requests sets memory, which the chart counts from the engines" }}
+{{- end }}
 {{- if eq $.Values.backend "cpu" }}
 {{- fail (printf "gpuSharing claims a GPU from DeviceClass %s, but backend is cpu, whose engines use none" .) }}
 {{- end }}
@@ -205,7 +208,7 @@ spec:
           deviceClassName: {{ include "l8s.gpuClass" $root }}
           capacity:
             requests:
-              memory: {{ index . 1 }}Mi
+              {{- toYaml (merge (dict "memory" (printf "%dMi" (int64 (index . 1)))) ($root.Values.gpuSharing.requests | default dict)) | nindent 14 }}
 {{- end }}
 
 {{- define "l8s.deviceGroups" -}}

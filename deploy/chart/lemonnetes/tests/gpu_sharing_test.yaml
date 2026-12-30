@@ -71,6 +71,21 @@ tests:
           value: lemonade-gpu-7424mi
         documentSelector: {path: kind, value: Deployment}
 
+  - it: claims the other capacity requests set, beside the memory it counts, for both claims
+    set:
+      gpuSharing.requests: {compute: "1"}
+    asserts:
+      - equal:
+          path: spec.spec.devices.requests[0].exactly.capacity.requests
+          value: {compute: "1", memory: 3840Mi}
+        template: deployment.yaml
+        documentSelector: {path: kind, value: ResourceClaimTemplate}
+      - equal:
+          path: spec.spec.devices.requests[0].exactly.capacity.requests
+          value: {compute: "1", memory: 256Mi}
+        template: download.yaml
+        documentSelector: {path: kind, value: ResourceClaimTemplate}
+
   - it: checks amdgpu's isolation even with one label's engines, since another label's pod may share the GPU
     template: deployment.yaml
     asserts:

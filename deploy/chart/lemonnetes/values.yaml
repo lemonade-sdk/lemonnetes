@@ -328,6 +328,8 @@ gpuSharing:
   # Claim the GPU from this DRA DeviceClass, such as gpu.amd.com, by the engines' memory, in place of devices,
   # so other pods can share it: docs/playbooks/gpu-sharing.md. One host only. Empty: devices.
   deviceClassName: ""
+  # More capacity each claim requests, by the driver's name, such as {computeUnits: "8"}; memory is the engines'.
+  requests: {}
 
 # The gateway's Service.
 service:
