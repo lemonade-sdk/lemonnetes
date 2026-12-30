@@ -1,0 +1,18 @@
+# Values for squat/generic-device-plugin's chart, which offers /dev/kvm as devic.es/kvm, a few pods at once.
+image:
+  repository: ghcr.io/squat/generic-device-plugin
+  tag: 0.3.0@sha256:6c3365006b4319e95ee76fd3bf0fab3230262843d4b6643575533b407756c598
+  pullPolicy: IfNotPresent
+fullnameOverride: kvm-device-plugin
+deployPodMonitor: false
+hostPathMounts:
+  - name: kvm
+    hostPath: /dev/kvm
+    readOnly: true
+    type: CharDevice
+devices:
+  - name: kvm
+    groups:
+      - count: 4
+        paths:
+          - path: /dev/kvm

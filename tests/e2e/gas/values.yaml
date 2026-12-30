@@ -1,0 +1,19 @@
+# GAS governing alice's agent on kind's one node, in GAS's dev profile: production needs a TPM, which runners lack.
+gas:
+  enabled: true
+  image: l8s-gas:ci
+  profile: dev
+  agents:
+    - name: alice
+      host: l8s-control-plane
+      keySecret: l8s-key-gas-alice
+      tags: []
+      model: Qwen3-0.6B-GGUF
+      vcpus: 1
+      memoryMiB: 2048
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1536Mi
