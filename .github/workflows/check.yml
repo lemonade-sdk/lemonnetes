@@ -1852,7 +1852,7 @@ jobs:
           if ($servers.Contains('<')) { throw "mcp_servers.json keeps a placeholder: $servers" }
           New-Item -ItemType Directory -Force $env:GAIA_HOME | Out-Null
           Set-Content "$env:GAIA_HOME\mcp_servers.json" $servers
-          Set-Content freedonia.txt 'The capital of Freedonia is Lemonville, founded in 1823.'
+          Set-Content freedonia.txt 'The capital of Freedonia is Lemonville, founded in the year 1823.'
           Set-Content note.txt 'GAIA was here.'
           foreach ($step in 'chat', 'tools', 'llm', 'rag', 'mcp', 'voice') {
             foreach ($block in Get-ChildItem "$dir\$step\*.ps1" | Sort-Object Name) { & $block.FullName }
@@ -1863,7 +1863,7 @@ jobs:
           foreach ($model in $env:EMBEDDING_MODEL, 'kokoro-v1', 'Whisper-Tiny') {
             if (-not ($audit | Where-Object { $_.'l8s.action' -eq 'request_completed' -and $_.'gen_ai.request.model' -eq $model -and $_.'l8s.answer' -eq 'delivered' })) { throw "No audit line shows a request to $model delivered" }
           }
-          if (-not ($audit | Where-Object { $_.'l8s.action' -eq 'tool_call' -and $_.'gen_ai.tool.name' -eq 'code-runner_run' -and $_.'l8s.decision' -eq 'allow' })) { throw "No audit line shows the code runner's call" }
+          if (-not ($audit | Where-Object { $_.'l8s.action' -eq 'tool_call' -and $_.'gen_ai.tool.name' -eq 'code-runner' -and $_.'l8s.decision' -eq 'allow' })) { throw "No audit line shows the code runner's call" }
           EOF
           status=0
           powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/gaia.ps1" || status=$?
@@ -4026,7 +4026,7 @@ jobs:
           source "$dir/point/1.sh"
           mkdir -p "$GAIA_HOME"
           mv "$dir/servers/1.json" "$GAIA_HOME/mcp_servers.json"
-          echo 'The capital of Freedonia is Lemonville, founded in 1823.' > freedonia.txt
+          echo 'The capital of Freedonia is Lemonville, founded in the year 1823.' > freedonia.txt
           echo 'GAIA was here.' > note.txt
           for step in chat tools llm rag mcp voice; do
             for block in "$dir/$step"/*.sh; do
@@ -4042,7 +4042,7 @@ jobs:
             any($lines[]; ."l8s.action" == "request_opened" and ."l8s.dropped" == "id_slot")
             and all($embed, "kokoro-v1", "Whisper-Tiny"; . as $model | any($lines[]; ."l8s.action" == "request_completed"
               and ."gen_ai.request.model" == $model and ."l8s.answer" == "delivered"))
-            and any($lines[]; ."l8s.action" == "tool_call" and ."gen_ai.tool.name" == "code-runner_run" and ."l8s.decision" == "allow")'
+            and any($lines[]; ."l8s.action" == "tool_call" and ."gen_ai.tool.name" == "code-runner" and ."l8s.decision" == "allow")'
 
       - *kind-state
 

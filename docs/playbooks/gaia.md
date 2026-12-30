@@ -122,13 +122,13 @@ GAIA sets llama.cpp's `id_slot` on each request to keep a conversation on one sl
 Declare an embedding model as an engine, and name it. A small model needs the prompt to tell it to call the tools:
 
 ```bash
-gaia -p "Call index_document on freedonia.txt, then query_documents: what is the capital, and when was it founded?" \
-  --base-url "$LEMONADE_BASE_URL" --model <your-model> --embedding-model <your-embedding-model> --no-memory --yes
+gaia -p "You must call the index_document tool on freedonia.txt first, then call query_documents asking about the capital and founding year. Do not answer from memory." \
+  --base-url "$LEMONADE_BASE_URL" --model <your-model> --embedding-model <your-embedding-model> --native-tools always --no-memory --no-vision --yes
 ```
 
 ```powershell
-gaia -p "Call index_document on freedonia.txt, then query_documents: what is the capital, and when was it founded?" `
-  --base-url $env:LEMONADE_BASE_URL --model <your-model> --embedding-model <your-embedding-model> --no-memory --yes
+gaia -p "You must call the index_document tool on freedonia.txt first, then call query_documents asking about the capital and founding year. Do not answer from memory." `
+  --base-url $env:LEMONADE_BASE_URL --model <your-model> --embedding-model <your-embedding-model> --native-tools always --no-memory --no-vision --yes
 ```
 
 ```text
@@ -166,13 +166,13 @@ gaia mcp tools lemonnetes
 `gaia mcp tools` lists `code-runner_run`, and an agent's call runs in the code runner:
 
 ```bash
-gaia -p "Run print(17 + 25) in Python with the code runner, and tell me what it printed." \
-  --base-url "$LEMONADE_BASE_URL" --model <your-model> --no-memory --yes
+gaia -p "Use the code-runner_run tool to run a Python program that prints the sum of 17 and 25, then tell me the result." \
+  --base-url "$LEMONADE_BASE_URL" --model <your-model> --no-memory --no-vision --no-documents --yes --mcp-config "$GAIA_HOME/mcp_servers.json"
 ```
 
 ```powershell
-gaia -p "Run print(17 + 25) in Python with the code runner, and tell me what it printed." `
-  --base-url $env:LEMONADE_BASE_URL --model <your-model> --no-memory --yes
+gaia -p "Use the code-runner_run tool to run a Python program that prints the sum of 17 and 25, then tell me the result." `
+  --base-url $env:LEMONADE_BASE_URL --model <your-model> --no-memory --no-vision --no-documents --yes --mcp-config "$env:GAIA_HOME\mcp_servers.json"
 ```
 
 ```text
