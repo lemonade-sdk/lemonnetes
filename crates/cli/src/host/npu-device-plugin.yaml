@@ -5,6 +5,8 @@ image:
   pullPolicy: IfNotPresent
 fullnameOverride: npu-device-plugin
 deployPodMonitor: false
+# Its health and metrics, which need no key, for the pod itself alone.
+args: [--listen=127.0.0.1:8080]
 # Only the NPU's device files, read-only, in place of the chart's writable /dev. The plugin globs them, and runs as
 # root only to make its socket in the kubelet's root-owned device-plugins directory.
 hostPathMounts:

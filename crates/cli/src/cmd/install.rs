@@ -4515,6 +4515,7 @@ mod tests {
             .into_iter()
             .filter_map(|volume| Some(volume.host_path?.path))
             .collect();
+        let args = pod.containers[0].args.clone().unwrap_or_default();
         let writable: Vec<String> = pod.containers[0]
             .volume_mounts
             .clone()
@@ -4548,6 +4549,7 @@ mod tests {
             "{host_paths:?}"
         );
         assert_eq!(writable, ["/var/lib/kubelet/device-plugins"], "{writable:?}");
+        assert!(args.iter().any(|arg| arg == "--listen=127.0.0.1:8080"), "{args:?}");
         assert!(offered.is_empty(), "a Node without an NPU offers {offered:?}");
     }
 
