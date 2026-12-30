@@ -667,8 +667,13 @@ jobs:
           fi
           # Each link on its own, since a line can hold several.
           escaped=${version//./\\.}
+          # The upgrade playbook names the release it upgrades from; installs, downloads, and clones still take Chart.yaml's.
+          released=()
+          while read -r tag; do
+            released+=(-e "^docs/playbooks/upgrade\\.md:[0-9]+:${tag//./\\.}\$")
+          done < <(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/v||')
           if grep -noE -e 'charts/lemonnetes --version [^ ]+' -e 'lemonade-sdk/lemonnetes/releases/download/[^/]+/' -e 'git clone( --branch [^ ]+)?' -e '[0-9]+\.[0-9]+\.[0-9]+-alpha(\.[0-9]+)?' \
-            README.md docs/playbooks/*.md docs/playbooks/*/*.md | grep -vE -e "--version $escaped\$" -e "/download/v$escaped/\$" -e "--branch v$escaped\$" -e ":$escaped\$"; then
+            README.md docs/playbooks/*.md docs/playbooks/*/*.md | grep -vE -e "--version $escaped\$" -e "/download/v$escaped/\$" -e "--branch v$escaped\$" -e ":$escaped\$" "${released[@]}"; then
             echo "::error::The README and the playbooks must install the released chart and CLI, clone the release's tag, and name the release, all of version $version, the version in Chart.yaml"
             exit 1
           fi
