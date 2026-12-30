@@ -23,7 +23,7 @@
 "helm uninstall amd-gpu -n kube-system" = "Needs an AMD GPU, which runners lack. The amd-dra-image job renders the driver's chart at the same commit with these values"
 
 ["docs/playbooks/gpu-sharing.md"."## Claim the GPU"]
-"--set gpuSharing.deviceClassName=gpu.amd.com" = "Needs AMD's DRA driver on an AMD GPU. The gpu-sharing job installs the chart with gpuSharing on kind, from kubernetes-sigs' example driver"
+"--set gpuSharing.deviceClassName=gpu.amd.com" = "Illustrative until a release's chart carries gpuSharing, and needs AMD's DRA driver on an AMD GPU. The gpu-sharing job installs this commit's chart with gpuSharing on kind, from kubernetes-sigs' example driver"
 
 ["docs/playbooks/lemonade-on-kubernetes.md"."## Behind a corporate proxy"]
 "export HTTPS_PROXY=http://proxy.example.lan:3128" = "Sets the reader's own proxy. The kind job runs the download through a proxy of its own. The CLI's tests pass one to l8s install and l8s join, check the proxy file, Secret, and chart values they plan, run their K3s install command with that file to see the script get the proxy, and send l8s status to a remote cluster through one"

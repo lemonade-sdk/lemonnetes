@@ -3,7 +3,7 @@
 Let Lemonade's pod and another team's pod share one AMD GPU, each claiming part of its memory through DRA (Dynamic Resource Allocation), in place of AMD's device plugin, which gives one pod the whole GPU. It's for a cluster admin, on one Linux host.
 
 > [!WARNING]
-> A prototype. AMD's DRA driver shares a GPU by memory only from a commit on its main branch, which no release carries yet, so you build its image yourself. CI runs the chart's side on kind with a mock driver. The steps on an AMD GPU haven't been run yet.
+> A prototype, in no released chart yet: `gpuSharing` ships in the first Lemonnetes release after it merges. AMD's DRA driver shares a GPU by memory only from a commit on its main branch, which no release carries yet, so you build its image yourself. CI runs the chart's side on kind with a mock driver. The steps on an AMD GPU haven't been run yet.
 
 ## How it works
 
@@ -44,7 +44,7 @@ The last line prints `true` for each GPU.
 
 ## Claim the GPU
 
-Upgrade Lemonnetes, keeping its values, so its pod and the download Job claim the GPU from the driver in place of `devices`:
+Not yet: the released chart below has no `gpuSharing`, so this upgrade waits for the first release that carries it, with that release's version. It shows the form: Lemonnetes, upgraded with its values kept, so its pod and the download Job claim the GPU from the driver in place of `devices`:
 
 ```bash
 helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha --reset-then-reuse-values --set devices=null --set gpuSharing.deviceClassName=gpu.amd.com
