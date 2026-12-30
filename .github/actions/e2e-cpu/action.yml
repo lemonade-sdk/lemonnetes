@@ -275,10 +275,10 @@ runs:
       if: inputs.upgrade-from
       shell: bash
       env:
-        PODMONITOR_CRD: https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.95.2/example/prometheus-operator-crd/monitoring.coreos.com_podmonitors.yaml
-        PODMONITOR_CRD_SHA256: 29d555a01b8559d560376ecefc1bf84a15eca3066bf97020f81d87c552709cf6
-        PROMETHEUSRULE_CRD: https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.95.2/example/prometheus-operator-crd/monitoring.coreos.com_prometheusrules.yaml
-        PROMETHEUSRULE_CRD_SHA256: 76c6ed5e3e4fb1fd500506e21d33c6753e912e4380aef8f29960702d59ec81eb
+        PODMONITOR_CRD: https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.96.0/example/prometheus-operator-crd/monitoring.coreos.com_podmonitors.yaml
+        PODMONITOR_CRD_SHA256: c5c36f8972d1a4e61a1c24394c401fbb2b872698e7630268aff3dae9a303a86c
+        PROMETHEUSRULE_CRD: https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.96.0/example/prometheus-operator-crd/monitoring.coreos.com_prometheusrules.yaml
+        PROMETHEUSRULE_CRD_SHA256: 775f47be1659f21f355b356c118a077ea10802eecb766991d02affdf6d5cc8ef
       run: |
         source .github/scripts/annotate-failures.sh "monitoring"
         bash .github/scripts/fetch.sh "$PODMONITOR_CRD" "$PODMONITOR_CRD_SHA256" "$RUNNER_TEMP/podmonitors.yaml"

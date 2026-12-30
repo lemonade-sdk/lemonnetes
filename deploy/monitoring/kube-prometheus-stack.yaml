@@ -71,10 +71,10 @@ prometheusOperator:
   tls:
     enabled: false
   image:
-    sha: 7986c2afa118c9dea07d01c5e1a29555824582e92f6ee8607591d1a7178acf29
+    sha: a723905fc35f36f63aad2cfbf2487d284fc0f5250ab64995581798a4750aabb0
   prometheusConfigReloader:
     image:
-      sha: cc74ddedad4ab1c49446971f6d51302ad4303d8660a2018af925c7f62c114304
+      sha: 02d6d5a3370df886addab82bc6c117c7b103899964e886d919a12bdd3a775a2d
 prometheus:
   serviceAccount:
     createTokenSecret: false
@@ -99,7 +99,7 @@ prometheus:
           - port: 8080
   prometheusSpec:
     image:
-      sha: 9764044e09eb2c9e1abdb12d0f0188d4efb7384b0262d3c080f0fc59045c89ba
+      sha: 733d21052814f68f8d65a336342f7f6e946a9c0575cf5a61da8a5f81dec9dba7
     scrapeInterval: 15s
     retention: 7d
     # On the node's own disk, which the pod's emptyDir shares; the oldest data goes first past it.
@@ -137,7 +137,7 @@ kube-state-metrics:
   # Nodes, and the pods, Jobs, Models, and ModelDeployments of Lemonnetes's namespace and this
   # one: no other namespace's, whose pod names, such as a workspace's, can name a person.
   image:
-    sha: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
+    sha: sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
   namespaces: lemonade,lemonade-sandboxes,monitoring
   # For the recording rules that tell Lemonade from the gateway, and a claimed sandbox.
   metricLabelsAllowlist:
