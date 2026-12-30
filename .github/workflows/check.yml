@@ -1617,7 +1617,7 @@ jobs:
       fail-fast: false
       matrix:
         # The apps' playbooks each in a job of their own: in one, they took 13 of its 18 minutes.
-        shard: [read, upgrade, download-upgrade, download-change, download-files, download-removal, apps-demo, apps-open-webui, apps-dashboards]
+        shard: [read, upgrade, download-upgrade, download-change, download-files, download-removal, apps-demo, apps-open-webui, apps-dashboards, apps-gaia]
     timeout-minutes: 100
     steps:
       - *checkout
@@ -1798,6 +1798,78 @@ jobs:
           EOF
             powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/stop-background.ps1" || true
           fi
+          exit "$status"
+
+      - name: The GAIA playbook's steps as written, in Windows PowerShell, through the gateway, with GAIA's engines, voice, and the code runner
+        if: matrix.shard == 'apps-gaia'
+        timeout-minutes: 45
+        env:
+          MODEL: Qwen3-0.6B-GGUF
+          EMBEDDING_MODEL: Qwen3-Embedding-0.6B-GGUF
+          # The step's output is a pipe, not a console, so Python would write GAIA's symbols in the runner's code page.
+          PYTHONIOENCODING: utf-8
+        run: |
+          source .github/scripts/annotate-failures.sh "GAIA in PowerShell"
+          # At finance, which the e2e values give the code runner, and at the chart's own idle timeout, which a CPU's first prefill of GAIA's prompt needs.
+          engines=$(jq -cn --arg model "$MODEL" --arg embed "$EMBEDDING_MODEL" \
+            '[{name: "chat", model: $model, tags: ["finance"], ctxSize: 16384}, {name: "embed", model: $embed, tags: ["finance"], ctxSize: 8192},
+            {name: "asr", model: "Whisper-Tiny", tags: ["finance"]}, {name: "tts", model: "kokoro-v1", tags: ["finance"]}]')
+          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --timeout 30m --reset-then-reuse-values --set gateway.idleTimeoutSeconds=60 \
+            --set-json "models=$(jq -cn --arg model "$MODEL" --arg embed "$EMBEDDING_MODEL" '[$model, $embed, "Whisper-Tiny", "kokoro-v1"]')" --set-json "engines=$engines"
+          for deploy in $(kubectl -n lemonade get deploy -o name); do
+            kubectl -n lemonade rollout status "$deploy" --timeout=15m
+          done
+          kubectl -n lemonade wait --for=condition=Ready modeldeployments --all --timeout=20m
+          dir=$RUNNER_TEMP/gaia-steps
+          version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Install GAIA" "$dir/install" --count 1 \
+            --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/tests/gaia/requirements.txt" "$(cygpath -m "$GITHUB_WORKSPACE")/tests/gaia/requirements.txt"
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Point GAIA at the gateway" "$dir/point" --count 1
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Chat" "$dir/chat" --count 1 --replace '<your-model>' "$MODEL"
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## An agent with tool calls" "$dir/tools" --count 1 --replace '<your-model>' "$MODEL"
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## GAIA's background service" "$dir/llm" --count 1 --replace '<your-model>' "$MODEL"
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Documents (RAG)" "$dir/rag" --count 1 --replace '<your-model>' "$MODEL" \
+            --replace '<your-embedding-model>' "$EMBEDDING_MODEL"
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Shared tools" "$dir/mcp" --count 2 --replace '<your-model>' "$MODEL"
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Voice" "$dir/voice" --count 1 --replace '<your-model>' "$MODEL"
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Shared tools" "$dir/servers" --language json --count 1
+          python .github/scripts/docs-blocks.py wrap "$RUNNER_TEMP/gaia.ps1" <<'EOF'
+          $ProgressPreference = 'SilentlyContinue'
+          $env:Path = "$env:RUNNER_TEMP\bin;$env:Path"
+          $dir = "$env:RUNNER_TEMP\gaia-steps"
+          l8s user add alice --clearance finance
+          $env:L8S_AS = 'ci-operator'
+          $env:L8S_AS_GROUPS = 'l8s:operators'
+          l8s key create --user alice --label finance --expires 1d
+          $forward = Start-Process (Get-Command l8s).Source -ArgumentList 'forward' -NoNewWindow -PassThru -RedirectStandardOutput "$env:RUNNER_TEMP\forward.log" -RedirectStandardError "$env:RUNNER_TEMP\forward.err.log"
+          Set-Content "$env:RUNNER_TEMP\background.pids" "$($forward.Id) $($forward.StartTime.ToFileTimeUtc())"
+          l8s env | Invoke-Expression
+          curl.exe -sf --retry 30 --retry-delay 1 --retry-all-errors -o NUL --ssl-revoke-best-effort --cacert $env:L8S_CA "$env:OPENAI_BASE_URL/models" --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}'
+          . "$dir\install\1.ps1"
+          . "$dir\point\1.ps1"
+          $servers = (Get-Content -Raw "$dir\servers\1.json").Replace('<key>', $env:OPENAI_API_KEY).Replace("<the gateway's CA file>", $env:L8S_CA.Replace('\', '/'))
+          $servers = $servers.Replace('https://<gateway>/mcp', ($env:OPENAI_BASE_URL -replace '/v1$', '/mcp'))
+          if ($servers.Contains('<')) { throw "mcp_servers.json keeps a placeholder: $servers" }
+          New-Item -ItemType Directory -Force $env:GAIA_HOME | Out-Null
+          Set-Content "$env:GAIA_HOME\mcp_servers.json" $servers
+          Set-Content freedonia.txt 'The capital of Freedonia is Lemonville, founded in 1823.'
+          Set-Content note.txt 'GAIA was here.'
+          foreach ($step in 'chat', 'tools', 'llm', 'rag', 'mcp', 'voice') {
+            foreach ($block in Get-ChildItem "$dir\$step\*.ps1" | Sort-Object Name) { & $block.FullName }
+          }
+          $uid = kubectl -n lemonade get l8suser alice -o jsonpath='{.metadata.uid}'
+          $audit = l8s logs gateway | ConvertFrom-Json | Where-Object { $_.target -eq 'audit' -and $_.fields.'user.id' -eq $uid } | ForEach-Object fields
+          if (-not ($audit | Where-Object { $_.'l8s.action' -eq 'request_opened' -and $_.'l8s.dropped' -eq 'id_slot' })) { throw "No audit line names the id_slot the gateway left out" }
+          foreach ($model in $env:EMBEDDING_MODEL, 'kokoro-v1', 'Whisper-Tiny') {
+            if (-not ($audit | Where-Object { $_.'l8s.action' -eq 'request_completed' -and $_.'gen_ai.request.model' -eq $model -and $_.'l8s.answer' -eq 'delivered' })) { throw "No audit line shows a request to $model delivered" }
+          }
+          if (-not ($audit | Where-Object { $_.'l8s.action' -eq 'tool_call' -and $_.'gen_ai.tool.name' -eq 'code-runner_run' -and $_.'l8s.decision' -eq 'allow' })) { throw "No audit line shows the code runner's call" }
+          EOF
+          status=0
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/gaia.ps1" || status=$?
+          # l8s forward holds the step's output open until it ends; a PID whose start time differs was reused by another process.
+          read -r id start < "$RUNNER_TEMP/background.pids" || exit "$status"
+          powershell.exe -NoProfile -Command "\$p = Get-Process -Id $id -ErrorAction Ignore; if (\$p -and \$p.StartTime.ToFileTimeUtc() -eq $start) { taskkill /F /T /PID $id | Out-Null }" || true
           exit "$status"
 
       - name: The dashboards playbook's Prometheus and Perses, and data for each of the dashboard's queries
@@ -3886,6 +3958,94 @@ jobs:
         if: failure()
         run: docker logs --tail 200 lemonade 2>&1 | cut -c 1-500
 
+  gaia:
+    name: GAIA through the gateway, with its playbook's steps, on kind on the CPU
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      MODEL: Qwen3-0.6B-GGUF
+      EMBEDDING_MODEL: Qwen3-Embedding-0.6B-GGUF
+    steps:
+      - *checkout
+
+      - *helm
+
+      - *kind
+
+      - *download-build
+
+      - name: Lemonnetes on the CPU, with this pull request's chart, gateway, and CLI, GAIA's engines, the code runner, and alice's key
+        timeout-minutes: 25
+        run: |
+          source .github/scripts/annotate-failures.sh "Lemonnetes for GAIA"
+          bash .github/scripts/load-image.sh kind gateway lemonade
+          install -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/bin/"
+          (umask 077 && mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/l8s" && cp "$KUBECONFIG" "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig")
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/shared-tools.md "## Turn tools on" "$RUNNER_TEMP/sandbox" --language bash --containing 'sandbox-with-extensions.yaml' --count 2
+          (cd "$RUNNER_TEMP" && bash -euo pipefail "$RUNNER_TEMP/sandbox/1.sh" && bash -euo pipefail "$RUNNER_TEMP/sandbox/2.sh")
+          # GAIA's system prompt and tools take close to 6,000 tokens, past a CPU engine's default 4,096.
+          cat > "$RUNNER_TEMP/gaia.yaml" <<EOF
+          models: [$MODEL, $EMBEDDING_MODEL, Whisper-Tiny, kokoro-v1]
+          engineParallel: 1
+          engines:
+            - {name: chat, model: $MODEL, tags: [], ctxSize: 16384}
+            - {name: embed, model: $EMBEDDING_MODEL, tags: [], ctxSize: 8192}
+            - {name: asr, model: Whisper-Tiny, tags: []}
+            - {name: tts, model: kokoro-v1, tags: []}
+          tools: {enabled: true}
+          EOF
+          l8s install --chart deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:ci --lemonade-image l8s-lemonade:ci --values "$RUNNER_TEMP/gaia.yaml"
+          kubectl -n agent-sandbox-system rollout restart deploy/agent-sandbox-controller
+          kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
+          l8s user add alice
+          # Issued as a member of l8s:operators, as the admission policy requires.
+          L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators l8s key create --user alice --expires 1d
+
+      - name: The GAIA playbook's steps as written, in bash, with this job's models
+        timeout-minutes: 30
+        run: |
+          source .github/scripts/annotate-failures.sh "the GAIA playbook"
+          dir=$RUNNER_TEMP/gaia-steps
+          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Install GAIA" "$dir/install" --language bash --count 1 \
+            --replace "https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v$version/tests/gaia/requirements.txt" tests/gaia/requirements.txt
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Point GAIA at the gateway" "$dir/point" --language bash --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Chat" "$dir/chat" --language bash --count 1 --replace '<your-model>' "$MODEL"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## An agent with tool calls" "$dir/tools" --language bash --count 1 --replace '<your-model>' "$MODEL"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## GAIA's background service" "$dir/llm" --language bash --count 1 --replace '<your-model>' "$MODEL"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Documents (RAG)" "$dir/rag" --language bash --count 1 --replace '<your-model>' "$MODEL" \
+            --replace '<your-embedding-model>' "$EMBEDDING_MODEL"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Shared tools" "$dir/mcp" --language bash --count 2 --replace '<your-model>' "$MODEL"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Voice" "$dir/voice" --language bash --count 1 --replace '<your-model>' "$MODEL"
+          eval "$(l8s env)"
+          gateway=${OPENAI_BASE_URL#https://}
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Shared tools" "$dir/servers" --language json --count 1 \
+            --replace '<key>' "$OPENAI_API_KEY" --replace "<the gateway's CA file>" "$L8S_CA" --replace '<gateway>' "${gateway%/v1}"
+          source "$dir/install/1.sh"
+          source "$dir/point/1.sh"
+          mkdir -p "$GAIA_HOME"
+          mv "$dir/servers/1.json" "$GAIA_HOME/mcp_servers.json"
+          echo 'The capital of Freedonia is Lemonville, founded in 1823.' > freedonia.txt
+          echo 'GAIA was here.' > note.txt
+          for step in chat tools llm rag mcp voice; do
+            for block in "$dir/$step"/*.sh; do
+              bash -euo pipefail "$block"
+            done
+          done
+
+      - name: The gateway's audit log shows the id_slot it left out, the embeddings, speech, and transcription it delivered, and the code runner's call
+        run: |
+          source .github/scripts/annotate-failures.sh "GAIA's audit lines"
+          uid=$(kubectl -n lemonade get l8suser alice -o jsonpath='{.metadata.uid}')
+          l8s logs gateway | jq -se --arg uid "$uid" --arg embed "$EMBEDDING_MODEL" '[.[] | select(.target == "audit" and .fields."user.id" == $uid) | .fields] as $lines |
+            any($lines[]; ."l8s.action" == "request_opened" and ."l8s.dropped" == "id_slot")
+            and all($embed, "kokoro-v1", "Whisper-Tiny"; . as $model | any($lines[]; ."l8s.action" == "request_completed"
+              and ."gen_ai.request.model" == $model and ."l8s.answer" == "delivered"))
+            and any($lines[]; ."l8s.action" == "tool_call" and ."gen_ai.tool.name" == "code-runner_run" and ."l8s.decision" == "allow")'
+
+      - *kind-state
+
   blueprint-images:
     name: Blueprint images
     permissions:
@@ -3979,7 +4139,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, engine-pins, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants-plan, mutants]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, engine-pins, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, gaia, mutants-plan, mutants]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

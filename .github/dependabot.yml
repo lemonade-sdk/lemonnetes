@@ -41,6 +41,14 @@ updates:
       default-days: 7
 
   - package-ecosystem: pip
+    directory: /tests/gaia
+    multi-ecosystem-group: dependencies
+    patterns: ["*"]
+    rebase-strategy: disabled
+    cooldown:
+      default-days: 7
+
+  - package-ecosystem: pip
     directory: /deploy/docs-fetch
     multi-ecosystem-group: docs-fetch
     patterns: ["*"]

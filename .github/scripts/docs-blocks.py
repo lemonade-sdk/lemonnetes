@@ -19,8 +19,9 @@ LANGUAGES = {
     "bash": {"bash", "sh", "shell"},
     "powershell": {"powershell", "pwsh", "ps1", "ps"},
     "yaml": {"yaml", "yml"},
+    "json": {"json"},
 }
-SUFFIXES = {"bash": "sh", "powershell": "ps1", "yaml": "yaml"}
+SUFFIXES = {"bash": "sh", "powershell": "ps1", "yaml": "yaml", "json": "json"}
 EXEMPT = ".github/docs-blocks-exempt.toml"
 RUNNERS = [
     ".github/workflows/*.yml",
@@ -49,7 +50,7 @@ def fences(path):
         path: The file, relative to the repository's root.
 
     Yields:
-        The block's language, bash, powershell, yaml, or None for another; its section's `## ` heading; its first
+        The block's language, bash, powershell, yaml, json, or None for another; its section's `## ` heading; its first
         line's number; and its lines, without the fence's indent.
     """
     heading = None

@@ -94,21 +94,3 @@
 
 ["docs/playbooks/models.md"."## What restarts Lemonade"]
 "--from-file=token=" = "Needs a Hugging Face token from an account that accepted a gated repository's terms"
-
-["docs/playbooks/gaia.md"."## Point GAIA at the gateway"]
-"gaia init --remote --yes --skip-models" = "Run by hand against a CPU install; no job installs GAIA yet"
-
-["docs/playbooks/gaia.md"."## Chat"]
-"gaia -p \"Say hello in five words\"" = "Run by hand against a CPU install; no job installs GAIA yet"
-
-["docs/playbooks/gaia.md"."## An agent with tool calls"]
-"gaia -p \"List the files in the current directory" = "Run by hand against a CPU install; no job installs GAIA yet"
-
-["docs/playbooks/gaia.md"."## `gaia llm` and GAIA's background service"]
-"gaia llm --no-lemonade-check" = "Run by hand against a CPU install; no job installs GAIA yet"
-
-["docs/playbooks/gaia.md"."## Documents (RAG)"]
-"pip install \"amd-gaia[rag]\"" = "Run by hand against a CPU install; no job installs GAIA yet"
-
-["docs/playbooks/gaia.md"."## Shared tools through `/mcp`"]
-"pip install mcp-proxy" = "Run by hand against a CPU install with shared tools on; no job installs GAIA yet"
