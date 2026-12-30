@@ -1624,6 +1624,14 @@ jobs:
           kubectl -n lemonade wait --for=delete pod --all --timeout=2m
           [ -z "$(kubectl -n lemonade get resourceclaims,resourceclaimtemplates -o name)" ]
           kubectl -n other delete pod share --wait
+          kubectl -n other delete resourceclaim share --wait
+          # No claim but the waiting one holds the GPU, so its pod can only run once the others let go.
+          for _ in $(seq 60); do
+            held=$(kubectl get resourceclaims -A -o json | jq '[.items[] | select(.status.allocation and .metadata.name != "too-big")] | length')
+            [ "$held" = 0 ] && break
+            sleep 2
+          done
+          [ "$held" = 0 ] || { echo "::error::$held claims besides too-big still hold the GPU"; exit 1; }
           kubectl -n other wait --for=condition=Ready pod/too-big --timeout=2m
 
       - name: Cluster state
