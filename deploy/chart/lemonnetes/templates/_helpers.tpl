@@ -1519,7 +1519,9 @@ no revision since the last successful one declares. */}}
         done
         [ ! -f /tmp/pending/record.txt ] || pending=$(tr '\n' ' ' < /tmp/pending/record.txt)
       fi
-      if [ -f /tmp/committed/record.txt ]; then
+      {{- /* Only after a successful run of this chart at the revision before, so never after a rollback, which reuses an older
+      revision's render, as one to a chart without the record, whose images the record doesn't name. */}}
+      if [ -f /tmp/committed/record.txt ] && [ "$(cat /tmp/committed/revision.txt 2>/dev/null || true)" = {{ sub .Release.Revision 1 }} ]; then
         kept="$declared$(tr '\n' ' ' < /tmp/committed/record.txt) $pending "
         for prefix in l8s/models l8s/builds; do
           listed=$(oras repo ls --ca-file /etc/l8s-registry/ca.crt "$registry/$prefix") ||
@@ -1540,10 +1542,13 @@ no revision since the last successful one declares. */}}
             echo "l8s: deleted $repository from the registry, which no revision since the last that succeeded declares"
           done
         done
+      elif [ -f /tmp/committed/record.txt ]; then
+        echo "l8s: the last revision this chart recorded as successful isn't {{ sub .Release.Revision 1 }}, as after a rollback or a failed upgrade, so the registry deletes nothing this time"
       fi
       {{- /* The registry-record Job commits it once the release and every other post hook succeed, so a failed upgrade's retry still keeps what's deployed. */}}
       printf '%s\n' $declared $pending | sort -u > /tmp/record.txt
-      (cd /tmp && oras push --ca-file /etc/l8s-registry/ca.crt --username {{ $user }} --password-stdin "$record:pending" record.txt \
+      echo {{ .Release.Revision }} > /tmp/revision.txt
+      (cd /tmp && oras push --ca-file /etc/l8s-registry/ca.crt --username {{ $user }} --password-stdin "$record:pending" record.txt revision.txt \
         < /etc/l8s-registry-push/password > /dev/null) ||
         { echo "l8s: the registry didn't take the record of what it keeps, for the reason ORAS gives above"; exit 1; }
       {{- end }}
