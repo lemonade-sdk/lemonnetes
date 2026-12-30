@@ -1860,8 +1860,10 @@ jobs:
           $uid = kubectl -n lemonade get l8suser alice -o jsonpath='{.metadata.uid}'
           $audit = l8s logs gateway | ConvertFrom-Json | Where-Object { $_.target -eq 'audit' -and $_.fields.'user.id' -eq $uid } | ForEach-Object fields
           if (-not ($audit | Where-Object { $_.'l8s.action' -eq 'request_opened' -and $_.'l8s.dropped' -eq 'id_slot' })) { throw "No audit line names the id_slot the gateway left out" }
+          # A request's completed line names it by its number and trace, and its opened line names its model too.
+          $delivered = $audit | Where-Object { $_.'l8s.action' -eq 'request_completed' -and $_.'l8s.answer' -eq 'delivered' } | ForEach-Object { "$($_.'l8s.request') $($_.trace_id)" }
           foreach ($model in $env:EMBEDDING_MODEL, 'kokoro-v1', 'Whisper-Tiny') {
-            if (-not ($audit | Where-Object { $_.'l8s.action' -eq 'request_completed' -and $_.'gen_ai.request.model' -eq $model -and $_.'l8s.answer' -eq 'delivered' })) { throw "No audit line shows a request to $model delivered" }
+            if (-not ($audit | Where-Object { $_.'l8s.action' -eq 'request_opened' -and $_.'gen_ai.request.model' -eq $model -and $delivered -contains "$($_.'l8s.request') $($_.trace_id)" })) { throw "No audit line shows a request to $model delivered" }
           }
           if (-not ($audit | Where-Object { $_.'l8s.action' -eq 'tool_call' -and $_.'gen_ai.tool.name' -eq 'code-runner' -and $_.'l8s.decision' -eq 'allow' })) { throw "No audit line shows the code runner's call" }
           EOF
@@ -4038,10 +4040,11 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh "GAIA's audit lines"
           uid=$(kubectl -n lemonade get l8suser alice -o jsonpath='{.metadata.uid}')
-          l8s logs gateway | jq -se --arg uid "$uid" --arg embed "$EMBEDDING_MODEL" '[.[] | select(.target == "audit" and .fields."user.id" == $uid) | .fields] as $lines |
-            any($lines[]; ."l8s.action" == "request_opened" and ."l8s.dropped" == "id_slot")
-            and all($embed, "kokoro-v1", "Whisper-Tiny"; . as $model | any($lines[]; ."l8s.action" == "request_completed"
-              and ."gen_ai.request.model" == $model and ."l8s.answer" == "delivered"))
+          l8s logs gateway | jq -se --arg uid "$uid" --arg embed "$EMBEDDING_MODEL" '[.[] | select(.target == "audit" and .fields."user.id" == $uid) | .fields] as $lines
+            | [$lines[] | select(."l8s.action" == "request_completed" and ."l8s.answer" == "delivered") | [."l8s.request", .trace_id]] as $delivered
+            | any($lines[]; ."l8s.action" == "request_opened" and ."l8s.dropped" == "id_slot")
+            and all($embed, "kokoro-v1", "Whisper-Tiny"; . as $model | any($lines[]; ."l8s.action" == "request_opened"
+              and ."gen_ai.request.model" == $model and ([."l8s.request", .trace_id] | IN($delivered[]))))
             and any($lines[]; ."l8s.action" == "tool_call" and ."gen_ai.tool.name" == "code-runner" and ."l8s.decision" == "allow")'
 
       - *kind-state

@@ -186,14 +186,14 @@ Declare a speech engine, as `kokoro-v1`, and a transcription engine, as `Whisper
 
 ```bash
 python -c "from gaia.audio.lemonade_tts import LemonadeTTSClient; LemonadeTTSClient(model='kokoro-v1').synthesize_to_wav('Lemonnetes serves models on Kubernetes.', 'speech.wav')"
-gaia -p "Call transcribe_audio on speech.wav, and tell me what it says." \
-  --base-url "$LEMONADE_BASE_URL" --model <your-model> --transcribe-model Whisper-Tiny --no-memory --yes
+gaia -p "You must call the transcribe_audio tool on speech.wav and report exactly what it returns, verbatim." \
+  --base-url "$LEMONADE_BASE_URL" --model <your-model> --transcribe-model Whisper-Tiny --no-memory --no-vision --no-documents --yes
 ```
 
 ```powershell
 python -c "from gaia.audio.lemonade_tts import LemonadeTTSClient; LemonadeTTSClient(model='kokoro-v1').synthesize_to_wav('Lemonnetes serves models on Kubernetes.', 'speech.wav')"
-gaia -p "Call transcribe_audio on speech.wav, and tell me what it says." `
-  --base-url $env:LEMONADE_BASE_URL --model <your-model> --transcribe-model Whisper-Tiny --no-memory --yes
+gaia -p "You must call the transcribe_audio tool on speech.wav and report exactly what it returns, verbatim." `
+  --base-url $env:LEMONADE_BASE_URL --model <your-model> --transcribe-model Whisper-Tiny --no-memory --no-vision --no-documents --yes
 ```
 
 `gaia talk` needs a microphone, so it isn't run here.
