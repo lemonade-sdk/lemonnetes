@@ -545,3 +545,12 @@ async fn a_request_waits_at_the_engine_it_may_lease_on_and_joins_with_no_place_t
     });
     assert!(placeless.join(&bob, on(&["a"]), None, false).is_some());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_slot_granted_on_an_engine_no_longer_ready_goes_back_with_its_lease() {
+    let queue = leased(LEASE);
+    let mut alice = ask(&queue, "alice", Agent, 1);
+    assert!(alice.slot_on(&["b"]).is_none(), "a isn't ready");
+    assert!(queue.leases().is_empty(), "{:?}", queue.leases());
+    assert_eq!(ask(&queue, "bob", Agent, 1).slot_on(&["a"]).unwrap().engine(), "a");
+}

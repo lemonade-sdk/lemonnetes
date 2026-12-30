@@ -298,16 +298,13 @@ impl Gateway {
             let read = self.control.ready_now(key, model);
             // First, so its engine's replacement goes to whoever waited longest; but not for a
             // refusal of this key alone, as for its closed key, which says nothing of the engines.
-            if let Ok(ready) = &read {
-                ticket.serve(&ready.iter().map(|c| c.deployment.as_str()).collect::<Vec<_>>());
+            let ready: Vec<&str> = read.iter().flatten().map(|c| c.deployment.as_str()).collect();
+            if read.is_ok() {
+                ticket.serve(&ready);
             }
-            let ready = read.unwrap_or_default();
-            if !ready.iter().any(|c| c.deployment == ticket.home()) {
+            if !ready.contains(&ticket.home()) {
                 // Another engine may have given it a slot meanwhile.
-                return ticket
-                    .try_slot()
-                    .filter(|slot| ready.iter().any(|c| c.deployment == slot.engine()))
-                    .map_or(Waited::Gone, Waited::Slot);
+                return ticket.slot_on(&ready).map_or(Waited::Gone, Waited::Slot);
             }
             tokio::select! {
                 slot = tokio::time::timeout_at(until, ticket.slot()) => {

@@ -436,6 +436,16 @@ impl Ticket {
         self.granted.try_recv().ok()
     }
 
+    /// The slot granted, if it's on one of `engines`; one on another goes back, with its lease.
+    pub fn slot_on(&mut self, engines: &[&str]) -> Option<Slot> {
+        let slot = self.try_slot()?;
+        if engines.contains(&slot.engine()) {
+            return Some(slot);
+        }
+        slot.forfeit();
+        None
+    }
+
     /// The slot, once it's granted. Cancelled, it loses nothing.
     pub async fn slot(&mut self) -> Option<Slot> {
         loop {
