@@ -129,7 +129,7 @@ async fn each_route_lemonade_serves_under_api_v1_answers_there_as_under_v1() {
         gateway.clone().handle(request)
     };
     // Each refusal under /api/v1 is its /v1 twin's, in status, code, and allowed methods.
-    let operator = r#"{"model": "Qwen3-0.6B", "messages": [], "input": "hi", "id_slot": 0}"#;
+    let operator = r#"{"model": "Qwen3-0.6B", "messages": [], "input": "hi", "n_cache_reuse": 256}"#;
     for (method, route, body) in [
         (Method::POST, "/v1/chat/completions", operator),
         (Method::POST, "/v1/responses", operator),
@@ -469,7 +469,7 @@ fn the_audit_lines_of_one_request_share_its_request_id_as_their_trace_id() {
     let log = logged(|_| async {
         let (world, engine) = World::alice();
         let gateway = world.gateway(config());
-        let operator = r#"{"model": "Qwen3-0.6B", "messages": [], "id_slot": 0}"#;
+        let operator = r#"{"model": "Qwen3-0.6B", "messages": [], "n_cache_reuse": 256}"#;
         let other = r#"{"model": "Other", "messages": []}"#;
         for (body, answer) in [
             (CHAT, Some(200)),
@@ -549,8 +549,8 @@ async fn an_openai_shape_refusal_names_the_field_it_refuses_as_its_param() {
     for (path, body, param) in [
         (
             CHAT_PATH,
-            r#"{"model": "Qwen3-0.6B", "messages": [], "id_slot": 0}"#,
-            json!("id_slot"),
+            r#"{"model": "Qwen3-0.6B", "messages": [], "n_cache_reuse": 256}"#,
+            json!("n_cache_reuse"),
         ),
         (CHAT_PATH, r#"{"messages": []}"#, json!("model")),
         (
@@ -614,7 +614,7 @@ fn every_refusal_after_the_key_check_writes_one_audit_line_naming_its_code() {
             .header(AUTHORIZATION, format!("Bearer {OTHER_KEY}"))
             .body(Full::new(Bytes::new()))
             .unwrap();
-        let operator = r#"{"model": "Qwen3-0.6B", "messages": [], "id_slot": 0}"#;
+        let operator = r#"{"model": "Qwen3-0.6B", "messages": [], "n_cache_reuse": 256}"#;
         let other = r#"{"model": "Other", "messages": []}"#;
         for (request, code) in [
             (post(CHAT_PATH, KEY, operator), "operator_field"),

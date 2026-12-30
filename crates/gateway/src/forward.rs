@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use control::{Answer, Control, KeyHash, Name, TraceId};
+use control::{Answer, Asked, Control, KeyHash, Name, TraceId};
 use http::header::{ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
 use http::{HeaderValue, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, Limited};
@@ -91,23 +91,25 @@ impl Gateway {
         // known. A JSON body is checked in place, then built now, so one padded with whitespace
         // holds only what goes on while it waits; its engine's name and sampling go in once the
         // engine is known, which may not be the one it first waits for.
-        let (requested, agent, sent_type, form, compact) = if route == Route::Transcriptions {
-            let content_type = content_type.as_ref().and_then(|v| v.to_str().ok());
-            let checked = fields::check_form(route, content_type, body).await?;
-            let found = (checked.model.clone(), checked.tools, checked.content_type());
-            (found.0, found.1, found.2, Some(checked), Vec::new())
-        } else {
-            let json = body;
-            let checked = fields::check(route, &json)?;
-            let compact = checked.body_for("");
-            (
-                checked.model.clone(),
-                checked.tools,
-                checked.content_type(),
-                None,
-                compact,
-            )
-        };
+        let (requested, agent, sent_type, form, compact, dropped) =
+            if route == Route::Transcriptions {
+                let content_type = content_type.as_ref().and_then(|v| v.to_str().ok());
+                let checked = fields::check_form(route, content_type, body).await?;
+                let found = (checked.model.clone(), checked.tools, checked.content_type());
+                (found.0, found.1, found.2, Some(checked), Vec::new(), None)
+            } else {
+                let json = body;
+                let checked = fields::check(route, &json)?;
+                let compact = checked.body_for("");
+                (
+                    checked.model.clone(),
+                    checked.tools,
+                    checked.content_type(),
+                    None,
+                    compact,
+                    checked.dropped,
+                )
+            };
         // What it holds is its allocation, which may be more than its length, with room for a
         // name and a model card's sampling, as a charge can't grow while it waits.
         let held = if form.is_some() {
@@ -126,7 +128,11 @@ impl Gateway {
             )
             .param("model")
         })?;
-        let mut opened = self.open_held(&key, trace_id, &model, caller.class).await?;
+        let asked = Asked {
+            class: caller.class,
+            dropped,
+        };
+        let mut opened = self.open_held(&key, trace_id, &model, asked).await?;
         let guard = Opened {
             control: self.control.clone(),
             key,

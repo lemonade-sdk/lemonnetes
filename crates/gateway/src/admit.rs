@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::time::Duration;
 
 use control::crd::Class;
-use control::{Candidate, ErrorCode, ErrorReply, KeyHash, Name, RequestOpened, TraceId};
+use control::{Asked, Candidate, ErrorCode, ErrorReply, KeyHash, Name, RequestOpened, TraceId};
 use http::StatusCode;
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -256,12 +256,12 @@ impl Gateway {
         key: &KeyHash,
         trace_id: TraceId,
         model: &Name,
-        class: Class,
+        asked: impl Into<Asked>,
     ) -> Result<RequestOpened, ErrorReply> {
         // The engines are read while it waits, and the request opened once, so a refusal writes one
         // audit line.
         let _ = self.ready_held(key, model).await;
-        self.control.open_request(key, trace_id, Some(model), class)
+        self.control.open_request(key, trace_id, Some(model), asked)
     }
 
     /// On any engine that's ready, or `Gone` once the one whose place `ticket` holds isn't.
