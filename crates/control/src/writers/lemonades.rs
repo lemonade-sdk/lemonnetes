@@ -245,34 +245,39 @@ async fn resize(
         .find(|c| c.name == "lemonade")
         .and_then(|c| c.resources.as_ref()?.requests.as_ref()?.get("memory"))
         .and_then(|q| mib(&q.0));
-    if requested == Some(wanted_mib) {
-        control.resize_refused(address, None);
-        if let Some(why) = deferral(pod)
-            && let Some(allocated_mib) = allocated_mib
-            && control.live()
-            && patch_memory(pods, &name, allocated_mib).await.is_ok()
-        {
-            tracing::warn!(
-                k8s.pod.name = name,
-                k8s.node.name = node,
-                memory = format!("{wanted_mib}Mi"),
-                "the kubelet deferred Lemonade's memory request, which holds the node's memory from new pods while it waits, so control asked for its current memory again; control asks again within 10 min"
-            );
-            control.resize_deferred(address, Some(why));
-            deferred.insert(name, (wanted_mib, Instant::now()));
-        } else if deferral(pod).is_none() {
+    let why = deferral(pod);
+    match next_resize(
+        requested,
+        wanted_mib,
+        allocated_mib,
+        why.is_some(),
+        deferred.get(&name),
+        draining,
+        Instant::now(),
+    ) {
+        NextResize::Done => {
+            control.resize_refused(address, None);
             control.resize_deferred(address, None);
             deferred.remove(&name);
+            return;
         }
-        return;
-    }
-    if draining && requested > Some(wanted_mib)
-        || !control.live()
-        || deferred
-            .get(&name)
-            .is_some_and(|(mib, at)| *mib == wanted_mib && at.elapsed() < RETRY_DEFERRED)
-    {
-        return;
+        NextResize::Wait => return,
+        NextResize::TakeBack(allocated_mib) => {
+            control.resize_refused(address, None);
+            if control.live() && patch_memory(pods, &name, allocated_mib).await.is_ok() {
+                tracing::warn!(
+                    k8s.pod.name = name,
+                    k8s.node.name = node,
+                    memory = format!("{wanted_mib}Mi"),
+                    "the kubelet deferred Lemonade's memory request, which holds the node's memory from new pods while it waits, so control asked for its current memory again; control asks again within 10 min"
+                );
+                control.resize_deferred(address, why);
+                deferred.insert(name, (wanted_mib, Instant::now()));
+            }
+            return;
+        }
+        NextResize::Ask if !control.live() => return,
+        NextResize::Ask => {}
     }
     control.resize_deferred(address, None);
     let wanted = format!("{wanted_mib}Mi");
@@ -300,6 +305,46 @@ async fn resize(
             { error.r#type = api_failure(&error), k8s.pod.name = name },
             "resizing Lemonade's memory request failed"
         ),
+    }
+}
+
+/// What control does next about a Lemonade pod's memory request.
+#[derive(Debug, PartialEq, Eq)]
+enum NextResize {
+    /// It's the engines', and the kubelet hasn't deferred it: forget any deferral.
+    Done,
+    /// Leave it: a draining pod keeps more, or the kubelet deferred these engines' memory lately.
+    Wait,
+    /// The kubelet deferred the engines' request: ask for the memory the pod has, in MiB, again.
+    TakeBack(u64),
+    /// Ask for the engines' memory.
+    Ask,
+}
+
+/// The next step for a pod whose memory request is `requested`, whose engines need `wanted`, which
+/// the kubelet has given `allocated`, with its resize `deferred` now, and `last` the engines' memory
+/// the kubelet last deferred, in MiB, and when, at `now`; all in MiB.
+fn next_resize(
+    requested: Option<u64>,
+    wanted: u64,
+    allocated: Option<u64>,
+    deferred: bool,
+    last: Option<&(u64, Instant)>,
+    draining: bool,
+    now: Instant,
+) -> NextResize {
+    if requested == Some(wanted) {
+        return match (deferred, allocated) {
+            (false, _) => NextResize::Done,
+            (true, Some(allocated)) => NextResize::TakeBack(allocated),
+            (true, None) => NextResize::Wait,
+        };
+    }
+    let lately = last.is_some_and(|(mib, at)| *mib == wanted && now.duration_since(*at) < RETRY_DEFERRED);
+    if draining && requested > Some(wanted) || lately {
+        NextResize::Wait
+    } else {
+        NextResize::Ask
     }
 }
 
@@ -340,7 +385,54 @@ mod tests {
 
     use k8s_openapi::api::core::v1::Pod;
 
-    use super::{defaults_of, deferral, listed, mib};
+    use super::{NextResize, RETRY_DEFERRED, defaults_of, deferral, listed, mib, next_resize};
+
+    #[test]
+    fn a_deferred_resize_is_taken_back_to_the_memory_the_pod_has() {
+        let now = std::time::Instant::now();
+        // As the kubelet deferred 5319Mi on an 8 GiB node, which had given the pod 3098Mi.
+        assert_eq!(
+            next_resize(Some(5319), 5319, Some(3098), true, None, false, now),
+            NextResize::TakeBack(3098)
+        );
+        assert_eq!(
+            next_resize(Some(5319), 5319, None, true, None, false, now),
+            NextResize::Wait
+        );
+        assert_eq!(
+            next_resize(Some(5319), 5319, Some(5319), false, None, false, now),
+            NextResize::Done
+        );
+    }
+
+    #[test]
+    fn control_asks_for_memory_the_kubelet_deferred_again_only_after_ten_minutes_or_for_other_engines() {
+        let at = std::time::Instant::now();
+        let last = (5319, at);
+        let after = |seconds| at + std::time::Duration::from_secs(seconds);
+        assert_eq!(RETRY_DEFERRED.as_secs(), 600);
+        assert_eq!(
+            next_resize(Some(3098), 5319, Some(3098), false, Some(&last), false, after(30)),
+            NextResize::Wait
+        );
+        assert_eq!(
+            next_resize(Some(3098), 5319, Some(3098), false, Some(&last), false, after(599)),
+            NextResize::Wait
+        );
+        assert_eq!(
+            next_resize(Some(3098), 5319, Some(3098), false, Some(&last), false, after(600)),
+            NextResize::Ask
+        );
+        assert_eq!(
+            next_resize(Some(3098), 4200, Some(3098), false, Some(&last), false, after(30)),
+            NextResize::Ask,
+            "a change of engines asks at once"
+        );
+        assert_eq!(
+            next_resize(Some(3098), 5319, Some(3098), false, None, false, after(30)),
+            NextResize::Ask
+        );
+    }
 
     #[test]
     fn a_resize_counts_as_deferred_only_when_the_kubelet_says_so() {
