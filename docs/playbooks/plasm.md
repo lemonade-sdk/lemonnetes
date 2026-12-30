@@ -61,7 +61,7 @@ models:
 - **`memoryMiB`:** the pod's host memory, its request and its limit, which must hold the model's second file, 11.5 GiB, in the page cache, beside the front and the engine; what one host used is for the lab run to measure.
 - **Engines:** with none declared, the model gets one for keys with no tags; one engine per label, as with Lemonade.
 
-Then install, as the README's [Try it](../../README.md#try-it) does:
+Then install, as the Quickstart's [Install](quickstart.md#1-install) does:
 
 ```bash
 l8s install --values plasm.yaml
