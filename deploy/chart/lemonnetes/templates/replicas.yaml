@@ -1,0 +1,179 @@
+{{- /* Each replica engine: a server of its own in a pod of its own, serving one model to one label, behind a Service
+of its version alone, so a changed engine's ModelDeployment never names a Service that listed the pod it replaces. */}}
+{{- range include "l8s.replicas" . | fromJsonArray }}
+{{- $selector := merge (dict "l8s.lemonade-server.ai/engine" .name) (include "l8s.replicaSelectorLabels" $ | fromYaml) }}
+{{- $devices := dict }}
+{{- range $name, $count := ternary .replica.devices (dict "amd.com/gpu" 1) (hasKey .replica "devices") }}
+{{- if $count }}
+{{- $_ := set $devices $name $count }}
+{{- end }}
+{{- end }}
+{{- $repo := first (splitList ":" .checkpoint.checkpoint) }}
+{{- $dir := printf "/models/.cache/huggingface/hub/models--%s/snapshots/%s" (replace "/" "--" $repo) .checkpoint.revision }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .deployment }}
+  labels:
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+    {{- toYaml $selector | nindent 4 }}
+data:
+  pins: |
+    {{- range $path, $sha256 := .checkpoint.files }}
+    {{ $sha256 }}  {{ $path }}
+    {{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .deployment }}
+  labels:
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+    {{- toYaml $selector | nindent 4 }}
+spec:
+  replicas: 1
+  # A second pod can't get the first's devices.
+  strategy:
+    type: Recreate
+  # Kubernetes can't change a Deployment's selector, so an upgrade needs these labels unchanged.
+  selector:
+    matchLabels:
+      {{- toYaml $selector | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $selector | nindent 8 }}
+        l8s.lemonade-server.ai/version: {{ .version | quote }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ add ($.Values.drainSeconds | default 60) 30 }}
+      securityContext:
+        {{- include "l8s.podSecurityContext" $ | nindent 8 }}
+        {{- if $devices }}
+        {{- with required "Set deviceGroups to the host groups that may open the replica's devices, such as --set \"deviceGroups={$(getent group render | cut -d: -f3)}\", or --set-json 'deviceGroups=[]' if they need none" $.Values.deviceGroups }}
+        supplementalGroups:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        {{- end }}
+      {{- if $.Values.priority }}
+      priorityClassName: {{ include "l8s.priorityClass" $ }}
+      {{- end }}
+      {{- with include "l8s.placement" (list $ .node) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      initContainers:
+        {{- /* In the server's own image, which has sh and sha256sum: the files must match their pins before it starts. */}}
+        - name: pins
+          image: {{ .replica.image }}
+          command:
+            - sh
+            - -c
+            - |
+              until checked=$(cd {{ $dir }} 2>&1 && sha256sum --strict -c /etc/l8s/pins 2>&1); do
+                if printf '%s\n' "$checked" | grep -q ': FAILED$'; then
+                  printf '%s\n' "$checked" | grep ': FAILED$'
+                  echo "l8s: these files differ from their pins: check the revision and pins in values, and place the files again"
+                  exit 2
+                fi
+                echo "l8s: waiting for the model's files in {{ $dir | trimPrefix "/models/" }} on the models' volume (docs/playbooks/plasm.md):" $(printf '%s\n' "$checked" | sed -n 's/: FAILED open or read$//p')
+                sleep 10
+              done
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+            - name: pins
+              mountPath: /etc/l8s
+              readOnly: true
+          securityContext:
+            {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              memory: 64Mi
+      containers:
+        - name: server
+          image: {{ .replica.image }}
+          {{- with .replica.args }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            - name: HOME
+              value: /tmp
+            - name: L8S_MODEL_DIR
+              value: {{ $dir }}
+            - name: L8S_MODEL_FILES
+              value: {{ keys .checkpoint.files | sortAlpha | join " " | quote }}
+            - name: L8S_MODEL
+              value: {{ .model | quote }}
+            - name: L8S_PORT
+              value: "8080"
+            - name: L8S_SLOTS
+              value: {{ .replica.slots | quote }}
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: {{ .replica.healthPath | default "/health" }}
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          {{- /* The endpoint turns unready at once, so control places no new request, while the open answers end. */}}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ $.Values.drainSeconds | default 60 }}
+          securityContext:
+            {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
+          resources:
+            requests:
+              cpu: 500m
+              memory: {{ printf "%dMi" (int .replica.memoryMiB) }}
+              {{- range $name, $count := $devices }}
+              {{ $name }}: {{ $count }}
+              {{- end }}
+            limits:
+              memory: {{ printf "%dMi" (int .replica.memoryMiB) }}
+              {{- range $name, $count := $devices }}
+              {{ $name }}: {{ $count }}
+              {{- end }}
+          volumeMounts:
+            - name: models
+              mountPath: /models
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: {{ $.Release.Name }}-models
+            readOnly: true
+        - name: pins
+          configMap:
+            name: {{ .deployment }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .service }}
+  labels:
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+    {{- toYaml $selector | nindent 4 }}
+spec:
+  selector:
+    {{- toYaml $selector | nindent 4 }}
+    l8s.lemonade-server.ai/version: {{ .version | quote }}
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+{{- end }}

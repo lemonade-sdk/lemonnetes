@@ -516,6 +516,8 @@ pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node
     let model = Model {
         metadata: meta("qwen3"),
         spec: ModelSpec {
+            engine: control::crd::EngineKind::Lemonade,
+            routes: None,
             name: "Qwen3-0.6B".to_owned(),
             recipe: "llamacpp".to_owned(),
             recipe_options: None,
@@ -539,6 +541,7 @@ pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node
     let deployment = ModelDeployment {
         metadata: meta("engine-finance"),
         spec: ModelDeploymentSpec {
+            slots: None,
             node: "node-a".to_owned(),
             model: "qwen3".to_owned(),
             trusted_for: vec!["finance".to_owned()],

@@ -59,7 +59,7 @@ spec:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
 {{- end }}
 {{- end }}
-{{- if .Values.models }}
+{{- if and .Values.models (not (include "l8s.replicaRelease" .)) }}
 {{- $lemonades := include "l8s.lemonades" . | fromJsonArray }}
 {{- $deployments := list }}
 {{- range $lemonades }}

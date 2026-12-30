@@ -1,0 +1,425 @@
+suite: replica engines, each a server of its own in a pod of its own, with no Lemonade
+templates:
+  - replicas.yaml
+  - engines.yaml
+  - deployment.yaml
+  - service.yaml
+  - configmap.yaml
+  - secret.yaml
+  - download.yaml
+  - scale.yaml
+  - pvc.yaml
+  - gateway.yaml
+  - networkpolicy.yaml
+  - podmonitor.yaml
+  - NOTES.txt
+  - helm-test.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  node: host-1
+  deviceGroups: [992]
+  gateway.image: l8s-gateway:test
+  gateway.apiServer.cidrs: [192.0.2.1/32]
+  gateway.apiServer.ports: [6443]
+  models:
+    - &replica
+      name: Qwen3-0.6B-Replica
+      recipe: llama-server
+      replica:
+        image: example.com/llama-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        args: [-m, "$(L8S_MODEL_DIR)/Qwen3-0.6B-Q4_0.gguf", --port, "$(L8S_PORT)", --parallel, "1", --cache-ram, "0"]
+        slots: 1
+        routes: [/v1/chat/completions]
+        memoryMiB: 1024
+      checkpoints:
+        main:
+          checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+          revision: 0123456789abcdef0123456789abcdef01234567
+          files:
+            Qwen3-0.6B-Q4_0.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+  engines:
+    - name: chat
+      model: Qwen3-0.6B-Replica
+      tags: [finance]
+tests:
+  - it: renders no Lemonade, no Lemonade key, and no download, only its models' volume
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: configmap.yaml
+      - hasDocuments:
+          count: 0
+        template: secret.yaml
+      - hasDocuments:
+          count: 0
+        template: download.yaml
+      - hasDocuments:
+          count: 0
+        template: scale.yaml
+      - hasDocuments:
+          count: 1
+        template: service.yaml
+      - equal:
+          path: metadata.name
+          value: lemonade
+        template: service.yaml
+      - hasDocuments:
+          count: 1
+        template: pvc.yaml
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LEMONADE_API_KEY
+          any: true
+        template: gateway.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: needs no slimImage, which only Lemonade's pods run, and helm test still checks the gateway
+    template: helm-test.yaml
+    documentSelector:
+      path: kind
+      value: Pod
+    asserts:
+      - isNotEmpty:
+          path: spec.containers[0].image
+      - equal:
+          path: spec.containers[0].env[1]
+          value:
+            name: CHAT_MODELS
+            value: ""
+
+  - it: runs each engine as a Deployment of one pod, replaced whole, with the restricted pod's settings and its devices
+    template: replicas.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    asserts:
+      - equal:
+          path: metadata.name
+          value: lemonade-replica-chat
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: l8s
+            app.kubernetes.io/instance: lemonade
+            app.kubernetes.io/component: replica
+            l8s.lemonade-server.ai/engine: chat
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 10001
+      - equal:
+          path: spec.template.spec.securityContext.supplementalGroups
+          value: [992]
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      - equal:
+          path: spec.template.spec.containers[0].resources
+          value:
+            requests:
+              cpu: 500m
+              memory: 1024Mi
+              amd.com/gpu: 1
+            limits:
+              memory: 1024Mi
+              amd.com/gpu: 1
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value: [-m, "$(L8S_MODEL_DIR)/Qwen3-0.6B-Q4_0.gguf", --port, "$(L8S_PORT)", --parallel, "1", --cache-ram, "0"]
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: L8S_MODEL_DIR
+            value: /models/.cache/huggingface/hub/models--unsloth--Qwen3-0.6B-GGUF/snapshots/0123456789abcdef0123456789abcdef01234567
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value:
+            path: /health
+            port: http
+      - equal:
+          path: spec.template.spec.containers[0].lifecycle.preStop.sleep.seconds
+          value: 60
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 90
+      - equal:
+          path: spec.template.spec.volumes[0].persistentVolumeClaim
+          value:
+            claimName: lemonade-models
+            readOnly: true
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: example.com/llama-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+  - it: runs on the CPU with devices {}, taking no device groups
+    template: replicas.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      deviceGroups: null
+      models:
+        - name: Qwen3-0.6B-Replica
+          recipe: llama-server
+          replica:
+            image: example.com/llama-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            args: [--cache-ram, "0"]
+            slots: 2
+            routes: [/v1/chat/completions]
+            devices: {}
+            memoryMiB: 1024
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                Qwen3-0.6B-Q4_0.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits
+          value:
+            memory: 1024Mi
+      - notExists:
+          path: spec.template.spec.securityContext.supplementalGroups
+
+  - it: names the server its pinned files alone, since the snapshot may hold others
+    template: replicas.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      models:
+        - <<: *replica
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                Q4/b-00002-of-00002.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+                Q4/b-00001-of-00002.gguf: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: L8S_MODEL_FILES
+            value: Q4/b-00001-of-00002.gguf Q4/b-00002-of-00002.gguf
+
+  - it: checks the files against their pins before the server starts
+    template: replicas.yaml
+    asserts:
+      - equal:
+          path: data.pins
+          value: |
+            cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  Qwen3-0.6B-Q4_0.gguf
+        documentSelector:
+          path: kind
+          value: ConfigMap
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: "sha256sum --strict -c /etc/l8s/pins"
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: names its version in the pod and the Service's selector, but not the Deployment's, which can't change
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels["l8s.lemonade-server.ai/version"]
+          value: "0f20ec7b"
+        template: replicas.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: spec.selector["l8s.lemonade-server.ai/version"]
+          value: "0f20ec7b"
+        template: replicas.yaml
+        documentSelector:
+          path: kind
+          value: Service
+
+  - it: makes a retagged engine a new version, whose Service never lists the old pod
+    set:
+      engines:
+        - name: chat
+          model: Qwen3-0.6B-Replica
+          tags: [legal]
+    asserts:
+      - notEqual:
+          path: spec.selector["l8s.lemonade-server.ai/version"]
+          value: "0f20ec7b"
+        template: replicas.yaml
+        documentSelector:
+          path: kind
+          value: Service
+      - notEqual:
+          path: metadata.name
+          value: lemonade-replica-chat-0f20ec7b
+        template: replicas.yaml
+        documentSelector:
+          path: kind
+          value: Service
+      - equal:
+          path: metadata.name
+          value: lemonade-replica-chat
+        template: replicas.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+
+  - it: names each version's Service by its version, so a new version's ModelDeployment names a Service with no old pod
+    asserts:
+      - equal:
+          path: metadata.name
+          value: lemonade-replica-chat-0f20ec7b
+        template: replicas.yaml
+        documentSelector:
+          path: kind
+          value: Service
+      - equal:
+          path: spec.engineService.name
+          value: lemonade-replica-chat-0f20ec7b
+        template: engines.yaml
+        documentSelector:
+          path: kind
+          value: ModelDeployment
+
+  - it: writes the engine's slots and Service on its ModelDeployment, and the Model's kind and routes
+    template: engines.yaml
+    asserts:
+      - equal:
+          path: spec
+          value:
+            node: host-1
+            model: lemonade-qwen3-0.6b-replica-f75d0497
+            trustedFor: [finance]
+            engineService:
+              name: lemonade-replica-chat-0f20ec7b
+            slots: 1
+        documentSelector:
+          path: kind
+          value: ModelDeployment
+      - equal:
+          path: spec.engine
+          value: replica
+        documentSelector:
+          path: kind
+          value: Model
+      - equal:
+          path: spec.routes
+          value: [/v1/chat/completions]
+        documentSelector:
+          path: kind
+          value: Model
+
+  - it: gives a replica model with no engines declared one, for keys with no tags, with no context of Lemonade's
+    template: engines.yaml
+    set:
+      engines: null
+    documentSelector:
+      path: kind
+      value: ModelDeployment
+    asserts:
+      - equal:
+          path: spec.trustedFor
+          value: []
+      - equal:
+          path: spec.engineService.name
+          value: lemonade-replica-qwen3-0-6b-replica-9541c1-92672595
+
+  - it: lets only the gateway reach a replica, and a replica reach nothing
+    template: networkpolicy.yaml
+    asserts:
+      - equal:
+          path: spec.podSelector.matchLabels
+          value:
+            app.kubernetes.io/name: l8s
+            app.kubernetes.io/instance: lemonade
+            app.kubernetes.io/component: replica
+        documentIndex: 0
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - podSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: l8s
+                      app.kubernetes.io/instance: lemonade
+                      app.kubernetes.io/component: gateway
+              ports:
+                - port: http
+        documentIndex: 0
+      - notExists:
+          path: spec.egress
+        documentIndex: 0
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: l8s
+                    app.kubernetes.io/instance: lemonade
+                    app.kubernetes.io/component: replica
+            ports:
+              - port: http
+        documentIndex: 1
+
+  - it: says where to place the models' files
+    template: NOTES.txt
+    asserts:
+      - matchRegexRaw:
+          pattern: "Each replica engine waits for its model's files on the models' volume: place them as\\n\\S+/docs/playbooks/plasm.md#place-the-models-files shows."
+
+  - it: relays no Lemonade metrics through the gateway
+    template: podmonitor.yaml
+    set:
+      metrics.gatewayPodMonitor: true
+      metrics.namespace: monitoring
+    documentSelector:
+      path: kind
+      value: PodMonitor
+    asserts:
+      - equal:
+          path: spec.podMetricsEndpoints
+          value:
+            - port: metrics
+
+  - it: rolls the pod, by its version, when a file's pin changes
+    template: replicas.yaml
+    documentSelector:
+      path: kind
+      value: Deployment
+    set:
+      models:
+        - <<: *replica
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                Qwen3-0.6B-Q4_0.gguf: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    asserts:
+      - notEqual:
+          path: spec.template.metadata.labels["l8s.lemonade-server.ai/version"]
+          value: "0f20ec7b"
