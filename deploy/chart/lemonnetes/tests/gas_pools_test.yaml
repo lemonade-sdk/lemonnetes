@@ -59,14 +59,14 @@ tests:
           content: {name: key}
           any: true
 
-  - it: lets the gateway issue only a warm sandbox's agent or background key past the sessions policy
+  - it: lets the gateway issue only a warm sandbox's agent key, naming its pod and claim, for an hour, past the sessions policy
     template: cluster.yaml
     documentIndex: 4
     asserts:
       - isKind: {of: ValidatingAdmissionPolicy}
       - matchRegex:
           path: spec.validations[0].expression
-          pattern: "request.userInfo.username == 'system:serviceaccount:lemonade:lemonade-gateway' && has\\(object.metadata.annotations\\) && 'l8s.lemonade-server.ai/sandbox-pod-uid' in object.metadata.annotations && has\\(object.spec.class\\) && object.spec.class in \\['agent', 'background'\\]"
+          pattern: "request.userInfo.username == 'system:serviceaccount:lemonade:lemonade-gateway' && has\\(object.metadata.annotations\\) && 'l8s.lemonade-server.ai/sandbox-pod-uid' in object.metadata.annotations && 'l8s.lemonade-server.ai/sandbox-claim-uid' in object.metadata.annotations && has\\(object.spec.class\\) && object.spec.class == 'agent' && timestamp\\(object.spec.expirationTime\\) - timestamp\\(object.metadata.creationTimestamp\\) <= duration\\('1h'\\)\\)"
 
   - it: gives the gateway the pods', claims', and Sessions' rights and TokenReviews, and its account setting
     asserts:

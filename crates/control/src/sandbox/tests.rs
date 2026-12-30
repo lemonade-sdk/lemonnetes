@@ -146,7 +146,11 @@ fn a_claim_label_or_class_past_the_user_s_clearance_is_refused() {
         ),
         (
             vec![(USER, "alice"), (CLASS, "interactive")],
-            "an agent's key is agent or background, not interactive",
+            "an agent's key is of class agent, not interactive",
+        ),
+        (
+            vec![(USER, "alice"), (CLASS, "background")],
+            "an agent's key is of class agent, not background",
         ),
         (vec![(USER, "mallory")], "no User mallory"),
         (

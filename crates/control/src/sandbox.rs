@@ -37,7 +37,7 @@ pub enum Refused {
     Token(String),
     /// No claim names the pod's `Sandbox` yet.
     NotClaimed,
-    /// The claim's annotations name no `User`, or a class or label it may not have.
+    /// The claim's annotations name no `User`, a class other than agent, or a label it may not have.
     Claim(String),
 }
 
@@ -135,8 +135,7 @@ pub fn claimed(
         .collect();
     let class = match annotations.get(CLASS).map(String::as_str) {
         None | Some("agent") => Class::Agent,
-        Some("background") => Class::Background,
-        Some(other) => return refused(format!("an agent's key is agent or background, not {other}")),
+        Some(other) => return refused(format!("an agent's key is of class agent, not {other}")),
     };
     let Some(clearance) = clearance_of(user) else {
         return refused(format!("no User {user}"));

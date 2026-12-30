@@ -3994,6 +3994,11 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh "GAS"
           python -m pip install --require-hashes -r tests/requirements.txt
+          # agent-sandbox, for GAS's warm pools, with the shared tools playbook's steps as written.
+          python .github/scripts/docs-blocks.py blocks docs/playbooks/shared-tools.md "## Turn tools on" "$RUNNER_TEMP/sandbox" \
+            --language bash --containing 'sandbox-with-extensions.yaml' --count 2
+          (cd "$RUNNER_TEMP/sandbox" && bash -euo pipefail 1.sh && bash -euo pipefail 2.sh)
+          kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
           bash .github/scripts/load-image.sh kind gateway lemonade gas
           install -m 755 "$RUNNER_TEMP/build/l8s" "$RUNNER_TEMP/bin/"
           (umask 077 && mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/l8s" && cp "$KUBECONFIG" "${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig")
@@ -4023,6 +4028,14 @@ jobs:
           kubectl -n lemonade rollout status deploy/lemonade-gas-alice-sandbox --timeout=10m
           kubectl -n lemonade rollout status deploy/lemonade-gas-alice --timeout=10m
           python -m pytest tests/e2e/test_gas.py --backend cpu --model Qwen3-0.6B-GGUF
+
+      - name: The sessions policy, with GAS's warm pools, admits from the gateway only a warm sandbox's agent key
+        timeout-minutes: 10
+        run: |
+          source .github/scripts/annotate-failures.sh "GAS's sessions policy"
+          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set gas.shape=perSession \
+            --set-json 'gas.pools=[{"name": "small", "model": "Qwen3-0.6B-GGUF", "vcpus": 1, "memoryMiB": 2048, "warm": 1}]'
+          bash .github/scripts/gas-sessions-policy.sh lemonade lemonade alice
 
       - name: GAS's pods, their events, and each container's log
         if: failure()

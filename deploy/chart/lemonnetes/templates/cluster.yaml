@@ -71,8 +71,9 @@ spec:
         resources: ["sessions"]
   validations:
     {{- if and .Values.gas.enabled .Values.gas.pools }}
-    # With GAS's warm pools, the gateway issues a warm agent sandbox's key too, as agent or background only.
-    - expression: "request.operation != 'CREATE' || 'l8s:operators' in request.userInfo.groups || (request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ .Release.Name }}-gateway' && has(object.metadata.annotations) && 'l8s.lemonade-server.ai/sandbox-pod-uid' in object.metadata.annotations && has(object.spec.class) && object.spec.class in ['agent', 'background'])"
+    # With GAS's warm pools, the gateway issues a warm agent sandbox's key too: of class agent, naming its pod and claim,
+    # for at most an hour. Which User and tags the claim allows is the gateway's check; a policy can't read the claim.
+    - expression: "request.operation != 'CREATE' || 'l8s:operators' in request.userInfo.groups || (request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ .Release.Name }}-gateway' && has(object.metadata.annotations) && 'l8s.lemonade-server.ai/sandbox-pod-uid' in object.metadata.annotations && 'l8s.lemonade-server.ai/sandbox-claim-uid' in object.metadata.annotations && has(object.spec.class) && object.spec.class == 'agent' && timestamp(object.spec.expirationTime) - timestamp(object.metadata.creationTimestamp) <= duration('1h'))"
     {{- else }}
     - expression: "request.operation != 'CREATE' || 'l8s:operators' in request.userInfo.groups"
     {{- end }}
