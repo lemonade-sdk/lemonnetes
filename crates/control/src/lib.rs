@@ -18,6 +18,7 @@ mod call;
 pub mod crd;
 mod decide;
 mod facts;
+pub mod issue;
 pub mod policy;
 mod wire;
 mod writers;
