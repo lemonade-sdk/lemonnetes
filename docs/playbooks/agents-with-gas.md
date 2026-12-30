@@ -83,10 +83,45 @@ l8s logs gateway | grep -E '"l8s.action":"(granted|tool_call)"'
 
 Each model call has a `granted` line naming the engine's deployment, and the code runner's call a `tool_call` line with `gen_ai.tool.name` `code-runner`.
 
+## Warm pods for agents (proof of concept)
+
+The chart's `gas` block can also run GAS itself, a session pod per agent with GAS's own microVM. With `gas.pools`, it keeps pods warm, each started ahead with no key, and an operator's SandboxClaim hands one an agent. This needs [agent-sandbox](shared-tools.md#turn-tools-on), a node with `/dev/kvm` offered as `devic.es/kvm`, and the GAS image built from `deploy/gas`. A pool, in your values:
+
+```yaml
+gas:
+  enabled: true
+  image: <your GAS image>
+  profile: dev
+  pools:
+    - {name: small, model: Qwen3-0.6B-GGUF, vcpus: 1, memoryMiB: 2048, warm: 1}
+```
+
+A claim names the agent's User, its label's tags (comma-separated, empty for public), and its class, which must be `agent`. Its label marks the pod as claimed:
+
+```yaml
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata:
+  name: alice-task
+  namespace: lemonade
+  annotations:
+    l8s.lemonade-server.ai/user: alice
+    l8s.lemonade-server.ai/label: ""
+    l8s.lemonade-server.ai/class: agent
+spec:
+  warmPoolRef:
+    name: lemonade-gas-small
+  additionalPodMetadata:
+    labels:
+      l8s.lemonade-server.ai/claimed: "true"
+```
+
+Apply it with `kubectl apply -f`. Within seconds, the pod's key sidecar holds a key of alice's, for an hour, and asks for a new one ten minutes before it ends; `l8s logs gateway` shows an `l8s.sandbox_key` line naming the pod, User, label, class, and the key's ID. A label or class alice isn't cleared for gets none. Change the claim's annotations, or delete the claim, and the key stops within seconds; deleting the claim also deletes the pod and its ledger, and the pool starts another.
+
 ## Not yet
 
 - **An agent's key,** in the agent class, so the agent's calls wait behind people's. The steps use a person's key.
 - **GAS's local tier through a key sidecar,** in place of the frontier tier: GAS would then record the calls as local, and send the turn classifier's calls to the gateway too.
 - **GAS's production profile,** with its own system accounts, a TPM-signed ledger, and an approver, which its `install_service_accounts.sh` sets up with `sudo`.
 - **GAS's Windows preview.**
-- **GAS deployed by Lemonnetes's chart,** each session a pod with its own sized microVM, or an agent's ledger on one host and its microVM on another, joined by mutual-TLS tunnels.
+- **Steps for the rest of the chart's GAS:** an agent's own session pod, or its ledger on one host and its microVM on another, joined by mutual-TLS tunnels; and a warm pod's ledger that outlives the pod.

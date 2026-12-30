@@ -99,3 +99,22 @@ tests:
     template: gas.yaml
     asserts:
       - failedTemplate: {errorMessage: "gas.agents and gas.pools each need a name of their own"}
+
+  - it: lets the gateway read the claim's User, as issuing a key does
+    template: gas-keys.yaml
+    documentSelector: {path: kind, value: Role}
+    asserts:
+      - contains:
+          path: rules
+          content: {apiGroups: [l8s.lemonade-server.ai], resources: [users], verbs: [get]}
+
+  - it: has keyfetch ask only once a claim's label reaches the pod
+    template: gas.yaml
+    documentSelector: {path: kind, value: SandboxTemplate}
+    asserts:
+      - contains:
+          path: 'spec.podTemplate.spec.initContainers[?(@.name == "keyfetch")].command'
+          content: --labels=/etc/podinfo/labels
+      - contains:
+          path: spec.podTemplate.spec.volumes
+          content: {name: podinfo, downwardAPI: {items: [{path: labels, fieldRef: {fieldPath: metadata.labels}}]}}

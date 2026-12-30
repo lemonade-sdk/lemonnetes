@@ -4037,6 +4037,12 @@ jobs:
             --set-json 'gas.pools=[{"name": "small", "model": "Qwen3-0.6B-GGUF", "vcpus": 1, "memoryMiB": 2048, "warm": 1}]'
           bash .github/scripts/gas-sessions-policy.sh lemonade lemonade alice
 
+      - name: The playbook's claim hands a warm pod alice's agent, whose key ends when the claim changes or goes
+        timeout-minutes: 20
+        run: |
+          source .github/scripts/annotate-failures.sh "GAS's warm pools"
+          bash .github/scripts/gas-claim-check.sh
+
       - name: GAS's pods, their events, and each container's log
         if: failure()
         run: |

@@ -316,6 +316,7 @@ spec:
             - --ca=/etc/l8s-ca/ca.crt
             - --token=/var/run/secrets/l8s-sandbox-key/token
             - --key=/etc/l8s-key/key
+            - --labels=/etc/podinfo/labels
           startupProbe:
             exec:
               command: [test, -f, /etc/l8s-key/key]
@@ -334,6 +335,7 @@ spec:
           volumeMounts:
             - {name: key, mountPath: /etc/l8s-key}
             - {name: sandbox-key-token, mountPath: /var/run/secrets/l8s-sandbox-key, readOnly: true}
+            - {name: podinfo, mountPath: /etc/podinfo, readOnly: true}
             - {name: gateway-ca, mountPath: /etc/l8s-ca, readOnly: true}
         {{- end }}
         - name: l8s-key
@@ -549,6 +551,11 @@ spec:
         {{- if $pool }}
         # The key keyfetch writes and Envoy reads, which no other container mounts.
         - {name: key, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+        # The pod's labels, which a claim's additionalPodMetadata adds to as it takes the pod.
+        - name: podinfo
+          downwardAPI:
+            items:
+              - {path: labels, fieldRef: {fieldPath: metadata.labels}}
         - name: sandbox-key-token
           projected:
             sources:

@@ -35,6 +35,10 @@ rules:
   - apiGroups: ["l8s.lemonade-server.ai"]
     resources: ["sessions"]
     verbs: ["create"]
+  # The claim's User, which issuing reads as l8s key create does.
+  - apiGroups: ["l8s.lemonade-server.ai"]
+    resources: ["users"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -34,3 +34,11 @@ def test_a_key_replaces_the_last_whole_and_only_its_account_reads_it(tmp_path: p
     assert key.read_text() == "l8s-" + "a" * 64
     assert key.stat().st_mode & 0o777 == 0o600
     assert [p.name for p in tmp_path.iterdir()] == ["key"]
+
+
+def test_it_asks_only_once_a_claim_has_labelled_its_pod(tmp_path: pathlib.Path) -> None:
+    labels = tmp_path / "labels"
+    labels.write_text('agents.x-k8s.io/warm-pool-sandbox="d33b93d6"\napp.kubernetes.io/component="gas"\n')
+    assert not keyfetch.claimed(labels)
+    labels.write_text(labels.read_text() + 'l8s.lemonade-server.ai/claimed="true"\n')
+    assert keyfetch.claimed(labels)

@@ -2,7 +2,8 @@
 """A warm agent sandbox's key: trades the pod's projected token for its claim's key at the gateway's /sandbox/key.
 
 Beside the key sidecar's Envoy, in the one volume they share, it writes the key Envoy injects: empty until a claim
-holds the pod, then the claim's key, asked for again before it expires. GAS's own containers never see either.
+holds the pod, then the claim's key, asked for again before it expires. GAS's own containers never see either. It asks
+only once the claim's label reaches the pod, so a waiting pod costs the gateway nothing.
 """
 
 import argparse
@@ -16,6 +17,8 @@ import time
 import urllib.error
 import urllib.request
 
+# The label a claim gives its pod, as the Downward API writes it.
+CLAIMED = 'l8s.lemonade-server.ai/claimed="true"'
 # How long before a key's expiry a new one is asked for, and how long an unclaimed or refused pod waits.
 RENEW_BEFORE = 600
 UNCLAIMED_WAIT = 2
@@ -32,6 +35,11 @@ def wait_after(status: int, expires_at: str | None, now: float) -> float | None:
     if status in (429, 503):
         return BUSY_WAIT
     return None
+
+
+def claimed(labels: pathlib.Path) -> bool:
+    """Whether a claim has labelled the pod, by its labels as the Downward API writes them."""
+    return CLAIMED in labels.read_text().splitlines()
 
 
 def write_key(path: pathlib.Path, key: str) -> None:
@@ -57,10 +65,13 @@ def main() -> int:
     parser.add_argument("--ca", required=True, type=pathlib.Path, help="the gateway's CA")
     parser.add_argument("--token", required=True, type=pathlib.Path, help="the pod's projected token")
     parser.add_argument("--key", required=True, type=pathlib.Path, help="where Envoy reads the key")
+    parser.add_argument("--labels", required=True, type=pathlib.Path, help="the pod's labels, from the Downward API")
     args = parser.parse_args()
     if not args.key.exists():
         write_key(args.key, "")
     context = ssl.create_default_context(cafile=str(args.ca))
+    while not claimed(args.labels):
+        time.sleep(UNCLAIMED_WAIT)
     while True:
         try:
             status, body = ask(args.url, args.token.read_text().strip(), context)

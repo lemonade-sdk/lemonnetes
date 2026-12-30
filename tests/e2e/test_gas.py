@@ -3,13 +3,16 @@ ledger, and its model calls through the gateway. CI's gas job installs it with t
 job runs this file."""
 
 import json
+import os
 import subprocess
 import time
 
 import pytest
 from cluster import kubectl
 
-SESSION = "deploy/lemonade-gas-alice"
+# alice's agent's session: its Deployment's, or with GAS_SESSION, the warm pod a claim holds, and its pods' label.
+SESSION = os.environ.get("GAS_SESSION", "deploy/lemonade-gas-alice")
+PODS = os.environ.get("GAS_PODS", "l8s.lemonade-server.ai/gas-agent=alice")
 # A model call on GAS's channel, as the harness in the microVM makes one, with the session's token.
 MESSAGE = """
 import http from "node:http";
@@ -25,7 +28,12 @@ req.end(body);
 def token() -> str:
     """alice's GAS session's token, from starting it at GAS's session door as the console's account, as gas claude
     starts it: the session the pod has, or one with new work beside a ledger's earlier work."""
-    kubectl("rollout", "status", SESSION, "--timeout=10m")
+    kubectl(
+        "wait",
+        "--for=condition=Available" if SESSION.startswith("deploy/") else "--for=condition=Ready",
+        SESSION,
+        "--timeout=10m",
+    )
     door = [
         "/opt/gas/bin/node",
         "/opt/gas/stack/scripts/session_door.mjs",
@@ -72,8 +80,13 @@ def ledger(event: str) -> list[dict]:
 
 
 def test_gas_s_pods_start_their_services_in_order_with_no_restart() -> None:
-    kubectl("rollout", "status", SESSION, "--timeout=10m")
-    pods = json.loads(kubectl("get", "pod", "-l", "l8s.lemonade-server.ai/gas-agent=alice", "-o", "json"))["items"]
+    kubectl(
+        "wait",
+        "--for=condition=Available" if SESSION.startswith("deploy/") else "--for=condition=Ready",
+        SESSION,
+        "--timeout=10m",
+    )
+    pods = json.loads(kubectl("get", "pod", "-l", PODS, "-o", "json"))["items"]
     restarts = {
         (pod["metadata"]["name"], c["name"]): c["restartCount"]
         for pod in pods
@@ -87,7 +100,7 @@ def test_a_run_call_runs_in_the_session_microvm_whose_vmm_is_its_pod_s(token: st
     guest = run(token, "uname -r").splitlines()[0]
     assert guest and guest != node
     # The helper's pod: the session pod, or under gas.shape perAgent, the agent's sandbox pod.
-    pods = json.loads(kubectl("get", "pod", "-l", "l8s.lemonade-server.ai/gas-agent=alice", "-o", "json"))["items"]
+    pods = json.loads(kubectl("get", "pod", "-l", PODS, "-o", "json"))["items"]
     [helper] = [
         "pod/" + pod["metadata"]["name"]
         for pod in pods
@@ -104,9 +117,8 @@ def test_gas_s_ledger_records_the_call_as_the_console_s_session(token: str) -> N
 
 
 def test_a_model_call_reaches_the_engine_through_the_gateway_under_the_agent_s_key(token: str) -> None:
-    model = json.loads(kubectl("get", SESSION, "-o", "json"))["spec"]["template"]["spec"]
-    env = {e["name"]: e.get("value") for c in model["containers"] if c["name"] == "gateway" for e in c["env"]}
-    script = ["/opt/gas/bin/node", "--input-type=module", "-e", MESSAGE, env["LEMON_MODEL"]]
+    model = kubectl("exec", SESSION, "-c", "gateway", "--", "printenv", "LEMON_MODEL").strip()
+    script = ["/opt/gas/bin/node", "--input-type=module", "-e", MESSAGE, model]
     answer = json.loads(kubectl("exec", SESSION, "-c", "gateway", "--", "env", f"GAS_SESSION_TOKEN={token}", *script))
     assert answer["status"] == 200, answer
     assert json.loads(answer["body"])["content"][0]["text"]
