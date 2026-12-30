@@ -88,6 +88,7 @@ updates:
 
   - package-ecosystem: docker
     directories:
+      - /deploy/amd-dra
       - /deploy/coder/claude-code
       - /deploy/open-webui
       - /tests/e2e/workspace

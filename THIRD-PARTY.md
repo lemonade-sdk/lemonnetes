@@ -29,6 +29,10 @@ Besides Lemonnetes's own code:
 
 None of this code is copyleft. So redistributing the gateway's image or the CLI as published obliges no offer of source code, only the notices passed on with it.
 
+## What you build yourself
+
+- **AMD's DRA driver's image,** from [deploy/amd-dra](deploy/amd-dra/Dockerfile), which Lemonnetes doesn't publish: [ROCm/k8s-gpu-dra-driver](https://github.com/ROCm/k8s-gpu-dra-driver) at a pinned commit, under Apache-2.0, with its license at `/usr/share/doc/k8s-gpu-dra-driver/LICENSE`, and the libraries its source carries prebuilt from ROCm: AMD SMI, under MIT, and ROCm's builds of libdrm, under MIT, and of libnl and libmnl, under the LGPL version 2.1. It's on Debian 13's slim image, with kmod, and each Debian package has its copyright file.
+
 ## Models
 
 Lemonnetes doesn't distribute models. Its catalog and docs name these, by Hugging Face repository, each under the license its card states:

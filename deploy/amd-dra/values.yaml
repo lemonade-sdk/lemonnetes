@@ -1,0 +1,19 @@
+# Values for AMD's DRA driver's chart, helm-charts-k8s at the Dockerfile's commit, with this directory's image:
+# docs/playbooks/gpu-sharing.md.
+image:
+  repository: l8s-amd-dra
+  tag: f24346e
+  # The image is built and loaded on the host, never pulled.
+  pullPolicy: Never
+deviceClass:
+  # No mapping from amd.com/gpu, so a pod that asks a device plugin for the GPU never gets it from this driver too.
+  extendedResourceName: ""
+featureGates:
+  # Each whole GPU is published for several claims at once, counted by memory.
+  WholeGPUSharing: true
+kubeletPlugin:
+  containers:
+    init:
+      image: docker.io/library/busybox:1.37@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+webhook:
+  enabled: false
