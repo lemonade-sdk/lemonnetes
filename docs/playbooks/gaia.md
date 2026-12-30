@@ -9,14 +9,14 @@ Install GAIA, with the extras its setup and documents need and [`mcp-proxy`](htt
 ```bash
 python3 -m venv ~/gaia-venv
 source ~/gaia-venv/bin/activate
-pip install --require-hashes -r https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha/tests/gaia/requirements.txt
+pip install --require-hashes -r https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha.1/tests/gaia/requirements.txt
 export GAIA_HOME=~/.gaia
 ```
 
 ```powershell
 python -m venv $HOME\gaia-venv
 $env:Path = "$HOME\gaia-venv\Scripts;$env:Path"
-pip install --require-hashes -r https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha/tests/gaia/requirements.txt
+pip install --require-hashes -r https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha.1/tests/gaia/requirements.txt
 $env:GAIA_HOME = "$HOME\.gaia"
 ```
 
