@@ -129,7 +129,8 @@ async fn each_route_lemonade_serves_under_api_v1_answers_there_as_under_v1() {
         gateway.clone().handle(request)
     };
     // Each refusal under /api/v1 is its /v1 twin's, in status, code, and allowed methods.
-    let operator = r#"{"model": "Qwen3-0.6B", "messages": [], "input": "hi", "n_cache_reuse": 256}"#;
+    let operator =
+        r#"{"model": "Qwen3-0.6B", "messages": [], "input": "hi", "n_cache_reuse": 256}"#;
     for (method, route, body) in [
         (Method::POST, "/v1/chat/completions", operator),
         (Method::POST, "/v1/responses", operator),
@@ -874,4 +875,126 @@ async fn a_lemonade_that_fails_its_health_is_asked_once_for_all_its_models() {
         "the failed Lemonade was asked again for its other model"
     );
     assert_eq!(call.await.unwrap().0, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+/// Answers each of `engines`' health probes, which come one at a time, as its Lemonade would: the
+/// engine named beside it, loaded with that window per request, or a failure for none. Runs
+/// `meanwhile` once the last probe has come, before it's answered.
+async fn lemonades(engines: &[(&Engine, &str, Option<u64>)], meanwhile: impl FnOnce()) {
+    let (taken, meanwhile) = (
+        std::sync::atomic::AtomicUsize::new(0),
+        std::sync::Mutex::new(Some(meanwhile)),
+    );
+    let answers = engines.iter().map(|(engine, name, window)| {
+        let (taken, meanwhile) = (&taken, &meanwhile);
+        async move {
+            let asked = engine.take().await;
+            if taken.fetch_add(1, Ordering::SeqCst) + 1 == engines.len() {
+                meanwhile.lock().unwrap().take().unwrap()();
+            }
+            match window {
+                Some(window) => {
+                    let entry = json!({"model_name": name, "type": "llm", "recipe": "llamacpp", "recipe_options": {"ctx_size": window * 4}, "parallel": {"requests": 4, "context_tokens": window}});
+                    let health = json!({"status": "ok", "version": "2026.52.0", "all_models_loaded": [entry]});
+                    asked.json(&health.to_string()).await;
+                }
+                None => asked.answer(500, "application/json", "{}").await,
+            }
+        }
+    });
+    futures::future::join_all(answers).await;
+}
+
+/// `/api/v1/health` under `KEY`, its status and body, once `answer` has answered its probes.
+async fn health_with(
+    gateway: &Arc<Gateway>,
+    answer: impl Future<Output = ()>,
+) -> (StatusCode, Value) {
+    let request = Request::get("/api/v1/health")
+        .header(AUTHORIZATION, format!("Bearer {KEY}"))
+        .body(Empty::<Bytes>::new())
+        .unwrap();
+    let call = tokio::spawn({
+        let gateway = gateway.clone();
+        async move { called(&gateway, request).await }
+    });
+    answer.await;
+    let (status, body) = call.await.unwrap();
+    (status, serde_json::from_str(&body).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn health_gives_each_model_the_smallest_window_of_the_engines_that_still_serve_it() {
+    let (mut world, engines) = World::hosts(2);
+    let gateway = world.gateway(config());
+    let both = [
+        (&engines[0], "engine-finance", Some(16384)),
+        (&engines[1], "engine-finance-1", Some(4096)),
+    ];
+    let (status, body) = health_with(&gateway, lemonades(&both, || {})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["all_models_loaded"][0]["parallel"]["context_tokens"], 4096,
+        "{body}"
+    );
+    // engine-finance-1 goes while its Lemonade answers: its window no longer counts.
+    let reader = world.deployments.as_reader();
+    let second = reader
+        .get(&ObjectRef::new("engine-finance-1").within(NAMESPACE))
+        .unwrap();
+    let gone = watcher::Event::Delete(second.as_ref().clone());
+    let removed = || world.deployments.apply_watcher_event(&gone);
+    let (status, body) = health_with(&gateway, lemonades(&both, removed)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["all_models_loaded"][0]["parallel"]["context_tokens"], 16384,
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn health_lists_no_model_whose_engines_lemonade_didnt_confirm_loaded() {
+    let (mut world, engines) = World::hosts(2);
+    let mut other = objects(0).2;
+    other.metadata = meta("qwen3-4b");
+    other.spec.name = "Qwen3-4B".to_owned();
+    put(&mut world.models, other);
+    let mut second = world
+        .deployments
+        .as_reader()
+        .get(&ObjectRef::new("engine-finance-1").within(NAMESPACE))
+        .unwrap()
+        .as_ref()
+        .clone();
+    second.spec.model = "qwen3-4b".to_owned();
+    put(&mut world.deployments, second);
+    let gateway = world.gateway(config());
+    let probes = [
+        (&engines[0], "engine-finance", Some(16384)),
+        (&engines[1], "engine-finance-1", None),
+    ];
+    let (status, body) = health_with(&gateway, lemonades(&probes, || {})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let listed: Vec<&Value> = body["all_models_loaded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| &e["model_name"])
+        .collect();
+    assert_eq!(listed, [&json!("Qwen3-0.6B")], "{body}");
+}
+
+#[tokio::test]
+async fn a_key_closed_while_every_lemonade_fails_its_health_gets_the_refusal_not_not_ready() {
+    let (mut world, engine) = World::alice();
+    let gateway = world.gateway(config());
+    let (status, body) = health_with(&gateway, async {
+        let asked = engine.take().await;
+        world
+            .sessions
+            .apply_watcher_event(&watcher::Event::Delete(objects(0).1));
+        asked.answer(500, "application/json", "{}").await;
+    })
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
 }

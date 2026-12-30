@@ -2,6 +2,7 @@
 //! places the request, and the answer comes back carrying its label.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -383,58 +384,59 @@ impl Gateway {
     }
 
     /// Lemonade's health answer, cut to what its clients read: its status and version, as `key`'s
-    /// engines' Lemonade reports it, and as loaded, since the gateway keeps every engine loaded, the
-    /// models `key` may use, by the names it uses, each with its engine's window and parallel
-    /// requests. Nothing of another label's models, or of their engines' checkpoints or arguments.
+    /// engines' Lemonade reports it, and as loaded, the models `key` may use whose engines Lemonade
+    /// confirmed loaded, by the names it uses, each with the smallest window and parallel requests
+    /// of those engines, which a request gets wherever it lands. Nothing of another label's models,
+    /// or of their engines' checkpoints or arguments.
     async fn health(&self, key: &KeyHash, trace_id: TraceId) -> Result<Response<Body>, Refusal> {
-        let list = self.control.list_models(key, trace_id)?;
-        let (mut version, mut asked, mut loaded) = (None, HashMap::new(), Vec::new());
-        for model in &list.models {
-            let name = Name::new(model.name.as_str()).ok();
-            let engines = name
-                .and_then(|name| self.control.ready_now(key, &name).ok())
-                .unwrap_or_default();
-            let mut entry = None;
-            for engine in engines {
-                if !asked.contains_key(&engine.endpoint) {
-                    let health = self.ask(&engine.endpoint, "/api/v1/health").await;
-                    let health = health
-                        .and_then(|answer| serde_json::from_slice::<LemonadeHealth>(&answer).ok());
-                    asked.insert(engine.endpoint.clone(), health);
-                }
-                let Some(Some(health)) = asked.get(&engine.endpoint) else {
-                    continue;
-                };
-                version = version.or_else(|| health.version.clone());
-                // Lemonade names a model it loaded with or without its `user.` prefix.
-                entry = health
-                    .all_models_loaded
-                    .iter()
-                    .find(|e| {
-                        e.model_name.strip_prefix("user.").unwrap_or(&e.model_name)
-                            == engine.deployment
-                    })
-                    .cloned();
-                if entry.is_some() {
-                    break;
+        let engines = |model: &str| {
+            let model = Name::new(model).ok();
+            model
+                .and_then(|model| self.control.ready_now(key, &model).ok())
+                .unwrap_or_default()
+        };
+        let mut asked: HashMap<String, Option<LemonadeHealth>> = HashMap::new();
+        for model in &self.control.list_models(key, trace_id)?.models {
+            for engine in engines(&model.name) {
+                if let Entry::Vacant(unasked) = asked.entry(engine.endpoint) {
+                    let health = self.ask(unasked.key(), "/api/v1/health").await;
+                    unasked.insert(health.and_then(|answer| serde_json::from_slice(&answer).ok()));
                 }
             }
-            let mut entry = entry.map_or_else(|| json!({}), |e| json!(e));
+        }
+        // Read again once Lemonade answered, as an answer held to its end is: a key closed or
+        // narrowed meanwhile is refused, and only the engines that still serve a model count.
+        let now = self.control.list_models(key, trace_id)?;
+        let version = asked
+            .values()
+            .flatten()
+            .find_map(|health| health.version.clone());
+        let version = version.ok_or_else(Refusal::not_ready)?;
+        let mut loaded = Vec::new();
+        for model in &now.models {
+            // Lemonade names a model it loaded with or without its `user.` prefix.
+            let smallest = engines(&model.name)
+                .iter()
+                .filter_map(|engine| {
+                    let health = asked.get(&engine.endpoint)?.as_ref()?;
+                    let named = |e: &&Loaded| {
+                        e.model_name.strip_prefix("user.").unwrap_or(&e.model_name)
+                            == engine.deployment
+                    };
+                    health.all_models_loaded.iter().find(named)
+                })
+                .min_by_key(|entry| entry.window().unwrap_or(u64::MAX))
+                .cloned();
+            let Some(entry) = smallest else {
+                continue;
+            };
+            let mut entry = json!(entry);
             if let Some(fields) = entry.as_object_mut() {
                 fields.insert("model_name".to_owned(), json!(model.name));
                 fields.insert("id".to_owned(), json!(model.name));
             }
             loaded.push(entry);
         }
-        let version = version.ok_or_else(Refusal::not_ready)?;
-        // Read again, as an answer is held at its end: a key closed or narrowed while Lemonade
-        // answered is refused, and a model it may no longer use is left out.
-        let now = self.control.list_models(key, trace_id)?;
-        loaded.retain(|entry| {
-            now.models
-                .iter()
-                .any(|m| entry["model_name"] == m.name.as_str())
-        });
         let body = json!({"status": "ok", "version": version, "all_models_loaded": loaded});
         Ok(full(StatusCode::OK, "application/json", body.to_string()))
     }
@@ -490,6 +492,14 @@ struct Loaded {
     recipe_options: Option<Window>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parallel: Option<Parallel>,
+}
+
+impl Loaded {
+    /// The window one request gets: its share of the engine's, if Lemonade reports one.
+    fn window(&self) -> Option<u64> {
+        let share = self.parallel.as_ref().and_then(|p| p.context_tokens);
+        share.or_else(|| self.recipe_options.as_ref()?.ctx_size)
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
