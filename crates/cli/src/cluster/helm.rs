@@ -327,14 +327,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_helm_put_in_place_runs_with_no_download() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = cache("placed");
         let settings = crate::test_support::settings(Flags::default(), dir.join("config"), dir.clone());
         fs::create_dir_all(settings.helm.parent().unwrap()).unwrap();
         let said = {
             let _fork = crate::test_support::FORK.lock().unwrap();
-            fs::write(&settings.helm, "#!/bin/sh\necho placed \"$1\"\n").unwrap();
-            fs::set_permissions(&settings.helm, fs::Permissions::from_mode(0o755)).unwrap();
+            // A child writes it: a fork by a test that doesn't take FORK would otherwise inherit
+            // this process's write descriptor, and the exec below could fail with ETXTBSY.
+            let script = "printf '#!/bin/sh\\necho placed \"$1\"\\n' > \"$0\" && chmod 755 \"$0\"";
+            let written = Command::new("sh").args(["-c", script]).arg(&settings.helm).status();
+            assert!(written.unwrap().success());
             helm_output(&settings, &["version"])
         };
         fs::remove_dir_all(&dir).unwrap();
