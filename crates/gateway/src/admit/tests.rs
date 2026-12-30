@@ -959,6 +959,43 @@ async fn a_replica_s_stream_in_any_media_type_case_frees_its_slot_when_its_clien
 }
 
 #[tokio::test]
+async fn a_replica_s_replacement_takes_no_more_requests_at_once_than_its_own_slots() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let (first, streaming) = stream(&gateway, &engine, KEY).await;
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let third = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while waiting(&gateway, "engine-finance") < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("both requests waited for the replica's one slot");
+    // Its replacement, of one slot too, which no request has read yet.
+    let old = objects(0).3;
+    let new = ModelDeployment {
+        metadata: meta("engine-finance-2"),
+        spec: control::crd::ModelDeploymentSpec {
+            slots: Some(1),
+            ..old.spec.clone()
+        },
+        ..old.clone()
+    };
+    put(&mut world.deployments, new.clone());
+    world.deployments.apply_watcher_event(&watcher::Event::Delete(old));
+    world
+        .control
+        .observe::<ModelDeployment>(&Ok(watcher::Event::Apply(new)));
+    let sent = engine.take().await;
+    waits_at(&gateway, "engine-finance-2").await;
+    ok(second, sent).await;
+    ok(third, engine.take().await).await;
+    end(first, streaming).await;
+}
+
+#[tokio::test]
 async fn a_replica_s_slot_stays_taken_until_an_answer_not_streamed_ends_though_its_client_left() {
     let (mut world, engine) = World::alice();
     as_replica(&mut world, &engine, 1, &[PATH]);
