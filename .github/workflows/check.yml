@@ -2212,25 +2212,16 @@ jobs:
           tr -d '\r' < docs/playbooks/upgrade.md > "$doc"
           # The playbook's own lines, each checked here, so a change to them fails this job until it's updated.
           block() { awk -v section="$1" -v fence="$2" '/^## /{on = $0 == section} on && /^```$/{code = 0} on && code{print} on && $0 == fence{code = 1}' "$doc"; }
-          [ "$(block '## Rename the models' '```bash')" = 'helm -n lemonade get values lemonade' ]
-          [ "$(block '## Rename the models' '```yaml')" = 'models: [Qwen3-4B-Instruct-2507-GGUF]' ]
           download="curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
-          # shellcheck disable=SC2016 # PowerShell's $env: variables.
-          made='New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\l8s" | Out-Null'
-          # shellcheck disable=SC2016 # PowerShell's $env: variables.
-          move='Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force'
-          delete='kubectl delete sessions.l8s.lemonade-server.ai,tools.l8s.lemonade-server.ai -A --all'
-          upgrade='.\l8s.exe install --values upgrade.yaml --allow-removal'
-          rekey='.\l8s.exe key create --user alice'
-          unset='Remove-Item Env:L8S_KEY -ErrorAction SilentlyContinue'
-          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$made"$'\n'"$move"$'\n'"$delete"$'\n'"$upgrade"$'\n'"$rekey"$'\n'"$unset" ] ||
-            { echo "::error::Upgrade in place no longer runs '$download', '$made', '$move', '$delete', '$upgrade', '$rekey', then '$unset' in PowerShell; update this job with it"; exit 1; }
+          upgrade='.\l8s.exe install'
+          load='.\l8s.exe env | Invoke-Expression'
+          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$upgrade"$'\n'"$load" ] ||
+            { echo "::error::Upgrade in place no longer runs '$download', '$upgrade', then '$load' in PowerShell; update this job with it"; exit 1; }
           # The base release's CLI, checked against its SHA256SUMS, in the folder the README downloaded it to.
           work=$RUNNER_TEMP/upgrade && mkdir -p "$work"
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/SHA256SUMS" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/SHA256SUMS"
           (cd "$work" && grep -qx 'l8s-windows-amd64.exe: OK' < <(sha256sum -c SHA256SUMS --ignore-missing) && mv l8s-windows-amd64.exe l8s.exe)
-          block '## Rename the models' '```yaml' > "$work/upgrade.yaml"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/lemonade.tar"
           bash .github/scripts/package-ci-chart.sh -d "$work"
@@ -2247,24 +2238,16 @@ jobs:
           $env:Path = "$env:SystemRoot\System32;$env:Path"
           if ($PSVersionTable.PSVersion.Major -ne 5) { Write-Output 'Not Windows PowerShell 5.1'; exit 1 }
           EOF
-            # The base release's README install, with its model's old name, and a key issued before the upgrade.
-            # PowerShell's $env: variables, which bash must leave as they are.
-            # shellcheck disable=SC2016
+            # The base release's README install, and a key it saves before the upgrade, which the upgrade keeps.
             printf '%s\n' \
-              '.\l8s.exe install --model Qwen3-4B-Instruct-2507' \
+              '.\l8s.exe install' \
               '.\l8s.exe user add alice' \
-              '$env:L8S_KEY = .\l8s.exe key create --user alice' \
-              "$(block '## Rename the models' '```bash')" \
+              '.\l8s.exe key create --user alice' \
               "\$env:L8S_CHART = 'lemonnetes-$version.tgz'" \
               "Copy-Item '$build' l8s.exe" \
-              "$made" \
-              "$move" \
-              "$delete" \
               "$upgrade" \
-              "$rekey" \
-              "$unset" \
+              "$load" \
               '.\l8s.exe key list' \
-              '.\l8s.exe env | Invoke-Expression' \
               "Set-Content hello.json '{\"model\": \"Qwen3-4B-Instruct-2507-GGUF\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}]}'" \
               "curl.exe --ssl-revoke-best-effort --fail-with-body --cacert \$env:L8S_CA \"\$env:OPENAI_BASE_URL/chat/completions\" --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' -H \"Content-Type: application/json\" --data-binary \"@hello.json\"" |
               while IFS= read -r line; do
@@ -2283,7 +2266,7 @@ jobs:
             echo "::error title=Upgrade step failed::Windows PowerShell exited with $status"
             exit "$status"
           fi
-          grep -q 'l8s: upgraded lemonade with the values given.' "$RUNNER_TEMP/upgrade.log"
+          [ "$(grep -c '^l8s: installed\.' "$RUNNER_TEMP/upgrade.log")" = 2 ]
           grep -q '"object": *"chat.completion"' "$RUNNER_TEMP/upgrade.log"
 
       - *rancher-desktop-cluster-state

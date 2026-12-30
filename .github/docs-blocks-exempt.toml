@@ -85,12 +85,9 @@
 "sudo mv /var/lib/rancher/k3s/server" = "Replaces the K3s server's datastore. A K3s container's backup and restore of db and token was checked by hand"
 "kubectl -n lemonade delete sessions.l8s.lemonade-server.ai --all" = "Closes every key, which would end every other test's keys"
 
-["docs/playbooks/upgrade.md"."## Rename the models"]
-"helm -n lemonade get values lemonade" = "Prints the values the reader renames the models in. upgrade-windows checks this line, and installs with the YAML block after it"
-
 ["docs/playbooks/upgrade.md"."## Upgrade in place"]
-"./l8s install --values upgrade.yaml" = "The Linux form of the PowerShell block, which upgrade-windows runs from the latest release's README install"
-".\\l8s.exe install --values upgrade.yaml" = "upgrade-windows checks this block's two lines, and runs its install line with the build job's CLI in place of the download"
+"eval \"$(./l8s env)\"" = "The Linux form of the PowerShell block, which upgrade-windows runs from the latest release's README install"
+".\\l8s.exe env | Invoke-Expression" = "upgrade-windows checks this block's lines, and runs them with the build job's CLI in place of the download"
 
 ["docs/playbooks/models.md"."## What restarts Lemonade"]
 "--from-file=token=" = "Needs a Hugging Face token from an account that accepted a gated repository's terms"

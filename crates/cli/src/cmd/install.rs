@@ -2853,12 +2853,8 @@ mod tests {
         // l8s removes its own file only, so an admin writes the same rule to another.
         let line = GPU_ISOLATION_UDEV.lines().nth(1).unwrap();
         let rule = format!("`{line}` to `/etc/udev/rules.d/90-gpu-isolation.rules`");
-        for doc in [
-            include_str!("../../../../docs/playbooks/several-hosts.md"),
-            include_str!("../../../../docs/playbooks/upgrade.md"),
-        ] {
-            assert!(doc.contains(&rule), "{rule}");
-        }
+        let doc = include_str!("../../../../docs/playbooks/several-hosts.md");
+        assert!(doc.contains(&rule), "{rule}");
         let check = format!(
             "echo '{}' | sudo tee /etc/udev/rules.d/90-gpu-isolation.rules",
             line.replace('"', "\\\"")
