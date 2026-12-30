@@ -970,14 +970,20 @@ fn chart_steps(
             set("gpuMemoryMiB", json!(mib));
         }
     }
-    if options.device == Device::Npu {
-        set("devices", json!({"amd.com/gpu": 0, NPU_RESOURCE: 1}));
+    let devices = cpu.then(|| {
         set("backend", json!("cpu"));
-    } else if cpu {
-        // --reset-then-reuse-values merges this map into the release's, so an earlier --npu's NPU needs its own 0.
-        set("devices", json!({"amd.com/gpu": 0, NPU_RESOURCE: 0}));
-        set("backend", json!("cpu"));
-    }
+        let path = installed.dirs.cache.join(format!(
+            "devices.{}.{}.json",
+            installed.namespace, installed.release
+        ));
+        let npu = u8::from(options.device == Device::Npu);
+        let devices = json!({"amd.com/gpu": 0, NPU_RESOURCE: npu});
+        steps.push(Step::Devices {
+            path: path.clone(),
+            devices,
+        });
+        path
+    });
     // A file, not --set-json, so the values files given after it can still set engineParallel; one
     // for each release, as another's install may run at once. A namespace's name holds no dot.
     let cpu = cpu.then(|| {
@@ -990,6 +996,7 @@ fn chart_steps(
     });
     chart_args.extend(
         cpu.iter()
+            .chain(devices.iter())
             .map(PathBuf::as_path)
             .chain(proxy.map(|(values, _)| values))
             .chain(options.values.iter().map(PathBuf::as_path))
@@ -3245,7 +3252,7 @@ mod tests {
             .0
             .to_string();
         assert!(
-            planned.contains(" -f /home/alice/.cache/l8s/cpu-values.lemonade.lemonade.json -f /home/alice/tools.yaml -f /home/alice/docs-fetch.yaml"),
+            planned.contains(" -f /home/alice/.cache/l8s/cpu-values.lemonade.lemonade.json -f /home/alice/.cache/l8s/devices.lemonade.lemonade.json -f /home/alice/tools.yaml -f /home/alice/docs-fetch.yaml"),
             "{planned}"
         );
     }
@@ -3680,7 +3687,7 @@ mod tests {
             .0
             .to_string();
         assert!(
-            planned.contains(r#"--set-json 'devices={"amd.com/gpu":0,"devic.es/npu":0}'"#),
+            planned.contains(r#"devices.lemonade.lemonade.json: devices {"amd.com/gpu":0,"devic.es/npu":0}, and 0 for each other device"#),
             "{planned}"
         );
         assert!(!planned.contains("amd-gpu-"), "{planned}");
@@ -3887,7 +3894,7 @@ mod tests {
             .0
             .to_string();
         assert!(
-            cpu.contains(r#"--set-json 'devices={"amd.com/gpu":0,"devic.es/npu":0}'"#),
+            cpu.contains(r#"devices.lemonade.lemonade.json: devices {"amd.com/gpu":0,"devic.es/npu":0}, and 0 for each other device"#),
             "{cpu}"
         );
     }

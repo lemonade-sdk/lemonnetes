@@ -314,6 +314,18 @@ pub fn checked_read(path: &Path, sha256: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// The `devices` that give Lemonade `wanted`, with each other device of `release`, the release's
+/// own, at 0, since Helm merges a map it's given over the release's.
+fn devices_over(wanted: &Value, release: Option<&Value>) -> Value {
+    let mut devices = wanted.clone();
+    if let (Some(devices), Some(Value::Object(release))) = (devices.as_object_mut(), release) {
+        for name in release.keys() {
+            devices.entry(name.clone()).or_insert(json!(0));
+        }
+    }
+    devices
+}
+
 /// Writes `bytes` to `path` in a new file only you may read, which takes its place only once
 /// it's whole.
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -699,6 +711,12 @@ pub enum Step {
     /// Writes the values file at `path` that gives engines on the CPU `CPU_ENGINE_PARALLEL` slots,
     /// unless the release's own values set `engineParallel`, which Helm then keeps.
     CpuSlots(PathBuf),
+    /// Writes the values file at `path` that gives Lemonade `devices`, with each other device the
+    /// release's values give at 0, since Helm merges a map over the release's.
+    Devices {
+        path: PathBuf,
+        devices: Value,
+    },
     Kube(Kube),
     /// Stops unless Rancher Desktop already runs, or will start, at the settings l8s starts it with.
     RancherDesktop,
@@ -771,7 +789,8 @@ impl Step {
             | Step::RegistryCa(_)
             | Step::Save { .. }
             | Step::Private { .. }
-            | Step::CpuSlots(_) => "write",
+            | Step::CpuSlots(_)
+            | Step::Devices { .. } => "write",
             Step::Kube(_) => "kube",
         }
     }
@@ -799,6 +818,11 @@ impl fmt::Display for Step {
             Step::CpuSlots(path) => write!(
                 f,
                 "{}: {{\"engineParallel\":{CPU_ENGINE_PARALLEL}}}, unless the release's own values set engineParallel, which it keeps",
+                path.display()
+            ),
+            Step::Devices { path, devices } => write!(
+                f,
+                "{}: devices {devices}, and 0 for each other device the release's values give",
                 path.display()
             ),
             Step::Kube(kube) => write!(f, "{kube}"),
@@ -958,6 +982,20 @@ impl Plan {
                 Step::Save { path, input } => save(path, input)?,
                 Step::RegistryCa(dir) => crate::host::registry::make_ca(dir)?,
                 Step::Private { path, text, .. } => write_private(path, text.as_bytes())?,
+                Step::Devices { path, devices } => {
+                    let release = &settings.release;
+                    let given =
+                        match helm_output(settings, &["get", "values", release, "-o", "json"]) {
+                            Ok(values) => serde_json::from_str::<Value>(&values)
+                                .map_err(|e| format!("helm get values {release}: {e}"))?
+                                .get("devices")
+                                .cloned(),
+                            Err(e) if e.contains("release: not found") => None,
+                            Err(e) => return Err(e),
+                        };
+                    let text = json!({"devices": devices_over(devices, given.as_ref())});
+                    write_private(path, text.to_string().as_bytes())?;
+                }
                 Step::CpuSlots(path) => {
                     let release = &settings.release;
                     let set = match helm_output(settings, &["get", "values", release, "-o", "json"])
@@ -2072,6 +2110,20 @@ pub fn golden(name: &str, output: &impl fmt::Display) {
 mod tests {
     use super::*;
     use crate::test_support::test_cluster;
+
+    #[test]
+    fn devices_given_leave_out_every_other_device_the_release_has() {
+        let wanted = json!({"amd.com/gpu": 0, "devic.es/npu": 1});
+        assert_eq!(
+            devices_over(
+                &wanted,
+                Some(&json!({"amd.com/gpu-pro-w7900": 1, "amd.com/gpu": 1}))
+            ),
+            json!({"amd.com/gpu": 0, "amd.com/gpu-pro-w7900": 0, "devic.es/npu": 1})
+        );
+        assert_eq!(devices_over(&wanted, None), wanted);
+        assert_eq!(devices_over(&wanted, Some(&Value::Null)), wanted);
+    }
 
     #[test]
     fn a_cluster_older_than_the_chart_s_kube_version_is_refused() {
