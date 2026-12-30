@@ -194,3 +194,18 @@ async fn an_engine_control_no_longer_serves_stops_reporting_its_slots() {
     let after = scraped(&gateway, None).await;
     assert!(!after.contains("l8s_gateway_engine_slots{"), "{after}");
 }
+
+#[tokio::test]
+async fn a_replica_reports_its_own_slots_before_any_request() {
+    let (mut world, engine) = World::alice();
+    let (_, _, mut model, mut deployment, _, _) = objects(engine.port());
+    model.spec.engine = control::crd::EngineKind::Replica;
+    model.spec.routes = Some(vec!["/v1/chat/completions".to_owned()]);
+    deployment.spec.slots = Some(3);
+    put(&mut world.models, model);
+    put(&mut world.deployments, deployment);
+    let gateway = world.gateway(config());
+    let text = scraped(&gateway, None).await;
+    let slots = r#"l8s_gateway_engine_slots{engine="engine-finance"} 3"#;
+    assert!(text.lines().any(|line| line == slots), "{text}");
+}

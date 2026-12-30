@@ -403,10 +403,14 @@ impl Gateway {
         }
         let labels = self.control.engine_labels();
         let engines_known = labels.is_some();
+        let labels = labels.unwrap_or_default();
         let reported: BTreeMap<String, String> = labels
-            .unwrap_or_default()
             .iter()
-            .map(|(engine, label)| (engine.clone(), label.to_string()))
+            .map(|(engine, label, _)| (engine.clone(), label.to_string()))
+            .collect();
+        let own: BTreeMap<&str, usize> = labels
+            .iter()
+            .filter_map(|(engine, _, slots)| Some((engine.as_str(), (*slots)?)))
             .collect();
         let mut loads: BTreeMap<String, (usize, usize)> =
             reported.keys().map(|engine| (engine.clone(), (0, 0))).collect();
@@ -418,8 +422,11 @@ impl Gateway {
             .map(|(engine, (running, waiting))| EngineLoad {
                 name: engine,
                 tags: reported.get(engine).map(String::as_str),
-                slots: (!engines_known || reported.contains_key(engine) || running + waiting > 0)
-                    .then(|| self.queue.slots_of(engine)),
+                slots: (!engines_known || reported.contains_key(engine) || running + waiting > 0).then(|| {
+                    own.get(engine.as_str())
+                        .copied()
+                        .unwrap_or_else(|| self.queue.slots_of(engine))
+                }),
                 running: *running,
                 waiting: *waiting,
                 longest_wait: waits.get(engine).map_or(Duration::ZERO, |w| w.longest(now)),

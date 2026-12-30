@@ -893,14 +893,15 @@ impl Control {
         self.current().ok().map(|()| self.inner.stores.users.len())
     }
 
-    /// The engines the caches accept, by name, with the label of the keys each serves, for the
-    /// gateway's metrics, or `None` while the caches can't be decided from.
-    pub fn engine_labels(&self) -> Option<Vec<(String, Label)>> {
+    /// The engines the caches accept, by name, with the label of the keys each serves and the
+    /// slots it says it has, as a replica does, for the gateway's metrics, or `None` while the
+    /// caches can't be decided from.
+    pub fn engine_labels(&self) -> Option<Vec<(String, Label, Option<usize>)>> {
         self.current().ok()?;
         Some(
             self.engines(|_| true)
                 .into_iter()
-                .map(|(engine, _)| (engine.name, engine.label))
+                .map(|(engine, _)| (engine.name, engine.label, engine.slots))
                 .collect(),
         )
     }
