@@ -23,13 +23,13 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 - **Tools with side effects,** with the first tool that has side effects, or when a team asks: web search for public sessions; idempotency keys; labels in MCP's `_meta`; and links in the docs fetcher's pages.
 - **The docs fetcher behind a proxy,** when a team behind one needs it.
 - **The code runner's sandboxes in VMs,** with agents in microVMs, or code from untrusted sources.
-- **Agents in Firecracker microVMs,** with no network device or key in the VM, when a review requires it, or an escape is published ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53)).
+- **Agents in Firecracker microVMs, governed by [GAS](docs/playbooks/agents-with-gas.md),** after its proof of concept: Lemonnetes schedules and sizes each session's microVM beside engines and tools, with no network device or key in the VM; GAS's ledger records what the agent does, joined to the gateway's audit by each call's request ID ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53)).
 - **A key-holding sidecar for agents,** keeping the key out of the workspace's container as the blueprints' Envoy key sidecar does, when a review requires it.
 - **Self-service agents,** when per-workspace keys burden the operator: an agent controller issuing agents' keys, whose requests wait behind people's ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53)).
 - **Wiping a workspace when its label changes,** when files a steered agent left behind turn up.
 - **Coder on the LAN over TLS,** when a team reaches Coder from several computers.
 - **Shared memory for agents,** when a team asks: notes an agent proposes and a person reviews, never memory agents write directly.
-- **Keys for agent hosts outside Lemonnetes,** when one, such as PrimusClaw, an agent-hosting platform, connects: one label, requests that wait behind people's, and no tools.
+- **Keys for agent hosts outside Lemonnetes,** such as a GAS host, or PrimusClaw, an agent-hosting platform, when one connects: one label, and requests that wait behind people's.
 
 ## The gateway
 

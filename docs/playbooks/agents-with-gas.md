@@ -1,0 +1,86 @@
+# Govern an agent with GAS
+
+[GAS](https://github.com/silogen/GAS), Silo AI's Governed Agentic Stack, runs a coding agent on one Linux host and treats it as untrusted: Claude Code runs in a Firecracker microVM with no network device, every tool call runs in an [AXIS](https://github.com/ROCm/axis) sandbox under a lease, and GAS records each call and model call in a hash-chained ledger. Lemonnetes serves the agent's models and tools: GAS sends its model calls to the gateway with a key, and offers the gateway's tools to the agent as its own. Each call then shows up twice: in GAS's ledger, as what the agent did, and in the gateway's audit, as which key used which engine.
+
+This is a proof of concept: it runs GAS as its own README installs it, for one person on one host, in GAS's development profile.
+
+**Linux only.** GAS's Windows preview runs its microVM on the Windows Hypervisor Platform and expects Lemonade on `127.0.0.1:13305` or an Anthropic-compatible endpoint; it hasn't been tried with Lemonnetes.
+
+## What you need
+
+- **Lemonnetes,** installed as the [Quickstart](quickstart.md) does, with an engine whose `ctxSize` is at least 16384. Claude Code's first request is about 6,200 tokens, and a CPU engine gets 4,096 unless you [declare it](models.md#declare-a-model-in-a-values-file) with `ctxSize`. Leave its `tags` empty for a key without a label.
+- **Tools on,** as [Give keys shared tools](shared-tools.md) says, for the code runner.
+- **A Linux x86_64 host** that reaches the gateway, with what [GAS's install](https://github.com/silogen/GAS#install) asks for: read and write access to `/dev/kvm`, bubblewrap, git, curl, Python 3 with venv, gcc, make, and pkg-config. GAS's install needs no `sudo`; on Ubuntu 24.04, an administrator may need to let bubblewrap use user namespaces once, as its README says.
+- **A key** for the person who runs the agent, here alice, from [Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key).
+
+## 1. Install GAS
+
+Download and check a GAS release, v0.2.0 here, as its README's "Install a release" says, with `get-gas.sh --no-install`. Then, in the folder it unpacks, install it without the semantic router, DefenseClaw, and the background sampler service, which Lemonnetes doesn't need:
+
+```bash
+./install.sh --no-router --no-service --no-defenseclaw
+source stack/platforms/halo/env.sh
+```
+
+`./install.sh --check` then lists the session microVM as `ok`, and Lemonade as `MISSING`: GAS looks for Lemonade on `127.0.0.1:13305`, and the next step points it at the gateway instead.
+
+## 2. Point GAS at the gateway
+
+GAS sends no key to Lemonade, so point its other model tier, the one it calls with a key, at the gateway's `/v1/messages`. With alice's key in `L8S_KEY`, in the shell that sourced GAS's `env.sh`:
+
+```bash
+eval "$(l8s env)"
+export LEMON_FORCE_FRONTIER=1 FRONTIER_UPSTREAM="${OPENAI_BASE_URL%/v1}" FRONTIER_AUTH_HEADER=x-api-key FRONTIER_AUTH_KEY="$OPENAI_API_KEY" FRONTIER_MODEL=Qwen3-0.6B
+export GAS_POLICY_ENGINES=amd
+```
+
+- **`FRONTIER_MODEL`** is the gateway's model name, as `l8s status` lists it.
+- **`NODE_EXTRA_CA_CERTS`,** which `l8s env` sets, makes GAS trust the gateway's certificate. Without it, its calls fail with `DEPTH_ZERO_SELF_SIGNED_CERT`.
+- **`GAS_POLICY_ENGINES=amd`** judges each tool call with GAS's own rules, since step 1 skipped DefenseClaw.
+
+GAS's ledger records these calls with `tier=frontier`, though the gateway serves them on your engines.
+
+## 3. Offer the gateway's tools
+
+GAS takes other MCP servers in `GAS_MCP_SERVERS` and offers their tools to the agent, as `<server>__<tool>`, through its own sandbox and ledger. Add the gateway's `/mcp`, with the key in a file only you read:
+
+```bash
+(umask 077 && printf '[{"name":"l8s","url":"%s/mcp","headers":{"authorization":"Bearer %s"}}]\n' "${OPENAI_BASE_URL%/v1}" "$OPENAI_API_KEY" > l8s-mcp.json)
+export GAS_MCP_SERVERS="$PWD/l8s-mcp.json" AXIS_ALLOWED_TOOLS=mcp__axis__run,mcp__axis__l8s__code-runner_run
+```
+
+`AXIS_ALLOWED_TOOLS` lets Claude Code call the code runner without asking; GAS's own `run` tool is the default.
+
+## 4. Run a task
+
+Start a session: GAS boots the microVM, starts Claude Code in it, and prints Claude Code's answer when it ends:
+
+```bash
+bash stack/platforms/halo/run_vm_gateway.sh --prompt "Call the tool mcp__axis__l8s__code-runner_run with language python and code print(6*7). Reply with what it printed."
+```
+
+It prints `outside MCP l8s: offering l8s__code-runner_run`, the microVM's `boot_ms`, and Claude Code's answer, with `42` in it. GAS's `env.sh` puts the ledger at `~/axis-audit.db`, in `AUDIT_DB`.
+
+## 5. See the call in both records
+
+In GAS's ledger, from GAS's folder:
+
+```bash
+node stack/scripts/audit_read.mjs --store sqlite --db "$AUDIT_DB" --format table
+```
+
+It lists the session's events: `axis.outside_tools` when GAS offered the code runner, an `llm.request` for each model call, and `axis.outside_call` when the agent called the code runner. In the gateway's audit, the same calls under alice's key:
+
+```bash
+l8s logs gateway | grep -E '"l8s.action":"(granted|tool_call)"'
+```
+
+Each model call has a `granted` line naming the engine's deployment, and the code runner's call a `tool_call` line with `gen_ai.tool.name` `code-runner`.
+
+## Not yet
+
+- **An agent's key,** in the agent class, so the agent's calls wait behind people's. The steps use a person's key.
+- **GAS's local tier through a key sidecar,** in place of the frontier tier: GAS would then record the calls as local, and send the turn classifier's calls to the gateway too.
+- **GAS's production profile,** with its own system accounts, a TPM-signed ledger, and an approver, which its `install_service_accounts.sh` sets up with `sudo`.
+- **GAS's Windows preview.**
+- **GAS in the cluster:** GAS's components as Lemonnetes workloads, with each session's microVM scheduled and sized beside engines and tools.

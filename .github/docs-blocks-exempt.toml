@@ -10,6 +10,22 @@
 "cd lemonnetes && claude" = "Starts Claude Code interactively"
 "coder ssh demo -- cat pr.md" = "Fetches the branch and pr.md Claude Code wrote in the workspace"
 
+["docs/playbooks/agents-with-gas.md"."## 1. Install GAS"]
+"./install.sh --no-router --no-service --no-defenseclaw" = "Needs a GAS install with its Firecracker microVM, which no job sets up yet"
+
+["docs/playbooks/agents-with-gas.md"."## 2. Point GAS at the gateway"]
+"export LEMON_FORCE_FRONTIER=1" = "Needs a GAS install with its Firecracker microVM, which no job sets up yet"
+
+["docs/playbooks/agents-with-gas.md"."## 3. Offer the gateway's tools"]
+"export GAS_MCP_SERVERS=" = "Needs a GAS install with its Firecracker microVM, which no job sets up yet"
+
+["docs/playbooks/agents-with-gas.md"."## 4. Run a task"]
+"run_vm_gateway.sh --prompt" = "Needs a GAS install with its Firecracker microVM, which no job sets up yet"
+
+["docs/playbooks/agents-with-gas.md"."## 5. See the call in both records"]
+"audit_read.mjs --store sqlite" = "Needs a GAS install with its Firecracker microVM, which no job sets up yet"
+"l8s logs gateway | grep" = "Reads the gateway's audit lines of step 4's GAS session, which no job runs yet"
+
 ["docs/playbooks/connect-apps.md"."## n8n"]
 "docker run -d --name n8n" = "Starts n8n, whose check is by hand, in its web pages, in steps 3 and 4"
 
