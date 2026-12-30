@@ -10,6 +10,12 @@
 "cd lemonnetes && codex" = "Starts Codex interactively"
 "coder ssh demo -- cat pr.md" = "Fetches the branch and pr.md the agent wrote in the workspace"
 
+["docs/playbooks/blueprints/pdf-to-podcast.md"."## Install it"]
+"podcast" = "No job runs this playbook: Qwen3-4B's podcast outline needs more than the 600 s engine timeout on a 4-vCPU runner"
+
+["docs/playbooks/blueprints/pdf-to-podcast.md"."## Make a podcast"]
+"podcast" = "No job runs this playbook: Qwen3-4B's podcast outline needs more than the 600 s engine timeout on a 4-vCPU runner"
+
 ["docs/playbooks/connect-apps.md"."## n8n"]
 "docker run -d --name n8n" = "Starts n8n, whose check is by hand, in its web pages, in steps 3 and 4"
 
