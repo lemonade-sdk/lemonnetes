@@ -488,6 +488,42 @@ tests:
           value: lemonade-defaults
         template: configmap.yaml
 
+  - it: starts a Lemonade given only the NPU without checking amdgpu's isolation, since its engines can't reach a GPU
+    set:
+      node: node-a
+      backend: cpu
+      devices: {amd.com/gpu: 0, devic.es/npu: 1}
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+        template: deployment.yaml
+      - equal:
+          path: metadata.name
+          value: lemonade-defaults
+        template: configmap.yaml
+
+  - it: serves an flm engine on an NPU that resources' limits give, with no devices
+    template: deployment.yaml
+    set:
+      node: node-a
+      backend: cpu
+      devices: null
+      resources:
+        limits: {devic.es/npu: 1}
+      models:
+        - {name: qwen3-0.6b-FLM, recipe: flm, weightsMiB: 1000, kvCacheKiBPerToken: 112, computeMiB: 100, checkpoints: {main: {checkpoint: "qwen3:0.6b"}}}
+      engines:
+        - {name: npu, model: qwen3-0.6b-FLM, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+    asserts:
+      - notFailedTemplate: {}
+
   - it: starts a Lemonade whose resources' limits give it 0 of a device without checking amdgpu's isolation
     set:
       node: node-a

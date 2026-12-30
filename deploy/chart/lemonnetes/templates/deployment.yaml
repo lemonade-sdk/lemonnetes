@@ -4,7 +4,7 @@
 {{- end }}
 {{- range $i, $lemonade := include "l8s.lemonades" . | fromJsonArray }}
 {{- with $ }}
-{{- if empty $lemonade.devices }}
+{{- if not $lemonade.device }}
 {{- range $model := include "l8s.models" . | fromJsonArray }}
 {{- range $engine := $lemonade.engines }}
 {{- if and (eq $model.recipe "flm") (eq $engine.model $model.name) }}
