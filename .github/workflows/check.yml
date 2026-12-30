@@ -693,12 +693,12 @@ jobs:
           # A playbook that names another release would turn the upgrade's test off silently, so it fails. Its title
           # names the release without its alpha, as v0.1.0 for v0.1.0-alpha.2.
           if ! grep -qx "# Upgrade from v${latest%%-*}" docs/playbooks/upgrade.md; then
-            echo "::error file=docs/playbooks/upgrade.md,line=1::The upgrade playbook's title doesn't name v${latest%%-*}, the latest release: upgrade from it, or remove the playbook"
+            echo "::error file=docs/playbooks/upgrade.md,line=1::The upgrade playbook's title doesn't name v${latest%%-*}, the latest release: upgrade from it, or remove the playbook, as RELEASING.md's Publish section says the first pull request after a release does"
             exit 1
           fi
           # upgrade-windows installs the latest release first, so the playbook must upgrade from that one.
           if ! grep -qF "Bring a v$latest install up to this release." docs/playbooks/upgrade.md; then
-            echo "::error file=docs/playbooks/upgrade.md,line=3::The upgrade playbook doesn't upgrade from v$latest, the latest release, which upgrade-windows installs first: upgrade from it"
+            echo "::error file=docs/playbooks/upgrade.md,line=3::The upgrade playbook doesn't upgrade from v$latest, the latest release, which upgrade-windows installs first: upgrade from it, as RELEASING.md's Publish section says the first pull request after a release does"
             exit 1
           fi
           echo "upgrade-from=$latest" >> "$GITHUB_OUTPUT"

@@ -80,6 +80,8 @@ The run then pushes a branch, `manifests-v<version>`, with the formula in `Formu
 
 **Check:** `brew install lemonade-sdk/lemonnetes/l8s`, after `brew tap lemonade-sdk/lemonnetes https://github.com/lemonade-sdk/lemonnetes`, installs the new version.
 
+**Then move the upgrade playbook to this release.** Checks and upgrade-windows now upgrade from it, so every pull request fails until the next one rewrites [upgrade.md](../docs/playbooks/upgrade.md) to upgrade from it, starting `Bring a v<version> install up to this release.` Make that the first pull request after publishing.
+
 ## When something goes wrong
 
 - **Wrong version, before merging:** fix it on the pull request's branch, or close the pull request and delete its branch.
