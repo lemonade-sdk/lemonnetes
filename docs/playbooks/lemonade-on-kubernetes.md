@@ -91,7 +91,7 @@ cosign verify-attestation --type slsaprovenance1 "ghcr.io/lemonade-sdk/charts/le
 A file from the release, such as the CLI, by its provenance, which GitHub's API gives without a sign-in, 60 requests an hour from one address, or more with a token in `GITHUB_TOKEN`, which the commands send. On a Mac, use `shasum -a 256` in place of `sha256sum`:
 
 ```bash
-curl -fsSL ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} -o l8s.json "https://api.github.com/repos/lemonade-sdk/lemonnetes/attestations/sha256:$(sha256sum l8s-linux-amd64 | cut -d' ' -f1)"
+printf 'Authorization: Bearer %s\n' "${GITHUB_TOKEN:-}" | curl -fsSL ${GITHUB_TOKEN:+-H @-} -o l8s.json "https://api.github.com/repos/lemonade-sdk/lemonnetes/attestations/sha256:$(sha256sum l8s-linux-amd64 | cut -d' ' -f1)"
 jq '[.attestations[].bundle | select(.dsseEnvelope.payload | @base64d | fromjson | .predicateType == "https://slsa.dev/provenance/v1")][0]' l8s.json > l8s.sigstore.json
 cosign verify-blob-attestation --bundle l8s.sigstore.json --type slsaprovenance1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha.1 l8s-linux-amd64
 ```
