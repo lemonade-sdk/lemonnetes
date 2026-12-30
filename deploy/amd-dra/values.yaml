@@ -1,5 +1,6 @@
 # Values for AMD's DRA driver's chart, helm-charts-k8s at the Dockerfile's commit, with this directory's image:
 # docs/playbooks/gpu-sharing.md.
+# Temporary: once a ROCm release carries #148, use ROCm's published image, and delete this directory's build and CI's amd-dra-image job.
 image:
   repository: l8s-amd-dra
   tag: f24346e

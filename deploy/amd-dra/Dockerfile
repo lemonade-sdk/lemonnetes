@@ -3,6 +3,7 @@
 # docs/playbooks/gpu-sharing.md loads it into K3s and installs the driver's chart from the same commit.
 FROM docker.io/library/golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS build
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+# Temporary: once a ROCm release carries #148, use ROCm's published image, and delete this directory's build and CI's amd-dra-image job.
 # The driver at a commit; git checks the commit's hash against its content.
 ARG DRA_COMMIT=f24346e3757e3956d2ea266dfd7023b2db4f4442
 RUN git init -q /src; \
