@@ -1136,16 +1136,19 @@ jobs:
           (cd "$RUNNER_TEMP" && bash -euo pipefail "$sandbox/1.sh" && bash -euo pipefail "$sandbox/2.sh")
           kubectl -n agent-sandbox-system rollout status deploy/agent-sandbox-controller --timeout=5m
           models=$(yq -o json -I0 '.models + [strenv(CODEX_MODEL)]' deploy/coder/demo.yaml)
-          engines=$(yq -o json -I0 '.engines + [{"name": "codex", "model": strenv(CODEX_MODEL), "tags": [], "ctxSize": 32768}]' deploy/coder/demo.yaml)
-          # The e2e values turned tools on for finance keys; alice's has no tags.
+          engines=$(yq -o json -I0 '.engines + [{"name": "codex", "model": strenv(CODEX_MODEL), "tags": ["finance"], "ctxSize": 32768}]' deploy/coder/demo.yaml)
+          # The e2e values turn tools on for finance keys, so alice's workspace key, and the engine, are at finance.
           helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --timeout 30m --reset-then-reuse-values --set tools.enabled=true \
-            --set-json 'tools.codeRunner.approvedFor=[]' --set tools.codeRunner.runSeconds=30 \
-            --set-json "models=$models" --set-json "engines=$engines"
+            --set tools.codeRunner.runSeconds=30 --set-json "models=$models" --set-json "engines=$engines"
           for deploy in $(kubectl -n lemonade get deploy -o name); do
             kubectl -n lemonade rollout status "$deploy" --timeout=15m
           done
           kubectl -n lemonade wait --for=condition=Ready modeldeployments --all --timeout=10m
           export CODER_CONFIG_DIR=$PWD/.demo/coder-config CODER_USE_KEYRING=false PATH=$PWD/.demo/bin:$PATH
+          export L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators
+          secret=l8s-key-$(coder users show alice -o json | jq -b -e -r .id)
+          kubectl -n agents get secret "$secret" -o jsonpath='{.data.key}' | base64 -d | l8s key close
+          l8s key create --user alice --label finance --expires 7d --secret "agents/$secret"
           # In ask mode, Codex's exec cancels an MCP call, which needs a person's approval.
           coder restart demo --yes --always-prompt --parameter "git_name=Alice Example" --parameter git_email=alice@example.com \
             --parameter permissions=agentic
