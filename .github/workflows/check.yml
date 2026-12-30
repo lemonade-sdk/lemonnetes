@@ -1728,6 +1728,11 @@ jobs:
           source .github/scripts/annotate-failures.sh "Freeing the GPU"
           helm uninstall lemonade -n lemonade --wait --timeout 3m
           kubectl -n lemonade wait --for=delete pod --all --timeout=2m
+          # The garbage collector deletes a pod's claim after the pod, so wait for it too.
+          for _ in $(seq 60); do
+            [ -z "$(kubectl -n lemonade get resourceclaims,resourceclaimtemplates -o name)" ] && break
+            sleep 2
+          done
           [ -z "$(kubectl -n lemonade get resourceclaims,resourceclaimtemplates -o name)" ]
           kubectl -n other delete pod share --wait
           kubectl -n other delete resourceclaim share --wait
