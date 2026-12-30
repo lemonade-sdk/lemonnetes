@@ -1811,10 +1811,11 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh "GAIA in PowerShell"
           # At finance, which the e2e values give the code runner, and at the chart's own idle timeout, which a CPU's first prefill of GAIA's prompt needs.
+          # One request at a time: at four, the 16,384-token chat engine's slots took Lemonade's pod past what the WSL2 node allocates.
           engines=$(jq -cn --arg model "$MODEL" --arg embed "$EMBEDDING_MODEL" \
             '[{name: "chat", model: $model, tags: ["finance"], ctxSize: 16384}, {name: "embed", model: $embed, tags: ["finance"], ctxSize: 8192},
             {name: "asr", model: "Whisper-Tiny", tags: ["finance"]}, {name: "tts", model: "kokoro-v1", tags: ["finance"]}]')
-          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --timeout 30m --reset-then-reuse-values --set gateway.idleTimeoutSeconds=60 \
+          helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --timeout 30m --reset-then-reuse-values --set gateway.idleTimeoutSeconds=60 --set engineParallel=1 \
             --set-json "models=$(jq -cn --arg model "$MODEL" --arg embed "$EMBEDDING_MODEL" '[$model, $embed, "Whisper-Tiny", "kokoro-v1"]')" --set-json "engines=$engines"
           for deploy in $(kubectl -n lemonade get deploy -o name); do
             kubectl -n lemonade rollout status "$deploy" --timeout=15m
@@ -4020,6 +4021,11 @@ jobs:
             --replace '<your-embedding-model>' "$EMBEDDING_MODEL"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Shared tools" "$dir/mcp" --language bash --count 2 --replace '<your-model>' "$MODEL"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Voice" "$dir/voice" --language bash --count 1 --replace '<your-model>' "$MODEL"
+          # kind has no load balancer, so GAIA reaches the gateway through l8s forward, as l8s env says.
+          l8s forward > "$RUNNER_TEMP/forward.log" 2>&1 &
+          forward=$!
+          trap 'kill "$forward"' EXIT
+          timeout 120 bash -c "until grep -q 'l8s: forwarding' '$RUNNER_TEMP/forward.log'; do sleep 1; done"
           eval "$(l8s env)"
           gateway=${OPENAI_BASE_URL#https://}
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/gaia.md "## Shared tools" "$dir/servers" --language json --count 1 \
