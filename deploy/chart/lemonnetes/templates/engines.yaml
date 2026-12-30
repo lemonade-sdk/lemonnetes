@@ -1,0 +1,62 @@
+{{- $engines := include "l8s.engines" . | fromJsonArray }}
+{{- if $engines }}
+{{- if not (include "l8s.node" .) }}
+{{- fail "set node to the Node Lemonade and its engines run on: the chart picks the cluster's only Node, but the cluster has more than one, or Helm can't read them here, as with helm template; kubectl get nodes lists them" }}
+{{- end }}
+{{- $served := dict }}
+{{- range $engines }}
+{{- $_ := set $served .model true }}
+{{- end }}
+{{- range include "l8s.models" $ | fromJsonArray }}
+{{- if hasKey $served .name }}
+---
+apiVersion: l8s.lemonade-server.ai/v1alpha1
+kind: Model
+metadata:
+  name: {{ include "l8s.modelObject" (list $ .name) }}
+  labels:
+    {{- include "l8s.labels" $ | nindent 4 }}
+spec:
+  name: {{ .name | quote }}
+  recipe: {{ .recipe }}
+  source: {{ .source | default "huggingface" }}
+  {{- with .recipeOptions }}
+  recipeOptions:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .labels }}
+  labels:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .thinking }}
+  thinking: {{ . }}
+  {{- end }}
+  {{- with .sampling }}
+  sampling:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with .thinkingSampling }}
+  thinkingSampling:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  checkpoints:
+    {{- toYaml .checkpoints | nindent 4 }}
+  approvedFor: {{ include "l8s.approvedFor" (list $ .name) }}
+{{- end }}
+{{- end }}
+{{- range include "l8s.lemonades" . | fromJsonArray }}
+{{- range .engines }}
+---
+apiVersion: l8s.lemonade-server.ai/v1alpha1
+kind: ModelDeployment
+metadata:
+  name: {{ include "l8s.deploymentObject" (list $ .) }}
+  labels:
+    {{- include "l8s.labels" $ | nindent 4 }}
+    {{- /* The engine each version is of, so control tells a retag, which cuts open answers, from a removal. */}}
+    l8s.lemonade-server.ai/engine: {{ .name | quote }}
+spec:
+  {{- include "l8s.deploymentSpec" (list $ .) | fromJson | toYaml | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- end }}

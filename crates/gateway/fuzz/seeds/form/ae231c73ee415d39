@@ -1,0 +1,10 @@
+multipart/form-data; boundary=b0
+--b0
+Content-Disposition: form-data; name="model"
+
+Qwen3-0.6B
+--b0
+Content-Disposition: form-data; name="file"; filename="speech.wav"
+
+RIFF
+--b0--

@@ -1,0 +1,74 @@
+# AI report generator
+
+[AI report generator](https://github.com/amd-enterprise-ai/solution-blueprints/tree/e2126f78c665c4fe9715a153b92ff795023e2c76/solution-blueprints/ai-report-generator) writes a technical report, with citations, for anyone who writes up a technical subject. You name a topic and the report's structure; the app plans the sections, finds sources for each, writes each section from them, and then the introduction and conclusion. Checked with its chart 0.3.0 and image 0.3.0, from the commit [Run AMD's solution blueprints](README.md) names.
+
+## What it needs
+
+- **A chat model that follows instructions and returns JSON when asked:** [chart/values.yaml](../../../deploy/blueprints/ai-report-generator/chart/values.yaml) names AMD's choice for Radeon GPUs, Qwen3-VL-8B-Instruct-GGUF, in `llm.model`, not yet run here on a GPU. Qwen3-30B-A3B-Instruct-2507-GGUF did, and CI runs Qwen3-4B-Instruct-2507-GGUF on the CPU. To use another, change `llm.model` there before you install. Qwen3-0.6B failed with `Could not generate report sections`.
+- **A `ctxSize` of 16,384.** The introduction and summary read the whole draft: at the CPU's default of 4,096, a request of 4,340 tokens failed, and the introduction read "Content generation failed for this section."
+- **Patience.** Models that think first work, slowly: with Qwen3.6-35B-A3B, a report took 17 minutes 18 seconds.
+
+## Install it
+
+1. Name the namespace, as [the kustomization](../../../deploy/blueprints/ai-report-generator/kustomization.yaml) does, then follow [Set up a namespace](README.md#set-up-a-namespace) in the same shell:
+
+   ```bash
+   ns=bp-report
+   ```
+
+   ```powershell
+   $ns = "bp-report"
+   ```
+
+2. Download the blueprint's chart by its digest, and unpack it beside its kustomization. The same lines run in either shell:
+
+   ```bash
+   helm pull oci://registry-1.docker.io/amdenterpriseai/aimsb-ai-report-generator@sha256:c20b96e6e7123ff7a75952bf09293fc887117d96b5506410aaa1124a3305c611 -d deploy/blueprints/ai-report-generator/chart
+   tar -xzf deploy/blueprints/ai-report-generator/chart/aimsb-ai-report-generator@sha256-c20b96e6e7123ff7a75952bf09293fc887117d96b5506410aaa1124a3305c611.tgz -C deploy/blueprints/ai-report-generator/chart
+   ```
+
+3. Install it, and wait for it. The same lines run in either shell:
+
+   ```bash
+   kubectl kustomize --enable-helm deploy/blueprints/ai-report-generator -o blueprint.yaml
+   kubectl -n "$ns" apply -f blueprint.yaml
+   kubectl -n "$ns" rollout status deployment/aimsb-ai-report-generator-rg --timeout=15m
+   ```
+
+## Write a report
+
+Forward the app's ports: 8501 for its web page, and 8000 for its API. On Windows, run it in a second PowerShell window, without `>/dev/null &`:
+
+```bash
+kubectl -n "$ns" port-forward svc/aimsb-ai-report-generator-rg 8501 8000 >/dev/null &
+```
+
+Open `http://localhost:8501`. Its topic and structure are filled in: a comparison of EPYC CPUs and Instinct GPUs for AI inference, which the bundled sources cover. Press **Generate Report**. When it's done, the page shows the report, to read or download as Markdown. Or write one from the shell, through the API, and print its sections and the first lines of the report:
+
+```bash
+curl -sf --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:8000/readiness
+curl -sf -H 'Content-Type: application/json' -d '{"topic": "AMD EPYC CPUs and AMD Instinct GPUs for AI inference", "report_structure": "An introduction, a section on each of the two, and a conclusion that compares them in a table"}' http://localhost:8000/generate-report > report.json
+jq '{metadata, sections: [.sections[].name]}' report.json
+jq -r .final_report report.json | head -n 40
+```
+
+```powershell
+do { Start-Sleep 2; curl.exe -sf -o NUL http://localhost:8000/readiness } until ($LASTEXITCODE -eq 0)
+$report = Invoke-RestMethod -TimeoutSec 3600 -Method Post -ContentType "application/json" -Body '{"topic": "AMD EPYC CPUs and AMD Instinct GPUs for AI inference", "report_structure": "An introduction, a section on each of the two, and a conclusion that compares them in a table"}' http://localhost:8000/generate-report
+$report | Select-Object metadata, @{n = "sections"; e = { $_.sections.name }} | ConvertTo-Json
+$report.final_report -split "`n" | Select-Object -First 40
+```
+
+**What you should see:** the answer comes when the report is done. On a Strix Halo host, with an engine of Qwen3-30B-A3B-Instruct-2507 for keys with no tags, at `engineParallel` 2 and a `ctxSize` of 16,384, the report above took 2 minutes 5 seconds, then 2 minutes 3 seconds, each of 5 sections and about 3,300 words.
+
+## How it's wired
+
+Without a Tavily key, as here, the app's sources are 17 summaries of AMD's pages on EPYC CPUs, Instinct GPUs, and ROCm, bundled in its image. On any other subject, it writes from the model's own knowledge, without citations. Every model call goes through the gateway, one at a time, and carries the topic, the structure, the bundled sources, and, for the introduction and conclusion, the sections already written.
+
+- **The reports:** the API returns each in its answer and keeps none. The web page keeps its reports in the app's memory while the page is open.
+- **The internet:** none. As it starts, the web page asks a public site for the pod's address, and `l8s connect`'s NetworkPolicy blocks it, so its log shows `Did not auto detect external IP.`
+- **Root:** the image runs as user 1000 through [restricted-defaults.yaml](../../../deploy/blueprints/restricted-defaults.yaml), and as root otherwise.
+
+## Remove it
+
+Follow [Remove a blueprint](README.md#remove-a-blueprint).

@@ -1,0 +1,5 @@
+{"model": "m", "input": [
+            {"role": "user", "content": "hi"},
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]},
+            {"type": "function_call_output", "call_id": "c", "output": "42"}
+        ]}

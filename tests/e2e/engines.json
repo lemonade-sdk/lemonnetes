@@ -1,0 +1,153 @@
+{
+  "engines": [
+    {
+      "name": "finance",
+      "model": "Qwen3-0.6B",
+      "tags": [
+        "finance"
+      ],
+      "ctxSize": 8192
+    },
+    {
+      "name": "finance-legal",
+      "model": "Qwen3-0.6B",
+      "tags": [
+        "finance",
+        "legal"
+      ],
+      "ctxSize": 4096
+    },
+    {
+      "name": "embeddings",
+      "model": "nomic-embed-text-v1-GGUF",
+      "tags": [
+        "finance"
+      ],
+      "ctxSize": 2048
+    },
+    {
+      "name": "rerank",
+      "model": "jina-reranker-v1-tiny-en-GGUF",
+      "tags": [
+        "finance"
+      ],
+      "ctxSize": 2048
+    },
+    {
+      "name": "transcriptions",
+      "model": "Whisper-Tiny",
+      "tags": [
+        "finance"
+      ]
+    },
+    {
+      "name": "speech",
+      "model": "kokoro-v1",
+      "tags": [
+        "finance"
+      ]
+    }
+  ],
+  "models": [
+    {
+      "name": "Qwen3-0.6B",
+      "recipe": "llamacpp",
+      "weightsMiB": 365,
+      "kvCacheKiBPerToken": 112,
+      "computeKiBPerToken": 57,
+      "kvCacheMiBPerSlot": 1,
+      "thinking": "optional",
+      "sampling": {
+        "temperature": 0.7,
+        "top_p": 0.8,
+        "top_k": 20,
+        "min_p": 0
+      },
+      "thinkingSampling": {
+        "temperature": 0.6,
+        "top_p": 0.95,
+        "top_k": 20,
+        "min_p": 0
+      },
+      "checkpoints": {
+        "main": {
+          "checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0",
+          "files": {
+            "Qwen3-0.6B-Q4_0.gguf": "33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb"
+          }
+        }
+      }
+    },
+    {
+      "name": "nomic-embed-text-v1-GGUF",
+      "recipe": "llamacpp",
+      "weightsMiB": 75,
+      "kvCacheKiBPerToken": 0,
+      "computeKiBPerToken": 52,
+      "kvCacheMiBPerSlot": 1,
+      "labels": [
+        "embeddings"
+      ],
+      "checkpoints": {
+        "main": {
+          "checkpoint": "nomic-ai/nomic-embed-text-v1-GGUF:Q4_K_S",
+          "files": {
+            "nomic-embed-text-v1.Q4_K_S.gguf": "9b72dd549a1589e4047ed3cd737ba6ae974ae635a0e327f4352c56536573b9d4"
+          }
+        }
+      }
+    },
+    {
+      "name": "jina-reranker-v1-tiny-en-GGUF",
+      "recipe": "llamacpp",
+      "weightsMiB": 35,
+      "kvCacheKiBPerToken": 0,
+      "computeKiBPerToken": 26,
+      "kvCacheMiBPerSlot": 1,
+      "labels": [
+        "reranking"
+      ],
+      "checkpoints": {
+        "main": {
+          "checkpoint": "mradermacher/jina-reranker-v1-tiny-en-GGUF:Q8_0",
+          "files": {
+            "jina-reranker-v1-tiny-en.Q8_0.gguf": "865f470f0115b33b744e85b0db1353ba91b2c47f20fda66f9709b2a5f21fe4a4"
+          }
+        }
+      }
+    },
+    {
+      "name": "Whisper-Tiny",
+      "recipe": "whispercpp",
+      "weightsMiB": 75,
+      "computeMiB": 333,
+      "recipeOptions": {
+        "whispercpp_backend": "cpu"
+      },
+      "checkpoints": {
+        "main": {
+          "checkpoint": "ggerganov/whisper.cpp:ggml-tiny.bin",
+          "files": {
+            "ggml-tiny.bin": "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"
+          }
+        }
+      }
+    },
+    {
+      "name": "kokoro-v1",
+      "recipe": "kokoro",
+      "weightsMiB": 338,
+      "computeMiB": 2850,
+      "checkpoints": {
+        "main": {
+          "checkpoint": "mikkoph/kokoro-onnx",
+          "files": {
+            "index.json": "c2fb8a8173680fed91dba2b15d835e5b90630ded75953f40d23f9cefe76ceb75",
+            "kokoro-v1.0.onnx": "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5",
+            "voices-v1.0.bin": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
+          }
+        }
+      }
+    }
+  ]
+}

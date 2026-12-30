@@ -1,0 +1,185 @@
+{{- if .Values.gateway.enabled }}
+{{- range (lookup "apps/v1" "Deployment" .Release.Namespace "").items | default list }}
+{{- $labels := .metadata.labels | default dict }}
+{{- if and (eq (get $labels "app.kubernetes.io/name") "l8s") (eq (get $labels "app.kubernetes.io/component") "gateway") (ne (get $labels "app.kubernetes.io/instance") $.Release.Name) }}
+{{- fail (printf "%s already runs a Lemonnetes gateway, release %s: control reads every engine in its namespace, so install one gateway per namespace" $.Release.Namespace (get $labels "app.kubernetes.io/instance")) }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-gateway
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+---
+# What control, inside the gateway, reads and writes in this namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-gateway
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+rules:
+  - apiGroups: ["l8s.lemonade-server.ai"]
+    resources: ["users", "models", "modeldeployments", "tools"]
+    verbs: ["list", "watch"]
+  - apiGroups: ["l8s.lemonade-server.ai"]
+    resources: ["sessions"]
+    verbs: ["delete", "list", "watch"]
+  - apiGroups: ["l8s.lemonade-server.ai"]
+    resources: ["modeldeployments/status", "tools/status"]
+    verbs: ["patch"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list", "watch"]
+  # Warning Events on the statuses that need an admin's action.
+  - apiGroups: ["events.k8s.io"]
+    resources: ["events"]
+    verbs: ["create", "patch"]
+  # Lemonade's pods and their ConfigMaps; cluster.yaml grants the writes, beside the policy that keeps
+  # them to Lemonade's pods.
+  - apiGroups: [""]
+    resources: ["pods", "configmaps"]
+    verbs: ["list", "watch"]
+  {{- if .Values.tools.enabled }}
+  # agentgateway's configuration, which the chart makes.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: [{{ printf "%s-agentgateway" .Release.Name | quote }}]
+    verbs: ["patch"]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-gateway
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-gateway
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-gateway
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-gateway
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  # One replica: control in it writes the deployments' statuses, and ends sessions. A rollout starts
+  # the new pod first, whose control writes only once the old pod, which stops writing at its
+  # SIGTERM and then drains, is gone.
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      {{- include "l8s.gatewaySelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "l8s.gatewaySelectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}-gateway
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ add .Values.gateway.drainSeconds 10 }}
+      {{- if .Values.priority }}
+      priorityClassName: {{ include "l8s.priorityClass" . }}
+      {{- end }}
+      {{- if .Values.hostKinds }}
+      # On the server, beside the registry, rather than on a workstation that may sleep.
+      {{- include "l8s.onServer" . | nindent 6 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10002
+        runAsGroup: 10002
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gateway
+          image: {{ required "set gateway.image: a released chart pins it, and a chart from the repository runs an image built from crates/Dockerfile" .Values.gateway.image }}
+          env:
+            - name: L8S_MAX_SESSION_DAYS
+              value: {{ .Values.sessions.maxLifetimeDays | quote }}
+            - name: L8S_IDLE_TIMEOUT_SECONDS
+              value: {{ .Values.gateway.idleTimeoutSeconds | quote }}
+            - name: L8S_SLOT_WAIT_SECONDS
+              value: {{ .Values.gateway.slotWaitSeconds | quote }}
+            - name: L8S_HEADERS_TIMEOUT_SECONDS
+              value: {{ .Values.gateway.headersTimeoutSeconds | quote }}
+            - name: L8S_HOLD_SECONDS
+              value: {{ .Values.gateway.holdSeconds | quote }}
+            - name: L8S_DRAIN_SECONDS
+              value: {{ .Values.gateway.drainSeconds | quote }}
+            - name: L8S_CONNECTIONS_PER_SOURCE
+              value: {{ .Values.gateway.connectionsPerSource | quote }}
+            - name: L8S_ENGINE_PARALLEL
+              value: {{ .Values.engineParallel | quote }}
+            # Not HOSTNAME, which Kubernetes cuts to 63 characters.
+            - name: L8S_POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- if .Values.tools.enabled }}
+            - name: L8S_TOOLS_CONFIGMAP
+              value: {{ .Release.Name }}-agentgateway
+            - name: L8S_CLUSTER_DOMAIN
+              value: {{ .Values.clusterDNS.domain | quote }}
+            - name: L8S_AGENTGATEWAY_URL
+              value: {{ printf "http://%s-agentgateway.%s.svc:%s/mcp" .Release.Name .Release.Namespace (include "l8s.agentgatewayPort" .) }}
+            {{- end }}
+            - name: LEMONADE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.apiKey.existingSecret | default (printf "%s-api-key" .Release.Name) }}
+                  key: api-key
+          ports:
+            - name: https
+              containerPort: 13308
+            - name: health
+              containerPort: 13309
+            - name: metrics
+              containerPort: 13310
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: https
+              scheme: HTTPS
+            periodSeconds: 2
+          # Without control or the TLS port's connections, so neither a stalled API server nor a full TLS port restarts the gateway; only its Node reaches this port.
+          livenessProbe:
+            httpGet:
+              path: /livez
+              port: health
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          # Services drop the pod before it stops accepting.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          securityContext:
+            {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+          {{- with .Values.gateway.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: tls
+              mountPath: /etc/l8s/tls
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ include "l8s.tlsSecret" . }}
+{{- end }}

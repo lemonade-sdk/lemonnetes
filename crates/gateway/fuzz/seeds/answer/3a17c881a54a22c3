@@ -1,0 +1,1 @@
+{"id":"resp_1","model":"user.engine","object":"response","output":[],"status":"completed","usage":{"input_tokens":2093,"output_tokens":3,"total_tokens":2096,"input_tokens_details":{"cached_tokens":2092}}}

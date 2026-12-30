@@ -1,0 +1,11 @@
+ui:
+  # The model's first answer comes before the first browser step, and on 4 cores its prompt alone took 122 s.
+  sseReadTimeout: 900
+  image:
+    pullPolicy: Never
+  env:
+    STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
+llm:
+  existingService: http://127.0.0.1:13309
+  apiKey: l8s-key-sidecar
+  model: Qwen3-VL-8B-Instruct-GGUF

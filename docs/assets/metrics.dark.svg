@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 400" width="840" height="400" role="img" aria-labelledby="t d">
+  <title id="t">Where the dashboard's numbers come from</title>
+  <desc id="d">node-exporter on every node, kube-state-metrics, each node's kubelet through cAdvisor, and the gateway's /metrics and /metrics/lemonade on port 13310, through its PodMonitor, feed one Prometheus, with no Alertmanager. Perses, read-only, draws the dashboard from Prometheus, and you open it through kubectl port-forward on localhost:8081. Only Prometheus reaches node-exporter, kube-state-metrics, and port 13310; only Perses reaches Prometheus; and no pod reaches Perses.</desc>
+  <defs>
+    <marker id="m-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <marker id="m-key" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#E6EDF3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+  </defs>
+  <g font-family="ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif" font-size="13" fill="#E6EDF3">
+    <rect width="840" height="400" rx="18" fill="#10151C"/>
+    <rect x="16" y="24" width="260" height="64" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="28" y="45" font-size="14" font-weight="700">node-exporter</text>
+    <text x="28" y="62" fill="#A1ABB6">on every node: CPU, memory,</text>
+    <text x="28" y="79" fill="#A1ABB6">AMD GPUs, and sensors</text>
+    <rect x="16" y="100" width="260" height="64" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="28" y="121" font-size="14" font-weight="700">kube-state-metrics</text>
+    <text x="28" y="138" fill="#A1ABB6">nodes, pods, Jobs, Models,</text>
+    <text x="28" y="155" fill="#A1ABB6">and ModelDeployments</text>
+    <rect x="16" y="176" width="260" height="64" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="28" y="197" font-size="14" font-weight="700">Each node's kubelet</text>
+    <text x="28" y="214" fill="#A1ABB6">cAdvisor: each pod's CPU</text>
+    <text x="28" y="231" fill="#A1ABB6">and memory</text>
+    <rect x="16" y="252" width="260" height="98" rx="12" fill="#FFD43B" stroke="#1F2328" stroke-width="2.5"/>
+    <text x="28" y="273" font-size="14" font-weight="700" fill="#1F2328">Gateway, port 13310</text>
+    <text x="28" y="290" fill="#1F2328">through its PodMonitor</text>
+    <text x="28" y="312" font-size="12" font-family="monospace" style="font-variant-ligatures: none" fill="#1F2328">/metrics</text>
+    <text x="28" y="330" font-size="12" font-family="monospace" style="font-variant-ligatures: none" fill="#1F2328">/metrics/lemonade</text>
+    <text x="170" y="312" font-size="12.5" fill="#1F2328">its own</text>
+    <text x="170" y="330" font-size="12.5" fill="#1F2328">Lemonade's</text>
+    <rect x="352" y="132" width="200" height="100" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="364" y="153" font-size="14" font-weight="700">Prometheus</text>
+    <text x="364" y="170" fill="#A1ABB6">one, run by its Operator</text>
+    <text x="364" y="187" fill="#A1ABB6">no Alertmanager</text>
+    <text x="364" y="204" fill="#A1ABB6">7 days, at most 2 GB</text>
+    <path d="M276 56 C312 56 316 156 348 156" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M276 132 C312 132 316 172 348 172" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M276 208 C312 208 316 188 348 188" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <path d="M276 300 C312 300 316 208 348 208" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="620" y="132" width="204" height="100" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="632" y="153" font-size="14" font-weight="700">Perses</text>
+    <text x="632" y="170" fill="#A1ABB6">draws the dashboard</text>
+    <text x="632" y="187" fill="#A1ABB6">read-only</text>
+    <path d="M552 182 H616" fill="none" stroke="#A1ABB6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
+    <rect x="620" y="290" width="204" height="72" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
+    <text x="632" y="311" font-size="14" font-weight="700">You</text>
+    <text x="632" y="328" fill="#A1ABB6">kubectl port-forward</text>
+    <text x="632" y="348" font-size="12" font-family="monospace" style="font-variant-ligatures: none" fill="#E6EDF3">localhost:8081</text>
+    <path d="M722 290 V236" fill="none" stroke="#E6EDF3" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-key)"/>
+    <rect x="340" y="266" width="272" height="96" rx="10" fill="#241B12" stroke="#F7A957" stroke-width="1.5"/>
+    <text x="354" y="286" font-weight="700">NetworkPolicies</text>
+    <text x="354" y="304" font-size="12.5">Only Prometheus reaches node-exporter,</text>
+    <text x="354" y="320" font-size="12.5">kube-state-metrics, and port 13310.</text>
+    <text x="354" y="336" font-size="12.5">Only Perses reaches Prometheus,</text>
+    <text x="354" y="352" font-size="12.5">and no pod reaches Perses.</text>
+    <text x="16" y="384" font-size="12.5" fill="#A1ABB6">Arrows show where the numbers go: Prometheus pulls from each source, and Perses queries Prometheus.</text>
+  </g>
+</svg>

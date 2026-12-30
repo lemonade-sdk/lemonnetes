@@ -1,0 +1,27 @@
+name: Bug report
+description: Something in Lemonnetes doesn't work as its docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting this! Lemonnetes is an experimental prototype, so fixes land on `main` only. Report a vulnerability privately, as [SECURITY.md](https://github.com/lemonade-sdk/lemonnetes/blob/main/.github/SECURITY.md) describes, never here. Questions, however basic, are welcome in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened
+      description: The commands you ran, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Your setup
+      description: The output of `l8s --version` and `l8s status`, or the chart's version from `helm -n lemonade list` if you installed it with Helm; the Kubernetes distribution; the OS; and the device and backend.
+      placeholder: K3s v1.37.2+k3s1, Ubuntu 24.04, Ryzen AI Max+ 395 on Vulkan
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: From `l8s logs lemonade --tail 200` and, with the gateway on, `l8s logs gateway --tail 200`; and if `l8s status` names a failed download, `l8s logs download --tail 200`. Remove API keys and conversation content first, here and above.
+      render: text

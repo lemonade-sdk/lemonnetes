@@ -1,0 +1,660 @@
+//! What the gateway's tests share: control's caches as its watches fill them, a gateway over them,
+//! and its engines' listeners.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::convert::Infallible;
+use std::io;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use bytes::Bytes;
+use control::crd::{
+    Checkpoint, Class, Model, ModelDeployment, ModelDeploymentSpec, ModelSpec, ServiceRef, Session,
+    SessionSpec, Tool, User, UserSpec,
+};
+use control::{Control, DEFAULT_MAX_SESSION_LIFETIME, KeyHash, Stores};
+use http::header::AUTHORIZATION;
+use http::{Request, Response, StatusCode};
+use http_body::Frame;
+use http_body_util::{BodyExt, Full};
+use k8s_openapi::api::core::v1::{Node, NodeCondition, NodeSpec, NodeStatus};
+use k8s_openapi::api::discovery::v1::{Endpoint, EndpointConditions, EndpointPort, EndpointSlice};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, Time};
+use k8s_openapi::jiff::{SignedDuration, Timestamp};
+use kube::Resource;
+use kube::runtime::reflector::store::Writer;
+use kube::runtime::{reflector, watcher};
+use serde_json::Value;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+use crate::stream::{End, Passed};
+
+use crate::*;
+
+pub(crate) const NAMESPACE: &str = "lemonade";
+pub(crate) const KEY: &str = "l8s-test";
+pub(crate) const OTHER_KEY: &str = "l8s-test-other";
+pub(crate) const IDLE: Duration = Duration::from_secs(60);
+pub(crate) const ROOMY: u32 = 1 << 30;
+pub(crate) const PARALLEL: usize = 4;
+/// The chart's defaults.
+pub(crate) const HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
+pub(crate) const SLOT_WAIT: Duration = Duration::from_secs(300);
+pub(crate) const HOLD: Duration = Duration::from_secs(120);
+
+/// A gateway's settings as the chart's defaults give them, with a roomy body budget.
+pub(crate) fn config() -> Config {
+    Config {
+        lemonade_key: "lemonade-key".to_owned(),
+        body_budget: ROOMY,
+        idle_timeout: IDLE,
+        headers_timeout: HEADERS_TIMEOUT,
+        slot_wait: SLOT_WAIT,
+        hold: HOLD,
+        engine_parallel: PARALLEL,
+        tools: None,
+    }
+}
+
+/// A body that declares `length` bytes, as hyper's does from a Content-Length, and never sends
+/// them; `polled` is set once it's read.
+pub(crate) struct Stalled {
+    pub(crate) length: u64,
+    pub(crate) polled: Arc<AtomicBool>,
+}
+
+impl Stalled {
+    pub(crate) fn new(length: u64) -> Self {
+        Self {
+            length,
+            polled: Arc::default(),
+        }
+    }
+}
+
+impl http_body::Body for Stalled {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+        self.polled.store(true, Ordering::SeqCst);
+        Poll::Pending
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        http_body::SizeHint::with_exact(self.length)
+    }
+}
+
+/// An event stream read from `inner`, silent at most `timeout`, with pings if `pings`, and
+/// whether each end was whole.
+pub(crate) fn streamed<B>(
+    inner: B,
+    timeout: Duration,
+    pings: bool,
+) -> (Passed<B>, Arc<StdMutex<Vec<bool>>>) {
+    let ends = Arc::new(StdMutex::new(Vec::new()));
+    let seen = Arc::clone(&ends);
+    let end: End = Box::new(move |ended| {
+        seen.lock().unwrap().push(ended.whole);
+        Ok(())
+    });
+    let body = Passed::new(inner, timeout, None, Some(end)).events("Qwen3-0.6B".to_owned(), pings);
+    (body, ends)
+}
+
+/// What a log writer has written so far.
+#[derive(Clone, Default)]
+pub(crate) struct Captured(pub(crate) Arc<StdMutex<Vec<u8>>>);
+
+impl io::Write for Captured {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A JSON log of this thread's events to `writer`, while the guards live. Tracing caches each
+/// callsite's interest from whichever thread hits it first, as other tests' threads do with no
+/// subscriber: a second dispatcher keeps it per event, and the rebuild drops what's cached.
+pub(crate) fn log_json<W>(writer: W) -> (tracing::Dispatch, tracing::subscriber::DefaultGuard)
+where
+    W: for<'w> tracing_subscriber::fmt::MakeWriter<'w> + Send + Sync + 'static,
+{
+    let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
+    let guard = tracing::subscriber::set_default(crate::log(writer));
+    tracing::callsite::rebuild_interest_cache();
+    (second, guard)
+}
+
+pub(crate) fn meta(name: &str) -> ObjectMeta {
+    ObjectMeta {
+        name: Some(name.to_owned()),
+        namespace: Some(NAMESPACE.to_owned()),
+        uid: Some(format!("uid-{name}")),
+        creation_timestamp: Some(Time(Timestamp::now())),
+        ..ObjectMeta::default()
+    }
+}
+
+pub(crate) fn put<K: Resource<DynamicType = ()> + Clone>(writer: &mut Writer<K>, object: K) {
+    writer.apply_watcher_event(&watcher::Event::Apply(object));
+}
+
+/// Control over caches as its watches fill them, with the writers that change them.
+pub(crate) struct World {
+    pub(crate) control: Control,
+    pub(crate) users: Writer<User>,
+    pub(crate) sessions: Writer<Session>,
+    pub(crate) models: Writer<Model>,
+    pub(crate) deployments: Writer<ModelDeployment>,
+    pub(crate) nodes: Writer<Node>,
+    pub(crate) slices: Writer<EndpointSlice>,
+    pub(crate) tools: Writer<Tool>,
+}
+
+impl World {
+    /// Control before its watches have listed anything, so it can't decide.
+    pub(crate) fn unlisted() -> Self {
+        let (users, users_writer) = reflector::store();
+        let (sessions, sessions_writer) = reflector::store();
+        let (models, models_writer) = reflector::store();
+        let (deployments, deployments_writer) = reflector::store();
+        let (nodes, nodes_writer) = reflector::store();
+        let (endpoint_slices, slices_writer) = reflector::store();
+        let (tools, tools_writer) = reflector::store();
+        let client =
+            kube::Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap()))
+                .unwrap();
+        let stores = Stores {
+            users,
+            sessions,
+            models,
+            deployments,
+            nodes,
+            endpoint_slices,
+            tools,
+        };
+        let api = kube::Api::namespaced(client, NAMESPACE);
+        Self {
+            control: Control::new(stores, api, NAMESPACE, DEFAULT_MAX_SESSION_LIFETIME),
+            users: users_writer,
+            sessions: sessions_writer,
+            models: models_writer,
+            deployments: deployments_writer,
+            nodes: nodes_writer,
+            slices: slices_writer,
+            tools: tools_writer,
+        }
+    }
+
+    /// Every watch listed, and each engine of `registered` registered by the Lemonade at its
+    /// engine's address, which takes work only then.
+    pub(crate) fn listed<'a>(
+        self,
+        registered: impl IntoIterator<Item = (&'a Engine, String)>,
+    ) -> Self {
+        self.control.observe::<User>(&Ok(watcher::Event::InitDone));
+        self.control
+            .observe::<Session>(&Ok(watcher::Event::InitDone));
+        self.control.observe::<Model>(&Ok(watcher::Event::InitDone));
+        self.control
+            .observe::<ModelDeployment>(&Ok(watcher::Event::InitDone));
+        self.control.observe::<Node>(&Ok(watcher::Event::InitDone));
+        self.control
+            .observe::<EndpointSlice>(&Ok(watcher::Event::InitDone));
+        self.control.observe::<Tool>(&Ok(watcher::Event::InitDone));
+        self.control.registrations(
+            registered
+                .into_iter()
+                .map(|(engine, deployment)| (engine.address(), Some(BTreeSet::from([deployment])))),
+        );
+        self
+    }
+
+    /// alice, cleared for finance, holds a finance session under `KEY`, and engine-finance serves
+    /// model Qwen3-0.6B to finance, ready behind Service lemonade-lemonade on node-a, at the
+    /// returned engine.
+    pub(crate) fn alice() -> (Self, Engine) {
+        let (world, mut engines) = Self::hosts(1);
+        (world, engines.remove(0))
+    }
+
+    /// `alice()` over `count` hosts: from the second on, engine-finance-1 and onward serve the
+    /// same model to finance on node-1 and onward, each behind a Service of its own at its own
+    /// engine, and alice holds a second finance session, under `OTHER_KEY`.
+    pub(crate) fn hosts(count: usize) -> (Self, Vec<Engine>) {
+        let engines: Vec<Engine> = (0..count).map(|_| Engine::bind()).collect();
+        let mut world = Self::unlisted();
+        for (i, engine) in engines.iter().enumerate() {
+            let (user, mut session, model, mut deployment, mut node, mut slice) =
+                objects(engine.port());
+            if i > 0 {
+                session.metadata.name = Some(String::from(KeyHash::of(OTHER_KEY)));
+                session.metadata.uid = Some("uid-other-session".to_owned());
+                let service = format!("lemonade-lemonade-{i}");
+                deployment.metadata = meta(&format!("engine-finance-{i}"));
+                deployment.spec.node = format!("node-{i}");
+                deployment.spec.engine_service = ServiceRef {
+                    name: service.clone(),
+                };
+                node.metadata.name = Some(format!("node-{i}"));
+                node.metadata.uid = Some(format!("uid-node-{i}"));
+                slice.metadata = sliced(&service);
+                for endpoint in slice.endpoints.iter_mut().flatten() {
+                    endpoint.node_name = Some(format!("node-{i}"));
+                }
+            }
+            put(&mut world.sessions, session);
+            put(&mut world.users, user);
+            put(&mut world.models, model);
+            put(&mut world.deployments, deployment);
+            put(&mut world.nodes, node);
+            put(&mut world.slices, slice);
+        }
+        let named = |i: usize| {
+            if i == 0 {
+                "engine-finance".to_owned()
+            } else {
+                format!("engine-finance-{i}")
+            }
+        };
+        let world = world.listed(engines.iter().enumerate().map(|(i, e)| (e, named(i))));
+        (world, engines)
+    }
+
+    /// An engine per label of `labels`, engine-<label>, serving Qwen3-0.6B on node-a, cordoned if
+    /// `cordoned`, behind a Service of its own at its engine, and `people`: each a name, the one
+    /// label they're cleared for, and their keys there.
+    pub(crate) fn labels(
+        labels: &[&str],
+        people: &[(&str, &str, &[&str])],
+        cordoned: bool,
+    ) -> (Self, Vec<Engine>) {
+        let engines: Vec<Engine> = labels.iter().map(|_| Engine::bind()).collect();
+        let mut world = Self::unlisted();
+        for (i, (label, engine)) in labels.iter().zip(&engines).enumerate() {
+            let (_, _, mut model, mut deployment, mut node, mut slice) = objects(engine.port());
+            node.spec = Some(NodeSpec {
+                unschedulable: Some(cordoned),
+                ..NodeSpec::default()
+            });
+            if i == 0 {
+                model.spec.approved_for = labels.iter().map(|l| (*l).to_owned()).collect();
+                put(&mut world.models, model);
+                put(&mut world.nodes, node);
+            }
+            let service = format!("lemonade-{label}");
+            deployment.metadata = meta(&format!("engine-{label}"));
+            deployment.spec.trusted_for = vec![(*label).to_owned()];
+            deployment.spec.engine_service = ServiceRef {
+                name: service.clone(),
+            };
+            slice.metadata = sliced(&service);
+            put(&mut world.deployments, deployment);
+            put(&mut world.slices, slice);
+        }
+        for (name, label, keys) in people {
+            let user = User {
+                metadata: meta(name),
+                spec: UserSpec {
+                    clearance: vec![(*label).to_owned()],
+                },
+            };
+            for key in *keys {
+                put(&mut world.sessions, session(&user, key, label));
+            }
+            put(&mut world.users, user);
+        }
+        let named = labels.iter().map(|label| format!("engine-{label}"));
+        let world = world.listed(engines.iter().zip(named));
+        (world, engines)
+    }
+
+    /// `alice()` with its one engine's endpoint not ready, and the slice that makes it ready.
+    pub(crate) fn unready() -> (Self, Engine, EndpointSlice) {
+        let engine = Engine::bind();
+        let (user, session, model, deployment, node, mut slice) = objects(engine.port());
+        let ready = slice.clone();
+        for endpoint in slice.endpoints.iter_mut().flatten() {
+            endpoint.conditions = Some(EndpointConditions {
+                ready: Some(false),
+                ..EndpointConditions::default()
+            });
+        }
+        let mut world = Self::unlisted();
+        put(&mut world.users, user);
+        put(&mut world.sessions, session);
+        put(&mut world.models, model);
+        put(&mut world.deployments, deployment);
+        put(&mut world.nodes, node);
+        put(&mut world.slices, slice);
+        let world = world.listed([(&engine, "engine-finance".to_owned())]);
+        (world, engine, ready)
+    }
+
+    /// A gateway over this world's control, with `config`.
+    pub(crate) fn gateway(&self, config: Config) -> Arc<Gateway> {
+        Arc::new(Gateway::new(self.control.clone(), config))
+    }
+}
+
+/// The metadata of an `EndpointSlice` of `service`.
+fn sliced(service: &str) -> ObjectMeta {
+    ObjectMeta {
+        labels: Some(BTreeMap::from([(
+            "kubernetes.io/service-name".to_owned(),
+            service.to_owned(),
+        )])),
+        ..meta(&format!("{service}-abcde"))
+    }
+}
+
+/// `user`'s session under `key`, at `label`, for an hour.
+pub(crate) fn session(user: &User, key: &str, label: &str) -> Session {
+    Session {
+        metadata: ObjectMeta {
+            owner_references: user.owner_ref(&()).map(|owner| vec![owner]),
+            ..meta(&String::from(KeyHash::of(key)))
+        },
+        spec: SessionSpec {
+            label: vec![label.to_owned()],
+            expires_at: Time(Timestamp::now() + SignedDuration::from_hours(1)),
+            class: Class::default(),
+        },
+    }
+}
+
+/// A listener the test answers on as an engine's Lemonade.
+pub(crate) struct Engine(pub(crate) std::net::TcpListener);
+
+impl Engine {
+    fn bind() -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        Self(listener)
+    }
+
+    pub(crate) fn port(&self) -> u16 {
+        self.0.local_addr().unwrap().port()
+    }
+
+    pub(crate) fn address(&self) -> String {
+        self.0.local_addr().unwrap().to_string()
+    }
+
+    /// The next request the gateway sends this engine, read whole, within 5 s.
+    pub(crate) async fn take(&self) -> Sent {
+        let listener = tokio::net::TcpListener::from_std(self.0.try_clone().unwrap()).unwrap();
+        let (mut socket, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+            .await
+            .expect("the gateway sent the engine a request")
+            .unwrap();
+        let mut read = Vec::new();
+        loop {
+            let text = String::from_utf8_lossy(&read).to_ascii_lowercase();
+            if let Some(end) = text.find("\r\n\r\n") {
+                let length = text
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length: "))
+                    .map_or(0, |n| n.parse().unwrap());
+                let whole = if text.contains("\r\ntransfer-encoding: chunked\r\n") {
+                    read.ends_with(b"\r\n0\r\n\r\n")
+                } else {
+                    read.len() >= end + 4 + length
+                };
+                if whole {
+                    break;
+                }
+            }
+            let mut chunk = [0u8; 4096];
+            let n = tokio::time::timeout(Duration::from_secs(5), socket.read(&mut chunk))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(n > 0, "{}", String::from_utf8_lossy(&read));
+            read.extend_from_slice(&chunk[..n]);
+        }
+        Sent {
+            text: String::from_utf8(read).unwrap(),
+            socket,
+        }
+    }
+}
+
+/// A request an engine took: its text as the gateway sent it, and the connection to answer on.
+pub(crate) struct Sent {
+    pub(crate) text: String,
+    pub(crate) socket: tokio::net::TcpStream,
+}
+
+impl Sent {
+    /// Answers with `status`, a body of `content_type`, and its length.
+    pub(crate) async fn answer(mut self, status: u16, content_type: &str, body: &str) {
+        let head = format!(
+            "HTTP/1.1 {status} {}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\n\r\n",
+            StatusCode::from_u16(status)
+                .unwrap()
+                .canonical_reason()
+                .unwrap_or(""),
+            body.len()
+        );
+        self.socket.write_all(head.as_bytes()).await.unwrap();
+        self.socket.write_all(body.as_bytes()).await.unwrap();
+    }
+
+    pub(crate) async fn json(self, body: &str) {
+        self.answer(200, "application/json", body).await;
+    }
+}
+
+/// A POST of `body` to `path` under `key`, as a bearer token.
+pub(crate) fn post(path: &str, key: &str, body: impl Into<Bytes>) -> Request<Full<Bytes>> {
+    Request::post(path)
+        .header(AUTHORIZATION, format!("Bearer {key}"))
+        .body(Full::new(body.into()))
+        .unwrap()
+}
+
+/// What `request` gets back from `gateway`: its status, and its body as text.
+pub(crate) async fn called<B>(gateway: &Arc<Gateway>, request: Request<B>) -> (StatusCode, String)
+where
+    B: http_body::Body<Data = Bytes>,
+    B::Error: Into<BoxError>,
+{
+    let response = gateway.clone().handle(request).await.unwrap();
+    let status = response.status();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8(body.to_vec()).unwrap())
+}
+
+/// Runs `work` on a runtime of this thread with its JSON log captured, and gives back the log.
+pub(crate) fn logged<F>(work: impl FnOnce(Captured) -> F) -> String
+where
+    F: std::future::Future<Output = ()>,
+{
+    let log = Captured::default();
+    let seen = log.clone();
+    let _logging = log_json(move || seen.clone());
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(work(log.clone()));
+    drop(runtime);
+    String::from_utf8(log.0.lock().unwrap().clone()).unwrap()
+}
+
+pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node, EndpointSlice) {
+    let alice = User {
+        metadata: meta("alice"),
+        spec: UserSpec {
+            clearance: vec!["finance".to_owned()],
+        },
+    };
+    let session = Session {
+        metadata: ObjectMeta {
+            owner_references: alice.owner_ref(&()).map(|owner| vec![owner]),
+            ..meta(&String::from(KeyHash::of(KEY)))
+        },
+        spec: SessionSpec {
+            label: vec!["finance".to_owned()],
+            expires_at: Time(Timestamp::now() + SignedDuration::from_hours(1)),
+            class: Class::default(),
+        },
+    };
+    let model = Model {
+        metadata: meta("qwen3"),
+        spec: ModelSpec {
+            name: "Qwen3-0.6B".to_owned(),
+            recipe: "llamacpp".to_owned(),
+            recipe_options: None,
+            labels: Vec::new(),
+            source: "huggingface".to_owned(),
+            checkpoints: BTreeMap::from([(
+                "main".to_owned(),
+                Checkpoint {
+                    checkpoint: "unsloth/Qwen3-0.6B-GGUF:Q4_0".to_owned(),
+                    files: BTreeMap::from([("Qwen3-0.6B-Q4_0.gguf".to_owned(), "ab".repeat(32))]),
+                    revision: None,
+                },
+            )]),
+            approved_for: vec!["finance".to_owned()],
+            thinking: None,
+            sampling: None,
+            thinking_sampling: None,
+        },
+        status: None,
+    };
+    let deployment = ModelDeployment {
+        metadata: meta("engine-finance"),
+        spec: ModelDeploymentSpec {
+            node: "node-a".to_owned(),
+            model: "qwen3".to_owned(),
+            trusted_for: vec!["finance".to_owned()],
+            engine_service: ServiceRef {
+                name: "lemonade-lemonade".to_owned(),
+            },
+            host_kind: None,
+        },
+        status: None,
+    };
+    let node = Node {
+        metadata: ObjectMeta {
+            name: Some("node-a".to_owned()),
+            uid: Some("uid-node-a".to_owned()),
+            ..ObjectMeta::default()
+        },
+        status: Some(NodeStatus {
+            conditions: Some(vec![NodeCondition {
+                type_: "Ready".to_owned(),
+                status: "True".to_owned(),
+                ..NodeCondition::default()
+            }]),
+            ..NodeStatus::default()
+        }),
+        ..Node::default()
+    };
+    let slice = EndpointSlice {
+        metadata: ObjectMeta {
+            labels: Some(BTreeMap::from([(
+                "kubernetes.io/service-name".to_owned(),
+                "lemonade-lemonade".to_owned(),
+            )])),
+            ..meta("lemonade-lemonade-abcde")
+        },
+        address_type: "IPv4".to_owned(),
+        endpoints: Some(vec![Endpoint {
+            addresses: vec!["127.0.0.1".to_owned()],
+            conditions: Some(EndpointConditions {
+                ready: Some(true),
+                ..EndpointConditions::default()
+            }),
+            node_name: Some("node-a".to_owned()),
+            ..Endpoint::default()
+        }]),
+        ports: Some(vec![EndpointPort {
+            name: Some("http".to_owned()),
+            port: Some(port.into()),
+            ..EndpointPort::default()
+        }]),
+    };
+    (alice, session, model, deployment, node, slice)
+}
+
+/// The requests waiting for a slot of `engine`.
+pub(crate) fn waiting(gateway: &Gateway, engine: &str) -> usize {
+    gateway
+        .waits
+        .lock()
+        .get(engine)
+        .map_or(0, |w| w.waiting.values().sum())
+}
+
+/// Asserts that what `logged` holds past its first `at` bytes has one audit line that
+/// forbids, for `code`, and moves `at` past it.
+pub(crate) fn forbade_once(logged: &Captured, at: &mut usize, code: &str) {
+    let text = logged.0.lock().unwrap().clone();
+    let lines: Vec<Value> = String::from_utf8_lossy(&text[*at..])
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|line| line["fields"]["l8s.decision"] == "forbid")
+        .collect();
+    *at = text.len();
+    assert_eq!(lines.len(), 1, "{code}: {lines:?}");
+    assert_eq!(lines[0]["fields"]["l8s.reason"], code, "{lines:?}");
+}
+
+/// The code a refusal names, in the shape `OpenAI` clients parse or as a JSON-RPC error's message.
+pub(crate) async fn refusal_code(response: Response<Body>) -> String {
+    assert!(!response.status().is_success(), "{}", response.status());
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let refusal: Value = serde_json::from_slice(&body).unwrap();
+    refusal["error"]["code"].as_str().map_or_else(
+        || {
+            refusal["error"]["message"]
+                .as_str()
+                .and_then(|m| m.split(':').next())
+                .unwrap()
+                .to_owned()
+        },
+        str::to_owned,
+    )
+}
+
+pub(crate) const CHAT: &str = r#"{"model": "Qwen3-0.6B", "messages": []}"#;
+/// A chat request of at least 64 bytes, which takes a budget of 128 whole while it's read.
+pub(crate) const LONG_CHAT: &str =
+    r#"{"model": "Qwen3-0.6B", "messages": [{"role": "user", "content": "hello"}]}"#;
+
+/// Waits until `ends` holds an end, for at most 5 s.
+pub(crate) async fn ended(ends: &Arc<StdMutex<Vec<bool>>>) -> Vec<bool> {
+    for _ in 0..500 {
+        if !ends.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    ends.lock().unwrap().clone()
+}
+
+/// Returns once a request waits for a slot of `engine`, or fails after 5 s.
+pub(crate) async fn waits_at(gateway: &Gateway, engine: &str) {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while waiting(gateway, engine) < 1 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no request waited for a slot of {engine}"));
+}

@@ -1,0 +1,33 @@
+# The first install only: the NER and embedding services download their models as they start.
+namespace: bp-clinical
+resources: [../chart]
+components: [../../key-sidecar, ../../amd64]
+patches:
+  - target: {kind: Deployment, name: aimsb-cda-clinical-ner}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: aimsb-cda-clinical-ner
+      spec:
+        template:
+          spec:
+            containers:
+              - name: ner
+                env:
+                  - name: HF_HUB_OFFLINE
+                    value: "0"
+  - target: {kind: Deployment, name: aimsb-cda-clinical-embedding}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: aimsb-cda-clinical-embedding
+      spec:
+        template:
+          spec:
+            containers:
+              - name: embedding
+                env:
+                  - name: HF_HUB_OFFLINE
+                    value: "0"

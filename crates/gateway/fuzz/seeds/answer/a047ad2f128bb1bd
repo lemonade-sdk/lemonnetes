@@ -1,0 +1,26 @@
+data: {"choices":[]}
+
+data: {"choices":[{"delta":{"content":"\"usage\""}}]}
+
+data: {"choices":[{"index":0,"delta":{"content":""}}]}
+
+data: {"choices":[{"index":0,"delta":{"content":"The"}}]}
+
+data: {"choices":[{"index":0,"delta":{"reasoning_content":"Hm"}}]}
+
+data: {"choices":[{"index":0,"delta":{"role":"assistant","content":null}}]}
+
+data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"ls"}}]}}]}
+
+data: {"choices":[],"usage":{"prompt_tokens":12,"completion_tokens":7,"total_tokens":19}}
+
+data: {"choices":[],"usage":{"prompt_tokens":5}}
+
+data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"Qwen3-0.6B","system_fingerprint":"b1-abc","choices":[{"index":0,"delta":{"content":"4"}}]}
+
+data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"/var/lib/lemonade/.cache/huggingface/hub/models--unsloth--Qwen3-0.6B-GGUF/snapshots/1/Qwen3-0.6B-Q4_0.gguf","system_fingerprint":"b1-abc","choices":[{"index":0,"delta":{"content":"4"}}]}
+
+data: {"model": "user.engine", "choices": [{"message": {"content": "42"}}]}
+
+data: [DONE]
+

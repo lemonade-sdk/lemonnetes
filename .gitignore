@@ -1,2 +1,9 @@
 /.venv/
 __pycache__/
+/crates/target/
+/.demo/
+.terraform/
+deploy/blueprints/*/chart/*/
+deploy/blueprints/*/chart/*.tgz
+/blueprint.yaml
+/l8s-bp-*.tar

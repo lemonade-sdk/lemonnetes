@@ -1,0 +1,10 @@
+namespace: chat
+resources:
+  - chart
+  - mongodb.yaml
+  - envoy.yaml
+  - network-policy.yaml
+configMapGenerator:
+  - name: envoy
+    files:
+      - envoy-config.yaml

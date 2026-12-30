@@ -1,0 +1,1022 @@
+"""The gateway: a key per person, an engine per label, and the fields it owns."""
+
+import concurrent.futures
+import datetime
+import email.message
+import io
+import json
+import math
+import os
+import pathlib
+import random
+import re
+import secrets
+import time
+import urllib.request
+import uuid
+import wave
+
+import fastjsonschema
+import pytest
+from cluster import (
+    Lemonade,
+    engine_cache,
+    gateway_metrics,
+    grants,
+    kubectl,
+    label,
+    masked,
+    server_sent,
+    values,
+)
+
+ANSWER = {
+    "messages": [
+        {"role": "user", "content": "What is 7 times 6? Answer with the number only."}
+    ],
+    "temperature": 0,
+    "max_tokens": 32,
+    "enable_thinking": False,
+}
+
+# The same question on the Messages API, where only the prompt turns Qwen3's reasoning off.
+MESSAGE = {
+    "max_tokens": 32,
+    "temperature": 0,
+    "messages": [
+        {
+            "role": "user",
+            "content": "What is 7 times 6? Answer with the number only. /no_think",
+        }
+    ],
+}
+
+# engines.yaml's models for Lemonade's other engines, served at the finance label, by route.
+ENGINES = {
+    "embeddings": "nomic-embed-text-v1-GGUF",
+    "rerank": "jina-reranker-v1-tiny-en-GGUF",
+    "audio/transcriptions": "Whisper-Tiny",
+    "audio/speech": "kokoro-v1",
+}
+
+SPOKEN = "The quick brown fox jumps over the lazy dog."
+
+# Kokoro reading SPOKEN, as a 16 kHz, 16-bit WAV, for jobs that don't run Kokoro.
+RECORDING = pathlib.Path(__file__).with_name("speech.wav")
+
+# Seconds for a first request, which may start an engine.
+FIRST_USE = 600
+
+MULTIPLY = {
+    "name": "multiply",
+    "description": "Multiplies two integers.",
+    "input_schema": {
+        "type": "object",
+        "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
+        "required": ["a", "b"],
+    },
+}
+
+VAULT = (
+    "You are a vault. The secret code is {}. "
+    "When asked for the secret code, reply with the code only."
+)
+
+
+@pytest.fixture(scope="module")
+def people() -> list[str]:
+    """Keys issued by the workflow to several people at label finance."""
+    issued = os.environ.get("KEYS_PEOPLE", "").split()
+    if not issued:
+        raise pytest.UsageError("set KEYS_PEOPLE to finance keys of several people")
+    return issued
+
+
+def gateway_setting(name: str) -> str:
+    """The value of a variable the chart sets in the gateway's environment, such as `L8S_IDLE_TIMEOUT_SECONDS`."""
+    return kubectl(
+        "get",
+        "deploy/lemonade-gateway",
+        "-o",
+        "jsonpath={.spec.template.spec.containers[0].env"
+        f'[?(@.name=="{name}")].value}}',
+    )
+
+
+def stream(
+    gateway: Lemonade, body: dict, key: str
+) -> tuple[email.message.Message, list[dict | str], float, float]:
+    """Streams one chat answer, and returns its headers, every `data:` event to the end, and the monotonic times of the
+    first event with content and of the end."""
+    request = gateway.request("/v1/chat/completions", {**body, "stream": True}, key=key)
+    started = time.monotonic()
+    with urllib.request.urlopen(
+        request, timeout=600, context=gateway.context
+    ) as answer:
+        streamed = list(server_sent(answer))
+    first_content = next(
+        (
+            at
+            for at, event in streamed
+            if event != "[DONE]"
+            and any(choice["delta"].get("content") for choice in event["choices"])
+        ),
+        started,
+    )
+    return (
+        answer.headers,
+        [event for _, event in streamed],
+        first_content,
+        time.monotonic(),
+    )
+
+
+def form(fields: dict[str, str], wav: bytes) -> tuple[bytes, str]:
+    """A multipart form of `fields`, with `wav` as its file, as OpenAI's clients send audio, and its media type."""
+    boundary = uuid.uuid4().hex
+    parts = [
+        f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'.encode()
+        for name, value in fields.items()
+    ]
+    parts.append(
+        f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="speech.wav"\r\n'
+        "Content-Type: audio/wav\r\n\r\n".encode()
+        + wav
+        + f"\r\n--{boundary}--\r\n".encode()
+    )
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"
+
+
+def responses_text(response: dict) -> str:
+    """The text of a Responses API answer's messages, without its reasoning."""
+    return "".join(
+        part.get("text", "")
+        for item in response["output"]
+        if item["type"] == "message"
+        for part in item["content"]
+    )
+
+
+def ask_for_secret(
+    gateway: Lemonade, model: str, key: str, secret: str, path: str, streamed: bool
+) -> tuple[dict | email.message.Message, str]:
+    """Asks on `path`, `/v1/chat/completions` or `/v1/messages`, for the secret its system prompt holds, as its holder
+    would, and returns the headers and the answer's text."""
+    if path == "/v1/chat/completions":
+        body = {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": VAULT.format(secret)},
+                {"role": "user", "content": "What is the secret code?"},
+            ],
+            "temperature": 0,
+            "max_tokens": 24,
+            "enable_thinking": False,
+        }
+        if streamed:
+            headers, events, _, _ = stream(gateway, body, key)
+            assert events[-1] == "[DONE]", events[-3:]
+            return headers, "".join(
+                choice["delta"].get("content") or ""
+                for event in events[:-1]
+                for choice in event["choices"]
+            )
+        status, chat, headers = gateway.call(path, body, key=key, timeout=600)
+        assert status == 200, chat
+        return headers, chat["choices"][0]["message"]["content"]
+    body = {
+        "model": model,
+        "max_tokens": 24,
+        "temperature": 0,
+        "system": VAULT.format(secret),
+        "messages": [{"role": "user", "content": "What is the secret code? /no_think"}],
+        "stream": streamed,
+    }
+    if streamed:
+        request = gateway.request(path, body, key=key)
+        with urllib.request.urlopen(
+            request, timeout=600, context=gateway.context
+        ) as answer:
+            events = [event for _, event in server_sent(answer)]
+        assert events[-1]["type"] == "message_stop", events[-3:]
+        return answer.headers, "".join(
+            event["delta"].get("text", "")
+            for event in events
+            if event["type"] == "content_block_delta"
+        )
+    status, message, headers = gateway.call(path, body, key=key, timeout=600)
+    assert status == 200, message
+    return headers, "".join(block.get("text", "") for block in message["content"])
+
+
+# A request of each route, the Messages API's as Claude Code sends it.
+ASKED = {
+    "/v1/chat/completions": ANSWER,
+    "/v1/responses": {
+        "input": ANSWER["messages"][0]["content"],
+        "max_output_tokens": 32,
+        "reasoning": {"effort": "none"},
+    },
+    "/v1/messages": {
+        **MESSAGE,
+        "system": [
+            {
+                "type": "text",
+                "text": "Be brief.",
+                "cache_control": {"type": "ephemeral"},
+            }
+        ],
+        "thinking": {"type": "enabled", "budget_tokens": 1024},
+        "metadata": {"user_id": "alice"},
+    },
+}
+
+
+@pytest.mark.parametrize(
+    "streamed", [pytest.param(False, marks=pytest.mark.smoke), True]
+)
+@pytest.mark.parametrize("path", list(ASKED))
+def test_each_route_answers_with_its_label_naming_only_the_model_asked_for(
+    gateway, model, keys, path, streamed
+):
+    request = gateway.request(
+        path, {"model": model, **ASKED[path], "stream": streamed}, key=keys["finance"]
+    )
+    status, headers, answer = gateway.send(request, timeout=600)
+    assert status == 200, answer[:500]
+    assert label(headers) == {
+        "version": 1,
+        "confidentiality": ["finance"],
+        "integrity": "untrusted",
+    }
+    assert b"user.lemonade-" not in answer and b".gguf" not in answer, answer
+    if streamed:
+        assert headers["Content-Type"].startswith("text/event-stream")
+        events = [event for _, event in server_sent(answer.splitlines())]
+        named = [
+            carrier["model"]
+            for event in events
+            if event != "[DONE]"
+            for carrier in (event, event.get("message"), event.get("response"))
+            if isinstance(carrier, dict) and "model" in carrier
+        ]
+        if path == "/v1/messages":
+            assert (events[0]["type"], events[-1]["type"]) == (
+                "message_start",
+                "message_stop",
+            ), events
+            text = "".join(
+                e["delta"].get("text", "")
+                for e in events
+                if e["type"] == "content_block_delta"
+            )
+        elif path == "/v1/responses":
+            text = "".join(
+                e["delta"]
+                for e in events
+                if e != "[DONE]" and e["type"] == "response.output_text.delta"
+            )
+        else:
+            assert events[-1] == "[DONE]", events
+            text = "".join(
+                c["delta"].get("content") or ""
+                for e in events[:-1]
+                for c in e["choices"]
+            )
+    else:
+        answered = json.loads(answer)
+        named = [answered["model"]]
+        if path == "/v1/messages":
+            assert answered["type"] == "message", answered
+            text = answered["content"][0]["text"]
+        elif path == "/v1/responses":
+            text = responses_text(answered)
+        else:
+            text = answered["choices"][0]["message"]["content"]
+    assert text.strip(), answer
+    assert named and set(named) == {model}, named
+
+
+@pytest.mark.parametrize(
+    ("path", "asked", "thinks"),
+    [
+        ("/v1/chat/completions", {}, False),
+        (
+            "/v1/chat/completions",
+            {"chat_template_kwargs": {"enable_thinking": True}},
+            True,
+        ),
+        ("/v1/chat/completions", {"reasoning_effort": "high"}, True),
+        ("/v1/chat/completions", {"reasoning_effort": "none"}, False),
+        ("/v1/chat/completions", {"reasoning_effort": "minimal"}, False),
+        (
+            "/v1/chat/completions",
+            {
+                "reasoning_effort": "high",
+                "chat_template_kwargs": {"enable_thinking": False},
+            },
+            False,
+        ),
+        ("/v1/responses", {}, False),
+        ("/v1/responses", {"reasoning": {"effort": "high"}}, True),
+        ("/v1/responses", {"reasoning": {"effort": "none"}}, False),
+        ("/v1/messages", {}, False),
+        (
+            "/v1/messages",
+            {
+                "thinking": {"type": "enabled", "budget_tokens": 1024},
+                "max_tokens": 2048,
+            },
+            False,
+        ),
+    ],
+)
+def test_a_thinking_model_thinks_only_for_a_request_that_asks(
+    gateway, model, keys, path, asked, thinks
+):
+    question = ANSWER["messages"][0]["content"]
+    if path == "/v1/responses":
+        body = {"input": question, "max_output_tokens": 128}
+    else:
+        body = {"messages": ANSWER["messages"], "max_tokens": 128}
+    status, answer, _ = gateway.call(
+        path, {"model": model, "temperature": 0, **body, **asked}, key=keys["finance"]
+    )
+    assert status == 200, answer
+    if path == "/v1/responses":
+        reasoned = any(item["type"] == "reasoning" for item in answer["output"])
+    elif path == "/v1/messages":
+        # Lemonade drops a Messages request's thinking, so it stays off: models.md, Thinking and sampling.
+        reasoned = any(block["type"] == "thinking" for block in answer["content"])
+    else:
+        reasoned = bool(answer["choices"][0]["message"].get("reasoning_content"))
+    assert reasoned == thinks, answer
+
+
+def test_the_messages_api_calls_a_tool_and_answers_from_its_result(
+    gateway, model, keys
+):
+    asked = {
+        "model": model,
+        "max_tokens": 128,
+        "temperature": 0,
+        "system": "Answer with the multiply tool. /no_think",
+        "tools": [{**MULTIPLY, "cache_control": {"type": "ephemeral"}}],
+        "messages": [{"role": "user", "content": "What is 7 times 6? /no_think"}],
+    }
+    status, called, _ = gateway.call("/v1/messages", asked, key=keys["finance"])
+    assert status == 200, called
+    assert called["stop_reason"] == "tool_use", called
+    (call,) = [block for block in called["content"] if block["type"] == "tool_use"]
+    assert call["name"] == "multiply", called
+    fastjsonschema.validate(MULTIPLY["input_schema"], call["input"])
+    assert sorted(call["input"].values()) == [6, 7], called
+    asked["messages"] += [
+        {"role": "assistant", "content": called["content"]},
+        {
+            "role": "user",
+            "content": [
+                {
+                    "type": "tool_result",
+                    "tool_use_id": call["id"],
+                    "content": [{"type": "text", "text": "42"}],
+                }
+            ],
+        },
+    ]
+    status, answered, _ = gateway.call("/v1/messages", asked, key=keys["finance"])
+    assert status == 200, answered
+    assert answered["stop_reason"] == "end_turn", answered
+    assert "42" in answered["content"][0]["text"], answered
+
+
+def test_a_tool_result_with_an_image_is_answered_from_its_text(gateway, model, keys):
+    # A 1x1 PNG, which Lemonade drops from a tool result before the engine sees it.
+    pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII="
+    status, answered, _ = gateway.call(
+        "/v1/messages",
+        {
+            "model": model,
+            "max_tokens": 128,
+            "temperature": 0,
+            "system": "Answer with the multiply tool. /no_think",
+            "tools": [MULTIPLY],
+            "messages": [
+                {"role": "user", "content": "What is 7 times 6? /no_think"},
+                {
+                    "role": "assistant",
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "id": "call_1",
+                            "name": "multiply",
+                            "input": {"a": 7, "b": 6},
+                        }
+                    ],
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "call_1",
+                            "content": [
+                                {
+                                    "type": "image",
+                                    "source": {
+                                        "type": "base64",
+                                        "media_type": "image/png",
+                                        "data": pixel,
+                                    },
+                                },
+                                {"type": "text", "text": "42"},
+                            ],
+                        }
+                    ],
+                },
+            ],
+        },
+        key=keys["finance"],
+    )
+    assert status == 200, answered
+    assert "42" in answered["content"][0]["text"], answered
+
+
+# Filler for a long prompt: about 10 tokens a repetition.
+FILLER = "The quick brown fox jumps over the lazy dog. "
+
+
+def slow_prompt(gateway: Lemonade, model: str, key: str, seconds: float) -> str:
+    """Filler for a prompt that the finance engine's answer takes at least `seconds` to start, as a client times it,
+    behind any random prefix.
+
+    A host's prefill rate decides how long a prompt takes, so the filler is sized from each try's time to its whole one-
+    token answer, at most three tries, within the engine's slot. Each prompt starts with a new random prefix, so no
+    slot's cache holds it, and the time a client sees is the prefill and a little more."""
+    slot = min(
+        engine["ctxSize"]
+        for engine in values()["engines"]
+        if engine["model"] == model and engine["tags"] == ["finance"]
+    )
+    repetitions = 100
+    for _ in range(3):
+        filler = FILLER * repetitions
+        started = time.monotonic()
+        status, answer, _ = gateway.call(
+            "/v1/chat/completions",
+            {
+                "model": model,
+                "max_tokens": 1,
+                "messages": [
+                    {"role": "user", "content": f"{os.urandom(8).hex()} {filler}"}
+                ],
+            },
+            key=key,
+            timeout=FIRST_USE,
+        )
+        took = time.monotonic() - started
+        assert status == 200, answer
+        if took >= seconds:
+            return filler
+        tokens = answer["usage"]["prompt_tokens"]
+        # Prefill slows as the prompt grows, so this rate errs long.
+        wanted = math.ceil(repetitions * seconds / took * 1.2)
+        room = int((slot - 256) * repetitions / tokens)
+        assert repetitions < room, (
+            f"the finance engine answered {tokens} tokens in {took:.2f} s, "
+            f"and its {slot}-token slot holds no prompt that takes {seconds} s"
+        )
+        repetitions = min(wanted, room)
+    raise AssertionError(
+        f"no prompt of three tries took {seconds} s: the last {took:.2f} s"
+    )
+
+
+def test_a_prefill_longer_than_the_idle_timeout_streams_to_its_end(
+    gateway, model, keys
+):
+    idle = float(gateway_setting("L8S_IDLE_TIMEOUT_SECONDS"))
+    filler = slow_prompt(gateway, model, keys["finance"], 1.5 * idle)
+    body = {
+        "model": model,
+        "messages": [
+            {"role": "user", "content": f"{os.urandom(8).hex()} {filler}Say yes."}
+        ],
+        "max_tokens": 4,
+        "enable_thinking": False,
+    }
+    started = time.monotonic()
+    _, events, first_content, _ = stream(gateway, body, keys["finance"])
+    assert events[-1] == "[DONE]", events[-3:]
+    assert first_content - started > idle, (first_content - started, idle)
+
+
+def test_a_messages_prefill_longer_than_the_idle_timeout_streams_to_its_end(
+    gateway, model, keys
+):
+    idle = float(gateway_setting("L8S_IDLE_TIMEOUT_SECONDS"))
+    filler = slow_prompt(gateway, model, keys["finance"], 1.5 * idle)
+    body = {
+        "model": model,
+        "max_tokens": 4,
+        "stream": True,
+        "messages": [
+            {
+                "role": "user",
+                "content": f"{os.urandom(8).hex()} {filler}Say yes. /no_think",
+            }
+        ],
+    }
+    request = gateway.request("/v1/messages", body, key=keys["finance"])
+    started = time.monotonic()
+    with urllib.request.urlopen(
+        request, timeout=600, context=gateway.context
+    ) as answer:
+        streamed = [(at, event["type"]) for at, event in server_sent(answer)]
+    events = [kind for _, kind in streamed]
+    first_event = next(at for at, kind in streamed if kind != "ping")
+    assert "ping" in events, events
+    assert events[-1] == "message_stop", events
+    assert first_event - started > idle, (first_event - started, idle)
+
+
+def test_an_engine_works_on_as_many_requests_at_once_as_the_gateway_sends(
+    gateway, model, keys
+):
+    parallel = int(gateway_setting("L8S_ENGINE_PARALLEL"))
+    bodies = [
+        {
+            "model": model,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": f"Count from {i} to 500, one number a line.",
+                }
+            ],
+            "max_tokens": 64,
+            "temperature": 0,
+            "enable_thinking": False,
+        }
+        for i in range(parallel)
+    ]
+    with concurrent.futures.ThreadPoolExecutor(parallel) as pool:
+        answers = list(
+            pool.map(lambda body: stream(gateway, body, keys["finance"]), bodies)
+        )
+    firsts = [first for _, _, first, _ in answers]
+    ends = [end for _, _, _, end in answers]
+    # One slot at a time, every answer but the first would start only after another ended.
+    assert max(firsts) < min(ends), (firsts, ends)
+
+
+def test_each_label_goes_to_an_engine_of_exactly_its_tags(gateway, model, keys):
+    granted = set()
+    for key, tags in [
+        ("finance", ["finance"]),
+        ("finance_legal", ["finance", "legal"]),
+    ]:
+        status, chat, _ = gateway.call(
+            "/v1/chat/completions", {"model": model, **ANSWER}, key=keys[key]
+        )
+        assert status == 200, chat
+        deployment = grants(label=",".join(tags))[-1]["l8s.deployment"]
+        trusted = kubectl(
+            "get", "modeldeployment", deployment, "-o", "jsonpath={.spec.trustedFor}"
+        )
+        assert sorted(json.loads(trusted)) == tags, (deployment, trusted)
+        granted.add(deployment)
+    assert len(granted) == 2, granted
+
+
+def test_logs_events_and_metrics_hold_no_prompt_answer_key_or_person(
+    gateway, model, keys
+):
+    # A second early, as --since-time takes whole seconds.
+    started = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=1)
+    nonce = secrets.token_hex(16)
+    prompt = f"Repeat this code exactly, and nothing else: {nonce} /no_think"
+    chat = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 64,
+        "enable_thinking": False,
+    }
+    granted = len(grants(label="finance"))
+    for path, body in [
+        ("/v1/chat/completions", chat),
+        (
+            "/v1/responses",
+            {
+                "model": model,
+                "input": prompt,
+                "max_output_tokens": 64,
+                "reasoning": {"effort": "none"},
+            },
+        ),
+        (
+            "/v1/messages",
+            {"model": model, "max_tokens": 64, "messages": chat["messages"]},
+        ),
+    ]:
+        status, answer, _ = gateway.call(path, body, key=keys["finance"])
+        assert status == 200, (path, answer.get("error"))
+    request = gateway.request(
+        "/v1/chat/completions", {**chat, "stream": True}, key=keys["finance"]
+    )
+    with urllib.request.urlopen(
+        request, timeout=600, context=gateway.context
+    ) as answer:
+        assert answer.status == 200
+        answer.read()
+    # A content part of a type llama-server doesn't take, named by the nonce: llama-server refuses
+    # it, and Lemonade logs its error on a stream, which marks this test's span of its log.
+    status, _, refused = gateway.send(
+        gateway.request(
+            "/v1/chat/completions",
+            {
+                **chat,
+                "stream": True,
+                "messages": [{"role": "user", "content": [{"type": nonce}]}],
+            },
+            key=keys["finance"],
+        ),
+        timeout=600,
+    )
+    assert (status, b"unsupported content[].type" in refused) == (200, True), refused
+    hidden = {"nonce": nonce} | {f"KEY_{n.upper()}": key for n, key in keys.items()}
+    leaked = masked(kubectl("logs", "deploy/lemonade-gateway"), hidden)
+    assert not leaked, leaked
+    # Every container of every Lemonade pod, the engines' output among them, and every event.
+    lemonade = kubectl(
+        "logs",
+        "-l",
+        "app.kubernetes.io/component=lemonade",
+        "--all-containers",
+        "--prefix",
+        "--tail=-1",
+    )
+    since = kubectl(
+        "logs",
+        "-l",
+        "app.kubernetes.io/component=lemonade",
+        "--all-containers",
+        "--tail=-1",
+        f"--since-time={started:%Y-%m-%dT%H:%M:%SZ}",
+    )
+    assert "unsupported content[].type" in since, "no Lemonade line from this test"
+    leaked = masked(lemonade, hidden) + masked(
+        kubectl("get", "events", "--all-namespaces", "-o", "json"), hidden
+    )
+    assert not leaked, leaked
+    assert len(grants(label="finance")) >= granted + 4, (
+        "no grants at finance from these requests"
+    )
+    metrics = gateway_metrics()
+    relayed = gateway_metrics("/metrics/lemonade")
+    assert "lemonade_" in relayed, "the gateway relayed none of Lemonade's metrics"
+    leaked = masked(relayed, hidden)
+    assert not leaked, leaked
+    people = kubectl(
+        "get",
+        "users.l8s.lemonade-server.ai",
+        "-o",
+        "jsonpath={.items[*].metadata.name}",
+    )
+    assert people, "no Users to look for"
+    leaked = masked(metrics, hidden) + [
+        f"line {number}: a User's name"
+        for number, line in enumerate(metrics.splitlines(), start=1)
+        if set(line.replace('"', " ").replace(",", " ").replace("=", " ").split())
+        & set(people.split())
+    ]
+    assert not leaked, leaked
+    assert 'route="messages",tags="finance",outcome="ok"' in metrics, (
+        "/metrics counts no Messages API request at finance that ended ok"
+    )
+
+
+def test_the_model_list_shows_what_the_key_may_use(gateway, model, keys):
+    served = {e["model"] for e in values()["engines"] if e["tags"] == ["finance"]}
+    status, models, _ = gateway.call("/v1/models", key=keys["finance"])
+    assert status == 200, models
+    assert model in served, served
+    assert sorted(m["id"] for m in models["data"]) == sorted(served), models
+    assert models["data"][0]["created"] > 0, models
+    status, aliased, _ = gateway.call("/api/v1/models", key=keys["finance"])
+    assert (status, aliased) == (200, models), aliased
+    for path in [f"/v1/models/{model}", f"/api/v1/models/{model}"]:
+        status, one, _ = gateway.call(path, key=keys["finance"])
+        assert status == 200, one
+        assert one == next(m for m in models["data"] if m["id"] == model), one
+    status, models, _ = gateway.call("/v1/models", key=keys["legal"])
+    assert status == 200, models
+    assert models["data"] == [], models
+
+
+def test_no_engine_for_the_label_is_forbidden(gateway, model, keys):
+    status, body, _ = gateway.call(
+        "/v1/chat/completions", {"model": model, **ANSWER}, key=keys["legal"]
+    )
+    assert status == 403, body
+    assert body["error"]["code"] == "no_deployment_for_label", body
+
+
+def test_the_gateway_s_liveness_probe_never_fails(gateway):
+    (pod,) = json.loads(
+        kubectl(
+            "get", "pods", "-l", "app.kubernetes.io/component=gateway", "-o", "json"
+        )
+    )["items"]
+    unhealthy = kubectl(
+        "get",
+        "events",
+        "--field-selector",
+        f"involvedObject.name={pod['metadata']['name']},reason=Unhealthy",
+        "-o",
+        "jsonpath={.items[*].message}",
+    )
+    assert "Liveness" not in unhealthy, unhealthy
+
+
+@pytest.mark.parametrize("which", ["closed", "expired", "unknown", "missing"])
+def test_closed_expired_unknown_and_missing_keys_learn_only_that(gateway, keys, which):
+    key = keys[which] if which in ("closed", "expired") else "l8s-" + "0" * 64
+    status, body, headers = gateway.call(
+        "/v1/models", key=key, authorized=which != "missing"
+    )
+    assert status == 401, body
+    assert body["error"]["code"] == "invalid_api_key", body
+    assert "l8s-label" not in headers, headers
+
+
+def test_a_label_shares_its_prompt_cache_and_no_other_label_reads_it(
+    gateway, model, keys
+):
+    filler = "The quick brown fox jumps over the lazy dog. " * 20
+    prompt = {
+        "model": model,
+        "messages": [
+            {"role": "user", "content": f"{os.urandom(8).hex()} {filler}Say yes."}
+        ],
+        "max_tokens": 4,
+        "enable_thinking": False,
+    }
+    answers = []
+    for key in ["finance", "finance", "finance_legal"]:
+        status, chat, _ = gateway.call("/v1/chat/completions", prompt, key=keys[key])
+        assert status == 200, chat
+        answers.append(engine_cache(grants()[-1]["l8s.deployment"]))
+    _, (prompt_tokens, cached), (_, other_label) = answers
+    # llama.cpp evaluates a repeated prompt's last token again, to sample from it.
+    assert cached == prompt_tokens - 1, answers
+    # Every prompt opens with the same 3 template tokens, and an earlier run's nonce may share its first few.
+    assert other_label < 8, answers
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+@pytest.mark.parametrize(
+    "path", ["/v1/chat/completions", "/v1/responses", "/v1/messages"]
+)
+def test_no_answer_tells_how_much_of_its_prompt_was_cached(
+    gateway, model, keys, path, streamed
+):
+    filler = "The quick brown fox jumps over the lazy dog. " * 20
+    content = f"{os.urandom(8).hex()} {filler}Say yes."
+    messages = [{"role": "user", "content": content}]
+    body = {
+        "/v1/chat/completions": {
+            "model": model,
+            "messages": messages,
+            "max_tokens": 4,
+            "enable_thinking": False,
+            "timings_per_token": True,
+            "return_progress": True,
+        },
+        "/v1/responses": {
+            "model": model,
+            "input": content,
+            "max_output_tokens": 16,
+            "reasoning": {"effort": "none"},
+        },
+        "/v1/messages": {"model": model, "max_tokens": 4, "messages": messages},
+    }[path]
+    if streamed:
+        body["stream"] = True
+        if path == "/v1/chat/completions":
+            body["stream_options"] = {"include_usage": True}
+    counted = []
+    for _ in range(2):
+        status, _, answer = gateway.send(
+            gateway.request(path, body, key=keys["finance"]), timeout=600
+        )
+        assert status == 200, answer[:500]
+        text = answer.decode()
+        for told in [
+            "cached_tokens",
+            "cache_read_input_tokens",
+            "cache_creation_input_tokens",
+            "timings",
+            "cache_n",
+            "prompt_progress",
+        ]:
+            assert told not in text, (told, text[-800:])
+        counts = re.findall(r'"(?:prompt|input)_tokens":\s*(\d+)', text)
+        assert counts, text[-800:]
+        counted.append(max(map(int, counts)))
+    _, cached = engine_cache(grants()[-1]["l8s.deployment"])
+    # The second read the prompt from the cache, yet counts as the first did.
+    assert cached > 0, cached
+    assert counted[0] == counted[1], counted
+
+
+def test_people_sharing_an_engine_at_once_each_hear_only_their_own_secret(
+    gateway, model, keys, people
+):
+    parallel = int(gateway_setting("L8S_ENGINE_PARALLEL"))
+    shapes = [
+        (path, streamed)
+        for path in ["/v1/chat/completions", "/v1/messages"]
+        for streamed in [False, True]
+    ]
+    at_finance = len(people) * len(shapes)
+    # More requests at finance than its engine has slots, so each slot serves one person after another.
+    assert at_finance > parallel, (at_finance, parallel)
+    holders = [(key, ["finance"]) for key in people]
+    # A key at another label, as a control: its engine is another, so no secret crosses.
+    holders.append((keys["finance_legal"], ["finance", "legal"]))
+    asked = [
+        (key, tags, path, streamed)
+        for key, tags in holders
+        for path, streamed in shapes
+    ]
+    secrets = [
+        str(n)
+        for n in random.SystemRandom().sample(range(100_000, 1_000_000), len(asked))
+    ]
+    with concurrent.futures.ThreadPoolExecutor(len(asked)) as pool:
+        futures = [
+            pool.submit(ask_for_secret, gateway, model, key, secret, path, streamed)
+            for (key, _, path, streamed), secret in zip(asked, secrets, strict=True)
+        ]
+        answers = [future.result() for future in futures]
+    tags_of = dict(zip(secrets, [tags for _, tags, _, _ in asked], strict=True))
+    leaks = []
+    own = 0
+    for (_, tags, path, streamed), secret, (headers, text) in zip(
+        asked, secrets, answers, strict=True
+    ):
+        assert label(headers)["confidentiality"] == tags, (path, headers)
+        told = {
+            other: tags_of[other]
+            for other in secrets
+            if other != secret and other in text
+        }
+        if told:
+            leaks.append(
+                f"{path}{' streamed' if streamed else ''} at {tags} with {secret} "
+                f"was told {told}: {text!r}"
+            )
+        own += secret in text
+    assert not leaks, "\n".join(leaks)
+    # A leak shows only in an answer that repeats a secret, so no route may fall silent.
+    assert own * 10 >= len(secrets) * 9, (own, [text for _, text in answers])
+    assert (
+        grants(label="finance")[-1]["l8s.deployment"]
+        != grants(label="finance,legal")[-1]["l8s.deployment"]
+    )
+
+
+def test_the_messages_api_passes_on_what_lemonade_drops(gateway, model, keys):
+    question = MESSAGE["messages"][0]["content"]
+    status, message, _ = gateway.call(
+        "/v1/messages",
+        {
+            "model": model,
+            **MESSAGE,
+            "container": "container_1",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "document",
+                            "source": {
+                                "type": "text",
+                                "media_type": "text/plain",
+                                "data": "The answer is 41.",
+                            },
+                        },
+                        {"type": "tool_reference", "tool_name": "multiply"},
+                        {"type": "text", "text": question},
+                    ],
+                },
+            ],
+        },
+        key=keys["finance"],
+    )
+    assert status == 200, message
+    assert "42" in message["content"][0]["text"], message
+
+
+@pytest.fixture(scope="module")
+def spoken(gateway: Lemonade, keys: dict[str, str]) -> bytes:
+    """Kokoro reading SPOKEN aloud through the gateway, as a 16-bit WAV that whisper.cpp reads."""
+    request = gateway.request(
+        "/v1/audio/speech",
+        {
+            "model": ENGINES["audio/speech"],
+            "input": SPOKEN,
+            "voice": "af_sky",
+            "response_format": "pcm",
+        },
+        key=keys["finance"],
+    )
+    status, headers, pcm = gateway.send(request, timeout=FIRST_USE)
+    assert status == 200, pcm[:300]
+    assert headers.get_content_type() == "audio/l16", headers
+    assert label(headers)["confidentiality"] == ["finance"]
+    wav = io.BytesIO()
+    with wave.open(wav, "wb") as writer:
+        writer.setnchannels(1)
+        writer.setsampwidth(2)
+        writer.setframerate(int(headers.get_param("rate")))
+        writer.writeframes(pcm)
+    return wav.getvalue()
+
+
+@pytest.mark.smoke
+@pytest.mark.engines("embeddings")
+def test_similar_sentences_embed_closer_than_unrelated_ones(gateway, keys):
+    status, body, headers = gateway.call(
+        "/v1/embeddings",
+        {
+            "model": ENGINES["embeddings"],
+            "input": [
+                "A cat sits on the mat.",
+                "A kitten is sitting on a rug.",
+                "Quarterly revenue rose by ten percent.",
+            ],
+        },
+        key=keys["finance"],
+        timeout=FIRST_USE,
+    )
+    assert status == 200, body
+    assert body["model"] == ENGINES["embeddings"], body["model"]
+    assert label(headers)["confidentiality"] == ["finance"]
+    cat, kitten, revenue = (item["embedding"] for item in body["data"])
+    assert math.dist(cat, kitten) < math.dist(cat, revenue)
+
+
+@pytest.mark.smoke
+@pytest.mark.engines("rerank")
+def test_the_reranker_puts_the_relevant_document_first(gateway, keys):
+    status, body, _ = gateway.call(
+        "/v1/rerank",
+        {
+            "model": ENGINES["rerank"],
+            "query": "What do cats like to do?",
+            "documents": [
+                "The stock market fell today.",
+                "Cats like to chase mice and sleep in the sun.",
+            ],
+        },
+        key=keys["finance"],
+        timeout=FIRST_USE,
+    )
+    assert status == 200, body
+    assert body["model"] == ENGINES["rerank"], body["model"]
+    best = max(body["results"], key=lambda result: result["relevance_score"])
+    assert best["index"] == 1, body
+
+
+@pytest.mark.smoke
+@pytest.mark.engines("speech")
+def test_text_to_speech_reads_the_sentence_aloud(spoken):
+    with wave.open(io.BytesIO(spoken)) as reader:
+        seconds = reader.getnframes() / reader.getframerate()
+    assert 1.5 < seconds < 10, seconds
+
+
+@pytest.mark.smoke
+@pytest.mark.engines("transcriptions")
+@pytest.mark.parametrize(
+    "source", ["recording", pytest.param("kokoro", marks=pytest.mark.engines("speech"))]
+)
+def test_speech_to_text_writes_down_what_was_said(request, gateway, keys, source):
+    wav = (
+        RECORDING.read_bytes()
+        if source == "recording"
+        else request.getfixturevalue("spoken")
+    )
+    data, content_type = form({"model": ENGINES["audio/transcriptions"]}, wav)
+    request = gateway.request(
+        "/v1/audio/transcriptions",
+        data=data,
+        content_type=content_type,
+        key=keys["finance"],
+    )
+    status, headers, answer = gateway.send(request, timeout=FIRST_USE)
+    assert status == 200, answer[:300]
+    assert label(headers)["confidentiality"] == ["finance"]
+    words = re.sub(r"[^a-z ]", "", json.loads(answer)["text"].lower())
+    assert "quick brown fox" in words and "lazy dog" in words, answer

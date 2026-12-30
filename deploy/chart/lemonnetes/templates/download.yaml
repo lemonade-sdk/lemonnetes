@@ -1,0 +1,401 @@
+{{- /* With hostKinds and no models, the Job only deletes from zot what no revision since the last declares. */}}
+{{- if or .Values.models .Values.hostKinds }}
+{{- /* With hostKinds, an upgrade runs this Job, which pushes as l8s-push, before it applies that credential. */}}
+{{- if and .Release.IsUpgrade .Values.hostKinds (not (lookup "v1" "Secret" .Release.Namespace "l8s-registry-push")) }}
+{{- fail "this release predates the download Job's own registry credential, and an upgrade runs that Job before it creates the credential: uninstall it, which keeps its models' volume and zot's images, then install, as docs/playbooks/several-hosts.md's section Upgrade says" }}
+{{- end }}
+{{- $engines := list }}
+{{- if not .Values.hostKinds }}
+{{- $engines = (first (include "l8s.lemonades" . | fromJsonArray)).engines }}
+{{- end }}
+{{- $files := include "l8s.files" (dict "root" . "engines" $engines "only" nil "backend" .Values.backend) | fromJson }}
+{{- $builds := include "l8s.builds" . | fromJson }}
+{{- /* With hostKinds, the Job runs beside the registry, with no devices, and installs each host's builds but ROCm's;
+on one host, it installs the builds under their key beside a serving Lemonade, holding its devices, while Lemonade is
+stopped, only for builds that Lemonade picks by the devices it sees. */}}
+{{- $devices := ternary (include "l8s.devices" . | fromJson) (dict) (and (not .Values.hostKinds) $builds.changed) }}
+{{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $devices }}
+{{- $requests := deepCopy ((.Values.resources).requests | default dict) }}
+{{- /* Measured peaks: a core, and about 330 MiB the kernel can't reclaim. No limit, as the page cache it fills is
+reclaimable; a limit set alone is its request, and a larger default request would be refused. */}}
+{{- range $resource, $quantity := dict "cpu" "250m" "memory" "512Mi" }}
+{{- if not (or (hasKey $requests $resource) (hasKey $limits $resource)) }}
+{{- $_ := set $requests $resource $quantity }}
+{{- end }}
+{{- end }}
+{{- /* Argo CD runs these once per sync, in wave 1: after zot, with the models' volume, and before Lemonade. */}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-download
+  labels:
+    {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: {{ include "l8s.downloadHooks" . }}
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "1"
+data:
+  {{- if .Values.hostKinds }}
+  {{- $images := include "l8s.images" . | fromJson }}
+  {{- $list := list }}
+  {{- range $k, $repo := keys $images.models | sortAlpha }}
+  {{- $image := get $images.models $repo }}
+  {{- $list = append $list (printf "model %s %s image-%d.sha256\n" $image.path $image.dir $k) }}
+  {{- $_ := set $files (printf "image-%d.sha256" $k) $image.pins }}
+  {{- end }}
+  {{- range $images.builds }}
+  {{- $line := printf "build %s %s\n" .path .dir }}
+  {{- if .family }}
+  {{- $name := printf "build-rocm-%s.txt" .family }}
+  {{- $_ := set $files $name (printf "%s%s" (get $files $name | default "") $line) }}
+  {{- else }}
+  {{- $list = append $list $line }}
+  {{- end }}
+  {{- end }}
+  {{- $_ := set $files "images.txt" (join "" $list) }}
+  {{- $served := dict }}
+  {{- range include "l8s.engines" . | fromJsonArray }}
+  {{- $_ := set $served .model true }}
+  {{- end }}
+  {{- $available := list }}
+  {{- range include "l8s.models" . | fromJsonArray }}
+  {{- if hasKey $served .name }}
+  {{- $paths := list }}
+  {{- range .checkpoints }}
+  {{- $paths = append $paths (get $images.models (first (splitList ":" .checkpoint))).path }}
+  {{- end }}
+  {{- $available = append $available (printf "%s %s\n" (include "l8s.modelObject" (list $ .name)) ($paths | uniq | sortAlpha | join ",")) }}
+  {{- end }}
+  {{- end }}
+  {{- $_ := set $files "available.txt" (join "" $available) }}
+  {{- /* For the ROCm build Jobs on hosts, whose node may read every Secret its pods mount, so not zot's key beside it. */}}
+  {{- with dig "data" "ca.crt" "" (lookup "v1" "Secret" .Release.Namespace "l8s-registry-tls" | default dict) }}
+  {{- $_ := set $files "registry-ca.crt" (b64dec .) }}
+  {{- end }}
+  {{- end }}
+  {{- omit $files "defaults.json" "import.json" | toYaml | nindent 2 }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-download
+  labels:
+    {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: {{ include "l8s.downloadHooks" . }}
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "l8s.downloadSelectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  # Cluster DNS; HTTPS outside the LAN and the cluster, where Hugging Face and GitHub serve models
+  # and engine builds, since the Jobs run code those downloads bring, or with proxy.https, only the
+  # proxy; any mirror listed; and with zot, zot.
+  egress:
+    {{- include "l8s.clusterDNS" . | nindent 4 }}
+    {{- if .Values.zot.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: zot
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      ports:
+        - port: 5000
+          protocol: TCP
+    {{- end }}
+    {{- if .Values.proxy.https }}
+    {{- include "l8s.proxyEgress" . | nindent 4 }}
+    {{- else }}
+    {{- include "l8s.httpsOutsideExcluded" . | nindent 4 }}
+    {{- end }}
+    {{- with .Values.egress.mirrorCIDRs }}
+    - to:
+        {{- range . }}
+        - ipBlock:
+            cidr: {{ . }}
+        {{- end }}
+      ports:
+        - port: 443
+          protocol: TCP
+    {{- end }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-download
+  labels:
+    {{- include "l8s.downloadSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: {{ include "l8s.downloadHooks" . }}
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  backoffLimit: 2
+  {{- if .Values.models }}
+  podFailurePolicy:
+    rules:
+      - action: FailJob
+        onExitCodes:
+          containerName: download
+          operator: In
+          values: [2]
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "l8s.downloadSelectorLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        {{- include "l8s.podSecurityContext" . | nindent 8 }}
+        {{- if $devices }}
+        {{- with include "l8s.deviceGroups" . }}
+        {{- . | nindent 8 }}
+        {{- end }}
+        {{- end }}
+      {{- with include "l8s.placement" (list . (include "l8s.node" .)) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      {{- if .Values.models }}
+      {{- if .Values.hostKinds }}
+      initContainers:
+      {{- else }}
+      containers:
+      {{- end }}
+        - name: download
+          image: {{ include "l8s.lemonadeImage" (list . (include "l8s.engines" . | fromJsonArray)) }}
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              rm -f /var/lib/lemonade/l8s-download
+              trap 'exit 1' TERM INT
+              {{- /* An older chart's Lemonade saved its settings here, over download.json's, such as offline; this chart's keeps them apart. */}}
+              config=$HOME/.config/lemonade/config.json
+              [ ! -e "$config" ] || mv "$config" "$config.serving"
+              lemond --host 127.0.0.1 --port 13305 --no-broadcast &
+              curl -q -sf --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null http://127.0.0.1:13305/live ||
+                { echo "l8s: Lemonade didn't start"; exit 1; }
+              {{- /* Before the imports: importing an flm model runs FastFlowLM's own download, from its build. On one host,
+              each key's builds go in a directory of their own, so a serving engine keeps its own until Lemonade restarts. */}}
+              {{- if not .Values.hostKinds }}
+              if [ ! -e "$LEMONADE_CACHE_DIR/l8s-installed" ]; then
+              {{- end }}
+              {{- if or .Values.hostKinds (not $builds.devices) $builds.changed }}
+              for build in {{ $builds.list | join " " }}; do
+                recipe=${build%%:*}
+                backend=${build#*:}
+                [ -n "$backend" ] || backend=$(curl -q -sf http://127.0.0.1:13305/api/v1/system-info |
+                  RECIPE=$recipe perl -MJSON::PP -0777 -ne 'print decode_json($_)->{recipes}{$ENV{RECIPE}}{default_backend} // ""')
+                lemonade backends install "$recipe:$backend" || {
+                  echo "l8s: Lemonade didn't install $recipe's build ${backend:-for any of this pod's devices}"
+                  exit 1
+                }
+              done
+              {{- if not .Values.hostKinds }}
+              touch "$LEMONADE_CACHE_DIR/l8s-installed"
+              {{- end }}
+              {{- else }}
+              {{- /* Rendered when Lemonade already ran these builds, so this Job holds none of its devices to install them
+              with. A rollback reuses that rendering, after later upgrades may have deleted them. */}}
+                echo "l8s: this revision's engine builds, key {{ $builds.key }}, are no longer on the models' volume, and installing them needs Lemonade's devices, which this run doesn't hold, so Lemonade keeps running its own. Upgrade with this revision's values instead, which installs them again."
+                exit 1
+              {{- end }}
+              {{- if not .Values.hostKinds }}
+              fi
+              {{- /* This key's builds, the key Lemonade's pod runs, as Helm reads it, and the newest other key whose
+              download finished, which a Lemonade still stopping may run; with none finished, the newest other. */}}
+              finished=$( { ls -t /var/lib/lemonade/builds/*/l8s-downloaded 2>/dev/null | sed 's|/l8s-downloaded$||; s|.*/||'; ls -t /var/lib/lemonade/builds 2>/dev/null; } |
+                grep -vxF {{ $builds.key }} | head -n 1)
+              ls /var/lib/lemonade/builds 2>/dev/null | grep -vxF -e {{ $builds.key }} {{- with $builds.running }} -e {{ . }}{{ end }} -e "$finished" |
+                while read -r old; do rm -rf "/var/lib/lemonade/builds/$old"; done
+              {{- end }}
+              {{- /* Only this Job can delete from the volume. It deletes what its last success found undeclared, if still
+              undeclared, a revision late, since Lemonade unloads an undeclared engine only once its answers end. */}}
+              declared=$(cat /etc/lemonade/model-*.json /etc/lemonade/engine-*.json 2>/dev/null | sed -n 's/.*"model_name": "\(.*\)".*/\1/p')
+              printf '%s\n' "$declared" > /tmp/declared
+              mkdir -p /var/lib/lemonade/l8s
+              touch /var/lib/lemonade/l8s/models /var/lib/lemonade/l8s/undeclared
+              while read -r id; do
+                grep -qxF "$id" /tmp/declared || lemonade delete "$id" ||
+                  echo "l8s: $id stays on the volume, for the reason Lemonade gives above"
+              done < /var/lib/lemonade/l8s/undeclared
+              {{- /* Until this run succeeds, the record also names what it may register, so a later run can still delete those. */}}
+              { grep -vxFf /var/lib/lemonade/l8s/undeclared /var/lib/lemonade/l8s/models || true; grep -xFf /tmp/declared /var/lib/lemonade/l8s/undeclared || true; cat /tmp/declared; } |
+                sort -u > /var/lib/lemonade/l8s/models.new
+              mv /var/lib/lemonade/l8s/models.new /var/lib/lemonade/l8s/models
+              {{- /* Lemonade keeps a file any other model it knows uses, so a file that differs from its pin moves aside
+              instead, and the import downloads it again. Its import keeps a snapshot it counts as downloaded, so a whole
+              repository moves aside when its snapshot isn't the pinned revision, or when a file differs in a snapshot
+              directory Lemonade lists, as vllm's, which counts as downloaded while it stands. Lemonade may be serving it,
+              so if this run fails, each moves back, and a failed replacement leaves the volume as it was. */}}
+              {{- include "l8s.script" (list . "check-pins.sh" dict) | nindent 14 }}
+              aside=/var/lib/lemonade/l8s/aside
+              restore() {
+                [ -s "$aside.txt" ] || return 0
+                {{- /* Last moved first, so a repository returns before a file moved out of it. */}}
+                tac "$aside.txt" | while IFS='|' read -r file kept; do [ ! -d "$kept" ] || [ -L "$kept" ] || rm -rf "$file"; mv -f "$kept" "$file"; done
+                rm -rf "$aside" "$aside.txt"
+                echo "l8s: put back the files this run had moved aside to download again"
+              }
+              restore
+              trap restore EXIT
+              mkdir -p "$aside"
+              touch "$aside.txt"
+              while read -r id role scope pins; do
+                listed=$(curl -q -sf "http://127.0.0.1:13305/v1/models/$id/files?include_paths=true" |
+                  grep -o "\"exists\":true,\"name\":\"[^\"]*\",\"path\":\"[^\"]*\",\"role\":\"$role\"" | sed 's/.*"path":"\([^"]*\)".*/\1/')
+                root=$(printf '%s\n' "$listed" | sed -n '1s|^\(.*/snapshots/[^/]*\)\(/.*\)\{0,1\}$|\1|p')
+                [ -n "$root" ] || continue
+                revision=/etc/lemonade/${pins%.sha256}.revision
+                if [ -e "$revision" ] && [ "${root##*/}" != "$(cat "$revision")" ]; then
+                  stale=${root%/snapshots/*}
+                else
+                  stale=$( (cd "$root" && pinned_sums "/etc/lemonade/$pins" 2>/dev/null | sed -n 's/: FAILED.*$//p') | sed "s|^|$root/|")
+                  [ -z "$stale" ] || [ ! -d "$listed" ] || stale=${root%/snapshots/*}
+                fi
+                printf '%s\n' "$stale" | while read -r path; do
+                  {{- /* A missing shard fails its check too, with nothing to move. */}}
+                  [ -n "$path" ] && { [ -e "$path" ] || [ -L "$path" ]; } || continue
+                  kept=$aside/$(wc -l < "$aside.txt")
+                  mv "$path" "$kept" && echo "$path|$kept" >> "$aside.txt"
+                done
+              done < /etc/lemonade/models.txt
+              for model in /etc/lemonade/model-*.json; do
+                id=$(sed -n 's/.*"model_name": "\(.*\)".*/\1/p' "$model")
+                {{- /* Lemonade refuses a changed recipe or checkpoint under a name it has registered, as when a catalog entry changes, so the old registration goes first. */}}
+                if had=$(curl -q -sf "http://127.0.0.1:13305/v1/models/$id"); then
+                  printf '%s' "$had" | MODEL=$model perl -MJSON::PP -0777 -e '
+                    my $had = decode_json(<STDIN>); open my $file, "<", $ENV{MODEL} or die; my $want = decode_json(do { local $/; <$file> });
+                    my $json = JSON::PP->new->canonical;
+                    exit($had->{recipe} eq $want->{recipe} && $json->encode($had->{checkpoints}) eq $json->encode($want->{checkpoints}) ? 0 : 1)' ||
+                    lemonade delete "$id"
+                fi
+                {{- /* Lemonade redraws its progress after a carriage return, which reaches the pod's log only at the line's end, so each percent becomes a line, which l8s install shows at once. */}}
+                { lemonade import "$model" 2>&1 || echo $? > /tmp/l8s-import-failed; } | stdbuf -oL tr '\r' '\n'
+                if [ -e /tmp/l8s-import-failed ]; then
+                  echo "l8s: $id didn't import, for the reason Lemonade gives above. Check its entry in models (see Declare models in the playbook)."
+                  exit 1
+                fi
+              done
+              check_pins "" || exit $?
+              for engine in /etc/lemonade/engine-*.json; do
+                [ -e "$engine" ] || continue
+                lemonade import "$engine" || {
+                  echo "l8s: engine $(sed -n 's/.*"model_name": "user\.\(.*\)".*/\1/p' "$engine") didn't import, for the reason Lemonade gives above. Check its entry in engines, and its model's in models."
+                  exit 1
+                }
+              done
+              { grep -vxFf /tmp/declared /var/lib/lemonade/l8s/models || true; } > /var/lib/lemonade/l8s/undeclared.new
+              mv /var/lib/lemonade/l8s/undeclared.new /var/lib/lemonade/l8s/undeclared
+              rm -rf "$aside" "$aside.txt"
+              echo {{ .Release.Revision }} > /var/lib/lemonade/l8s-download
+              {{- if not .Values.hostKinds }}
+              touch "$LEMONADE_CACHE_DIR/l8s-downloaded"
+              {{- end }}
+              {{- if .Values.hostKinds }}
+              {{- include "l8s.script" (list . "pack.sh" (dict "L8S_LIST" "images.txt")) | nindent 14 }}
+              {{- end }}
+          env:
+            - name: HOME
+              value: /var/lib/lemonade
+            - name: LEMONADE_DEFAULTS_PATH
+              value: /etc/lemonade/download.json
+            {{- include "l8s.proxyEnv" . | nindent 12 }}
+            {{- if not .Values.hostKinds }}
+            - name: LEMONADE_CACHE_DIR
+              value: /var/lib/lemonade/builds/{{ $builds.key }}
+            {{- end }}
+            {{- if .Values.huggingFace.existingSecret }}
+            # Lemonade reads the token from this file at each request to Hugging Face; it never enters the environment.
+            - name: HF_TOKEN_PATH
+              value: /etc/l8s-huggingface/token
+            {{- end }}
+          securityContext:
+            {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+          resources:
+            {{- with $requests }}
+            requests:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+            {{- with $limits }}
+            limits:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+          volumeMounts:
+            {{- include "l8s.volumeMounts" . | nindent 12 }}
+            {{- if .Values.huggingFace.existingSecret }}
+            - name: huggingface
+              mountPath: /etc/l8s-huggingface
+              readOnly: true
+            {{- end }}
+            {{- if .Values.hostKinds }}
+            - name: registry-ca
+              mountPath: /etc/l8s-registry
+              readOnly: true
+            {{- end }}
+      {{- end }}
+      {{- if .Values.hostKinds }}
+      containers:
+        {{- $pushed := list }}
+        {{- $images := include "l8s.images" . | fromJson }}
+        {{- range $images.models }}{{ $pushed = append $pushed .path }}{{ end }}
+        {{- range $images.builds }}{{ if not .family }}{{ $pushed = append $pushed .path }}{{ end }}{{ end }}
+        {{- $declared := list }}
+        {{- range concat (values $images.models) (values $images.builds) }}{{ $declared = append $declared (first (splitList ":" .path)) }}{{ end }}
+        {{- include "l8s.pushContainer" (list . "l8s-push" $pushed $declared) | nindent 8 }}
+      {{- end }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-models
+        {{- if .Values.hostKinds }}
+        - name: registry-ca
+          secret:
+            secretName: l8s-registry-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: registry-push
+          secret:
+            secretName: l8s-registry-push
+            items:
+              - key: password
+                path: password
+        {{- end }}
+        {{- with .Values.huggingFace.existingSecret }}
+        - name: huggingface
+          secret:
+            secretName: {{ . }}
+            items:
+              - key: token
+                path: token
+        {{- end }}
+        - name: defaults
+          configMap:
+            name: {{ .Release.Name }}-download
+        - name: run
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.hostKinds }}
+        - name: push-tmp
+          emptyDir: {}
+        {{- end }}
+{{- end }}

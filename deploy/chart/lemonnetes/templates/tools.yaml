@@ -1,0 +1,285 @@
+{{- if .Values.tools.enabled }}
+{{- /* Only against a cluster: its discovery, which anyone may read, lists each kind, as v1/ServiceAccount; helm template and lint list API versions alone. */}}
+{{- if and (.Capabilities.APIVersions.Has "v1/ServiceAccount") (not (.Capabilities.APIVersions.Has "extensions.agents.x-k8s.io/v1beta1/SandboxTemplate")) }}
+{{- fail "tools.enabled needs agent-sandbox v1.0.12, whose SandboxTemplate (extensions.agents.x-k8s.io/v1beta1) this cluster doesn't serve: install it as docs/playbooks/shared-tools.md says, then install again, or set tools.enabled=false" }}
+{{- end }}
+{{- $agentgateway := printf "%s-agentgateway" .Release.Name }}
+{{- $runner := printf "%s-code-runner" .Release.Name }}
+{{- range list $agentgateway $runner }}
+{{- if gt (len .) 63 }}
+{{- fail (printf "the Service %s would be longer than Kubernetes's 63 characters; use a shorter release name" .) }}
+{{- end }}
+{{- end }}
+{{- $sessionKey := .Values.tools.agentgateway.existingSecret | default (printf "%s-agentgateway-session" .Release.Name) }}
+# agentgateway's configuration, which control in the gateway writes from the Tools: the chart makes the
+# ConfigMap without data, so an upgrade leaves control's alone.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $agentgateway }}
+  labels:
+    {{- include "l8s.agentgatewayLabels" . | nindent 4 }}
+{{- if not .Values.tools.agentgateway.existingSecret }}
+---
+# The key agentgateway seals its session IDs with, 32 bytes in hex; without it, it writes one beside its
+# configuration.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $sessionKey }}
+  labels:
+    {{- include "l8s.agentgatewayLabels" . | nindent 4 }}
+type: Opaque
+data:
+  key: {{ index ((lookup "v1" "Secret" .Release.Namespace $sessionKey).data | default dict) "key" | default (randAlphaNum 64 | sha256sum | b64enc) }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $agentgateway }}
+  labels:
+    {{- include "l8s.agentgatewayLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "l8s.agentgatewaySelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "l8s.agentgatewaySelectorLabels" . | nindent 8 }}
+    spec:
+      {{- if .Values.hostKinds }}
+      # On the server: it carries every label's tool arguments and results, which a workstation's root could read.
+      {{- include "l8s.onServer" . | nindent 6 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if .Values.priority }}
+      priorityClassName: {{ include "l8s.priorityClass" . }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agentgateway
+          image: {{ .Values.tools.agentgateway.image }}
+          args: ["-f", "/etc/agentgateway/config.yaml"]
+          env:
+            - name: SESSION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $sessionKey }}
+                  key: key
+          ports:
+            - name: mcp
+              containerPort: {{ include "l8s.agentgatewayPort" . }}
+          readinessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: 15021
+            periodSeconds: 5
+          securityContext:
+            {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+          {{- with .Values.tools.agentgateway.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/agentgateway
+              readOnly: true
+      volumes:
+        # Mounted once control has written it.
+        - name: config
+          configMap:
+            name: {{ $agentgateway }}
+            items:
+              - key: config.yaml
+                path: config.yaml
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $agentgateway }}
+  labels:
+    {{- include "l8s.agentgatewayLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "l8s.agentgatewaySelectorLabels" . | nindent 4 }}
+  ports:
+    - name: mcp
+      port: {{ include "l8s.agentgatewayPort" . }}
+      targetPort: mcp
+---
+# agentgateway routes by the l8s-tags header, which only the gateway sets: so only the gateway reaches it,
+# and it reaches only tool servers and DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $agentgateway }}
+  labels:
+    {{- include "l8s.agentgatewayLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "l8s.agentgatewaySelectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "l8s.gatewaySelectorLabels" . | nindent 14 }}
+      ports:
+        - port: mcp
+  egress:
+    {{- include "l8s.clusterDNS" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              l8s.lemonade-server.ai/tool-server: "true"
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $runner }}
+  labels:
+    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $runner }}
+  labels:
+    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "l8s.codeRunnerSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "l8s.codeRunnerSelectorLabels" . | nindent 8 }}
+        l8s.lemonade-server.ai/tool-server: "true"
+    spec:
+      serviceAccountName: {{ $runner }}
+      enableServiceLinks: false
+      {{- if .Values.hostKinds }}
+      # On the server, where the gateway's image is imported and the gateway runs, rather than on a workstation.
+      {{- include "l8s.onServer" . | nindent 6 }}
+      {{- end }}
+      {{- if .Values.priority }}
+      priorityClassName: {{ include "l8s.priorityClass" . }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10003
+        runAsGroup: 10003
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: code-runner
+          image: {{ required "set gateway.image: the code runner is in the gateway's image" .Values.gateway.image }}
+          command: ["/l8s-code-runner"]
+          env:
+            - name: L8S_SANDBOX_NAMESPACE
+              value: {{ include "l8s.sandboxNamespace" . }}
+            - name: L8S_SANDBOX_POOL
+              value: code-runner
+            - name: L8S_RUNNER_HOSTS
+              value: {{ printf "%s.%s.svc.%s.,%s.%s.svc.%s,%s.%s.svc" $runner .Release.Namespace .Values.clusterDNS.domain $runner .Release.Namespace .Values.clusterDNS.domain $runner .Release.Namespace }}
+            - name: L8S_RUN_SECONDS
+              value: {{ .Values.tools.codeRunner.runSeconds | quote }}
+            - name: L8S_RUNS
+              value: {{ .Values.tools.codeRunner.parallel | quote }}
+            - name: L8S_CLUSTER_DNS
+              value: {{ include "l8s.clusterDNSAddress" . | quote }}
+          ports:
+            - name: mcp
+              containerPort: 8080
+          readinessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 5
+          securityContext:
+            {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+          {{- with .Values.tools.codeRunner.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $runner }}
+  labels:
+    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "l8s.codeRunnerSelectorLabels" . | nindent 4 }}
+  ports:
+    - name: mcp
+      port: 8080
+      targetPort: mcp
+---
+# Only agentgateway reaches the code runner, and it reaches only the API server, which claims, runs, and
+# deletes its sandboxes, and cluster DNS, which it checks answers before each call.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $runner }}
+  labels:
+    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "l8s.codeRunnerSelectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "l8s.agentgatewaySelectorLabels" . | nindent 14 }}
+      ports:
+        - port: mcp
+  egress:
+    {{- include "l8s.clusterDNS" . | nindent 4 }}
+    {{- include "l8s.apiServerEgress" . | nindent 4 }}
+---
+apiVersion: l8s.lemonade-server.ai/v1alpha1
+kind: Tool
+metadata:
+  name: code-runner
+  labels:
+    {{- include "l8s.codeRunnerLabels" . | nindent 4 }}
+spec:
+  server:
+    service:
+      name: {{ $runner }}
+    port: 8080
+  capabilities:
+    internet: false
+  approvedFor: {{ .Values.tools.codeRunner.approvedFor | default list | uniq | sortAlpha | toJson }}
+  isolation: perCall
+  tools:
+    - name: run
+      description: {{ printf "Runs a Python 3 program (language python) or a POSIX shell script (language shell) in a new sandbox with no network, no credentials, and no files from earlier calls, and returns its exit code, stdout, and stderr, each cut to its first 64 KiB. It runs for at most %v s. It can't read the caller's files, so send what the program needs in its code. Python has its standard library and only what else the sandbox's image holds; with no network, nothing more can be installed." .Values.tools.codeRunner.runSeconds | quote }}
+      inputSchema:
+        type: object
+        properties:
+          language: {type: string, enum: [python, shell]}
+          code: {type: string, maxLength: 262144}
+        required: [language, code]
+        additionalProperties: false
+{{- end }}

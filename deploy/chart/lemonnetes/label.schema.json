@@ -1,0 +1,29 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "L8s-Label",
+  "description": "The data label on every answer from Lemonnetes's gateway once it knows the key's session, refusals included, in its L8s-Label header, shaped like the MCP _meta data-label convention. Answers to a missing or invalid key, and to paths the gateway doesn't serve, carry none. It ships with the chart, and version changes when its shape does.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "confidentiality", "integrity"],
+  "properties": {
+    "version": {
+      "description": "The label's version.",
+      "const": 1
+    },
+    "confidentiality": {
+      "description": "The tags of data the answer holds, in ascending order: only someone cleared for every one of them may read it. An empty list is public data.",
+      "type": "array",
+      "maxItems": 64,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9._:/-]+$",
+        "maxLength": 255
+      }
+    },
+    "integrity": {
+      "description": "Model output can be steered by what went into it, so an answer is never trusted.",
+      "const": "untrusted"
+    }
+  }
+}

@@ -1,0 +1,14 @@
+[2026/12/16 17:47:21:5716] W: lws_create_context: unreasonable ulimit -n workaround
+l8s: user.bge-reranker-v2-m3-GGUF stays on the volume, for the reason Lemonade gives above
+Pulling model: user.Missing-GGUF
+2026-12-16 17:47:22.945 [Info] (Server) Pulling model: user.Missing-GGUF
+2026-12-16 17:47:22.945 [Info] (Server)    recipe: llamacpp
+2026-12-16 17:47:22.946 [Info] (ModelManager) Loading "user_models.json"
+2026-12-16 17:47:22.946 [Info] (ModelManager) Saving "user_models.json"
+2026-12-16 17:47:22.946 [Info] (ModelStore) Building models cache...
+2026-12-16 17:47:22.960 [Info] (ModelStore) Cache built: 143 total, 3 downloaded
+2026-12-16 17:47:22.960 [Info] (ModelManager) Saving options for model: user.Missing-GGUF
+2026-12-16 17:47:22.960 [Info] (ModelManager) Saving "recipe_options.json"
+2026-12-16 17:47:22.961 [Info] (ModelManager) Downloading model: lemonade-sdk/l8s-no-such-model-GGUF (variant: Q4_0)
+Error pulling model: Hugging Face repository not found or not accessible: lemonade-sdk/l8s-no-such-model-GGUF
+l8s: user.Missing-GGUF didn't import, for the reason Lemonade gives above. Check its entry in models (see Declare models in the playbook).

@@ -1,0 +1,454 @@
+suite: declared models
+templates:
+  - deployment.yaml
+  - configmap.yaml
+  - download.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  slimImage: l8s-lemonade:test
+  devices: null
+tests:
+  - it: runs no download Job, waits for none, and adds only Lemonade's settings to the ConfigMap without models
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers
+        template: deployment.yaml
+      - hasDocuments:
+          count: 0
+        template: download.yaml
+      - equal:
+          path: data
+          value:
+            defaults.json: |
+              {
+                "llamacpp": {
+                  "backend": "auto"
+                },
+                "offline": true,
+                "telemetry": {
+                  "enabled": false
+                }
+              }
+        template: configmap.yaml
+
+  - it: without the gateway, imports with hardware filtering off, which only refuses vllm models where no GPU is seen, and serves with it on
+    template: configmap.yaml
+    set:
+      gateway.enabled: false
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - equal:
+          path: data["import.json"]
+          value: |
+            {
+              "disable_model_filtering": true,
+              "llamacpp": {
+                "backend": "auto"
+              },
+              "offline": true,
+              "telemetry": {
+                "enabled": false
+              }
+            }
+      - notMatchRegex:
+          path: data["defaults.json"]
+          pattern: disable_model_filtering
+
+  - it: without the gateway, waits in an init container for its revision's download, then registers the models and checks the pins offline, with the volume read-only and fresh settings, as Lemonade has them
+    template: deployment.yaml
+    release:
+      revision: 3
+      upgrade: true
+    set:
+      gateway.enabled: false
+      image: example.com/lemonade-server:test
+      slimImage: example.com/l8s-lemonade:test
+      models: &declared
+        - name: Gemma-3-4b
+          recipe: llamacpp
+          weightsMiB: 3187
+          kvCacheKiBPerToken: 20
+          computeKiBPerToken: 174
+          kvCacheMiBPerSlot: 174
+          computeMiB: 122
+          labels: [vision]
+          recipeOptions:
+            ctx_size: 8192
+            auto_update: true
+          checkpoints:
+            main:
+              checkpoint: ggml-org/gemma-3-4b-it-GGUF:Q4_K_M
+              files:
+                gemma-3-4b-it-Q4_K_M.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            mmproj:
+              checkpoint: ggml-org/gemma-3-4b-it-GGUF:mmproj-model-f16.gguf
+              files:
+                mmproj-model-f16.gguf: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          source: modelscope
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+                sub/dir/config.json: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: import
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: example.com/l8s-lemonade:test
+      - equal:
+          path: spec.template.spec.initContainers[0].env
+          value:
+            - name: HOME
+              value: /var/lib/lemonade
+            - name: XDG_CONFIG_HOME
+              value: /var/lib/lemonade-config
+            - name: LEMONADE_DEFAULTS_PATH
+              value: /etc/lemonade/import.json
+            - name: LEMONADE_CACHE_DIR
+              value: /var/lib/lemonade/builds/561c0aaf3e0253a3
+      - equal:
+          path: spec.template.spec.containers[0].env[4]
+          value:
+            name: LEMONADE_CACHE_DIR
+            value: /var/lib/lemonade/builds/561c0aaf3e0253a3
+      - equal:
+          path: spec.template.spec.initContainers[0].volumeMounts
+          value:
+            - name: data
+              mountPath: /var/lib/lemonade
+              readOnly: true
+            - name: config
+              mountPath: /var/lib/lemonade-config
+            - name: defaults
+              mountPath: /etc/lemonade
+              readOnly: true
+            - name: run
+              mountPath: /run/lemonade
+            - name: tmp
+              mountPath: /tmp
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: data
+              mountPath: /var/lib/lemonade
+              readOnly: true
+            - name: config
+              mountPath: /var/lib/lemonade-config
+            - name: defaults
+              mountPath: /etc/lemonade
+              readOnly: true
+            - name: run
+              mountPath: /run/lemonade
+            - name: tmp
+              mountPath: /tmp
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'until \[ "\$\(cat /var/lib/lemonade/l8s-download 2>/dev/null\)" = 3 \]; do sleep 2; done\nlemond --host 127\.0\.0\.1 --port 13305 --no-broadcast &\n(.*\n){2}for model in /etc/lemonade/model-\*\.json; do\n'
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: '\n *\(cd "\$root" && pinned_sums "/etc/lemonade/\$pins" --strict --quiet\) \|\| \{\n *echo "l8s: \$id differs from its pins\. Check them; each upgrade downloads a file that differs from its pin again\."\n *return 2\n *\}\n *done < /etc/lemonade/models\.txt\n *\[ -z "\$gone" \] \|\| return 3\n\}\ncheck_pins "" \|\| exit \$\?\n$'
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: lemonade backends
+      - notMatchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'curl -[^q]'
+      - equal:
+          path: spec.template.spec.volumes[2]
+          value: {name: config, emptyDir: {}}
+
+  - it: writes each model in Lemonade's own JSON, as a user model that never updates itself
+    template: download.yaml
+    documentIndex: 0
+    set:
+      models: *declared
+    asserts:
+      - equal:
+          path: data["model-0.json"]
+          value: |
+            {
+              "checkpoints": {
+                "main": "ggml-org/gemma-3-4b-it-GGUF:Q4_K_M",
+                "mmproj": "ggml-org/gemma-3-4b-it-GGUF:mmproj-model-f16.gguf"
+              },
+              "labels": [
+                "vision"
+              ],
+              "model_name": "user.Gemma-3-4b",
+              "recipe": "llamacpp",
+              "recipe_options": {
+                "auto_update": false,
+                "ctx_size": 8192,
+                "llamacpp_args": "--cache-ram 0"
+              }
+            }
+      - matchRegex:
+          path: data["model-1.json"]
+          pattern: '"source": "modelscope"'
+      # pins each role's files by their paths in the repository, for sha256sum -c
+      - equal:
+          path: data["model-0-main.sha256"]
+          value: |
+            aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  gemma-3-4b-it-Q4_K_M.gguf
+      - equal:
+          path: data["model-0-mmproj.sha256"]
+          value: |
+            bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  mmproj-model-f16.gguf
+      - equal:
+          path: data["model-1-main.sha256"]
+          value: |
+            cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  Qwen3-0.6B-Q4_0.gguf
+            dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd  sub/dir/config.json
+      - equal:
+          path: data["models.txt"]
+          value: |
+            user.Gemma-3-4b main listed model-0-main.sha256
+            user.Gemma-3-4b mmproj listed model-0-mmproj.sha256
+            user.Qwen3-0.6B main listed model-1-main.sha256
+
+  - it: pins the other engines' models, kokoro's by its index and the files the index names
+    template: download.yaml
+    set:
+      models:
+        - name: Whisper-Tiny
+          recipe: whispercpp
+          weightsMiB: 75
+          computeMiB: 333
+          checkpoints:
+            main:
+              checkpoint: ggerganov/whisper.cpp:ggml-tiny.bin
+              files:
+                ggml-tiny.bin: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - name: kokoro-v1
+          recipe: kokoro
+          weightsMiB: 338
+          computeMiB: 2850
+          checkpoints:
+            main:
+              checkpoint: mikkoph/kokoro-onnx
+              files:
+                index.json: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+        - name: SD-Turbo-GGUF
+          recipe: sd-cpp
+          weightsMiB: 1930
+          computeMiB: 7509
+          recipeOptions:
+            sd-cpp_backend: cpu
+          checkpoints:
+            main:
+              checkpoint: Green-Sky/SD-Turbo-GGUF:sd_turbo-f16-q8_0.gguf
+              files:
+                sd_turbo-f16-q8_0.gguf: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    asserts:
+      - equal:
+          path: data["models.txt"]
+          value: |
+            user.Whisper-Tiny main listed model-0-main.sha256
+            user.kokoro-v1 main index model-1-main.sha256
+            user.SD-Turbo-GGUF main listed model-2-main.sha256
+        documentIndex: 0
+      - equal:
+          path: data["model-1-main.sha256"]
+          value: |
+            cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  index.json
+        documentIndex: 0
+      - matchRegex:
+          path: data["model-2.json"]
+          pattern: '"recipe": "sd-cpp",\n  "recipe_options": \{\n    "auto_update": false,\n    "sd-cpp_backend": "cpu"\n  \}'
+        documentIndex: 0
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\[ "\$scope" = listed \] \|\| listed=\$\(printf ''%s\\n'' "\$listed"; DIR=\$\{listed%/\*\} perl -MJSON::PP [^\n]*qw\(model voices\)'' "\$listed" \|\| true\)\n'
+        documentIndex: 2
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'while read -r path; do find -L "\$path" -type f; done'
+        documentIndex: 2
+
+  - it: takes a model the catalog names, with the catalog's pins, into the download Job
+    template: download.yaml
+    documentIndex: 0
+    set:
+      models: [Qwen3-4B-Instruct-2507-GGUF]
+    asserts:
+      - matchRegex:
+          path: data["model-0.json"]
+          pattern: '"main": "unsloth/Qwen3-4B-Instruct-2507-GGUF:Qwen3-4B-Instruct-2507-Q4_K_M.gguf"'
+      - equal:
+          path: data["model-0-main.sha256"]
+          value: |
+            3605803b982cb64aead44f6c1b2ae36e3acdb41d8e46c8a94c6533bc4c67e597  Qwen3-4B-Instruct-2507-Q4_K_M.gguf
+      - equal:
+          path: data["models.txt"]
+          value: |
+            user.Qwen3-4B-Instruct-2507-GGUF main listed model-0-main.sha256
+
+  - it: takes the catalog's speech models, kokoro's pinned by its index and the files the index names
+    template: download.yaml
+    documentIndex: 0
+    set:
+      models: [Whisper-Large-v3-Turbo, kokoro-v1]
+    asserts:
+      - matchRegex:
+          path: data["model-0.json"]
+          pattern: '"main": "ggerganov/whisper.cpp:ggml-large-v3-turbo.bin"'
+      - equal:
+          path: data["model-1-main.sha256"]
+          value: |
+            c2fb8a8173680fed91dba2b15d835e5b90630ded75953f40d23f9cefe76ceb75  index.json
+            7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5  kokoro-v1.0.onnx
+            bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d  voices-v1.0.bin
+      - equal:
+          path: data["models.txt"]
+          value: |
+            user.Whisper-Large-v3-Turbo main listed model-0-main.sha256
+            user.kokoro-v1 main index model-1-main.sha256
+
+  - it: takes a full entry under a catalog name in place of the catalog's
+    template: download.yaml
+    documentIndex: 0
+    set:
+      models:
+        - name: Qwen3-4B-Instruct-2507-GGUF
+          recipe: llamacpp
+          weightsMiB: 4083
+          kvCacheKiBPerToken: 144
+          computeKiBPerToken: 165
+          kvCacheMiBPerSlot: 0
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-4B-Instruct-2507-GGUF:Q8_0
+              files:
+                Qwen3-4B-Instruct-2507-Q8_0.gguf: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+        - Qwen3-0.6B-GGUF
+    asserts:
+      - equal:
+          path: data["model-0-main.sha256"]
+          value: |
+            eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee  Qwen3-4B-Instruct-2507-Q8_0.gguf
+      - equal:
+          path: data["model-1-main.sha256"]
+          value: |
+            33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb  Qwen3-0.6B-Q4_0.gguf
+
+  - it: takes a model whose name only starts as an engine's does
+    template: deployment.yaml
+    set:
+      models:
+        - name: lemonade-finance
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          computeKiBPerToken: 57
+          kvCacheMiBPerSlot: 0
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - hasDocuments:
+          count: 1
+
+  - it: pins a hidden file, as a kokoro index may name one
+    template: download.yaml
+    documentIndex: 0
+    set:
+      models:
+        - name: kokoro-v1
+          recipe: kokoro
+          weightsMiB: 338
+          computeMiB: 2850
+          checkpoints:
+            main:
+              checkpoint: mikkoph/kokoro-onnx
+              files:
+                index.json: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                .voices.bin: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+                onnx/.model.onnx: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    asserts:
+      - equal:
+          path: data["model-0-main.sha256"]
+          value: |
+            bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  .voices.bin
+            aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  index.json
+            cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  onnx/.model.onnx
+
+  - it: pins a vLLM model's snapshot by its revision and each of its files, as Lemonade lists the snapshot directory
+    template: download.yaml
+    documentIndex: 0
+    set:
+      # No engines, so the models need no sizes for a CPU memory request.
+      gateway.enabled: false
+      models:
+        - name: Qwen3-0.6B-vLLM
+          recipe: vllm
+          weightsMiB: 1434
+          kvCacheKiBPerToken: 112
+          checkpoints:
+            main:
+              checkpoint: Qwen/Qwen3-0.6B
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                config.json: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+                model.safetensors: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    asserts:
+      - equal:
+          path: data["model-0.json"]
+          value: |
+            {
+              "checkpoints": {
+                "main": "Qwen/Qwen3-0.6B"
+              },
+              "model_name": "user.Qwen3-0.6B-vLLM",
+              "recipe": "vllm",
+              "recipe_options": {
+                "auto_update": false
+              }
+            }
+      - equal:
+          path: data["model-0-main.sha256"]
+          value: |
+            aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  config.json
+            cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc  model.safetensors
+      - equal:
+          path: data["model-0-main.revision"]
+          value: |
+            0123456789abcdef0123456789abcdef01234567
+      - equal:
+          path: data["models.txt"]
+          value: |
+            user.Qwen3-0.6B-vLLM main listed model-0-main.sha256
+
+  - it: pins a llama.cpp model's revision too, beside its files, when values give one
+    template: download.yaml
+    documentIndex: 0
+    set:
+      gateway.enabled: false
+      models:
+        - name: Qwen3-0.6B
+          recipe: llamacpp
+          weightsMiB: 365
+          kvCacheKiBPerToken: 112
+          checkpoints:
+            main:
+              checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+              revision: 0123456789abcdef0123456789abcdef01234567
+              files:
+                Qwen3-0.6B-Q4_0.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - equal:
+          path: data["model-0-main.revision"]
+          value: |
+            0123456789abcdef0123456789abcdef01234567

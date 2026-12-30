@@ -1,0 +1,8 @@
+# A schema_name never reaches a generated CRD, since kube inlines subschemas.
+exclude_re = ["::schema_name -> "]
+# nextest runs each test in a process of its own, so the CLI's tests that render charts with helm run side by side,
+# not one at a time behind a lock: 5 s for its 319 tests, not 26. It runs no doctests, which the crates don't have.
+test_tool = "nextest"
+# The auto-set timeout is 5 times the baseline's tests, a few seconds under nextest; a busy runner would time out
+# mutants that only ran slowly.
+minimum_test_timeout = 60

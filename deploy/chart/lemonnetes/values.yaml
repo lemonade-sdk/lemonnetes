@@ -1,0 +1,376 @@
+# Lemonade's own image, which vLLM engines and slim: false run; slimImage holds this release's lemond, so another
+# image here doesn't change what the other engines run.
+image: ghcr.io/lemonade-sdk/lemonade-server:v2026.52.0@sha256:9d9bb0813fed04a0c65944ad31e53284deb61063d73c4cf39961dc3994a2e60d
+
+# Run slimImage, Lemonade without its compiler, in every pod but a vLLM engine's. false: run image everywhere.
+slim: true
+# A released chart pins it; a chart from the repository needs one built from deploy/lemonade.
+slimImage: ""
+
+# Lemonade's llama.cpp backend: auto, vulkan, rocm, cuda, or cpu, which puts whisper.cpp and stable-diffusion.cpp on the CPU too.
+backend: auto
+
+# More of Lemonade's settings, by their names in its config.json; stored in a ConfigMap, so no credentials. log_level takes info or quieter: at debug, Lemonade logs parts of requests and answers.
+settings: {}
+
+# The models Lemonade serves, each pinned file by file or named from catalog.yaml: docs/playbooks/models.md.
+models: []
+
+# The engines the gateway routes to, each a model served to keys of one set of tags. Empty: one per chat model, for no tags.
+# With hostKinds, each runs on every host trusted for all its tags, and with hostKind, only on hosts of that kind.
+engines: []
+
+# Requests each engine works on at once, and a llama.cpp engine's slots, each of the engine's ctxSize.
+engineParallel: 4
+
+# Host memory each engine's process takes beside a device, in MiB, which Lemonade's pod requests; on
+# the CPU, its model's sizes count instead: docs/playbooks/models.md, Size engines.
+engineMemoryMiB: 1024
+
+# Seconds a stopping Lemonade gives its engines' open answers, while the gateway holds new requests.
+drainSeconds: 60
+
+# The GPU memory the engines on Lemonade's host may take together, in MiB: GTT on an APU, such as a Strix
+# Halo, else VRAM. l8s install sets it. With hostKinds, each kind's own applies, and this is ignored. 0: no check.
+gpuMemoryMiB: 0
+
+# The GPU memory each engine takes beyond its weights and KV cache, in MiB, which the check against
+# gpuMemoryMiB counts: docs/playbooks/models.md, On a GPU.
+engineOverheadMiB: 1536
+
+# With the gateway, the PriorityClass value of its pod, Lemonade's, and the tools', which never preempts. 0: none.
+priority: 100000
+
+# The Node for Lemonade and its engines, or with hostKinds, the server's. Empty: the cluster's only Node.
+node: ""
+
+# Several hosts, each with a Lemonade of its own: each kind of host, by name, with its backend (vulkan,
+# cpu, or rocm), a rocm kind's GPU family, its devices and deviceGroups, as below, and its gpuMemoryMiB, as above. A Node a cluster
+# admin labels node-restriction.kubernetes.io/l8s-host-kind=<name> is a host from the next helm upgrade:
+# docs/playbooks/several-hosts.md. Empty: one host.
+hostKinds: {}
+
+# With hostKinds, render where Helm can't read the cluster's Nodes, as helm template does, with no host,
+# for checks only; otherwise the chart refuses, since such a render serves no engine.
+renderWithoutCluster: false
+
+registry:
+  # With hostKinds, the registry's host:port, as each node's registries.yaml names it.
+  address: ""
+  # Addresses zot serves pulls to, such as the hosts' subnet; its NetworkPolicy admits these and its Jobs only.
+  clients: []
+  # ORAS, which pushes the images the download and ROCm build Jobs pack.
+  oras:
+    image: ghcr.io/oras-project/oras:v1.5.0@sha256:c5ae490bc6a3a095a6400107134433414bce6bf7f95610eaff1b82d8c935d4d4
+
+# zot, the registry hosts pull from, from its own chart, with TLS from the Secret l8s-registry-tls.
+zot:
+  enabled: false
+  fullnameOverride: l8s-registry
+  # The chart makes this ServiceAccount, without a token.
+  serviceAccount:
+    create: false
+    name: l8s-registry
+  image:
+    repository: ghcr.io/project-zot/zot-minimal
+    tag: v2.1.24@sha256:a28ce4b659c680e367de58595122805028b6d73b5487fb48c7219b46f6a82430
+  # The models and builds, kept across restarts.
+  persistence: true
+  pvc:
+    storage: 200Gi
+  # On the address of the node that runs the registry only, where pulls keep the node's own address. The port is in
+  # the band Kubernetes gives random node ports only once the rest of the range is full (KEP-3668): for the default
+  # range, 30000-32767, min(max(16, 2768/32), 128) = 86 ports, 30000-30085, so a Service's random node port can't take
+  # it first. Every host's registries.yaml names it in registry.address, so keep it across upgrades.
+  service:
+    nodePort: 30050
+    externalTrafficPolicy: Local
+  httpGet:
+    scheme: HTTPS
+  mountConfig: true
+  # A layer is a model file or a build, up to tens of GB, so a push or a pull gets an hour, not zot's default minute.
+  # Each repository keeps the tag the chart's Jobs last checked, which is the current release's, and
+  # the last two pushed, for a rollback; zot's hourly collection deletes the rest. l8s-push, which the
+  # server's Jobs hold, writes every repository, and deletes the models and builds no revision since
+  # the last declares; l8s-rocm-push, which ROCm build Jobs on hosts hold, only writes ROCm builds,
+  # so a builder's root can't touch the models or the other builds.
+  configFiles:
+    config.json: |-
+      {
+        "distSpecVersion": "1.1.1",
+        "storage": {
+          "rootDirectory": "/var/lib/registry",
+          "dedupe": false,
+          "gc": true,
+          "retention": {
+            "policies": [
+              {
+                "repositories": ["**"],
+                "deleteUntagged": true,
+                "keepTags": [{"patterns": [".*"], "mostRecentlyPulledCount": 1, "mostRecentlyPushedCount": 2}]
+              }
+            ]
+          }
+        },
+        "http": {
+          "address": "0.0.0.0",
+          "port": "5000",
+          "readTimeout": "1h",
+          "writeTimeout": "1h",
+          "tls": {"cert": "/tls/tls.crt", "key": "/tls/tls.key"},
+          "auth": {"htpasswd": {"path": "/htpasswd/htpasswd"}},
+          "accessControl": {
+            "repositories": {
+              "**": {
+                "anonymousPolicy": ["read"],
+                "policies": [{"users": ["l8s-push"], "actions": ["read", "create", "update"]}]
+              },
+              "l8s/models/**": {
+                "anonymousPolicy": ["read"],
+                "policies": [{"users": ["l8s-push"], "actions": ["read", "create", "update", "delete"]}]
+              },
+              "l8s/builds/**": {
+                "anonymousPolicy": ["read"],
+                "policies": [{"users": ["l8s-push"], "actions": ["read", "create", "update", "delete"]}]
+              },
+              "l8s/builds/*/rocm-*": {
+                "anonymousPolicy": ["read"],
+                "policies": [{"users": ["l8s-push"], "actions": ["read", "create", "update", "delete"]}, {"users": ["l8s-rocm-push"], "actions": ["read", "create", "update"]}]
+              }
+            }
+          }
+        },
+        "log": {"level": "info"}
+      }
+  externalSecrets:
+    - secretName: l8s-registry-tls
+      mountPath: /tls
+    - secretName: l8s-registry-htpasswd
+      mountPath: /htpasswd
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+  # Empty with hostKinds, which pins zot in affinity by its Node's name: docs/playbooks/several-hosts.md.
+  nodeSelector: {}
+  # zot streams each layer to disk: through a 2 GiB push and its pulls, it held 34 MB besides the page cache.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  # Off: helm test's pods would run alpine by tag, not by digest.
+  test:
+    enabled: false
+
+gateway:
+  # HTTPS and a key per person. false: Lemonade's own Service, through a port-forward with its key.
+  enabled: true
+  # A released chart pins the gateway's image; a chart from the repository needs one built from crates/Dockerfile.
+  image: ""
+  # Its memory request is its 128 MiB body budget, which it fills when busiest, so a node short of memory
+  # doesn't evict it first; it used 11.7 to 14.9 MiB idle and chatting. The memory limit bounds what large
+  # requests at once take. Requests below the limits make it Burstable; set them equal for Guaranteed.
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 1Gi
+  # Seconds a streamed answer may be silent before it ends as cut off, on /v1/messages at least 10 minutes; and a client may read none of an answer before its connection closes.
+  idleTimeoutSeconds: 60
+  # Seconds a request waits for one of its engine's slots before 503 engine_busy: a model's load and a long answer ahead.
+  slotWaitSeconds: 300
+  # Seconds an answer that isn't streamed gets to load, prefill, and generate; also how long /v1/messages may be silent.
+  headersTimeoutSeconds: 600
+  # Seconds a request waits for its engine to be ready, as while Lemonade restarts, before 503 not_ready.
+  holdSeconds: 120
+  # Seconds a gateway that a rollout replaces gives its open answers to finish: the headers timeout's.
+  drainSeconds: 600
+  # Connections one client address may hold at once, of the gateway's 512.
+  connectionsPerSource: 64
+  # The API server's addresses and ports, for the gateway's and Lemonade's Jobs' NetworkPolicies. Empty: read at install.
+  apiServer:
+    cidrs: []
+    ports: []
+
+tools:
+  # Shared tools at the gateway's /mcp; needs agent-sandbox v1.0.12: docs/playbooks/shared-tools.md.
+  enabled: false
+  agentgateway:
+    image: cr.agentgateway.dev/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695
+    # A Secret whose key, key, is 64 hex characters, that seals session IDs, in place of the chart's.
+    existingSecret: ""
+    resources:
+      requests:
+        cpu: 50m
+        memory: 32Mi
+      limits:
+        memory: 256Mi
+  # The sandboxes' namespace. Empty: this namespace's name followed by -sandboxes.
+  sandboxNamespace: ""
+  codeRunner:
+    # Tags whose data the code runner may receive. Empty: public data only.
+    approvedFor: []
+    # Seconds one program may run, at most 480.
+    runSeconds: 30
+    # Programs that run at once.
+    parallel: 4
+    # Sandboxes started ahead of calls, each holding its requests. 0: none.
+    warmSandboxes: 1
+    resources:
+      requests:
+        cpu: 50m
+        memory: 32Mi
+      limits:
+        memory: 256Mi
+    sandbox:
+      # An image with python3, sh, cat, and sleep. distroless's debug variant: Python, and BusyBox for the rest.
+      image: gcr.io/distroless/python3-debian13:debug-nonroot@sha256:389e81ee3d6b80a161cd46cab81cf19f12975b5e36ab5f6bacdd865f8e687d03
+      # A RuntimeClass for the sandboxes, such as a VM runtime's, in place of a user namespace each. Empty: the
+      # default, which shares the host's kernel.
+      runtimeClassName: ""
+      resources:
+        requests:
+          cpu: 100m
+          memory: 128Mi
+        limits:
+          cpu: "1"
+          memory: 512Mi
+  docsFetch:
+    # Sites the docs fetcher reads over HTTPS, such as kubernetes.io or *.kubernetes.io. Empty: no docs fetcher.
+    hosts: []
+    # The docs fetcher's image, built from deploy/docs-fetch; a release pins it.
+    image: ""
+    resources:
+      requests:
+        cpu: 50m
+        memory: 96Mi
+      limits:
+        memory: 512Mi
+    proxy:
+      image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+      resources:
+        requests:
+          cpu: 50m
+          memory: 32Mi
+        limits:
+          memory: 256Mi
+
+egress:
+  # The download and ROCm build Jobs, the docs fetcher's proxy, and namespaces l8s connect --internet
+  # opens never connect on port 443 to the private, shared, loopback, link-local, IETF protocol,
+  # benchmarking, reserved, and NAT64 ranges, which hold the LAN and, on most clusters, the pods and
+  # Services, whatever a name resolves to. More such addresses, such as the cluster's or the LAN's
+  # own outside those ranges.
+  extraExcludedCIDRs: []
+  # Addresses those Jobs may still reach on port 443 though excluded, such as a mirror of Hugging Face
+  # on the LAN; the docs fetcher's proxy never may.
+  mirrorCIDRs: []
+
+# A corporate HTTP proxy the download and ROCm build Jobs reach the internet through, in place of
+# reaching it directly. Serving pods never reach the internet.
+proxy:
+  # Its URL, as HTTPS_PROXY, such as http://proxy.example.lan:3128, without any user, password, or token.
+  https: ""
+  # A Secret in the release's namespace whose key url holds the URL with its credentials, which the
+  # Jobs then take as HTTPS_PROXY in place of https, which still names the proxy.
+  existingSecret: ""
+  # What the Jobs reach directly besides localhost and Services by name, as NO_PROXY.
+  noProxy: []
+  # The proxy's addresses, which the Jobs' NetworkPolicy lets them reach at its port; a URL with an
+  # IP address needs none.
+  cidrs: []
+
+# Cluster DNS's Service address, which a new code-runner sandbox must fail to reach before it takes a
+# program. Empty: read at install from kube-system's Service labeled k8s-app: kube-dns; set it where
+# Helm can't read the cluster, as with helm template or a namespace admin.
+clusterDNS:
+  serviceIP: ""
+  # The cluster's DNS domain, which agentgateway names its tools' Services under, absolutely.
+  domain: cluster.local
+
+tls:
+  # auto, existing, cert-manager, or chart; auto takes existingSecret, then cert-manager, then the chart's own.
+  source: auto
+  # A kubernetes.io/tls Secret of your own, with tls.crt, tls.key, and ca.crt.
+  existingSecret: ""
+  # Names and addresses apps reach the gateway at. With neither, the node's InternalIP and ExternalIP.
+  dnsNames: []
+  ipAddresses: []
+
+sessions:
+  # The longest a key works, in days, whatever its expiry says.
+  maxLifetimeDays: 30
+
+# Make the cluster-scoped objects; false when a cluster admin applies them for a namespace admin.
+clusterResources: true
+
+# Devices for Lemonade's pod and the download Job, by resource name; unset: one amd.com/gpu.
+# A map replaces it, a count of 0 drops one, and {} runs on the CPU. Unset here so your map isn't merged.
+# devices: {amd.com/gpu: 1}
+
+# The host groups that may open those devices, such as the render group's ID; [] if none.
+deviceGroups: null
+
+# The gateway's Service.
+service:
+  port: 13308
+  type: LoadBalancer
+  # Local keeps clients' addresses, where the distribution supports it. Empty: Cluster.
+  externalTrafficPolicy: ""
+
+apiKey:
+  # A Secret with two different, non-empty keys, api-key and admin-api-key, in place of generated ones.
+  existingSecret: ""
+
+# helm test checks that the gateway answers over TLS and refuses a request without a key. With this
+# Secret in the release's namespace holding a short-lived key, as l8s key create --secret writes, it
+# also asks a chat model the key reaches, through the gateway. Empty: <release>-test-key.
+tests:
+  keySecret: ""
+
+huggingFace:
+  # A Secret whose key, token, is a Hugging Face token, which the download Job alone sends, for gated repositories.
+  existingSecret: ""
+
+# CPU and memory for Lemonade's pod and the download Job, which requests 250m and 512Mi of what this leaves unset;
+# with a memory limit, also set settings.ctx_size.
+resources: {}
+
+# Where Lemonade's pod and the download Job run; on K3s's local-path storage, set them at install.
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# The models' volume, set at install; K3s's local-path storage doesn't enforce its size.
+storage:
+  size: 100Gi
+  className: ""
+
+metrics:
+  # Without the gateway, a PodMonitor for Lemonade's /metrics, which sends the api-key, so Prometheus holds it; with it, use gatewayPodMonitor.
+  podMonitor:
+    enabled: false
+    # Labels your Prometheus selects monitors by, such as release: kube-prometheus-stack.
+    labels: {}
+  # Your Prometheus's and Perses's namespace, whose pods with prometheusLabels alone reach the gateway's metrics.
+  namespace: ""
+  # The labels of your Prometheus's pods, as kube-prometheus-stack sets them.
+  prometheusLabels:
+    app.kubernetes.io/name: prometheus
+  # With the gateway, a PodMonitor for its and Lemonade's metrics, and a PrometheusRule of alerts, with podMonitor.labels.
+  gatewayPodMonitor: false
+  # With the gateway, the Perses dashboard, as the ConfigMap <release>-dashboard: docs/playbooks/dashboards.md.
+  dashboard: false

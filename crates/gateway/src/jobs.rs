@@ -1,0 +1,173 @@
+//! The chart's hook Jobs that hold Kubernetes rights, run from the gateway's image with no shell.
+
+use std::process::ExitCode;
+use std::time::Duration;
+
+use k8s_openapi::api::apps::v1::Deployment;
+use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod};
+use kube::api::{ListParams, Patch, PatchParams, PostParams};
+use kube::{Api, Client};
+use serde_json::json;
+
+const POLL: Duration = Duration::from_secs(1);
+
+pub fn run(command: &str, args: &[String]) -> ExitCode {
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            println!("l8s: {command} couldn't start: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let ran = runtime.block_on(async {
+        let client = Client::try_default().await.map_err(|e| e.to_string())?;
+        let namespace = client.default_namespace().to_owned();
+        match command {
+            "stop" => stop(client, &namespace, args).await,
+            "start" => start(client, &namespace, args).await,
+            "volume" => {
+                let claim = std::env::var("CLAIM").map_err(|_| "CLAIM is unset".to_owned())?;
+                volume(client, &namespace, &claim).await
+            }
+            _ => Err(format!("no command {command}")),
+        }
+    });
+    match ran {
+        Ok(lines) => {
+            for line in lines {
+                println!("l8s: {line}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            println!("l8s: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Waits for terminating pods too, which the status counts only with the
+/// `DeploymentReplicaSetTerminatingReplicas` feature gate. A Deployment that isn't there yet, as for
+/// a host an upgrade adds or a tool that runs Helm's hooks before its resources, has nothing to stop.
+pub async fn stop(
+    client: Client,
+    namespace: &str,
+    names: &[String],
+) -> Result<Vec<String>, String> {
+    let deployments: Api<Deployment> = Api::namespaced(client.clone(), namespace);
+    let pods: Api<Pod> = Api::namespaced(client, namespace);
+    let mut lines = Vec::new();
+    let mut stopped = false;
+    for name in names {
+        let Some(deployment) = deployments
+            .get_opt(name)
+            .await
+            .map_err(|e| format!("the API server answered {e} for {name}"))?
+        else {
+            lines.push(format!("{name} isn't there yet, so nothing stops"));
+            continue;
+        };
+        deployments
+            .patch_scale(
+                name,
+                &PatchParams::default(),
+                &Patch::Merge(json!({"spec": {"replicas": 0}})),
+            )
+            .await
+            .map_err(|e| format!("scaling {name} to none: {e}"))?;
+        let selector = selector(&deployment)?;
+        loop {
+            let deployment = deployments
+                .get(name)
+                .await
+                .map_err(|e| format!("reading {name}: {e}"))?;
+            let left = pods
+                .list(&ListParams::default().labels(&selector))
+                .await
+                .map_err(|e| format!("listing {name}'s pods: {e}"))?
+                .items
+                .len();
+            if scaled_down(&deployment) && left == 0 {
+                break;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+        stopped = true;
+    }
+    if stopped {
+        lines.push("Lemonade stopped for the download".to_owned());
+    }
+    Ok(lines)
+}
+
+pub async fn start(
+    client: Client,
+    namespace: &str,
+    names: &[String],
+) -> Result<Vec<String>, String> {
+    let deployments: Api<Deployment> = Api::namespaced(client, namespace);
+    for name in names {
+        deployments
+            .patch_scale(
+                name,
+                &PatchParams::default(),
+                &Patch::Merge(json!({"spec": {"replicas": 1}})),
+            )
+            .await
+            .map_err(|e| format!("scaling {name} to one: {e}"))?;
+    }
+    Ok(vec!["Lemonade started again".to_owned()])
+}
+
+pub async fn volume(client: Client, namespace: &str, claim: &str) -> Result<Vec<String>, String> {
+    let claim: PersistentVolumeClaim =
+        serde_json::from_str(claim).map_err(|e| format!("CLAIM: {e}"))?;
+    let name = claim.metadata.name.clone().unwrap_or_default();
+    let made = Api::<PersistentVolumeClaim>::namespaced(client, namespace)
+        .create(&PostParams::default(), &claim)
+        .await;
+    Ok(vec![made_or_there(&name, made.map(drop))?])
+}
+
+fn selector(deployment: &Deployment) -> Result<String, String> {
+    let labels = deployment
+        .spec
+        .selector
+        .match_labels
+        .as_ref()
+        .filter(|labels| !labels.is_empty())
+        .ok_or("the Deployment selects its pods by no labels")?;
+    Ok(labels
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join(","))
+}
+
+fn scaled_down(deployment: &Deployment) -> bool {
+    let Some(status) = &deployment.status else {
+        return false;
+    };
+    status.observed_generation.unwrap_or(0) >= deployment.metadata.generation.unwrap_or(0)
+        && status.replicas.unwrap_or(0) == 0
+}
+
+fn made_or_there(name: &str, made: Result<(), kube::Error>) -> Result<String, String> {
+    match made {
+        Ok(()) => Ok(format!("made the volume {name}")),
+        Err(kube::Error::Api(status)) if status.code == 409 => {
+            Ok(format!("the volume {name} is there already"))
+        }
+        Err(kube::Error::Api(status)) => Err(format!(
+            "the API server answered {} for {name}: {}",
+            status.code, status.message
+        )),
+        Err(error) => Err(format!("making the volume {name}: {error}")),
+    }
+}
+
+#[cfg(test)]
+mod tests;

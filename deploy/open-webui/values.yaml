@@ -1,0 +1,106 @@
+image:
+  # The chart's default, named so Dependabot reads the image.
+  repository: ghcr.io/open-webui/open-webui
+  tag: v0.14.3@sha256:49abb55aed2a250949a39c37078a997b8ab3df6a4dee1affc3e52f706349d076
+ollama:
+  enabled: false
+pipelines:
+  enabled: false
+websocket:
+  manager: ""
+  redis:
+    enabled: false
+openaiBaseApiUrl: https://lemonade.lemonade.svc:13308/v1
+openaiApiKeyExistingSecret: l8s-key
+openaiApiKeyExistingSecretKey: key
+extraEnvVars:
+  - name: AIOHTTP_CLIENT_SSL_CERT_FILE
+    value: /etc/l8s-ca-bundle/ca.crt
+  - name: OFFLINE_MODE
+    value: "true"
+  # No analytics or telemetry: the image's own switches, kept if a later image drops them, and OpenTelemetry's.
+  - name: SCARF_NO_ANALYTICS
+    value: "true"
+  - name: DO_NOT_TRACK
+    value: "true"
+  - name: ANONYMIZED_TELEMETRY
+    value: "false"
+  - name: ENABLE_OTEL
+    value: "false"
+  - name: ENABLE_PERSISTENT_CONFIG
+    value: "false"
+  # On the volume, since without root Open WebUI can't write it beside its code, the default.
+  - name: WEBUI_SECRET_KEY_FILE
+    value: /app/backend/data/.webui_secret_key
+  # Otherwise Open WebUI looks for Ollama at host.docker.internal when it starts.
+  - name: OLLAMA_BASE_URL
+    value: http://localhost:11434
+  # Memories carry what a person said in one chat into their others.
+  - name: ENABLE_MEMORIES
+    value: "false"
+  # The browser loads images and frames only from Open WebUI, so neither an answer's image URL nor a preview's
+  # meta refresh can carry the chat elsewhere.
+  - name: CONTENT_SECURITY_POLICY
+    value: "img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; object-src 'none'; base-uri 'self'; form-action 'self'"
+  # Previews of HTML, such as an answer's, run no script, which could navigate the preview to a URL carrying the chat.
+  - name: IFRAME_CSP
+    value: "default-src 'none'; style-src 'unsafe-inline'; img-src data:"
+  # No Python tools, functions, or code runs in the pod or the browser; MCP and OpenAPI tool servers stay on.
+  - name: ENABLE_TOOLS
+    value: "false"
+  - name: ENABLE_FUNCTIONS
+    value: "false"
+  # A tool's or function's frontmatter would otherwise pip-install packages in the pod.
+  - name: ENABLE_PIP_INSTALL_FRONTMATTER_REQUIREMENTS
+    value: "false"
+  - name: ENABLE_CODE_EXECUTION
+    value: "false"
+  - name: ENABLE_CODE_INTERPRETER
+    value: "false"
+  - name: ENABLE_COMMUNITY_SHARING
+    value: "false"
+  # The first account can still sign up; the admin adds the others.
+  - name: ENABLE_SIGNUP
+    value: "false"
+  - name: ENABLE_ADMIN_CHAT_ACCESS
+    value: "false"
+  - name: ENABLE_ADMIN_EXPORT
+    value: "false"
+readinessProbe:
+  httpGet:
+    path: /health
+    port: http
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+# Beside its data volume, Open WebUI 0.14.0 writes only temporary files; it logs its failed copies into its own static/ and goes on.
+volumes:
+  - name: tmp
+    emptyDir: {}
+volumeMounts:
+  container:
+    - name: tmp
+      mountPath: /tmp
+# Measured on kind, page cache included: 701 to 950 MiB idle, and at most 1,177 MiB while its own model embeds a 1.1 MB document.
+resources:
+  requests: {cpu: 50m, memory: 768Mi}
+  limits: {memory: 1536Mi}
+extraResources:
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: open-webui
+    spec:
+      podSelector: {}
+      # No ingress: the first account made administers Open WebUI. A port-forward doesn't pass through NetworkPolicy.
+      # l8s connect's own policy limits egress.
+      policyTypes: [Ingress]

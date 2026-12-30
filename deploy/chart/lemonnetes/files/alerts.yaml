@@ -1,0 +1,83 @@
+groups:
+  - name: l8s
+    rules:
+      # Deleting a User revokes it, so losing more than half of them within an hour is likely a mistake, such as a delete in the wrong namespace. By namespace, so a restart of the gateway doesn't count.
+      - alert: L8sUsersDropped
+        expr: max by (namespace) (max_over_time(l8s_users[1h])) - max by (namespace) (l8s_users) > max by (namespace) (l8s_users)
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value }} of the Users in {{ $labels.namespace }} were deleted within the last hour, more than remain."
+          description: "A delete in the wrong namespace does this. Deleting a User revokes it and its keys: recreate the Users and issue new keys."
+          runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/dashboards.md#what-each-graph-shows
+      # Within 30 days of the end of the certificate the gateway serves. For an hour first, so cert-manager's renewal, 30 days before the end by default, doesn't raise it.
+      - alert: L8sCertificateExpiring
+        expr: min by (namespace) (l8s_gateway_certificate_expiration_timestamp_seconds) - time() < 30 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "The gateway's certificate in {{ $labels.namespace }} expires in {{ $value | humanizeDuration }}."
+          description: "With cert-manager, its renewal failed: check the Certificate's events. With your own Secret, from tls.existingSecret, renew the certificate in it, which the gateway serves within minutes. With the chart's own, a helm upgrade makes a new certificate, which apps must trust again."
+          runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/troubleshooting.md#apps-fail-with-an-expired-certificate
+      # While control's watches aren't current, the gateway refuses every request. For 2 minutes, past a start's first listing.
+      - alert: L8sControlStale
+        expr: min by (namespace) (l8s_gateway_control_current) == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Control in {{ $labels.namespace }} hasn't been current for 2 minutes, so the gateway refuses every request; check its log and its access to the API server."
+          description: "The gateway's log names the watch that fails, such as one the API server's new address or the gateway's RBAC refuses."
+          runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/troubleshooting.md#every-request-gets-503-unavailable-after-the-api-servers-address-changed
+      # Keys are 256 random bits, so guessing one can't succeed; this flags a scan, or a script stuck on a revoked key. The OpenAI and Anthropic SDKs don't retry a 401, so a person's apps refuse at the pace of their clicks, far below 1 a second for 5 minutes.
+      - alert: L8sInvalidKeys
+        expr: sum by (namespace) (rate(l8s_gateway_requests_total{outcome="invalid_api_key"}[5m])) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize }} requests a second in {{ $labels.namespace }} came with an unknown key, for 5 minutes: a scan, or a script retrying a revoked key."
+          description: "A script retrying a closed or expired key, or a scan, which can't guess one: give the script a new key, or block the scan's source."
+          runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/troubleshooting.md#errors-from-the-gateway
+      # The gateway couldn't read an engine Service's Lemonade at each relay for 5 minutes: Lemonade is down, restarting for longer than a download, or refusing the gateway's key.
+      - alert: L8sLemonadeUnreachable
+        expr: min by (namespace, engine_service) (l8s_gateway_lemonade_scrape_ok) == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The gateway in {{ $labels.namespace }} hasn't reached Lemonade behind {{ $labels.engine_service }} for 5 minutes."
+          description: "Lemonade is down, restarting for longer than a download, or refusing the gateway's key: l8s status shows its pod."
+          runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/dashboards.md#what-each-graph-shows
+      # Each gateway_busy refusal follows 30 s of waiting for room in the body budget, so refusals in every 5 minutes for 10 mean the budget stays full: stalled or large bodies, or queues behind full engines at several labels.
+      - alert: L8sGatewayBusy
+        expr: sum by (namespace) (rate(l8s_gateway_requests_total{outcome="gateway_busy"}[5m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The gateway in {{ $labels.namespace }} has refused requests as gateway_busy for 10 minutes, {{ $value | humanize }} a second: its body budget stays full."
+          description: "Slow request bodies, or queues behind full engines at several labels, hold the 128 MiB body budget: see Request bodies held."
+          runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/troubleshooting.md#requests-are-slow-or-get-engine_busy
+      # The gateway is the only way in, and every other alert reads its metrics, so a gateway that's down silences them.
+      # By this release's own job, which the chart writes in place of lemonade/lemonade-gateway.
+      - alert: L8sGatewayDown
+        expr: max by (job) (up{job="lemonade/lemonade-gateway"}) == 0 or absent(up{job="lemonade/lemonade-gateway"})
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The gateway {{ $labels.job }} hasn't answered Prometheus for 5 minutes, so no request reaches an engine."
+          description: "l8s status shows the gateway's pod: crash-looping, unscheduled, or its image not pulled."
+          runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/dashboards.md#what-each-graph-shows
+      # More than 5% of requests answered with a 5xx for 10 minutes, refusals such as not_ready included, as clients feel them. The floor, a request every 20 seconds, keeps a quiet hour's few failures from raising it.
+      - alert: L8sRequestsFailing
+        expr: sum by (namespace) (rate(l8s_gateway_requests_total{code=~"5.."}[5m])) / sum by (namespace) (rate(l8s_gateway_requests_total[5m])) > 0.05 and sum by (namespace) (rate(l8s_gateway_requests_total[5m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the requests in {{ $labels.namespace }} have been answered with a 5xx for 10 minutes; Troubleshooting's table names each code's cause."
+          description: "Troubleshooting's table of the gateway's errors gives each code's cause and fix, such as engine_error for an error Lemonade answered."
+          runbook_url: https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/troubleshooting.md#errors-from-the-gateway

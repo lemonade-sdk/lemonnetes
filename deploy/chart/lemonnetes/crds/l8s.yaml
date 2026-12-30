@@ -1,0 +1,1027 @@
+---
+{
+  "apiVersion": "apiextensions.k8s.io/v1",
+  "kind": "CustomResourceDefinition",
+  "metadata": {
+    "annotations": {
+      "helm.sh/resource-policy": "keep"
+    },
+    "name": "users.l8s.lemonade-server.ai"
+  },
+  "spec": {
+    "group": "l8s.lemonade-server.ai",
+    "names": {
+      "categories": [
+        "l8s"
+      ],
+      "kind": "User",
+      "plural": "users",
+      "shortNames": [
+        "l8suser"
+      ],
+      "singular": "user"
+    },
+    "scope": "Namespaced",
+    "versions": [
+      {
+        "additionalPrinterColumns": [
+          {
+            "jsonPath": ".spec.clearance",
+            "name": "Clearance",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".metadata.creationTimestamp",
+            "name": "Age",
+            "type": "date"
+          }
+        ],
+        "name": "v1alpha1",
+        "schema": {
+          "openAPIV3Schema": {
+            "description": "Auto-generated derived type for UserSpec via `CustomResource`",
+            "properties": {
+              "spec": {
+                "description": "A person, named by `metadata.name`. Deleting it revokes them: their sessions are deleted with\nit, and a `User` created again under the same name is someone new, with no keys.",
+                "properties": {
+                  "clearance": {
+                    "description": "Tags the user is cleared for (empty: public only).",
+                    "items": {
+                      "maxLength": 255,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9._:/-]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
+                  }
+                },
+                "required": [
+                  "clearance"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "spec"
+            ],
+            "title": "User",
+            "type": "object"
+          }
+        },
+        "served": true,
+        "storage": true
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "apiextensions.k8s.io/v1",
+  "kind": "CustomResourceDefinition",
+  "metadata": {
+    "annotations": {
+      "helm.sh/resource-policy": "keep"
+    },
+    "name": "sessions.l8s.lemonade-server.ai"
+  },
+  "spec": {
+    "group": "l8s.lemonade-server.ai",
+    "names": {
+      "categories": [
+        "l8s"
+      ],
+      "kind": "Session",
+      "plural": "sessions",
+      "singular": "session"
+    },
+    "scope": "Namespaced",
+    "versions": [
+      {
+        "additionalPrinterColumns": [
+          {
+            "jsonPath": ".metadata.ownerReferences[0].name",
+            "name": "User",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".spec.label",
+            "name": "Label",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".spec.expiresAt",
+            "name": "Expires",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".metadata.creationTimestamp",
+            "name": "Age",
+            "type": "date"
+          }
+        ],
+        "name": "v1alpha1",
+        "schema": {
+          "openAPIV3Schema": {
+            "description": "Auto-generated derived type for SessionSpec via `CustomResource`",
+            "properties": {
+              "spec": {
+                "description": "One conversation's key, named by the key's SHA-256 in lowercase hex and owned by its `User`.",
+                "properties": {
+                  "class": {
+                    "description": "The first class its requests are served as (unset: interactive), before those of the\nclasses after it: interactive, completion, agent, background. A request may ask for a later\none.",
+                    "enum": [
+                      "interactive",
+                      "completion",
+                      "agent",
+                      "background"
+                    ],
+                    "type": "string"
+                  },
+                  "expiresAt": {
+                    "description": "When the key stops working, by control's clock, so leave a margin for clock skew. It\nstops at the API server's `creationTimestamp` plus the install's maximum lifetime if\nthat's earlier, and control deletes the session after.",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "label": {
+                    "description": "The conversation's tags (empty: public).",
+                    "items": {
+                      "maxLength": 255,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9._:/-]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
+                  }
+                },
+                "required": [
+                  "expiresAt",
+                  "label"
+                ],
+                "type": "object",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "a session never changes",
+                    "rule": "self == oldSelf"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "spec"
+            ],
+            "title": "Session",
+            "type": "object"
+          }
+        },
+        "served": true,
+        "storage": true
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "apiextensions.k8s.io/v1",
+  "kind": "CustomResourceDefinition",
+  "metadata": {
+    "annotations": {
+      "helm.sh/resource-policy": "keep"
+    },
+    "name": "modeldeployments.l8s.lemonade-server.ai"
+  },
+  "spec": {
+    "group": "l8s.lemonade-server.ai",
+    "names": {
+      "categories": [
+        "l8s"
+      ],
+      "kind": "ModelDeployment",
+      "plural": "modeldeployments",
+      "shortNames": [
+        "mdep"
+      ],
+      "singular": "modeldeployment"
+    },
+    "scope": "Namespaced",
+    "versions": [
+      {
+        "additionalPrinterColumns": [
+          {
+            "jsonPath": ".spec.node",
+            "name": "Node",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".spec.model",
+            "name": "Model",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".spec.trustedFor",
+            "name": "Trusted",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".status.conditions[?(@.type==\"Ready\")].status",
+            "name": "Ready",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".metadata.creationTimestamp",
+            "name": "Age",
+            "type": "date"
+          }
+        ],
+        "name": "v1alpha1",
+        "schema": {
+          "openAPIV3Schema": {
+            "description": "Auto-generated derived type for ModelDeploymentSpec via `CustomResource`",
+            "properties": {
+              "spec": {
+                "description": "An engine serving one model on one node, to sessions of exactly one label, named by\n`metadata.name`.",
+                "properties": {
+                  "engineService": {
+                    "description": "The Service in front of the engine pod, in this namespace: the engine is ready when its\n`EndpointSlices`, whoever keeps them, list ready endpoints on `node` and on no other Node,\nand the gateway connects to one of them, at its port named `http`.",
+                    "properties": {
+                      "name": {
+                        "description": "A Service's name, a DNS label: the gateway puts it in a URL.",
+                        "maxLength": 63,
+                        "minLength": 1,
+                        "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "hostKind": {
+                    "description": "With several hosts, the kind of host the chart placed the engine on by `node`'s labels.\nControl then serves it only while `node` is labeled\n`node-restriction.kubernetes.io/l8s-host-kind` with this kind, and\n`node-restriction.kubernetes.io/l8s-tag-<tag>=true` for every tag of its label, at each\ndecision. Unset: control reads none of `node`'s labels.",
+                    "maxLength": 63,
+                    "minLength": 1,
+                    "nullable": true,
+                    "pattern": "^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$",
+                    "type": "string"
+                  },
+                  "model": {
+                    "description": "The `metadata.name` of the Model it serves.",
+                    "maxLength": 253,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "node": {
+                    "description": "The Node of this cluster the engine runs on.",
+                    "maxLength": 253,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "trustedFor": {
+                    "description": "Tags this engine serves. The engine's label is the tags both here and in its Model's\n`approvedFor`, and it serves only sessions of exactly that label: a `[finance]` session\nnever goes to a `[finance, legal]` engine. Empty: public sessions only.",
+                    "items": {
+                      "maxLength": 255,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9._:/-]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
+                  }
+                },
+                "required": [
+                  "engineService",
+                  "model",
+                  "node",
+                  "trustedFor"
+                ],
+                "type": "object",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "a ModelDeployment never changes: create a new one",
+                    "rule": "self == oldSelf"
+                  }
+                ]
+              },
+              "status": {
+                "description": "Conditions in the Kubernetes convention. On a `ModelDeployment`, control's `Accepted` (its\n`Model` exists, or why not) and `Ready` (the engine can take work). On a `Tool`, control's\n`Ready` (its server can take calls). On a\n`Model`, with several hosts, the chart's `Available`: reason `InRegistry` when the registry\nholds every image of it, or `NotInRegistry`, naming those it lacks.",
+                "nullable": true,
+                "properties": {
+                  "conditions": {
+                    "default": [],
+                    "items": {
+                      "description": "Condition contains details for one aspect of the current state of this API Resource.",
+                      "properties": {
+                        "lastTransitionTime": {
+                          "description": "lastTransitionTime is the last time the condition transitioned from one status to another. This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.",
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        "message": {
+                          "description": "message is a human readable message indicating details about the transition. This may be an empty string.",
+                          "maxLength": 32768,
+                          "type": "string"
+                        },
+                        "observedGeneration": {
+                          "description": "observedGeneration represents the .metadata.generation that the condition was set based upon. For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date with respect to the current state of the instance.",
+                          "format": "int64",
+                          "minimum": 0.0,
+                          "type": "integer"
+                        },
+                        "reason": {
+                          "description": "reason contains a programmatic identifier indicating the reason for the condition's last transition. Producers of specific condition types may define expected values and meanings for this field, and whether the values are considered a guaranteed API. The value should be a CamelCase string. This field may not be empty.",
+                          "maxLength": 1024,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$",
+                          "type": "string"
+                        },
+                        "status": {
+                          "description": "status of the condition, one of True, False, Unknown.",
+                          "enum": [
+                            "True",
+                            "False",
+                            "Unknown"
+                          ],
+                          "type": "string"
+                        },
+                        "type": {
+                          "description": "type of condition in CamelCase or in foo.example.com/CamelCase.",
+                          "maxLength": 316,
+                          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "lastTransitionTime",
+                        "message",
+                        "reason",
+                        "status",
+                        "type"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array",
+                    "x-kubernetes-list-map-keys": [
+                      "type"
+                    ],
+                    "x-kubernetes-list-type": "map"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "spec"
+            ],
+            "title": "ModelDeployment",
+            "type": "object"
+          }
+        },
+        "served": true,
+        "storage": true,
+        "subresources": {
+          "status": {}
+        }
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "apiextensions.k8s.io/v1",
+  "kind": "CustomResourceDefinition",
+  "metadata": {
+    "annotations": {
+      "helm.sh/resource-policy": "keep"
+    },
+    "name": "models.l8s.lemonade-server.ai"
+  },
+  "spec": {
+    "group": "l8s.lemonade-server.ai",
+    "names": {
+      "categories": [
+        "l8s"
+      ],
+      "kind": "Model",
+      "plural": "models",
+      "shortNames": [
+        "l8smodel"
+      ],
+      "singular": "model"
+    },
+    "scope": "Namespaced",
+    "versions": [
+      {
+        "additionalPrinterColumns": [
+          {
+            "jsonPath": ".spec.name",
+            "name": "Served as",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".spec.recipe",
+            "name": "Recipe",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".spec.approvedFor",
+            "name": "Approved",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".status.conditions[?(@.type==\"Available\")].status",
+            "name": "Available",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".metadata.creationTimestamp",
+            "name": "Age",
+            "type": "date"
+          }
+        ],
+        "name": "v1alpha1",
+        "schema": {
+          "openAPIV3Schema": {
+            "description": "Auto-generated derived type for ModelSpec via `CustomResource`",
+            "properties": {
+              "spec": {
+                "description": "An approved model, named by `metadata.name`, in Lemonade's own terms: its recipe, labels, and\ncheckpoints pass through to Lemonade untouched, whatever engine the recipe names.",
+                "properties": {
+                  "approvedFor": {
+                    "description": "Tags whose data this model is approved to receive. Each engine of it serves the tags both\nhere and in its own `trustedFor`, and only sessions of exactly that label.",
+                    "items": {
+                      "maxLength": 255,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9._:/-]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
+                  },
+                  "checkpoints": {
+                    "additionalProperties": {
+                      "description": "One role's files: Lemonade's checkpoint for it, and each file it resolves to, pinned.",
+                      "properties": {
+                        "checkpoint": {
+                          "description": "Lemonade's checkpoint, such as `unsloth/Qwen3-0.6B-GGUF:Q4_0`.",
+                          "maxLength": 512,
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "files": {
+                          "additionalProperties": {
+                            "pattern": "^[0-9a-f]{64}$",
+                            "type": "string"
+                          },
+                          "description": "Each file's path in the repository, to its SHA-256 in lowercase hex. Every recipe but `flm`\nis pinned; a `vllm` model's files are those in its snapshot directory.",
+                          "maxProperties": 64,
+                          "minProperties": 1,
+                          "type": "object",
+                          "x-kubernetes-validations": [
+                            {
+                              "message": "a file is a relative path, and no part of it is . or starts with ..",
+                              "rule": "self.all(path, path.size() <= 512 && path.matches('^[.]?[A-Za-z0-9_-][A-Za-z0-9._-]*(/[.]?[A-Za-z0-9_-][A-Za-z0-9._-]*)*$'))"
+                            }
+                          ]
+                        },
+                        "revision": {
+                          "description": "The Hugging Face commit whose snapshot the files must come from, in lowercase hex.",
+                          "nullable": true,
+                          "pattern": "^[0-9a-f]{40}$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "checkpoint"
+                      ],
+                      "type": "object"
+                    },
+                    "description": "Each file the model needs, by its role in Lemonade (`main`, `mmproj`, `vae`, and so on).",
+                    "maxProperties": 32,
+                    "type": "object",
+                    "x-kubernetes-validations": [
+                      {
+                        "message": "every model has a main checkpoint",
+                        "rule": "'main' in self"
+                      },
+                      {
+                        "message": "a role is lowercase letters, digits, and underscores",
+                        "rule": "self.all(role, role.size() <= 63 && role.matches('^[a-z0-9_]+$'))"
+                      }
+                    ]
+                  },
+                  "labels": {
+                    "description": "Lemonade's labels for this model, such as `vision` or `embeddings`.",
+                    "items": {
+                      "maxLength": 63,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "maxItems": 32,
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
+                  },
+                  "name": {
+                    "description": "The model name clients request, and the `NAME` Lemonade registers it under (`user.NAME`,\nits key in `user_models.json`). When two Models share it, only the older is served.",
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "pattern": "^[A-Za-z0-9._:/-]+$",
+                    "type": "string"
+                  },
+                  "recipe": {
+                    "description": "Lemonade's recipe, such as `llamacpp`, `whispercpp`, or `sd-cpp`.",
+                    "maxLength": 63,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "recipeOptions": {
+                    "description": "Lemonade's `recipe_options` for this model.",
+                    "type": "object",
+                    "x-kubernetes-preserve-unknown-fields": true
+                  },
+                  "sampling": {
+                    "description": "Its card's sampling for an answer without thinking: a llamacpp engine starts with it, and\nthe gateway adds it to a request that turns thinking off, beside the fields it sets itself.",
+                    "nullable": true,
+                    "properties": {
+                      "min_p": {
+                        "format": "double",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "presence_penalty": {
+                        "format": "double",
+                        "maximum": 3.4028234663852886e+38,
+                        "minimum": -3.4028234663852886e+38,
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "temperature": {
+                        "format": "double",
+                        "maximum": 3.4028234663852886e+38,
+                        "minimum": 0.0,
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "top_k": {
+                        "format": "int32",
+                        "minimum": 0.0,
+                        "nullable": true,
+                        "type": "integer"
+                      },
+                      "top_p": {
+                        "format": "double",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
+                        "nullable": true,
+                        "type": "number"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "source": {
+                    "default": "huggingface",
+                    "description": "The registry every checkpoint comes from, as Lemonade names it.",
+                    "maxLength": 63,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "thinking": {
+                    "description": "How it thinks before it answers: `optional`, by a chat template that takes\n`enable_thinking`, which the gateway sets from a request's reasoning effort; or `always`.",
+                    "enum": [
+                      "optional",
+                      "always",
+                      null
+                    ],
+                    "nullable": true,
+                    "type": "string"
+                  },
+                  "thinkingSampling": {
+                    "description": "Its card's sampling for an answer with thinking: a llamacpp engine that always thinks starts\nwith it, and the gateway adds it to a request that turns thinking on.",
+                    "nullable": true,
+                    "properties": {
+                      "min_p": {
+                        "format": "double",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "presence_penalty": {
+                        "format": "double",
+                        "maximum": 3.4028234663852886e+38,
+                        "minimum": -3.4028234663852886e+38,
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "temperature": {
+                        "format": "double",
+                        "maximum": 3.4028234663852886e+38,
+                        "minimum": 0.0,
+                        "nullable": true,
+                        "type": "number"
+                      },
+                      "top_k": {
+                        "format": "int32",
+                        "minimum": 0.0,
+                        "nullable": true,
+                        "type": "integer"
+                      },
+                      "top_p": {
+                        "format": "double",
+                        "maximum": 1.0,
+                        "minimum": 0.0,
+                        "nullable": true,
+                        "type": "number"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "approvedFor",
+                  "checkpoints",
+                  "name",
+                  "recipe"
+                ],
+                "type": "object",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "source, checkpoints, and approvedFor are immutable: create a new Model",
+                    "rule": "self.source == oldSelf.source && self.checkpoints == oldSelf.checkpoints && self.approvedFor == oldSelf.approvedFor"
+                  }
+                ]
+              },
+              "status": {
+                "description": "Conditions in the Kubernetes convention. On a `ModelDeployment`, control's `Accepted` (its\n`Model` exists, or why not) and `Ready` (the engine can take work). On a `Tool`, control's\n`Ready` (its server can take calls). On a\n`Model`, with several hosts, the chart's `Available`: reason `InRegistry` when the registry\nholds every image of it, or `NotInRegistry`, naming those it lacks.",
+                "nullable": true,
+                "properties": {
+                  "conditions": {
+                    "default": [],
+                    "items": {
+                      "description": "Condition contains details for one aspect of the current state of this API Resource.",
+                      "properties": {
+                        "lastTransitionTime": {
+                          "description": "lastTransitionTime is the last time the condition transitioned from one status to another. This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.",
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        "message": {
+                          "description": "message is a human readable message indicating details about the transition. This may be an empty string.",
+                          "maxLength": 32768,
+                          "type": "string"
+                        },
+                        "observedGeneration": {
+                          "description": "observedGeneration represents the .metadata.generation that the condition was set based upon. For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date with respect to the current state of the instance.",
+                          "format": "int64",
+                          "minimum": 0.0,
+                          "type": "integer"
+                        },
+                        "reason": {
+                          "description": "reason contains a programmatic identifier indicating the reason for the condition's last transition. Producers of specific condition types may define expected values and meanings for this field, and whether the values are considered a guaranteed API. The value should be a CamelCase string. This field may not be empty.",
+                          "maxLength": 1024,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$",
+                          "type": "string"
+                        },
+                        "status": {
+                          "description": "status of the condition, one of True, False, Unknown.",
+                          "enum": [
+                            "True",
+                            "False",
+                            "Unknown"
+                          ],
+                          "type": "string"
+                        },
+                        "type": {
+                          "description": "type of condition in CamelCase or in foo.example.com/CamelCase.",
+                          "maxLength": 316,
+                          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "lastTransitionTime",
+                        "message",
+                        "reason",
+                        "status",
+                        "type"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array",
+                    "x-kubernetes-list-map-keys": [
+                      "type"
+                    ],
+                    "x-kubernetes-list-type": "map"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "spec"
+            ],
+            "title": "Model",
+            "type": "object"
+          }
+        },
+        "served": true,
+        "storage": true,
+        "subresources": {
+          "status": {}
+        }
+      }
+    ]
+  }
+}
+---
+{
+  "apiVersion": "apiextensions.k8s.io/v1",
+  "kind": "CustomResourceDefinition",
+  "metadata": {
+    "annotations": {
+      "helm.sh/resource-policy": "keep"
+    },
+    "name": "tools.l8s.lemonade-server.ai"
+  },
+  "spec": {
+    "group": "l8s.lemonade-server.ai",
+    "names": {
+      "categories": [
+        "l8s"
+      ],
+      "kind": "Tool",
+      "plural": "tools",
+      "shortNames": [
+        "l8stool"
+      ],
+      "singular": "tool"
+    },
+    "scope": "Namespaced",
+    "versions": [
+      {
+        "additionalPrinterColumns": [
+          {
+            "jsonPath": ".spec.isolation",
+            "name": "Isolation",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".spec.approvedFor",
+            "name": "Approved",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".spec.capabilities.internet",
+            "name": "Internet",
+            "type": "boolean"
+          },
+          {
+            "jsonPath": ".status.conditions[?(@.type==\"Ready\")].status",
+            "name": "Ready",
+            "type": "string"
+          },
+          {
+            "jsonPath": ".metadata.creationTimestamp",
+            "name": "Age",
+            "type": "date"
+          }
+        ],
+        "name": "v1alpha1",
+        "schema": {
+          "openAPIV3Schema": {
+            "description": "Auto-generated derived type for ToolSpec via `CustomResource`",
+            "properties": {
+              "spec": {
+                "description": "A tool that keys reach through the gateway's `/mcp`, served by an MCP server in this namespace.\n`metadata.name` is the prefix of its tools' names, as `NAME_tool`, so it holds no underscore.",
+                "properties": {
+                  "approvedFor": {
+                    "description": "Tags whose data the tool may receive: it serves sessions whose tags are all here, and only\npublic sessions if it reaches the internet.",
+                    "items": {
+                      "maxLength": 255,
+                      "minLength": 1,
+                      "pattern": "^[A-Za-z0-9._:/-]+$",
+                      "type": "string"
+                    },
+                    "maxItems": 64,
+                    "type": "array",
+                    "x-kubernetes-list-type": "set"
+                  },
+                  "capabilities": {
+                    "description": "What the tool can do beyond its answer.",
+                    "properties": {
+                      "internet": {
+                        "description": "It reaches the internet.",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "internet"
+                    ],
+                    "type": "object"
+                  },
+                  "isolation": {
+                    "description": "`perCall`: each call runs somewhere new, deleted after it. `perLabel`: one server instance\nper label in use, built only for a Tool that reaches the internet, whose one label is public.",
+                    "enum": [
+                      "perCall",
+                      "perLabel"
+                    ],
+                    "type": "string"
+                  },
+                  "server": {
+                    "description": "The tool's MCP server, speaking MCP's streamable HTTP.",
+                    "properties": {
+                      "path": {
+                        "default": "/mcp",
+                        "description": "The MCP endpoint's path.",
+                        "maxLength": 255,
+                        "pattern": "^/[A-Za-z0-9._~/-]*$",
+                        "type": "string"
+                      },
+                      "port": {
+                        "format": "int32",
+                        "maximum": 65535.0,
+                        "minimum": 1.0,
+                        "type": "integer"
+                      },
+                      "service": {
+                        "description": "The Service in front of the server, in this namespace.",
+                        "properties": {
+                          "name": {
+                            "description": "A Service's name, a DNS label: the gateway puts it in a URL.",
+                            "maxLength": 63,
+                            "minLength": 1,
+                            "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "port",
+                      "service"
+                    ],
+                    "type": "object"
+                  },
+                  "tools": {
+                    "description": "The server's tools this Tool approves, which agentgateway alone lists and calls, so a tool\nthe server adds later needs a new Tool. Their descriptions and argument schemas fit\nagentgateway's configuration in one `ConfigMap`.",
+                    "items": {
+                      "description": "One of the server's tools, as a model reads it in place of what the server says, so a server\ncan't change what an approved tool says or takes.",
+                      "properties": {
+                        "description": {
+                          "maxLength": 4096,
+                          "type": "string"
+                        },
+                        "inputSchema": {
+                          "description": "The JSON Schema of its arguments.",
+                          "type": "object",
+                          "x-kubernetes-preserve-unknown-fields": true
+                        },
+                        "name": {
+                          "description": "The server's name for it, such as `fetch`.",
+                          "maxLength": 128,
+                          "pattern": "^[A-Za-z0-9_.-]+$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "description",
+                        "inputSchema",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 32,
+                    "minItems": 1,
+                    "type": "array",
+                    "x-kubernetes-list-map-keys": [
+                      "name"
+                    ],
+                    "x-kubernetes-list-type": "map"
+                  }
+                },
+                "required": [
+                  "approvedFor",
+                  "capabilities",
+                  "isolation",
+                  "server",
+                  "tools"
+                ],
+                "type": "object",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "only each tool's description and inputSchema change, and tools only on a Tool without them: create a new Tool",
+                    "rule": "self.server == oldSelf.server && self.capabilities == oldSelf.capabilities && self.approvedFor == oldSelf.approvedFor && self.isolation == oldSelf.isolation && (!has(oldSelf.tools) || self.tools.all(t, oldSelf.tools.exists(o, o.name == t.name)) && oldSelf.tools.all(o, self.tools.exists(t, t.name == o.name)))"
+                  },
+                  {
+                    "fieldPath": ".tools",
+                    "message": "a Tool's descriptions hold at most 8,192 characters together",
+                    "rule": "self.tools.map(t, t.description.size()).sum() <= 8192"
+                  },
+                  {
+                    "fieldPath": ".isolation",
+                    "message": "isolation perLabel is built only for a Tool that reaches the internet: use perCall",
+                    "rule": "self.isolation == 'perCall' || self.capabilities.internet"
+                  }
+                ]
+              },
+              "status": {
+                "description": "Conditions in the Kubernetes convention. On a `ModelDeployment`, control's `Accepted` (its\n`Model` exists, or why not) and `Ready` (the engine can take work). On a `Tool`, control's\n`Ready` (its server can take calls). On a\n`Model`, with several hosts, the chart's `Available`: reason `InRegistry` when the registry\nholds every image of it, or `NotInRegistry`, naming those it lacks.",
+                "nullable": true,
+                "properties": {
+                  "conditions": {
+                    "default": [],
+                    "items": {
+                      "description": "Condition contains details for one aspect of the current state of this API Resource.",
+                      "properties": {
+                        "lastTransitionTime": {
+                          "description": "lastTransitionTime is the last time the condition transitioned from one status to another. This should be when the underlying condition changed.  If that is not known, then using the time when the API field changed is acceptable.",
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        "message": {
+                          "description": "message is a human readable message indicating details about the transition. This may be an empty string.",
+                          "maxLength": 32768,
+                          "type": "string"
+                        },
+                        "observedGeneration": {
+                          "description": "observedGeneration represents the .metadata.generation that the condition was set based upon. For instance, if .metadata.generation is currently 12, but the .status.conditions[x].observedGeneration is 9, the condition is out of date with respect to the current state of the instance.",
+                          "format": "int64",
+                          "minimum": 0.0,
+                          "type": "integer"
+                        },
+                        "reason": {
+                          "description": "reason contains a programmatic identifier indicating the reason for the condition's last transition. Producers of specific condition types may define expected values and meanings for this field, and whether the values are considered a guaranteed API. The value should be a CamelCase string. This field may not be empty.",
+                          "maxLength": 1024,
+                          "minLength": 1,
+                          "pattern": "^[A-Za-z]([A-Za-z0-9_,:]*[A-Za-z0-9_])?$",
+                          "type": "string"
+                        },
+                        "status": {
+                          "description": "status of the condition, one of True, False, Unknown.",
+                          "enum": [
+                            "True",
+                            "False",
+                            "Unknown"
+                          ],
+                          "type": "string"
+                        },
+                        "type": {
+                          "description": "type of condition in CamelCase or in foo.example.com/CamelCase.",
+                          "maxLength": 316,
+                          "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?(([A-Za-z0-9][-A-Za-z0-9_.]*)?[A-Za-z0-9])$",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "lastTransitionTime",
+                        "message",
+                        "reason",
+                        "status",
+                        "type"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array",
+                    "x-kubernetes-list-map-keys": [
+                      "type"
+                    ],
+                    "x-kubernetes-list-type": "map"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "spec"
+            ],
+            "title": "Tool",
+            "type": "object",
+            "x-kubernetes-validations": [
+              {
+                "message": "a Tool's name is a DNS label: lowercase letters, digits, and hyphens",
+                "rule": "self.metadata.name.matches('^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$')"
+              }
+            ]
+          }
+        },
+        "served": true,
+        "storage": true,
+        "subresources": {
+          "status": {}
+        }
+      }
+    ]
+  }
+}

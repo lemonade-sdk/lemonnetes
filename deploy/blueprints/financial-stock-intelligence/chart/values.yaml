@@ -1,0 +1,14 @@
+imagePullPolicy: Never
+# The chart's probe restarts the app after one slow answer.
+livenessProbe:
+  failureThreshold: 3
+  timeoutSeconds: 5
+storage:
+  ephemeral:
+    storageClassName: local-path
+env_vars:
+  GRADIO_ANALYTICS_ENABLED: "False"
+llm:
+  existingService: http://127.0.0.1:13309
+  apiKey: l8s-key-sidecar
+  model: Qwen3-VL-8B-Instruct-GGUF

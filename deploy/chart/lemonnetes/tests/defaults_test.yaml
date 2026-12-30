@@ -1,0 +1,233 @@
+suite: the gateway's defaults, for an install with no more than a model
+templates:
+  - engines.yaml
+  - configmap.yaml
+  - tls.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  devices: null
+  # Lemonade's own memory, so these tests' models need no sizes; deployment_test.yaml sizes engines.
+  resources.requests.memory: 4Gi
+  gateway.image: l8s-gateway:test
+  gateway.apiServer.cidrs: [192.0.2.1/32]
+  gateway.apiServer.ports: [6443]
+  models: [Qwen3-0.6B-GGUF]
+tests:
+  - it: with no engines set, serves each chat model to keys with no tags, from the only Node
+    template: engines.yaml
+    set:
+      node: ""
+      engines: null
+      models: [Qwen3-4B-Instruct-2507-GGUF, Qwen3-Embedding-0.6B-GGUF]
+    kubernetesProvider:
+      scheme: &nodeScheme
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: node-b}
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: spec.node
+          value: node-b
+        documentIndex: 1
+      - equal:
+          path: spec.trustedFor
+          value: []
+        documentIndex: 1
+      - matchRegex:
+          path: metadata.name
+          pattern: ^lemonade-qwen3-4b-instruct-2507-gguf-[0-9a-f]{6}-[0-9a-f]{8}$
+        documentIndex: 1
+
+  - it: with no engines set, serves no default engine for speech, text to speech, or images
+    template: engines.yaml
+    set:
+      node: node-a
+      engines: null
+      models: [Qwen3-0.6B-GGUF, Whisper-Tiny, kokoro-v1]
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: spec.name
+          value: Qwen3-0.6B-GGUF
+        documentIndex: 0
+
+  - it: gives a default engine on the CPU a context of 4096 for each of its slots
+    template: configmap.yaml
+    set:
+      node: node-a
+      engines: null
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 16384'
+
+  - it: gives a default engine on a device a context of 16384 for each of its slots, which holds an agent's first request
+    template: configmap.yaml
+    set:
+      node: node-a
+      engines: null
+      devices: {amd.com/gpu: 1}
+      deviceGroups: [992]
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 65536'
+
+  - it: gives a default engine on the CPU backend 4096, even with a device
+    template: configmap.yaml
+    set:
+      node: node-a
+      engines: null
+      backend: cpu
+      devices: {amd.com/gpu: 1}
+      deviceGroups: [992]
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"ctx_size": 16384'
+
+  - it: names the node's InternalIP in the chart's certificate when no address is set
+    template: tls.yaml
+    set:
+      node: ""
+    kubernetesProvider:
+      scheme: *nodeScheme
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: node-b}
+          status:
+            addresses:
+              - {type: InternalIP, address: 192.0.2.7}
+              - {type: Hostname, address: node-b}
+    asserts:
+      # The SHA-256 of {"dnsNames":["lemonade","lemonade.lemonade","lemonade.lemonade.svc","localhost"],"ipAddresses":["127.0.0.1","192.0.2.7"]}.
+      - equal:
+          path: metadata.annotations["l8s.lemonade-server.ai/names"]
+          value: 771f4ff04cdb5130907d3b5be22121d955894a0c731eef365ba69ef659f07d85
+
+  - it: names the node's ExternalIP too, which K3s's ServiceLB serves at when the node has one
+    template: tls.yaml
+    set:
+      node: ""
+    kubernetesProvider:
+      scheme: *nodeScheme
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: node-b}
+          status:
+            addresses:
+              - {type: InternalIP, address: 192.0.2.7}
+              - {type: ExternalIP, address: 198.51.100.7}
+              - {type: Hostname, address: node-b}
+    asserts:
+      # The SHA-256 of {"dnsNames":["lemonade","lemonade.lemonade","lemonade.lemonade.svc","localhost"],"ipAddresses":["127.0.0.1","192.0.2.7","198.51.100.7"]}.
+      - equal:
+          path: metadata.annotations["l8s.lemonade-server.ai/names"]
+          value: e24166386c624cea8a363bdc3f4d295b13f9f1589f27ccae275a03e99f6b1b9b
+
+  - it: names default engines apart when their models' names differ only in characters an engine name can't hold
+    template: engines.yaml
+    set:
+      node: node-a
+      engines: null
+      models:
+        - name: qwen.q4
+          recipe: llamacpp
+          checkpoints:
+            main:
+              checkpoint: example/qwen-GGUF:Q4_0
+              files:
+                model.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - name: qwen-q4
+          recipe: llamacpp
+          checkpoints:
+            main:
+              checkpoint: example/qwen-GGUF:Q4_1
+              files:
+                model.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - hasDocuments:
+          count: 4
+      - matchRegex:
+          path: metadata.name
+          pattern: ^lemonade-qwen-q4-8651ef-[0-9a-f]{8}$
+        documentIndex: 2
+      - matchRegex:
+          path: metadata.name
+          pattern: ^lemonade-qwen-q4-[0-9a-f]{8}$
+        documentIndex: 3
+
+  - it: names default engines apart when one model's name is another's engine name
+    template: engines.yaml
+    set:
+      node: node-a
+      engines: null
+      models:
+        - name: qwen.q4
+          recipe: llamacpp
+          checkpoints:
+            main:
+              checkpoint: example/qwen-GGUF:Q4_0
+              files:
+                model.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - name: qwen-q4-8651ef
+          recipe: llamacpp
+          checkpoints:
+            main:
+              checkpoint: example/qwen-GGUF:Q4_1
+              files:
+                model.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - hasDocuments:
+          count: 4
+      - matchRegex:
+          path: metadata.name
+          pattern: ^lemonade-qwen-q4-8651ef-[0-9a-f]{8}$
+        documentIndex: 2
+      - matchRegex:
+          path: metadata.name
+          pattern: ^lemonade-qwen-q4-8651ef-9da469-[0-9a-f]{8}$
+        documentIndex: 3
+
+  - it: names default engines apart when their models' names are too long and share their first 40 characters
+    template: engines.yaml
+    set:
+      node: node-a
+      engines: null
+      models:
+        - name: a-very-long-model-name-that-goes-on-and-on-v1
+          recipe: llamacpp
+          checkpoints:
+            main:
+              checkpoint: example/long-GGUF:Q4_0
+              files:
+                model.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        - name: a-very-long-model-name-that-goes-on-and-on-v2
+          recipe: llamacpp
+          checkpoints:
+            main:
+              checkpoint: example/long-GGUF:Q4_1
+              files:
+                model.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - hasDocuments:
+          count: 4
+      - matchRegex:
+          path: metadata.name
+          pattern: ^lemonade-a-very-long-model-name-that-goes-95f24b-[0-9a-f]{8}$
+        documentIndex: 2
+      - matchRegex:
+          path: metadata.name
+          pattern: ^lemonade-a-very-long-model-name-that-goes-a16757-[0-9a-f]{8}$
+        documentIndex: 3

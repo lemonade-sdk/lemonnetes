@@ -1,0 +1,42 @@
+coder:
+  image:
+    # The chart reads repo; Dependabot reads repository and the tag's digest.
+    repo: ghcr.io/coder/coder
+    repository: ghcr.io/coder/coder
+    tag: v2.40.2@sha256:16a783a01a206a836e1fce306786b49f54c75b772aeb0fe98cc95853d033fdb5
+  env:
+    - name: CODER_PG_CONNECTION_URL
+      valueFrom:
+        secretKeyRef:
+          name: coder-db
+          key: url
+    - name: CODER_ACCESS_URL
+      value: http://coder.coder.svc
+    - name: CODER_TELEMETRY_ENABLE
+      value: "false"
+    # Path apps serve a workspace's pages on Coder's own origin, where their scripts could call Coder's API as the viewer.
+    - name: CODER_DISABLE_PATH_APPS
+      value: "true"
+    # Otherwise Coder's owners can open anyone's workspace, and so read its person's key.
+    - name: CODER_DISABLE_OWNER_WORKSPACE_ACCESS
+      value: "true"
+  securityContext:
+    capabilities:
+      drop:
+        - ALL
+  # The chart requests its limits, 2 CPUs and 4 GiB, which leaves a 4-CPU host no room for workspaces.
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      cpu: 2000m
+      memory: 4096Mi
+  service:
+    type: ClusterIP
+  serviceAccount:
+    # Coder makes workspaces only in the agents namespace, not its own.
+    workspacePerms: false
+    workspaceNamespaces:
+      - name: agents
+        workspacePerms: true

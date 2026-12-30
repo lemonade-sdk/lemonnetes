@@ -1,0 +1,5 @@
+{"model": "m", "messages": [
+            "not a message",
+            {"role": "user", "content": "hi"},
+            {"role": "system", "content": "Be brief."}
+        ]}

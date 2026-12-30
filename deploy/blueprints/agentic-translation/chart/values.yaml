@@ -1,0 +1,10 @@
+imagePullPolicy: Never
+storage:
+  ephemeral:
+    storageClassName: local-path
+llm:
+  existingService: http://127.0.0.1:13309
+  apiKey: l8s-key-sidecar
+  model: Qwen3-VL-8B-Instruct-GGUF
+env_vars:
+  HF_HUB_OFFLINE: "1"

@@ -1,0 +1,116 @@
+# The gates and the daily scan's issue skip these until each expires; the daily scan still lists every entry on the
+# Security tab, and a release's scans skip none.
+vulnerabilities:
+  - id: CVE-2026-136270
+    purls: ["pkg:deb/debian/libc6"]
+    statement: >-
+      glibc, fixed in Debian's 2.41-12+deb13u6 but not yet in docker.io/envoyproxy/envoy:distroless-v1.40.2, whose libc6
+      is 2.41-12+deb13u4, or ghcr.io/project-zot/zot-minimal:v2.1.24, whose libc6 is 2.41-12+deb13u5. Checked 2026-12-16:
+      envoy's v1.40.2 and zot's v2.1.24 are their newest releases, and their tags' digests are unchanged.
+    expired_at: 2027-01-15
+  - id: CVE-2026-97044
+    purls: ["pkg:golang/stdlib", "pkg:golang/golang.org/x/net"]
+    statement: >-
+      ghcr.io/project-zot/zot-minimal:v2.1.24, Go 1.27.4's standard library and golang.org/x/net v0.63.0, fixed in Go
+      1.26.12 and 1.27.5 and x/net 0.64.0. Checked 2026-12-16: v2.1.24 is zot's newest release, and its tag's digest is
+      unchanged. Go's IDNA conversion takes excessive CPU on a long, invalid hostname. At most a denial of service of
+      zot's own process, within its 512 MiB memory limit, by the clients its NetworkPolicy admits: registry.clients and
+      the chart's Jobs.
+      Also the agents workspace's Helm 4.3.3, on Go 1.27.4 and x/net v0.62.0, and helm-unittest 1.3.0, on Go 1.26.11 and
+      x/net v0.60.0, each its newest release, which run the agent's offline chart checks.
+    expired_at: 2027-01-15
+  - id: CVE-2026-97047
+    purls: ["pkg:golang/stdlib", "pkg:golang/golang.org/x/net"]
+    statement: >-
+      ghcr.io/project-zot/zot-minimal:v2.1.24, Go 1.27.4's standard library and golang.org/x/net v0.63.0, fixed in Go
+      1.26.12 and 1.27.5 and x/net 0.64.0. Checked 2026-12-16: v2.1.24 is zot's newest release, and its tag's digest is
+      unchanged. net/http's ReverseProxy deduplicates a malicious backend's many trailers slowly. At most a denial of
+      service of zot's own process, within its 512 MiB memory limit, by the clients its NetworkPolicy admits:
+      registry.clients and the chart's Jobs.
+      Also the agents workspace's Helm 4.3.3, on Go 1.27.4 and x/net v0.62.0, and helm-unittest 1.3.0, on Go 1.26.11 and
+      x/net v0.60.0, each its newest release, which run the agent's offline chart checks.
+    expired_at: 2027-01-15
+  - id: CVE-2026-97048
+    purls: ["pkg:golang/stdlib"]
+    statement: >-
+      ghcr.io/project-zot/zot-minimal:v2.1.24, Go 1.27.4's standard library, fixed in Go 1.26.12 and 1.27.5. Checked
+      2026-12-16: v2.1.24 is zot's newest release, and its tag's digest is unchanged. A crafted Content-Type or
+      Content-Disposition header makes net/http's and mime/multipart's parsing allocate excessively. At most a denial of
+      service of zot's own process, within its 512 MiB memory limit, by the clients its NetworkPolicy admits:
+      registry.clients and the chart's Jobs.
+      Also the agents workspace's Helm 4.3.3, on Go 1.27.4, and helm-unittest 1.3.0, on Go 1.26.11, each its newest
+      release, which run the agent's offline chart checks.
+    expired_at: 2027-01-15
+  - id: CVE-2026-97049
+    purls: ["pkg:golang/stdlib"]
+    statement: >-
+      ghcr.io/project-zot/zot-minimal:v2.1.24, Go 1.27.4's standard library, fixed in Go 1.26.12 and 1.27.5. Checked
+      2026-12-16: v2.1.24 is zot's newest release, and its tag's digest is unchanged. A long Content-Disposition header
+      stays in memory while only its names count against parsing limits. At most a denial of service of zot's own
+      process, within its 512 MiB memory limit, by the clients its NetworkPolicy admits: registry.clients and the
+      chart's Jobs.
+      Also the agents workspace's Helm 4.3.3, on Go 1.27.4, and helm-unittest 1.3.0, on Go 1.26.11, each its newest
+      release, which run the agent's offline chart checks.
+    expired_at: 2027-01-15
+  - id: CVE-2026-97053
+    purls: ["pkg:golang/stdlib"]
+    statement: >-
+      ghcr.io/project-zot/zot-minimal:v2.1.24, Go 1.27.4's standard library, fixed in Go 1.26.12 and 1.27.5. Checked
+      2026-12-16: v2.1.24 is zot's newest release, and its tag's digest is unchanged. An https:// proxy can see a
+      net/http client's later requests; the chart gives zot no proxy. Also the agents workspace's Helm 4.3.3, on Go
+      1.27.4, and helm-unittest 1.3.0, on Go 1.26.11, each its newest release, which run the agent's offline chart checks;
+      the agents template gives the workspace no proxy.
+    expired_at: 2027-01-15
+  - id: CVE-2026-78661
+    purls: ["pkg:golang/golang.org/x/net"]
+    paths: ["usr/local/share/helm/plugins/unittest/untt-linux-amd64"]
+    statement: >-
+      The agents workspace's helm-unittest 1.3.0, golang.org/x/net v0.60.0, fixed in 0.62.0. Checked 2026-12-16: 1.3.0 is
+      helm-unittest's newest release, and docker.io/helmunittest/helm-unittest:4.3.2-1.3.0's digest is unchanged.
+      Crafted HTML makes x/net/html's parser take excessive CPU: at most a slow helm unittest run in the agent's own
+      workspace.
+    expired_at: 2027-01-15
+  - id: CVE-2026-97050
+    purls: ["pkg:golang/stdlib"]
+    paths: ["usr/local/bin/zot-linux-amd64-minimal", "usr/local/bin/helm"]
+    statement: >-
+      ghcr.io/project-zot/zot-minimal:v2.1.24 and the agents workspace's Helm 4.3.3, Go 1.27.4's standard library, fixed in
+      Go 1.27.5. Checked 2026-12-17: v2.1.24 is zot's newest release, with its tag's digest unchanged, and 4.3.3 is
+      Helm's newest. With encoding/json's legacy error semantics, crafted JSON makes decoding build many error values. At most a
+      denial of service of zot's own process, within its 512 MiB memory limit, by the clients its NetworkPolicy admits:
+      registry.clients and the chart's Jobs; and of a Helm command in the agent's own workspace.
+    expired_at: 2027-01-16
+  - id: CVE-2026-150246
+    purls: ["pkg:deb/ubuntu/login", "pkg:deb/ubuntu/passwd"]
+    statement: >-
+      shadow-utils, fixed in Ubuntu's 1:4.13+dfsg1-4ubuntu3.4 but not yet in ghcr.io/lemonade-sdk/lemonade-server:v2026.52.0,
+      whose login and passwd are 1:4.13+dfsg1-4ubuntu3.2. Checked 2026-12-28: v2026.52.0 is Lemonade's newest released
+      image, and latest points to its digest. A privileged process that passes an attacker's string to usermod can be made
+      to overwrite the password file. Every container the chart runs from the image runs as uid 10001 with
+      allowPrivilegeEscalation false, every capability dropped, and a read-only root filesystem, and none runs usermod.
+    expired_at: 2027-01-16
+  - id: CVE-2026-124747
+    purls: ["pkg:apk/alpine/busybox", "pkg:apk/alpine/busybox-binsh", "pkg:apk/alpine/ssl_client"]
+    statement: >-
+      BusyBox, fixed in Alpine's 1.38.0-r12 but not yet in ghcr.io/oras-project/oras:v1.5.0, whose busybox is 1.38.0-r9.
+      Checked 2026-12-18: v1.5.0 is ORAS's newest release, and its tag's digest is unchanged. A malicious FTP server can
+      overflow a heap buffer in BusyBox's wget when it resumes a download. The chart runs the image only as the push
+      container, whose script runs BusyBox's sh, find, head, and cat, and oras push to zot; it never runs wget.
+    expired_at: 2027-01-17
+  - id: CVE-2026-136270
+    purls: ["pkg:apk/wolfi/glibc-2.44", "pkg:apk/wolfi/glibc-2.44-locale-posix", "pkg:apk/wolfi/ld-linux-2.44"]
+    statement: >-
+      glibc, fixed in Wolfi's 2.44-r34 but not yet in cr.agentgateway.dev/agentgateway:v1.8.1, whose glibc is 2.44-r31.
+      Checked 2026-12-28: v1.8.1 is agentgateway's newest release, and its tag's digest is unchanged. OUTPUT_CHARSET can
+      escalate privilege through an AT_SECURE program, which runs setuid, setgid, or with added capabilities. The image
+      has no setuid or setgid file, and the chart runs it as uid 65532 with allowPrivilegeEscalation false and every
+      capability dropped, so AT_SECURE never applies.
+    expired_at: 2027-01-31
+  - id: CVE-2026-146838
+    purls: ["pkg:apk/wolfi/glibc-2.44", "pkg:apk/wolfi/glibc-2.44-locale-posix", "pkg:apk/wolfi/ld-linux-2.44"]
+    statement: >-
+      glibc, fixed in Wolfi's 2.44-r34 but not yet in cr.agentgateway.dev/agentgateway:v1.8.1, whose glibc is 2.44-r31.
+      Checked 2026-12-28: v1.8.1 is agentgateway's newest release, and its tag's digest is unchanged. A buffer overflow in
+      glibc's character conversion can run code. The chart runs only /app/agentgateway from the image, and none of its
+      256 undefined dynamic symbols is an iconv, gconv, or setlocale function.
+    expired_at: 2027-01-31

@@ -1,0 +1,18 @@
+# HELP node_drm_memory_gtt_size_bytes The size of the graphics translation table (GTT) block in bytes.
+# TYPE node_drm_memory_gtt_size_bytes gauge
+node_drm_memory_gtt_size_bytes{card="card1"} 6.7467218944e+10
+# HELP node_drm_memory_gtt_used_bytes The used amount of the graphics translation table (GTT) block in bytes.
+# TYPE node_drm_memory_gtt_used_bytes gauge
+node_drm_memory_gtt_used_bytes{card="card1"} 3.0343168e+07
+# HELP node_drm_memory_vis_vram_size_bytes The size of visible VRAM in bytes.
+# TYPE node_drm_memory_vis_vram_size_bytes gauge
+node_drm_memory_vis_vram_size_bytes{card="card1"} 3.4208743424e+10
+# HELP node_drm_memory_vis_vram_used_bytes The used amount of visible VRAM in bytes.
+# TYPE node_drm_memory_vis_vram_used_bytes gauge
+node_drm_memory_vis_vram_used_bytes{card="card1"} 8.20781056e+08
+# HELP node_drm_memory_vram_size_bytes The size of VRAM in bytes.
+# TYPE node_drm_memory_vram_size_bytes gauge
+node_drm_memory_vram_size_bytes{card="card1"} 3.4208743424e+10
+# HELP node_drm_memory_vram_used_bytes The used amount of VRAM in bytes.
+# TYPE node_drm_memory_vram_used_bytes gauge
+node_drm_memory_vram_used_bytes{card="card1"} 8.20781056e+08

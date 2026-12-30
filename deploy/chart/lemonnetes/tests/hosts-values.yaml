@@ -1,0 +1,56 @@
+image: example.com/lemonade-server:test
+slimImage: example.com/l8s-lemonade:test
+node: server-a
+backend: vulkan
+gateway:
+  image: ghcr.io/example/l8s-gateway:dev
+  apiServer: {cidrs: [192.0.2.1/32], ports: [6443]}
+registry:
+  address: registry.example:30050
+  clients: [192.0.2.0/24]
+zot:
+  enabled: true
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchFields: [{key: metadata.name, operator: In, values: [server-a]}]
+hostKinds:
+  gpu:
+    backend: vulkan
+    devices: {amd.com/gpu: 1}
+    deviceGroups: [992]
+  cpu:
+    backend: cpu
+    devices: null
+models:
+  - name: Qwen3-0.6B
+    recipe: llamacpp
+    weightsMiB: 365
+    kvCacheKiBPerToken: 112
+    computeKiBPerToken: 57
+    kvCacheMiBPerSlot: 0
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+        files:
+          Qwen3-0.6B-Q4_0.gguf: 33bcc57074ec7b6eada5a90651ee546ec0c2b271002c22baf9f1b2dd1e8f75cb
+  - name: Gemma-3-4b
+    recipe: llamacpp
+    weightsMiB: 3187
+    kvCacheKiBPerToken: 20
+    computeKiBPerToken: 174
+    kvCacheMiBPerSlot: 174
+    computeMiB: 122
+    checkpoints:
+      main:
+        checkpoint: ggml-org/gemma-3-4b-it-GGUF:Q4_K_M
+        files:
+          gemma-3-4b-it-Q4_K_M.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      mmproj:
+        checkpoint: ggml-org/gemma-3-4b-it-GGUF:mmproj-model-f16.gguf
+        files:
+          mmproj-model-f16.gguf: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+engines:
+  - {name: qwen, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+  - {name: gemma, model: Gemma-3-4b, tags: [finance], ctxSize: 4096}

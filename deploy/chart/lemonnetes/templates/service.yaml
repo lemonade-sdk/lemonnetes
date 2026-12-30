@@ -1,0 +1,56 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- if .Values.gateway.enabled }}
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+    {{- else }}
+    {{- include "l8s.labels" . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- if .Values.gateway.enabled }}
+  type: {{ .Values.service.type }}
+  {{- with .Values.service.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ . }}
+  {{- end }}
+  selector:
+    {{- include "l8s.gatewaySelectorLabels" . | nindent 4 }}
+  ports:
+    - name: https
+      port: {{ .Values.service.port }}
+      targetPort: https
+  {{- else }}
+  selector:
+    {{- include "l8s.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+  {{- end }}
+{{- if or .Values.gateway.enabled .Values.engines }}
+{{- range include "l8s.lemonades" . | fromJsonArray }}
+---
+# Lemonade inside the cluster, for the gateway. Its EndpointSlices tell control whether Lemonade
+# is ready, and where.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .service }}
+  labels:
+    app.kubernetes.io/name: engine
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/component: lemonade
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+spec:
+  selector:
+    {{- include "l8s.selectorLabels" $ | nindent 4 }}
+    {{- with .host }}
+    l8s.lemonade-server.ai/host: {{ . }}
+    {{- end }}
+  ports:
+    - name: http
+      port: 13305
+      targetPort: http
+{{- end }}
+{{- end }}

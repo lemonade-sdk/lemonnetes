@@ -1,0 +1,306 @@
+suite: several hosts' refusals
+templates:
+  - deployment.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+capabilities:
+  majorVersion: "1"
+  minorVersion: "37"
+values:
+  - hosts-values.yaml
+tests:
+  - it: takes zot pinned by its Node's name
+    kubernetesProvider: &nodes
+      scheme: &nodeScheme
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: gpu}}
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: refuses a server node the cluster doesn't have
+    set:
+      node: server-b
+      zot.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms:
+        - matchFields: [{key: metadata.name, operator: In, values: [server-b]}]
+    kubernetesProvider: *nodes
+    asserts:
+      - failedTemplate:
+          errorPattern: "node is server-b, which isn't one of the cluster's Nodes"
+
+  - it: refuses a Node labeled with a host kind hostKinds doesn't define
+    kubernetesProvider:
+      scheme: *nodeScheme
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: npu}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "Node host-a's label .*l8s-host-kind is npu"
+
+  - it: refuses two hosts whose Node names make the same object names
+    kubernetesProvider:
+      scheme: *nodeScheme
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host.a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "hosts host-a and host.a would share the name host-a"
+
+  - it: refuses a host whose Node name would give its Lemonade the gateway's name
+    kubernetesProvider:
+      scheme: *nodeScheme
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: Gateway, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "host Gateway would name its Lemonade lemonade-gateway, the gateway's own name"
+
+  - it: refuses a host of another architecture than the server's, where builds are installed
+    kubernetesProvider:
+      scheme: *nodeScheme
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: gpu}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-b, labels: {kubernetes.io/arch: arm64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "host host-b is arm64, but the server, server-a, is amd64, and builds are installed there"
+
+  - it: takes hosts of the server's architecture, and leaves Nodes of another unlabeled
+    kubernetesProvider: &arm64
+      scheme: *nodeScheme
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: arm64}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-a, labels: {kubernetes.io/arch: arm64, node-restriction.kubernetes.io/l8s-host-kind: gpu}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-b, labels: {kubernetes.io/arch: amd64}}
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: refuses a kokoro engine on an arm64 host, since Lemonade runs Kokoro on x86-64 only
+    set:
+      models: [kokoro-v1]
+      engines:
+        - {name: speech, model: kokoro-v1, tags: []}
+    kubernetesProvider: *arm64
+    asserts:
+      - failedTemplate:
+          errorPattern: "engine speech would run on host host-a, which is arm64, .*kokoro.* x86-64"
+
+  - it: refuses a whisper.cpp engine on an arm64 GPU host, since Lemonade's Linux builds of it are x86-64 only
+    set:
+      models: [Whisper-Tiny]
+      engines:
+        - {name: transcriptions, model: Whisper-Tiny, tags: [], hostKind: gpu}
+    kubernetesProvider: *arm64
+    asserts:
+      - failedTemplate:
+          errorPattern: "engine transcriptions would run on host host-a, which is arm64, but Lemonade's Linux builds of whispercpp are x86-64 only"
+
+  - it: refuses a stable-diffusion.cpp engine on an arm64 CPU host, since Lemonade's Linux builds of it are x86-64 only
+    set:
+      models: [SD-Turbo]
+      engines:
+        - {name: images, model: SD-Turbo, tags: [], hostKind: cpu}
+    kubernetesProvider:
+      scheme: *nodeScheme
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: arm64}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-b, labels: {kubernetes.io/arch: arm64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "engine images would run on host host-b, which is arm64, but Lemonade's Linux builds of sd-cpp are x86-64 only"
+
+  - it: refuses to place hosts while the cluster's ModelDeployment definition predates hostKind, which the API server would drop
+    kubernetesProvider:
+      scheme: &nodeCustomResourceDefinitionScheme
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+        "apiextensions.k8s.io/v1/CustomResourceDefinition":
+          gvr: {group: apiextensions.k8s.io, version: v1, resource: customresourcedefinitions}
+          namespaced: false
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata: {name: modeldeployments.l8s.lemonade-server.ai}
+          spec:
+            versions:
+              - name: v1alpha1
+                schema:
+                  openAPIV3Schema:
+                    properties:
+                      spec:
+                        properties:
+                          node: {type: string}
+                          trustedFor: {type: array}
+    asserts:
+      - failedTemplate:
+          errorPattern: "this cluster's ModelDeployment CRD predates hostKinds"
+
+  - it: places hosts once the cluster's ModelDeployment definition has hostKind
+    kubernetesProvider:
+      scheme: *nodeCustomResourceDefinitionScheme
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: apiextensions.k8s.io/v1
+          kind: CustomResourceDefinition
+          metadata: {name: modeldeployments.l8s.lemonade-server.ai}
+          spec:
+            versions:
+              - name: v1alpha1
+                schema:
+                  openAPIV3Schema:
+                    properties:
+                      spec:
+                        properties:
+                          node: {type: string}
+                          hostKind: {type: string}
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: refuses engines past a host kind's GPU memory, naming the host, and checks each host apart
+    set:
+      hostKinds:
+        big: {backend: vulkan, devices: {amd.com/gpu: 1}, deviceGroups: [992], gpuMemoryMiB: 64042}
+        cpu: {backend: cpu, devices: null, gpuMemoryMiB: 1}
+        small: {backend: vulkan, devices: {amd.com/gpu: 1}, deviceGroups: [993], gpuMemoryMiB: 9431}
+    kubernetesProvider:
+      scheme: *nodeScheme
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata:
+            name: host-a
+            labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: big, node-restriction.kubernetes.io/l8s-tag-finance: "true"}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-b, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
+        - apiVersion: v1
+          kind: Node
+          metadata:
+            name: host-c
+            labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: small, node-restriction.kubernetes.io/l8s-tag-finance: "true"}
+    asserts:
+      - failedTemplate:
+          errorPattern: "host host-c take 9432 MiB .* gpuMemoryMiB, 9431: qwen 3693 MiB, gemma 5739 MiB,"
+
+  - it: ignores the top-level gpuMemoryMiB with hostKinds, as l8s install sets it again on a GPU host, checking each kind's own
+    set:
+      gpuMemoryMiB: 1
+      hostKinds:
+        gpu: {devices: {amd.com/gpu: 1}, deviceGroups: [992], gpuMemoryMiB: 9431}
+    kubernetesProvider:
+      scheme: *nodeScheme
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata:
+            name: host-a
+            labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: gpu, node-restriction.kubernetes.io/l8s-tag-finance: "true"}
+    asserts:
+      - failedTemplate:
+          errorPattern: "the engines on host host-a take 9432 MiB of GPU memory, more than its gpuMemoryMiB, 9431:"
+
+  - it: installs hosts beside a top-level gpuMemoryMiB, which a rerun of l8s install on a GPU host sets
+    set:
+      gpuMemoryMiB: 1
+    kubernetesProvider: *nodes
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: refuses ROCm builds before Secret l8s-registry-tls holds the registry's CA, which a builder gets alone
+    set:
+      hostKinds:
+        w7900: {backend: rocm, family: gfx1100, devices: {amd.com/gpu: 1}, deviceGroups: [44]}
+    kubernetesProvider:
+      scheme:
+        "v1/Node":
+          gvr: {version: v1, resource: nodes}
+          namespaced: false
+        "apps/v1/Deployment":
+          gvr: {group: apps, version: v1, resource: deployments}
+          namespaced: true
+      objects:
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata: {name: coredns, namespace: kube-system}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-c, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: w7900}}
+    asserts:
+      - failedTemplate:
+          errorPattern: "host host-c's ROCm build Job checks the registry's certificate against ca.crt in Secret l8s-registry-tls, which a builder gets alone, apart from zot's key, but it isn't there"
+
+  - it: tells a CPU host's user to keep an engine off the CPU hosts when its model isn't sized for the CPU
+    kubernetesProvider:
+      scheme: *nodeScheme
+      objects:
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: server-a, labels: {kubernetes.io/arch: amd64}}
+        - apiVersion: v1
+          kind: Node
+          metadata: {name: host-a, labels: {kubernetes.io/arch: amd64, node-restriction.kubernetes.io/l8s-host-kind: cpu}}
+    set:
+      models: [Qwen3-8B-GGUF]
+      engines:
+        - {name: qwen, model: Qwen3-8B-GGUF, tags: [], ctxSize: 4096}
+    asserts:
+      - failedTemplate:
+          errorPattern: "model Qwen3-8B-GGUF needs kvCacheMiBPerSlot: on the CPU, Lemonade's memory request holds engine qwen's fixed KV cache per slot\\. Name a model that l8s models catalog sizes under ON THE CPU, give engine qwen a GPU kind's hostKind, so kind cpu's hosts don't serve it, set"

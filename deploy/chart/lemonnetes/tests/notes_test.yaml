@@ -1,0 +1,163 @@
+suite: the next steps Helm prints
+templates:
+  - NOTES.txt
+release:
+  name: team-ai
+  namespace: ai
+set:
+  service.port: 13310
+  gateway.image: l8s-gateway:test
+tests:
+  - it: names this release, its namespace, its port, and its Secret, without the gateway
+    set:
+      gateway.enabled: false
+    asserts:
+      - matchRegexRaw:
+          pattern: "kubectl -n ai rollout status deploy/team-ai\n"
+      - matchRegexRaw:
+          pattern: "kubectl -n ai port-forward svc/team-ai 13310 "
+      - matchRegexRaw:
+          pattern: "OPENAI_BASE_URL=http://localhost:13310/v1\n"
+      - matchRegexRaw:
+          pattern: "kubectl -n ai get secret team-ai-api-key -o "
+      - notMatchRegexRaw:
+          pattern: "lemonade load"
+      # asks for models when none are declared, without the gateway
+      - matchRegexRaw:
+          pattern: "Lemonade serves only declared models: declare some, then upgrade\\."
+      # links the playbook's steps without the gateway after a blank line
+      - matchRegexRaw:
+          pattern: "\n\nThe port-forward ends with the pod, such as at an upgrade; start it again then\\. Every other step:\nhttps://github\\.com/lemonade-sdk/lemonnetes/blob/v[^/]+/docs/playbooks/lemonade-on-kubernetes\\.md#run-it-without-the-gateway\n?$"
+
+  - it: reads the key from a Secret of your own, without the gateway
+    set:
+      gateway.enabled: false
+      apiKey.existingSecret: team-keys
+    asserts:
+      - matchRegexRaw:
+          pattern: "get secret team-keys -o "
+
+  - it: asks for models when none are declared, with the gateway
+    asserts:
+      - matchRegexRaw:
+          pattern: "Lemonade serves only declared models: declare some, then upgrade\\."
+
+  - it: asks for no models once one is declared
+    set:
+      models: [Qwen3-0.6B-GGUF]
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "declare some"
+
+  - it: names this release and its namespace for l8s's status, user, key, and env
+    asserts:
+      - matchRegexRaw:
+          pattern: "a member of the group leaves that line out"
+      - matchRegexRaw:
+          pattern: "  l8s -n ai --release team-ai status\n"
+      - matchRegexRaw:
+          pattern: "  l8s -n ai --release team-ai user add alice\n"
+      - matchRegexRaw:
+          pattern: "  export L8S_AS=\\$USER L8S_AS_GROUPS=l8s:operators  # as a cluster admin\n  l8s -n ai --release team-ai key create --user alice\n"
+      - matchRegexRaw:
+          pattern: "  eval \"\\$\\(l8s -n ai --release team-ai env\\)\"\n"
+      - notMatchRegexRaw:
+          pattern: "port-forward"
+
+  - it: leaves out the release named lemonade, l8s's default
+    release:
+      name: lemonade
+    asserts:
+      - matchRegexRaw:
+          pattern: "  l8s -n ai status\n"
+
+  - it: leaves out the namespace lemonade, l8s's default
+    release:
+      name: lemonade
+      namespace: lemonade
+    asserts:
+      - matchRegexRaw:
+          pattern: "  l8s status\n"
+      - notMatchRegexRaw:
+          pattern: "lemonade load"
+
+  - it: says when to upgrade for a new certificate without cert-manager
+    asserts:
+      - matchRegexRaw:
+          pattern: "own certificate lasts 825 days: upgrade between its days 795 and 825, then give apps the new one\\."
+
+  - it: says when to upgrade for a new certificate when told to use the chart's, even with cert-manager
+    capabilities:
+      apiVersions:
+        - cert-manager.io/v1
+    set:
+      tls.source: chart
+    asserts:
+      - matchRegexRaw:
+          pattern: "own certificate lasts 825 days"
+
+  - it: says nothing of the certificate's lifetime with cert-manager, which renews it
+    capabilities:
+      apiVersions:
+        - cert-manager.io/v1
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "825"
+
+  - it: says nothing of the certificate's lifetime with a TLS Secret of your own
+    set:
+      tls.existingSecret: team-cert
+    asserts:
+      - notMatchRegexRaw:
+          pattern: "825"
+
+  - it: links the playbook after a blank line, with the gateway
+    asserts:
+      - matchRegexRaw:
+          pattern: "\n\nTags, certificates, models, and every other step: https://github\\.com/lemonade-sdk/lemonnetes/blob/v[^/]+/docs/playbooks/lemonade-on-kubernetes\\.md\n?$"
+
+  - it: with several hosts, says to delete each mirror of a host's static pod from before the no-node-pods policy
+    set:
+      node: server-a
+      hostKinds: {cpu: {backend: cpu, devices: null}}
+      registry: {address: server-a:30050, clients: [192.0.2.0/24]}
+      zot.enabled: true
+    kubernetesProvider:
+      scheme:
+        "v1/Pod":
+          gvr: {version: v1, resource: pods}
+          namespaced: true
+        "v1/Namespace":
+          gvr: {version: v1, resource: namespaces}
+          namespaced: false
+      objects:
+        - apiVersion: v1
+          kind: Namespace
+          metadata: {name: coder, labels: {l8s.lemonade-server.ai/on-server: "true"}}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: probe-host-b
+            namespace: ai
+            annotations: {kubernetes.io/config.mirror: abc}
+          spec: {nodeName: host-b}
+        - apiVersion: v1
+          kind: Pod
+          metadata:
+            name: probe-host-a
+            namespace: coder
+            annotations: {kubernetes.io/config.mirror: def}
+          spec: {nodeName: host-a}
+        - apiVersion: v1
+          kind: Pod
+          metadata: {name: team-ai-gateway-x, namespace: ai}
+          spec: {nodeName: server-a}
+    asserts:
+      - matchRegexRaw:
+          pattern: "Delete each now; the policy keeps its kubelet from creating it again:\n  kubectl -n ai delete pod probe-host-b\n  kubectl -n coder delete pod probe-host-a\n"
+      - notMatchRegexRaw:
+          pattern: "team-ai-gateway-x"
+  - it: shows helm test, and the key's Secret it reads, with the gateway
+    asserts:
+      - matchRegexRaw:
+          pattern: "key create --user alice --expires 1h --secret ai/team-ai-test-key\n  helm test team-ai -n ai --logs\n"

@@ -1,68 +1,125 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/wordmark.dark.svg">
-    <img alt="lemon8s" src="docs/assets/brand/wordmark.light.svg" width="440">
+    <img alt="Lemonnetes" src="docs/assets/brand/wordmark.light.svg" width="440">
   </picture>
 </h1>
 
 <h3 align="center">Refreshingly orchestrated local AI</h3>
 
-Goal: one private AI endpoint for your team, with the easy deployment of Lemonade and the controls and scale of Kubernetes.
+<p align="center">
+  <a href="https://discord.gg/Gw8EJc8fXw"><img alt="Discord" src="https://img.shields.io/badge/Discord-7289DA?logo=discord&logoColor=white"></a>
+  <a href="https://github.com/lemonade-sdk/lemonnetes/releases"><img alt="Release" src="https://img.shields.io/github/v/release/lemonade-sdk/lemonnetes?include_prereleases"></a>
+  <a href="https://github.com/lemonade-sdk/lemonnetes/actions/workflows/check.yml"><img alt="Check" src="https://github.com/lemonade-sdk/lemonnetes/actions/workflows/check.yml/badge.svg?branch=main&event=push"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/lemonade-sdk/lemonnetes"><img alt="OpenSSF Scorecard" src="https://api.scorecard.dev/projects/github.com/lemonade-sdk/lemonnetes/badge"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/github/license/lemonade-sdk/lemonnetes"></a>
+</p>
+
+<h3 align="center">
+  <a href="docs/playbooks/quickstart.md">Get started</a> |
+  <a href="docs/playbooks/lemonade-on-kubernetes.md">Documentation</a> |
+  <a href="docs/playbooks/blueprints/README.md">Blueprints</a> |
+  <a href="https://discord.gg/Gw8EJc8fXw">Discord</a>
+</h3>
+
+Lemonade turns one computer into an AI server for you. Lemonnetes turns your computers into one private AI service for everyone.
+
+- **Deciding for a team?** Chat and coding assistants on computers you own, with no cloud model. Each person gets a key you can turn off, and you start with one machine and add more as you grow. [What it protects](docs/security.md)
+- **New to this?** Have a Linux PC with an AMD GPU, like a Strix Halo? Share its AI with your team, class, or household, and watch it work on a dashboard. [Quickstart](docs/playbooks/quickstart.md)
+- **Using Lemonade?** The Lemonade you know, for many people and machines: a key per person, one URL for several computers, and agents in hardened workspaces. [How it compares](docs/compare.md)
+- **Know Kubernetes?** A Helm chart and a Rust gateway for multi-tenant LLM serving on AMD GPUs: OpenAI and Anthropic APIs, routing by each key's label, MCP tools, and Prometheus metrics, on K3s or Kubernetes 1.36+ with NetworkPolicy. [How it works](docs/design.md)
 
 > [!WARNING]
-> lemon8s is an experimental prototype. Expect breaking changes, and don't rely on lemon8s.
+> 🍋 **Fresh-squeezed prototype.** Lemonnetes is great for homelabs and experiments, but it isn't ready for production yet. Releases may change things; each release's notes say how to upgrade.
 
-Today lemon8s runs [Lemonade](https://github.com/lemonade-sdk/lemonade)'s server on Kubernetes, on one host. People and their AI agents connect with any OpenAI-compatible app and an API key. It's tested with [K3s](https://k3s.io), a lightweight Kubernetes, on a Strix Halo (Ryzen AI Max+ 395), with Lemonade's Vulkan, ROCm, and CPU backends, and with its NPU through FastFlowLM.
+<!-- The demo GIF goes here. -->
 
-Planned: each conversation tagged with the kinds of data it may hold, so that only people cleared for those tags can open it; and more hosts behind the same URL.
+## What's in it
 
-## Try it
+- **A Helm chart** that runs Lemonade on K3s or another Kubernetes 1.36+, one pod per computer.
+- **A gateway** that checks each person's key, and sends each request only to engines of that key's label.
+- **The `l8s` CLI**, which installs K3s and the chart, joins computers, and issues keys.
+- **Optional:** shared MCP tools, Coder workspaces for agents, a Prometheus and Perses dashboard, and 12 blueprints.
 
-The chart should run on any Kubernetes with a default storage class and, to use a GPU, its vendor's device plugin. These steps use K3s on Linux with an AMD GPU. lemon8s uses port 13308, so a Lemonade already running on the host can keep its 13305. The two then share the GPU's memory, so each has less room for models.
+## How it works
 
-1. Install K3s without its bundled ingress and load balancer, which lemon8s doesn't use, then [Helm](https://helm.sh/docs/intro/install/) and AMD's GPU device plugin:
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture.dark.svg">
+  <img alt="alice's apps, with a key for research, and bob's browser, through Open WebUI and a Coder workspace holding a public key, reach the gateway on the K3s server. The gateway sends MCP calls to the tools and each request only to Lemonade engines of its key's exact label: the server's research and public engines, or host-2's public engine. Prometheus and Perses chart every host and the gateway." src="docs/assets/architecture.light.svg" width="720">
+</picture>
 
-   ```bash
-   curl -sfL https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2+k3s1/install.sh |
-     INSTALL_K3S_VERSION=v1.37.2+k3s1 INSTALL_K3S_EXEC="--disable=traefik --disable=servicelb" sh -
-   (umask 077 && mkdir -p ~/.kube && sudo k3s kubectl config view --raw > ~/.kube/k3s.yaml)
-   export KUBECONFIG=~/.kube/k3s.yaml
-   helm install amd-gpu amd-gpu --repo https://rocm.github.io/k8s-device-plugin --version 0.22.0 \
-     --namespace kube-system --set dp.image.tag=1.31.0.9@sha256:26212c665aab415019cfca7a7f1a5c495a306c1e1e03c88f67dfcfda8e81b6e5
-   ```
+## Built on
 
-2. Install lemon8s, letting its pod open the GPU through the host's render group, and wait for it:
+<p align="center">
+  <b>Runs on</b>
+  <br>
+  <a href="https://rocm.docs.amd.com"><img alt="AMD GPUs" src="https://img.shields.io/badge/AMD-GPUs-ED1C24?logo=amd&logoColor=white"></a>
+  <a href="https://k3s.io"><img alt="K3s" src="https://img.shields.io/badge/K3s-cluster-FFC61C?logo=k3s&logoColor=black"></a>
+  <a href="https://kubernetes.io"><img alt="Kubernetes" src="https://img.shields.io/badge/Kubernetes-1.36%2B-326CE5?logo=kubernetes&logoColor=white"></a>
+  <a href="https://helm.sh"><img alt="Helm" src="https://img.shields.io/badge/Helm-chart-0F1689?logo=helm&logoColor=white"></a>
+  <a href="https://www.debian.org"><img alt="Debian" src="https://img.shields.io/badge/Debian-slim_image-A81D33?logo=debian&logoColor=white"></a>
+</p>
 
-   ```bash
-   git clone https://github.com/lemonade-sdk/lemon8s && cd lemon8s
-   kubectl create namespace lemonade
-   kubectl label namespace lemonade pod-security.kubernetes.io/enforce=restricted
-   helm install lemonade deploy/chart/lemon8s --namespace lemonade \
-     --set "deviceGroups={$(getent group render | cut -d: -f3)}"
-   kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
-   ```
+<p align="center">
+  <b>Inside</b>
+  <br>
+  <a href="https://github.com/lemonade-sdk/lemonade"><img alt="Lemonade" src="https://img.shields.io/badge/Lemonade-engines-FFD43B"></a>
+  <a href="https://github.com/ggml-org/llama.cpp"><img alt="llama.cpp" src="https://img.shields.io/badge/llama.cpp-engine-555555"></a>
+  <a href="https://github.com/vllm-project/vllm"><img alt="vLLM" src="https://img.shields.io/badge/vLLM-engine-30A2FF?logo=vllm&logoColor=white"></a>
+  <a href="https://github.com/ggml-org/whisper.cpp"><img alt="whisper.cpp" src="https://img.shields.io/badge/whisper.cpp-speech-555555"></a>
+  <a href="https://www.rust-lang.org"><img alt="Rust" src="https://img.shields.io/badge/Rust-gateway_and_CLI-000000?logo=rust&logoColor=white"></a>
+  <a href="https://agentgateway.dev"><img alt="agentgateway" src="https://img.shields.io/badge/agentgateway-MCP-555555"></a>
+  <a href="https://www.envoyproxy.io"><img alt="Envoy" src="https://img.shields.io/badge/Envoy-proxy-AC6199?logo=envoyproxy&logoColor=white"></a>
+  <a href="https://prometheus.io"><img alt="Prometheus" src="https://img.shields.io/badge/Prometheus-metrics-E6522C?logo=prometheus&logoColor=white"></a>
+  <a href="https://perses.dev"><img alt="Perses" src="https://img.shields.io/badge/Perses-dashboard-555555"></a>
+  <a href="https://www.sigstore.dev"><img alt="Sigstore" src="https://img.shields.io/badge/Sigstore-provenance-555555"></a>
+</p>
 
-   If it doesn't become ready, `kubectl -n lemonade describe pod` says why, and `kubectl -n lemonade logs deploy/lemonade` shows Lemonade's log.
+## Works with
 
-3. Load a model, and connect an app:
+<p align="center">
+  <a href="docs/playbooks/connect-apps.md#open-webui" title="Open WebUI"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/open-webui/logo.png" alt="Open WebUI" width="60"></a>&nbsp;&nbsp;
+  <a href="docs/playbooks/blueprints/chat.md#what-librechat-needs" title="LibreChat"><img src="https://raw.githubusercontent.com/danny-avila/LibreChat/b3701195f68d16235f869d5ad83e0fd2b5adffb7/client/public/assets/logo.svg" alt="LibreChat" width="60"></a>&nbsp;&nbsp;
+  <a href="docs/playbooks/agents-with-coder.md#open-claude-code" title="Claude Code"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/claude-code/logo.png" alt="Claude Code" width="60"></a>&nbsp;&nbsp;
+  <a href="docs/playbooks/agents-with-coder.md" title="Coder"><img src="https://raw.githubusercontent.com/coder/coder/09ef654097039b8e9fff74a8d310d280c1899822/site/static/apple-touch-icon.png" alt="Coder" width="60"></a>&nbsp;&nbsp;
+  <a href="docs/playbooks/connect-apps.md#continue" title="Continue"><img src="https://raw.githubusercontent.com/continuedev/continue/5522c6f44ca0ac3528b37244818fbfa39b5af470/extensions/vscode/media/icon.png" alt="Continue" width="60"></a>&nbsp;&nbsp;
+  <a href="docs/playbooks/connect-apps.md#n8n" title="n8n"><img src="https://raw.githubusercontent.com/lemonade-sdk/marketplace/main/apps/n8n/logo.png" alt="n8n" width="60"></a>&nbsp;&nbsp;
+  <a href="docs/playbooks/blueprints/autogen-studio.md" title="AutoGen Studio"><img src="https://raw.githubusercontent.com/microsoft/autogen/8390985108cb1e3881f5f7297765758d8ad2540c/python/docs/src/_static/images/logo/logo.svg" alt="AutoGen Studio" width="60"></a>
+</p>
 
-   ```bash
-   kubectl -n lemonade exec deploy/lemonade -- lemonade load Qwen3-4B-Instruct-2507-GGUF
-   kubectl -n lemonade port-forward svc/lemonade 13308 >/dev/null &
-   export OPENAI_BASE_URL=http://localhost:13308/v1
-   export OPENAI_API_KEY=$(kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}' | base64 -d)
-   curl "$OPENAI_BASE_URL/chat/completions" -H "Authorization: Bearer $OPENAI_API_KEY" -H "Content-Type: application/json" \
-     -d '{"model": "Qwen3-4B-Instruct-2507-GGUF", "messages": [{"role": "user", "content": "Hello"}]}'
-   ```
+Other apps work too, with a key, through OpenAI's and Anthropic's APIs ([which routes](docs/playbooks/models.md#what-lemonade-features-work-and-how-to-set-them)).
 
-   The OpenAI SDKs read these variables, and other apps take the same URL, key, and model name in their settings.
+## Getting started
 
-The [Run Lemonade on Kubernetes](docs/playbooks/lemonade-on-kubernetes.md) playbook compares this with Lemonade on its own and covers changing settings, using the NPU, reaching it from another computer, issuing new keys, uninstalling, troubleshooting, and common questions.
+1. **Install** on [Linux](docs/playbooks/quickstart.md#on-linux) · [Windows](docs/playbooks/quickstart.md#on-windows) · [your own cluster](docs/playbooks/other-distributions.md)
+2. **Add models** from the catalog: `l8s models catalog`, then `l8s models add Qwen3-0.6B-GGUF`
+3. **Give alice a key, and say hello:** `l8s user add alice`, `l8s key create --user alice`, which saves it, then `l8s chat "Hello"`
+4. **Connect apps:** `eval "$(l8s env)"`, or in PowerShell, `l8s env | Invoke-Expression`, for apps on your computer ([Say hello](docs/playbooks/quickstart.md#2-say-hello)), or `l8s connect` for apps in the cluster
+5. **Grow:** `l8s node add host-2` on the first computer, then run the `l8s join` command it prints on the new host ([how](docs/playbooks/several-hosts.md#set-up-the-hosts))
+
+The [Quickstart](docs/playbooks/quickstart.md) walks through each step, with what you should see.
+
+## Supported platforms
+
+| Host | Engines |
+| --- | --- |
+| ![Linux x86-64](https://img.shields.io/badge/Linux-x86--64-FCC624?logo=linux&logoColor=black) | An AMD GPU, with Vulkan or ROCm, or the CPU |
+| ![Linux Arm64](https://img.shields.io/badge/Linux-Arm64-FCC624?logo=linux&logoColor=black) | The CPU, for `llamacpp` models |
+| ![Windows 11](https://img.shields.io/badge/Windows-11-0078D6) | The CPU, in Rancher Desktop, on x64 |
+| ![macOS](https://img.shields.io/badge/macOS-CLI_only-999999?logo=apple&logoColor=white) | None: the CLI manages a cluster elsewhere |
+
+[How it works](docs/design.md) · [How it compares](docs/compare.md) · [Roadmap](ROADMAP.md) · [Security](docs/security.md)
 
 ## Contributing
 
-Questions and ideas are welcome in an issue or on [Lemonade's Discord](https://discord.gg/5xXzkMu8Zk). See [CONTRIBUTING.md](.github/CONTRIBUTING.md), report vulnerabilities as [SECURITY.md](.github/SECURITY.md) describes, and follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md).
+Bring questions and ideas to an issue or to the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw). [Issues labeled `good first issue`](https://github.com/lemonade-sdk/lemonnetes/labels/good%20first%20issue) need no GPU. [CONTRIBUTING.md](.github/CONTRIBUTING.md) shows how to [run it from a clone](.github/CONTRIBUTING.md#run-it-from-a-clone). Report vulnerabilities as [SECURITY.md](.github/SECURITY.md) says, and follow the [Code of Conduct](.github/CODE_OF_CONDUCT.md). [GOVERNANCE.md](.github/GOVERNANCE.md) says who maintains Lemonnetes and how decisions are made.
 
 ## License
 
-lemon8s is an open-source project, licensed under the [Apache License 2.0](LICENSE).
+Lemonnetes is licensed under the [Apache License 2.0](LICENSE). [THIRD-PARTY.md](THIRD-PARTY.md) lists the third-party code in what each release publishes, and the licenses of the models its catalog and docs name.
+
+<p align="center">
+  <img alt="Capt. Lemon, the Lemonnetes captain, waving and steering a ship's wheel" title="Capt. Lemon" src="docs/assets/brand/mascot.svg" width="120">
+  <br>
+  <sub>Made with ❤️ for the open source community.</sub>
+</p>

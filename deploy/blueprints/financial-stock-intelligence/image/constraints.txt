@@ -1,0 +1,3 @@
+# Versions past the chart's pins that fix a HIGH or CRITICAL vulnerability, by Trivy.
+langgraph-sdk>=0.4.4
+pillow>=13.0.0

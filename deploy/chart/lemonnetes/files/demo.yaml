@@ -1,0 +1,17 @@
+# Each item: a panel of files/dashboard.yaml, which the chart copies in, then its x, y, width, and height.
+kind: Dashboard
+metadata:
+  name: demo
+  project: lemonnetes
+spec:
+  display:
+    name: Lemonnetes demo
+  duration: "10m"
+  refreshInterval: "5s"
+  layouts:
+    - kind: Grid
+      spec:
+        items:
+          - [requests, 0, 0, 10, 7]
+          - [engine-requests, 10, 0, 7, 7]
+          - [gpu-busy, 17, 0, 7, 7]

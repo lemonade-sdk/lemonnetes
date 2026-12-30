@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 252" width="240" height="252" role="img" aria-labelledby="t">
+  <title id="t">Capt. Lemon, the Lemonnetes captain, waving and steering a ship's wheel</title>
+  <path d="M120 25 V15" stroke="#3F7F2B" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M121 21 C128 6 146 0 161 4 C155 18 138 26 121 21 Z" fill="#5AA43F" stroke="#3F7F2B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M124 20 Q141 12 157 6" fill="none" stroke="#3F7F2B" stroke-width="1.6" stroke-linecap="round"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M168 120 Q198 126 190 146 M68 112 Q44 102 34 76" stroke="#B07A12" stroke-width="10"/>
+    <path d="M168 120 Q198 126 190 146 M68 112 Q44 102 34 76" stroke="#FFD43B" stroke-width="6"/>
+  </g>
+  <path d="M110 34 Q120 15 130 34 Z" fill="#FFD43B" stroke="#B07A12" stroke-width="2.5" stroke-linejoin="round"/>
+  <ellipse cx="120" cy="100" rx="62" ry="72" fill="#FFD43B" stroke="#B07A12" stroke-width="2.5"/>
+  <ellipse cx="94" cy="58" rx="17" ry="9" transform="rotate(-32 94 58)" fill="#FFF3C4"/>
+  <g fill="#F2B51E">
+    <circle cx="152" cy="56" r="1.6"/><circle cx="160" cy="70" r="1.4"/><circle cx="146" cy="44" r="1.2"/>
+    <circle cx="78" cy="124" r="1.5"/><circle cx="70" cy="110" r="1.2"/><circle cx="166" cy="124" r="1.4"/>
+  </g>
+  <g fill="#1F2328">
+    <ellipse cx="101" cy="88" rx="7" ry="9.5"/><ellipse cx="139" cy="88" rx="7" ry="9.5"/>
+  </g>
+  <g fill="#FFFFFF">
+    <circle cx="103.5" cy="84.5" r="2.8"/><circle cx="141.5" cy="84.5" r="2.8"/>
+    <circle cx="99" cy="92.5" r="1.2"/><circle cx="137" cy="92.5" r="1.2"/>
+  </g>
+  <g fill="#F7A957">
+    <ellipse cx="85" cy="106" rx="9" ry="5.5"/><ellipse cx="155" cy="106" rx="9" ry="5.5"/>
+  </g>
+  <path d="M109 104 Q120 116 131 104" fill="none" stroke="#1F2328" stroke-width="3.2" stroke-linecap="round"/>
+  <g transform="translate(160 176) rotate(12) scale(1.111) translate(-64 -64)">
+    <g fill="#326CE5">
+      <path d="M61.5 27 V21 C61.5 19 59.5 18 59.5 13.5 A4.5 4.5 0 0 1 68.5 13.5 C68.5 18 66.5 19 66.5 21 V27 Z M66.5 101 V107 C66.5 109 68.5 110 68.5 114.5 A4.5 4.5 0 0 1 59.5 114.5 C59.5 110 61.5 109 61.5 107 V101 Z"/>
+      <path d="M61.5 27 V21 C61.5 19 59.5 18 59.5 13.5 A4.5 4.5 0 0 1 68.5 13.5 C68.5 18 66.5 19 66.5 21 V27 Z M66.5 101 V107 C66.5 109 68.5 110 68.5 114.5 A4.5 4.5 0 0 1 59.5 114.5 C59.5 110 61.5 109 61.5 107 V101 Z" transform="rotate(45 64 64)"/>
+      <path d="M61.5 27 V21 C61.5 19 59.5 18 59.5 13.5 A4.5 4.5 0 0 1 68.5 13.5 C68.5 18 66.5 19 66.5 21 V27 Z M66.5 101 V107 C66.5 109 68.5 110 68.5 114.5 A4.5 4.5 0 0 1 59.5 114.5 C59.5 110 61.5 109 61.5 107 V101 Z" transform="rotate(90 64 64)"/>
+      <path d="M61.5 27 V21 C61.5 19 59.5 18 59.5 13.5 A4.5 4.5 0 0 1 68.5 13.5 C68.5 18 66.5 19 66.5 21 V27 Z M66.5 101 V107 C66.5 109 68.5 110 68.5 114.5 A4.5 4.5 0 0 1 59.5 114.5 C59.5 110 61.5 109 61.5 107 V101 Z" transform="rotate(135 64 64)"/>
+    </g>
+    <circle cx="64" cy="64" r="36" fill="#FFF3C4" stroke="#326CE5" stroke-width="7.8"/>
+    <circle cx="64" cy="64" r="28" fill="#FFD43B"/>
+    <path d="M64 35.5 V92.5 M35.5 64 H92.5 M43.85 43.85 L84.15 84.15 M84.15 43.85 L43.85 84.15" stroke="#FFF3C4" stroke-width="3.4" stroke-linecap="round"/>
+    <circle cx="64" cy="64" r="5.5" fill="#FFF3C4"/>
+  </g>
+  <g fill="#FFD43B" stroke="#B07A12" stroke-width="2.2">
+    <circle cx="190" cy="147" r="7.5"/><circle cx="33" cy="73" r="7.5"/>
+  </g>
+</svg>

@@ -1,0 +1,18 @@
+FROM docker.io/library/debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+# Packages come from one moment of Debian's snapshot archive, so a rebuild installs the same versions.
+RUN sed -i -E 's|^URIs: http://deb.debian.org/(debian(-security)?)$|URIs: http://snapshot.debian.org/archive/\1/20261216T000000Z|' \
+      /etc/apt/sources.list.d/debian.sources \
+  && echo 'Acquire::Check-Valid-Until "false"; Acquire::Retries "5";' > /etc/apt/apt.conf.d/snapshot
+# apt's lists in a cache, and the logs and ldconfig cache an install writes in tmpfs, so a rebuild matches byte for byte.
+RUN --mount=type=cache,target=/var/lib/apt/lists,sharing=locked --mount=type=tmpfs,target=/var/log \
+    --mount=type=tmpfs,target=/var/cache/ldconfig \
+    apt-get update \
+  && apt-get upgrade -y \
+  && apt-get install -y --no-install-recommends ca-certificates curl jq
+RUN useradd --uid 1000 --user-group --create-home --shell /bin/bash coder
+# The template's init container copies its mode's file from here, and the shell's startup files from /etc/skel, as the
+# Claude Code image ships them.
+RUN mkdir /etc/claude-code && echo '{}' | tee /etc/claude-code/ask.json > /etc/claude-code/agentic.json \
+  && echo '. "$HOME/.profile"' > /etc/skel/.bash_profile
+USER 1000:1000
+WORKDIR /home/coder

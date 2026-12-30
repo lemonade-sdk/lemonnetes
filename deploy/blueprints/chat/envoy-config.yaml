@@ -1,0 +1,60 @@
+static_resources:
+  listeners:
+    - name: https
+      address:
+        socket_address: {address: 0.0.0.0, port_value: 8443}
+      filter_chains:
+        - transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              common_tls_context:
+                alpn_protocols: [h2, http/1.1]
+                tls_certificates:
+                  - certificate_chain: {filename: /etc/envoy/tls/tls.crt}
+                    private_key: {filename: /etc/envoy/tls/tls.key}
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: https
+                server_header_transformation: PASS_THROUGH
+                use_remote_address: true
+                normalize_path: true
+                merge_slashes: true
+                route_config:
+                  virtual_hosts:
+                    - name: librechat
+                      domains: ["*"]
+                      routes:
+                        - match: {prefix: "/"}
+                          # Chats stream for as long as the model writes.
+                          route: {cluster: librechat, timeout: 0s}
+                      # A second policy beside LibreChat's own, whose img-src allows every https: URL.
+                      response_headers_to_add:
+                        - header:
+                            key: content-security-policy
+                            value: "img-src 'self' data: blob:; media-src 'self' data: blob:"
+                          append_action: APPEND_IF_EXISTS_OR_ADD
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+                      suppress_envoy_headers: true
+  clusters:
+    - name: librechat
+      connect_timeout: 5s
+      # A and AAAA together: asking AAAA first, the default, walks past the cluster to the host's search domains
+      # on every refresh, since the Service has no AAAA record.
+      cluster_type:
+        name: envoy.clusters.dns
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.clusters.dns.v3.DnsCluster
+          dns_lookup_family: ALL
+      load_assignment:
+        cluster_name: librechat
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: {address: librechat.chat.svc, port_value: 3080}

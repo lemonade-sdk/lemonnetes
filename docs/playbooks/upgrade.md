@@ -1,0 +1,72 @@
+# Upgrade from v0.1.0
+
+Bring a v0.1.0 install up to this release. Here's what changed, and what to do:
+
+- **Model names:** the catalog takes Lemonade's own names, and the chart refuses the old ones, so [rename them](#rename-the-models) first.
+- **vLLM models:** the chart refuses a `vllm` model without its checkpoint's `revision` and the SHA-256 of every file in its snapshot. Add them, as [Declare models](models.md#declare-models) says.
+- **Networks:** a new K3s cluster puts pods in 198.18.0.0/16 and Services in 198.19.0.0/17 ([why](../design.md#distributions-networkpolicy-and-windows)). A v0.1.0 cluster keeps 10.42.0.0/16 and 10.43.0.0/16, which K3s can't move, so `l8s install` without `--values` refuses it.
+- **Several hosts:** zot's default port moved from 30500 to 30050, and the chart refuses a release whose `registry.address` names 30500, since every host's `registries.yaml` pulls from it. Keep it in `upgrade.yaml`, as [Upgrade](several-hosts.md#upgrade) shows.
+- **GPU isolation:** where engines of more than one set of tags share a host with an amdgpu GPU, Lemonade's pod now starts only once amdgpu's `enforce_isolation` is 1 ([why](../security.md#threats)). Before upgrading, write `ACTION=="add|bind", SUBSYSTEM=="pci", DRIVER=="amdgpu", TEST=="enforce_isolation", TEST=="run_cleaner_shader", PROGRAM=="/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation", ATTR{enforce_isolation}="%c"` to `/etc/udev/rules.d/90-gpu-isolation.rules` on the host, and set it now with `for d in /sys/class/drm/card*/device; do [ -e "$d/run_cleaner_shader" ] && [ -e "$d/enforce_isolation" ] || continue; v=$(sed s/[0-3]/1/g "$d/enforce_isolation"); echo "$v" | sudo tee "$d/enforce_isolation"; done`.
+- **Slim image:** Lemonade's pods run Lemonnetes's slim image, except with a vLLM engine ([why](../design.md#lemonades-image)). To keep Lemonade's own, add `slim: false` to your upgrade's values.
+
+Then [upgrade in place](#upgrade-in-place), on Linux or Windows. Everything stays: Users, keys, the certificate apps trust, Open WebUI, Coder, and the models, and the cluster keeps its old networks.
+
+To move to the new networks instead, as when a computer on a VPN or Wi-Fi gets an address in 10.42.0.0/16 or 10.43.0.0/16 and loses its replies from the host, reinstall: `l8s uninstall` removes K3s with everything it stored, keys, models, and Open WebUI's chats included, then install as the [Quickstart](quickstart.md) does. People need new keys, and their apps the new certificate.
+
+## Rename the models
+
+With `KUBECONFIG` [pointed at the cluster](lemonade-on-kubernetes.md#point-kubectl-and-helm-at-the-cluster), print the install's values, in either shell:
+
+```bash
+helm -n lemonade get values lemonade
+```
+
+Write the renamed `models`, and each engine's renamed `model`, in a new file, `upgrade.yaml`. For the Quickstart's install:
+
+```yaml
+models: [Qwen3-4B-Instruct-2507-GGUF]
+```
+
+| v0.1.0 | This release |
+| --- | --- |
+| `Qwen3-0.6B` | `Qwen3-0.6B-GGUF` |
+| `Qwen3-4B-Instruct-2507` | `Qwen3-4B-Instruct-2507-GGUF` |
+| `Qwen3-30B-A3B-Instruct-2507` | `Qwen3-30B-A3B-Instruct-2507-GGUF` |
+| `Qwen3-Coder-30B-A3B-Instruct` | `Qwen3-Coder-30B-A3B-Instruct-GGUF` |
+| `Qwen3.6-35B-A3B` | `Qwen3.6-35B-A3B-GGUF` |
+| `gpt-oss-20b` | `gpt-oss-20b-mxfp4-GGUF` |
+| `gpt-oss-120b` | `gpt-oss-120b-mxfp-GGUF` |
+| `Gemma-3-4b-it` | `Gemma-3-4b-it-GGUF` |
+| `Llama-3.2-3B-Instruct` | `Llama-3.2-3B-Instruct-GGUF` |
+| `Phi-4-mini-instruct` | `Phi-4-mini-instruct-GGUF` |
+| `Qwen3-Embedding-0.6B` | `Qwen3-Embedding-0.6B-GGUF` |
+| `bge-reranker-v2-m3` | `bge-reranker-v2-m3-GGUF` |
+
+Rename them in each app's settings too. A model you declared with its own pins keeps its name.
+
+**Good to know:**
+
+- Lemonade keeps each renamed model's file, so it doesn't download again, except `Qwen3-30B-A3B-Instruct-2507-GGUF`, now Lemonade's Q4_0 file, 16,575 MiB.
+- On the CPU, the chart now requests each engine's measured memory, and refuses a model the catalog hasn't measured. A model you declared needs its sizes ([Size engines](models.md#size-engines)).
+
+## Upgrade in place
+
+In the folder with v0.1.0's `l8s`, download the new one over it, and upgrade with `upgrade.yaml`, keeping the install's other settings:
+
+```bash
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-linux-amd64 && chmod +x l8s
+./l8s install --values upgrade.yaml --allow-removal
+```
+
+```powershell
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-windows-amd64.exe
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\l8s" | Out-Null
+Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force
+.\l8s.exe install --values upgrade.yaml --allow-removal
+```
+
+On Windows, l8s now keeps its settings in `%LOCALAPPDATA%\l8s`, not `%APPDATA%\l8s`, so the `New-Item` and `Move-Item` lines move v0.1.0-alpha's there first.
+
+`--allow-removal` lets it remove the old names, and their engines, which its first step lists. It ends with `l8s: upgraded lemonade with the values given.` With a `backend` of `auto`, `rocm`, or `cuda`, Lemonade stops while the download Job installs the new engine builds; with `cpu` or `vulkan`, it serves until it restarts onto them.
+
+Afterwards, on Linux, `l8s install` without `--values` stops at the networks check: add `--no-k3s`, or move to the new networks. `l8s join` on a host with ufw on refuses too, since it opens only the new networks.

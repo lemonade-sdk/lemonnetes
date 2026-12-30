@@ -1,0 +1,299 @@
+# One Prometheus, its operator, node-exporter on every host, kube-state-metrics, and the
+# kubelets' cAdvisor, for Lemonnetes's dashboard alone.
+defaultRules:
+  create: false
+alertmanager:
+  enabled: false
+grafana:
+  enabled: false
+kubelet:
+  serviceMonitor:
+    # cAdvisor alone, for the CPU and memory of whole pods in Lemonnetes's namespaces, its tools'
+    # sandboxes', Coder's, its workspaces', and Open WebUI's.
+    kubelet: false
+    probes: false
+    cAdvisorInterval: 15s
+    cAdvisorMetricRelabelings:
+      - sourceLabels: [__name__]
+        regex: container_cpu_usage_seconds_total|container_memory_working_set_bytes
+        action: keep
+      # A pod's own cgroup, which holds all its containers, has no container or image.
+      - sourceLabels: [container, image, pod]
+        regex: ;;.+
+        action: keep
+      - sourceLabels: [namespace]
+        regex: lemonade|lemonade-sandboxes|monitoring|coder|agents|open-webui.*
+        action: keep
+      - sourceLabels: [id]
+        regex: .*pod([0-9a-f]{8})[_-]([0-9a-f]{4})[_-]([0-9a-f]{4})[_-]([0-9a-f]{4})[_-]([0-9a-f]{12})(\.slice)?
+        targetLabel: uid
+        replacement: $1-$2-$3-$4-$5
+      # Workspaces', sandboxes', and Open WebUI's pod names, and Open WebUI's namespaces, can name a
+      # person: each keeps only its UID, and its scope where its namespace tells it, before
+      # Prometheus stores it. A claimed sandbox's scope comes from the rules below.
+      - sourceLabels: [namespace]
+        regex: monitoring|coder
+        targetLabel: scope
+        replacement: system
+      - sourceLabels: [namespace]
+        regex: agents
+        targetLabel: scope
+        replacement: agents-supervised
+      - sourceLabels: [namespace]
+        regex: open-webui.*
+        targetLabel: scope
+        replacement: people
+      - sourceLabels: [namespace]
+        regex: agents|lemonade-sandboxes|open-webui.*
+        targetLabel: pod
+        replacement: ""
+      - sourceLabels: [namespace]
+        regex: open-webui.*
+        targetLabel: namespace
+        replacement: open-webui
+      - regex: __name__|namespace|pod|uid|scope|node
+        action: labelkeep
+kubeApiServer:
+  enabled: false
+kubeControllerManager:
+  enabled: false
+coreDns:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeProxy:
+  enabled: false
+prometheusOperator:
+  admissionWebhooks:
+    enabled: false
+  tls:
+    enabled: false
+  image:
+    sha: 7986c2afa118c9dea07d01c5e1a29555824582e92f6ee8607591d1a7178acf29
+  prometheusConfigReloader:
+    image:
+      sha: cc74ddedad4ab1c49446971f6d51302ad4303d8660a2018af925c7f62c114304
+prometheus:
+  serviceAccount:
+    createTokenSecret: false
+  # Scrapes the kubelets with Prometheus's own service account token, rather than a token Secret.
+  controlPlaneScrapeClass:
+    enabled: true
+  # Only Perses, and Prometheus scraping itself, reach Prometheus.
+  networkPolicy:
+    enabled: true
+    egress:
+      - {}
+    ingress:
+      - from:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: perses
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: prometheus
+        ports:
+          - port: 9090
+          - port: 8080
+  prometheusSpec:
+    image:
+      sha: 9764044e09eb2c9e1abdb12d0f0188d4efb7384b0262d3c080f0fc59045c89ba
+    scrapeInterval: 15s
+    retention: 7d
+    # On the node's own disk, which the pod's emptyDir shares; the oldest data goes first past it.
+    retentionSize: 2GB
+prometheus-node-exporter:
+  # CPU and memory, each AMD GPU's busy % and memory, and the sensors' temperatures and power, from
+  # the host's /proc and /sys alone.
+  image:
+    digest: sha256:dbc46b5381ae47c5634a6ad16d7b4862191979b0ba4f4cfbdee85e5aa2fcd1e3
+  hostNetwork: false
+  hostPID: false
+  hostRootFsMount:
+    enabled: false
+  extraArgs:
+    - --collector.disable-defaults
+    - --collector.cpu
+    - --collector.meminfo
+    - --collector.drm
+    - --collector.hwmon
+  networkPolicy:
+    enabled: true
+    ingress:
+      - from:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: prometheus
+        ports:
+          - port: 9100
+  prometheus:
+    monitor:
+      relabelings:
+        - sourceLabels: [__meta_kubernetes_pod_node_name]
+          targetLabel: instance
+kube-state-metrics:
+  # Nodes, and the pods, Jobs, Models, and ModelDeployments of Lemonnetes's namespace and this
+  # one: no other namespace's, whose pod names, such as a workspace's, can name a person.
+  image:
+    sha: sha256:42cfe3723a5f058171c627537fb57a3ea0f26e4380fa18555a95cb1a1b4cfc5b
+  namespaces: lemonade,lemonade-sandboxes,monitoring
+  # For the recording rules that tell Lemonade from the gateway, and a claimed sandbox.
+  metricLabelsAllowlist:
+    - pods=[app.kubernetes.io/name,app.kubernetes.io/component,l8s.lemonade-server.ai/claimed]
+  collectors:
+    - nodes
+    - pods
+    - jobs
+  prometheus:
+    monitor:
+      http:
+        # Of a sandbox, only kube_pod_labels, with no pod name, for the rules to find a claimed
+        # one by its UID: its pod's, owners', and Job's names can name a person.
+        metricRelabelings:
+          - sourceLabels: [namespace, __name__]
+            regex: lemonade-sandboxes;kube_pod_labels
+            targetLabel: __tmp_sandbox_kept
+            replacement: "true"
+          - sourceLabels: [namespace, __tmp_sandbox_kept]
+            regex: lemonade-sandboxes;
+            action: drop
+          - sourceLabels: [namespace]
+            regex: lemonade-sandboxes
+            targetLabel: pod
+            replacement: ""
+          - regex: __tmp_sandbox_kept
+            action: labeldrop
+  rbac:
+    extraRules:
+      - apiGroups: [l8s.lemonade-server.ai]
+        resources: [models, modeldeployments]
+        verbs: [list, watch]
+  customResourceState:
+    enabled: true
+    config:
+      kind: CustomResourceStateMetrics
+      spec:
+        resources:
+          - groupVersionKind:
+              group: l8s.lemonade-server.ai
+              version: v1alpha1
+              kind: Model
+            metricNamePrefix: l8s_model
+            labelsFromPath:
+              namespace: [metadata, namespace]
+              model_object: [metadata, name]
+            metrics:
+              - name: info
+                help: Each Model, by the name it's served as and its recipe, at 1.
+                each:
+                  type: Info
+                  info:
+                    labelsFromPath:
+                      model: [spec, name]
+                      recipe: [spec, recipe]
+              # With several hosts, whether the registry holds each Model's images; absent on one host.
+              - name: available
+                help: Each Model's Available condition, by its status and reason.
+                each:
+                  type: StateSet
+                  stateSet:
+                    path: [status, conditions, "[type=Available]"]
+                    valueFrom: [status]
+                    labelName: status
+                    list: ["True", "False"]
+                    labelsFromPath:
+                      reason: [reason]
+          - groupVersionKind:
+              group: l8s.lemonade-server.ai
+              version: v1alpha1
+              kind: ModelDeployment
+            metricNamePrefix: l8s_modeldeployment
+            labelsFromPath:
+              namespace: [metadata, namespace]
+              modeldeployment: [metadata, name]
+              node: [spec, node]
+            metrics:
+              - name: condition
+                help: Each condition control sets on a ModelDeployment, Accepted and Ready, with its reason, at 1 when True.
+                each:
+                  type: Gauge
+                  gauge:
+                    path: [status, conditions]
+                    labelsFromPath:
+                      type: [type]
+                      reason: [reason]
+                    valueFrom: [status]
+  networkPolicy:
+    enabled: true
+    egress:
+      - {}
+    ingress:
+      - from:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: prometheus
+        ports:
+          - port: 8080
+extraManifests:
+  # Only Prometheus reaches the operator, on its metrics port; with no webhooks, the API server needn't.
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: kube-prometheus-stack-operator
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: kube-prometheus-stack-prometheus-operator
+      policyTypes:
+        - Ingress
+      ingress:
+        - from:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: prometheus
+          ports:
+            - port: 8080
+additionalPrometheusRulesMap:
+  # Cluster-wide, so here rather than in each Lemonnetes release, whose rules would record the same series.
+  l8s-scopes:
+    groups:
+        # The CPU and memory of each host, and of the work on it by scope: serving (Lemonade and its engines), people's work, agents' work, tool sandboxes as unattributed work, and Lemonnetes's system, for the dashboard's View.
+        - name: l8s-scopes
+          rules:
+            - record: l8s:host_cpu_cores:rate5m
+              expr: sum by (node) (label_replace(rate(node_cpu_seconds_total{mode!~"idle|iowait|steal"}[5m]), "node", "$1", "instance", "(.+)"))
+            - record: l8s:host_memory_bytes
+              expr: sum by (node) (label_replace(node_memory_MemTotal_bytes - node_memory_MemAvailable_bytes, "node", "$1", "instance", "(.+)"))
+            # Pods cAdvisor's relabeling didn't classify by namespace: a claimed tool sandbox as unattributed, Lemonade and its engines as serving, and the rest as system.
+            - record: l8s:pod_scope
+              expr: |
+                label_replace(max by (uid) (kube_pod_labels{label_l8s_lemonade_server_ai_claimed="true"}), "scope", "unattributed", "", "")
+                or on (uid) label_replace(max by (uid) (kube_pod_labels{label_app_kubernetes_io_name="l8s", label_app_kubernetes_io_component="lemonade"}), "scope", "serving", "", "")
+                or on (uid) label_replace(max by (uid) (kube_pod_labels), "scope", "system", "", "")
+            # Every scope on every host, at 0 where nothing runs, beside the host's own.
+            - record: l8s:scope_cpu_cores:rate5m
+              expr: |
+                sum by (node, scope) (
+                  rate(container_cpu_usage_seconds_total{scope!=""}[5m])
+                  or rate(container_cpu_usage_seconds_total{scope=""}[5m]) * on (uid) group_left (scope) l8s:pod_scope
+                )
+                or on (node, scope) label_replace(l8s:host_cpu_cores:rate5m, "scope", "host", "", "")
+                or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "serving", "", "")
+                or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "people", "", "")
+                or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "agents-supervised", "", "")
+                or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "unattributed", "", "")
+                or on (node, scope) label_replace(0 * l8s:host_cpu_cores:rate5m, "scope", "system", "", "")
+            - record: l8s:scope_memory_bytes
+              expr: |
+                sum by (node, scope) (
+                  container_memory_working_set_bytes{scope!=""}
+                  or container_memory_working_set_bytes{scope=""} * on (uid) group_left (scope) l8s:pod_scope
+                )
+                or on (node, scope) label_replace(l8s:host_memory_bytes, "scope", "host", "", "")
+                or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "serving", "", "")
+                or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "people", "", "")
+                or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "agents-supervised", "", "")
+                or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "unattributed", "", "")
+                or on (node, scope) label_replace(0 * l8s:host_memory_bytes, "scope", "system", "", "")

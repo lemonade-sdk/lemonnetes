@@ -1,0 +1,15 @@
+# AMD's blueprint images, like Lemonade's, are built for amd64 alone, so every blueprint Deployment runs on amd64 nodes.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target: {kind: Deployment}
+    patch: |-
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: any
+      spec:
+        template:
+          spec:
+            nodeSelector:
+              kubernetes.io/arch: amd64

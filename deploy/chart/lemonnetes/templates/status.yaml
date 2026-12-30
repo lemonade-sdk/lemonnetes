@@ -1,0 +1,208 @@
+{{- /* With hostKinds, after Helm has applied the Models and the download and builds have run, a Job
+records on each Model whether the registry holds every image of it, as its Available condition,
+for kubectl and kube-state-metrics. It alone holds a token, which may only read and patch Models'
+status, and it reaches only zot and the API server. */}}
+{{- if and .Values.hostKinds .Values.models }}
+{{- $served := list }}
+{{- range include "l8s.engines" . | fromJsonArray }}
+{{- $served = append $served (include "l8s.modelObject" (list $ .model)) }}
+{{- end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-registry-status
+  labels:
+    {{- include "l8s.statusSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade,post-rollback
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-registry-status
+  labels:
+    {{- include "l8s.statusSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade,post-rollback
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation
+rules:
+  - apiGroups: [l8s.lemonade-server.ai]
+    resources: [models/status]
+    resourceNames: [{{ $served | uniq | sortAlpha | join ", " }}]
+    verbs: [get, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-registry-status
+  labels:
+    {{- include "l8s.statusSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade,post-rollback
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-registry-status
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-registry-status
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-registry-status
+  labels:
+    {{- include "l8s.statusSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade,post-rollback
+    helm.sh/hook-weight: "-20"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "l8s.statusSelectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    {{- include "l8s.clusterDNS" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: zot
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      ports:
+        - port: 5000
+          protocol: TCP
+    {{- include "l8s.apiServerEgress" . | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-registry-status
+  labels:
+    {{- include "l8s.statusSelectorLabels" . | nindent 4 }}
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade,post-rollback
+    helm.sh/hook-weight: "6"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 2
+  template:
+    metadata:
+      labels:
+        {{- include "l8s.statusSelectorLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ .Release.Name }}-registry-status
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      {{- with include "l8s.placement" (list . (include "l8s.node" .)) }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      containers:
+        - name: status
+          image: {{ include "l8s.lemonadeImage" (list . (include "l8s.engines" . | fromJsonArray)) }}
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              host=$KUBERNETES_SERVICE_HOST
+              case $host in *:*) host="[$host]" ;; esac
+              api="https://$host:$KUBERNETES_SERVICE_PORT/apis/l8s.lemonade-server.ai/v1alpha1/namespaces/{{ .Release.Namespace }}/models"
+              call() {
+                printf 'Authorization: Bearer %s\n' "$(cat /var/run/secrets/l8s/token)" |
+                  curl -sS --fail-with-body --cacert /var/run/secrets/l8s/ca.crt -H @- "$@"
+              }
+              while read -r model paths; do
+                missing=
+                for path in $(printf '%s\n' "$paths" | tr , ' '); do
+                  code=$(curl -q -s -o /dev/null -w '%{http_code}' --retry 30 --retry-delay 2 --retry-connrefused --cacert /etc/l8s-registry/ca.crt \
+                    -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
+                    "https://l8s-registry.{{ .Release.Namespace }}.svc:5000/v2/${path%:*}/manifests/${path##*:}") ||
+                    { echo "l8s: the registry didn't answer for $path"; exit 1; }
+                  [ "$code" = 200 ] || missing="$missing $path"
+                done
+                if [ -z "$missing" ]; then
+                  status=True reason=InRegistry message="The registry holds every image of it."
+                else
+                  status=False reason=NotInRegistry message="The registry lacks$missing."
+                fi
+                {{- /* The transition time moves only when the status does, as the condition convention has it. */}}
+                code=$(call -o /tmp/model.json -w '%{http_code}' "$api/$model/status") || [ "$code" = 404 ] ||
+                  { echo "l8s: the API server answered $code for Model $model"; exit 1; }
+                [ "$code" != 404 ] || { echo "l8s: Model $model isn't there, so nothing records it"; continue; }
+                read -r generation was since <<EOF
+              $(perl -MJSON::PP -0777 -ne '$m = decode_json($_);
+                ($c) = grep { $_->{type} eq "Available" } @{$m->{status}{conditions} // []};
+                print join(" ", $m->{metadata}{generation}, $c ? ($c->{status}, $c->{lastTransitionTime}) : ())' /tmp/model.json)
+              EOF
+                [ "${was:-}" = "$status" ] || since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+                call -X PATCH -H "Content-Type: application/apply-patch+yaml" \
+                  "$api/$model/status?fieldManager=l8s-registry-status&force=true" -d "$(printf '{"apiVersion":"l8s.lemonade-server.ai/v1alpha1","kind":"Model","metadata":{"name":"%s"},"status":{"conditions":[{"type":"Available","status":"%s","reason":"%s","message":"%s","observedGeneration":%s,"lastTransitionTime":"%s"}]}}' \
+                    "$model" "$status" "$reason" "$message" "$generation" "$since")" >/dev/null
+                echo "l8s: $model is Available=$status ($reason)"
+              done < /etc/lemonade/available.txt
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: defaults
+              mountPath: /etc/lemonade
+              readOnly: true
+            - name: registry-ca
+              mountPath: /etc/l8s-registry
+              readOnly: true
+            - name: token
+              mountPath: /var/run/secrets/l8s
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: defaults
+          configMap:
+            name: {{ .Release.Name }}-download
+        - name: registry-ca
+          secret:
+            secretName: l8s-registry-tls
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+{{- end }}

@@ -1,0 +1,473 @@
+suite: tools, through agentgateway, and the code runner's sandboxes
+templates:
+  - tools.yaml
+  - gateway.yaml
+  - networkpolicy.yaml
+  - cluster.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  devices: null
+  gateway.enabled: true
+  gateway.image: l8s-gateway:test
+  gateway.apiServer.cidrs: [192.0.2.1/32]
+  gateway.apiServer.ports: [6443]
+  tools.enabled: true
+  tools.codeRunner.approvedFor: [legal, finance, finance]
+  clusterDNS.serviceIP: 10.96.0.10
+tests:
+  - it: makes nothing of tools unless they're enabled
+    set:
+      tools.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+        template: tools.yaml
+      - notContains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["configmaps"]
+            resourceNames: ["lemonade-agentgateway"]
+            verbs: ["patch"]
+        template: gateway.yaml
+        documentSelector: {path: kind, value: Role}
+      - notExists:
+          path: kind
+        template: cluster.yaml
+        documentSelector: {path: kind, value: SandboxTemplate, skipEmptyTemplates: true}
+
+  - it: runs agentgateway pinned by digest, as a non-root user with no token, resolving its tools' name.namespace.svc in the cluster before as given
+    template: tools.yaml
+    documentIndex: 2
+    asserts:
+      - isKind:
+          of: Deployment
+      - matchRegex:
+          path: spec.template.spec.containers[0].image
+          pattern: "^cr\\.agentgateway\\.dev/agentgateway:v[0-9.]+@sha256:[0-9a-f]{64}$"
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 65532
+      - notExists:
+          path: spec.template.spec.dnsConfig
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SESSION_KEY
+            valueFrom: {secretKeyRef: {name: lemonade-agentgateway-session, key: key}}
+      - equal:
+          path: spec.template.spec.volumes[0].configMap
+          value: {name: lemonade-agentgateway, items: [{key: config.yaml, path: config.yaml}]}
+
+  - it: leaves agentgateway's configuration to control, so an upgrade keeps it
+    template: tools.yaml
+    documentSelector: {path: kind, value: ConfigMap}
+    asserts:
+      - notExists:
+          path: data
+
+  - it: lets only the gateway reach agentgateway, and agentgateway only tool servers and DNS
+    template: tools.yaml
+    documentIndex: 4
+    asserts:
+      - isKind:
+          of: NetworkPolicy
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - podSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: l8s
+                      app.kubernetes.io/instance: lemonade
+                      app.kubernetes.io/component: gateway
+              ports:
+                - port: mcp
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - podSelector:
+                  matchLabels:
+                    l8s.lemonade-server.ai/tool-server: "true"
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+
+  - it: names agentgateway to the gateway as name.namespace.svc, and gives control the cluster's domain for the tools' absolute names, which the code runner takes as a Host too
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_AGENTGATEWAY_URL, value: "http://lemonade-agentgateway.lemonade.svc:3000/mcp"}
+        template: gateway.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_CLUSTER_DOMAIN, value: cluster.local}
+        template: gateway.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_RUNNER_HOSTS, value: "lemonade-code-runner.lemonade.svc.cluster.local.,lemonade-code-runner.lemonade.svc.cluster.local,lemonade-code-runner.lemonade.svc"}
+        template: tools.yaml
+        documentIndex: 6
+
+  - it: names the tools' Services under a cluster domain of your own
+    set:
+      clusterDNS.domain: corp.internal
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_CLUSTER_DOMAIN, value: corp.internal}
+        template: gateway.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_RUNNER_HOSTS, value: "lemonade-code-runner.lemonade.svc.corp.internal.,lemonade-code-runner.lemonade.svc.corp.internal,lemonade-code-runner.lemonade.svc"}
+        template: tools.yaml
+        documentIndex: 6
+
+  - it: lets the gateway write agentgateway's configuration alone, and reach agentgateway
+    asserts:
+      - contains:
+          path: rules
+          content:
+            apiGroups: [""]
+            resources: ["configmaps"]
+            resourceNames: ["lemonade-agentgateway"]
+            verbs: ["patch"]
+        template: gateway.yaml
+        documentSelector: {path: kind, value: Role}
+      - contains:
+          path: spec.egress
+          content:
+            to:
+              - podSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: l8s
+                    app.kubernetes.io/instance: lemonade
+                    app.kubernetes.io/component: agentgateway
+            ports:
+              - port: 3000
+        template: networkpolicy.yaml
+        documentSelector: {path: metadata.name, value: lemonade-gateway}
+
+  - it: runs the code runner from the gateway's image, reached only by agentgateway, reaching only the API server and cluster DNS
+    template: tools.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: ["/l8s-code-runner"]
+        documentIndex: 6
+      - equal:
+          path: spec.template.metadata.labels["l8s.lemonade-server.ai/tool-server"]
+          value: "true"
+        documentIndex: 6
+      - equal:
+          path: spec.ingress[0].from[0].podSelector.matchLabels["app.kubernetes.io/component"]
+          value: agentgateway
+        documentIndex: 8
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - ipBlock: {cidr: 192.0.2.1/32}
+            ports:
+              - {port: 6443, protocol: TCP}
+        documentIndex: 8
+      - equal:
+          path: spec.egress[0].to[0].podSelector.matchLabels
+          value: {k8s-app: kube-dns}
+        documentIndex: 8
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+        documentIndex: 8
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: L8S_CLUSTER_DNS, value: "10.96.0.10"}
+        documentIndex: 6
+
+  - it: declares the code runner as a Tool for its tags, once each and in order, that runs each call apart
+    template: tools.yaml
+    documentSelector: {path: kind, value: Tool}
+    asserts:
+      - equal:
+          path: spec
+          value:
+            server: {service: {name: lemonade-code-runner}, port: 8080}
+            capabilities: {internet: false}
+            approvedFor: [finance, legal]
+            isolation: perCall
+            tools:
+              - name: run
+                description: "Runs a Python 3 program (language python) or a POSIX shell script (language shell) in a new sandbox with no network, no credentials, and no files from earlier calls, and returns its exit code, stdout, and stderr, each cut to its first 64 KiB. It runs for at most 30 s. It can't read the caller's files, so send what the program needs in its code. Python has its standard library and only what else the sandbox's image holds; with no network, nothing more can be installed."
+                inputSchema:
+                  type: object
+                  properties:
+                    language: {type: string, enum: [python, shell]}
+                    code: {type: string, maxLength: 262144}
+                  required: [language, code]
+                  additionalProperties: false
+
+  - it: puts sandboxes in a restricted namespace of their own that denies all traffic and caps their pods
+    template: cluster.yaml
+    asserts:
+      - equal:
+          path: metadata.labels["pod-security.kubernetes.io/enforce"]
+          value: restricted
+        documentSelector: {path: kind, value: Namespace}
+      - equal:
+          path: metadata.name
+          value: lemonade-sandboxes
+        documentSelector: {path: kind, value: Namespace}
+      - equal:
+          path: spec
+          value: {podSelector: {}, policyTypes: [Ingress, Egress]}
+        documentSelector: {path: kind, value: NetworkPolicy}
+      - equal:
+          path: spec.hard.pods
+          value: "9"
+        documentSelector: {path: kind, value: ResourceQuota}
+
+  - it: makes each sandbox a pod with no network, token, or grace, in its own user namespace, ready only once it reaches neither cluster DNS nor the internet
+    template: cluster.yaml
+    documentSelector: {path: kind, value: SandboxTemplate}
+    asserts:
+      - equal:
+          path: spec.networkPolicy
+          value: {ingress: [], egress: []}
+      - equal:
+          path: spec.podTemplate.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.podTemplate.spec.terminationGracePeriodSeconds
+          value: 0
+      - notExists:
+          path: spec.podTemplate.spec.runtimeClassName
+      - equal:
+          path: spec.podTemplate.spec.hostUsers
+          value: false
+      - equal:
+          path: spec.podTemplate.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      - matchRegex:
+          path: spec.podTemplate.spec.containers[0].startupProbe.exec.command[2]
+          pattern: \("10\.96\.0\.10", 53\), \("1\.1\.1\.1", 443\)
+      - matchRegex:
+          path: spec.podTemplate.spec.containers[0].startupProbe.exec.command[2]
+          pattern: create_connection\(target, timeout=2\)
+      - equal:
+          path: spec.podTemplate.spec.containers[0].startupProbe.timeoutSeconds
+          value: 6
+      - matchRegex:
+          path: spec.podTemplate.spec.containers[0].readinessProbe.exec.command[2]
+          pattern: \("10\.96\.0\.10", 53\), \("1\.1\.1\.1", 443\)
+      - matchRegex:
+          path: spec.podTemplate.spec.containers[0].readinessProbe.exec.command[2]
+          pattern: create_connection\(target, timeout=2\)
+      - equal:
+          path: spec.podTemplate.spec.containers[0].readinessProbe.timeoutSeconds
+          value: 6
+      - equal:
+          path: spec.podTemplate.spec.containers[0].startupProbe.periodSeconds
+          value: 1
+      - equal:
+          path: spec.podTemplate.spec.containers[0].startupProbe.failureThreshold
+          value: 120
+      - equal:
+          path: spec.podTemplate.spec.containers[0].readinessProbe.periodSeconds
+          value: 30
+      - equal:
+          path: spec.podTemplate.spec.containers[0].readinessProbe.failureThreshold
+          value: 1
+      - matchRegex:
+          path: spec.podTemplate.spec.containers[0].image
+          pattern: "@sha256:[0-9a-f]{64}$"
+
+  - it: runs sandboxes under a RuntimeClass when one is set, such as a VM runtime's
+    template: cluster.yaml
+    documentSelector: {path: kind, value: SandboxTemplate}
+    set:
+      tools.codeRunner.sandbox.runtimeClassName: kata
+    asserts:
+      - equal:
+          path: spec.podTemplate.spec.runtimeClassName
+          value: kata
+      - notExists:
+          path: spec.podTemplate.spec.hostUsers
+
+  - it: keeps one sandbox waiting, and lets the code runner claim, exec in, and delete only sandboxes
+    template: cluster.yaml
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+        documentSelector: {path: kind, value: SandboxWarmPool}
+      - equal:
+          path: spec.updateStrategy
+          value: {type: Recreate}
+        documentSelector: {path: kind, value: SandboxWarmPool}
+      - equal:
+          path: rules
+          value:
+            - apiGroups: ["extensions.agents.x-k8s.io"]
+              resources: ["sandboxclaims"]
+              verbs: ["create", "delete", "get", "list", "watch"]
+            - apiGroups: ["agents.x-k8s.io"]
+              resources: ["sandboxes"]
+              verbs: ["get"]
+            - apiGroups: [""]
+              resources: ["pods/exec"]
+              verbs: ["create", "get"]
+        documentSelector: {path: "rules[0].resources[0]", value: sandboxclaims}
+
+  - it: takes agentgateway's session key from a Secret of the operator's own, and makes none
+    template: tools.yaml
+    set:
+      tools.agentgateway.existingSecret: team-agentgateway
+    asserts:
+      - notContains:
+          path: kind
+          content: Secret
+        documentSelector: {path: kind, value: Secret, skipEmptyTemplates: true}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SESSION_KEY
+            valueFrom: {secretKeyRef: {name: team-agentgateway, key: key}}
+        documentIndex: 1
+
+  - it: keeps no sandbox waiting when set to none, and counts waiting ones in the pod quota
+    template: cluster.yaml
+    set:
+      tools.codeRunner.warmSandboxes: 0
+      tools.codeRunner.parallel: 3
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 0
+        documentSelector: {path: kind, value: SandboxWarmPool}
+      - equal:
+          path: spec.hard.pods
+          value: "6"
+        documentSelector: {path: kind, value: ResourceQuota}
+
+  - it: labels sandbox pods as sandboxes, never with the code runner's selector labels
+    template: cluster.yaml
+    documentSelector: {path: kind, value: SandboxTemplate}
+    asserts:
+      - equal:
+          path: spec.podTemplate.metadata.labels
+          value:
+            app.kubernetes.io/name: l8s
+            app.kubernetes.io/instance: lemonade
+            app.kubernetes.io/component: sandbox
+
+  - it: makes the tools' Services for a release name that keeps them within 63 characters
+    template: tools.yaml
+    release:
+      name: a-release-name-of-fifty-characters-xxxxxxxxxxxxxxx
+    asserts:
+      - hasDocuments:
+          count: 0
+        not: true
+
+  - it: keeps the sandbox namespace's default name within 63 characters for a long release namespace
+    template: cluster.yaml
+    release:
+      namespace: a-team-namespace-whose-name-takes-most-of-the-sixty-three-chars
+    documentSelector: {path: kind, value: Namespace}
+    asserts:
+      - matchRegex:
+          path: metadata.name
+          pattern: "^a-team-namespace-whose-name-takes-most-of-th-[0-9a-f]{8}-sandboxes$"
+
+  - it: keeps a sandbox's /tmp in memory, so its size limit holds
+    template: cluster.yaml
+    documentSelector: {path: kind, value: SandboxTemplate}
+    asserts:
+      - equal:
+          path: spec.podTemplate.spec.volumes[0].emptyDir
+          value: {medium: Memory, sizeLimit: 64Mi}
+
+  - it: runs the code runner and agentgateway, which carries every label's tool calls, on the server with several hosts
+    set:
+      node: server-a
+      hostKinds: {cpu: {backend: cpu, devices: null}}
+      registry: {address: server-a:30050, clients: [192.0.2.0/24]}
+      zot.enabled: true
+    asserts:
+      - template: tools.yaml
+        equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
+          value: [{key: metadata.name, operator: In, values: [server-a]}]
+        documentSelector: {path: "spec.template.spec.containers[0].name", value: code-runner}
+      - template: tools.yaml
+        equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
+          value: [{key: metadata.name, operator: In, values: [server-a]}]
+        documentSelector: {path: "spec.template.spec.containers[0].name", value: agentgateway}
+      # pins a pod to the server by the Node's name alone, with no other affinity
+      - documentSelector: {"path": "spec.template.spec.containers[0].name", "value": "agentgateway"}
+        template: tools.yaml
+        equal:
+          path: spec.template.spec.affinity
+          value:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchFields:
+                      - {key: metadata.name, operator: In, values: [server-a]}
+      # runs the sandboxes on the server with several hosts, so model-written code never runs on a workstation
+      - documentSelector: {"path": "kind", "value": "SandboxTemplate"}
+        template: cluster.yaml
+        equal:
+          path: spec.podTemplate.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields
+          value: [{key: metadata.name, operator: In, values: [server-a]}]
+
+  - it: leaves the code runner and agentgateway to the scheduler on one host
+    template: tools.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.affinity
+        documentSelector: {path: kind, value: Deployment, matchMany: true}
+
+  - it: leaves the sandboxes to the scheduler on one host
+    template: cluster.yaml
+    documentSelector: {path: kind, value: SandboxTemplate}
+    asserts:
+      - notExists:
+          path: spec.podTemplate.spec.affinity
+
+  - it: makes tools on a cluster that serves agent-sandbox's SandboxTemplate
+    template: tools.yaml
+    capabilities:
+      apiVersions: [v1/ServiceAccount, extensions.agents.x-k8s.io/v1beta1/SandboxTemplate]
+    asserts:
+      - notFailedTemplate: {}
+
+  - it: gives agentgateway and the code runner the gateway's PriorityClass
+    template: tools.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.priorityClassName
+          value: l8s-lemonade-lemonade-100000
+        documentSelector: {path: kind, value: Deployment, matchMany: true}
+
+  - it: gives agentgateway and the code runner no PriorityClass with priority 0
+    template: tools.yaml
+    set:
+      priority: 0
+    asserts:
+      - notExists:
+          path: spec.template.spec.priorityClassName
+        documentSelector: {path: kind, value: Deployment, matchMany: true}

@@ -1,0 +1,122 @@
+{{- if .Values.gateway.enabled }}
+{{- $source := include "l8s.tlsSource" . }}
+{{- if ne $source "existing" }}
+{{- $service := printf "%s.%s.svc" .Release.Name .Release.Namespace }}
+{{- $dnsNames := concat (list .Release.Name (printf "%s.%s" .Release.Name .Release.Namespace) $service "localhost") (.Values.tls.dnsNames | default list) | uniq }}
+{{- $ipAddresses := .Values.tls.ipAddresses | default list }}
+{{- /* Without addresses of your own, the Node's, where K3s's ServiceLB serves the gateway. */}}
+{{- if not (or $ipAddresses .Values.tls.dnsNames) }}
+{{- with include "l8s.node" . }}
+{{- range dig "status" "addresses" list (lookup "v1" "Node" "" .) }}
+{{- if has .type (list "InternalIP" "ExternalIP") }}
+{{- $ipAddresses = append $ipAddresses .address }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- $ipAddresses = concat (list "127.0.0.1") $ipAddresses | uniq }}
+{{- if eq $source "cert-manager" }}
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ .Release.Name }}-gateway-selfsigned
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Release.Name }}-gateway-ca
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+  annotations:
+    # Apps trust this CA, so an uninstall keeps it, and its Secret, which cert-manager can make it own.
+    helm.sh/resource-policy: keep
+spec:
+  isCA: true
+  commonName: Lemonnetes {{ .Release.Name }} CA
+  secretName: {{ .Release.Name }}-gateway-ca
+  duration: 87600h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  # Apps trust this CA, so it may vouch only for the gateway's own names.
+  nameConstraints:
+    critical: true
+    permitted:
+      dnsDomains:
+        {{- toYaml $dnsNames | nindent 8 }}
+      ipRanges:
+        {{- range $ipAddresses }}
+        - {{ printf "%s/%s" . (ternary "128" "32" (contains ":" .)) }}
+        {{- end }}
+  issuerRef:
+    name: {{ .Release.Name }}-gateway-selfsigned
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ .Release.Name }}-gateway-ca
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  ca:
+    secretName: {{ .Release.Name }}-gateway-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Release.Name }}-gateway-tls
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+spec:
+  secretName: {{ .Release.Name }}-gateway-tls
+  commonName: {{ $service }}
+  dnsNames:
+    {{- toYaml $dnsNames | nindent 4 }}
+  ipAddresses:
+    {{- toYaml $ipAddresses | nindent 4 }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: {{ .Release.Name }}-gateway-ca
+    kind: Issuer
+{{- else }}
+{{- /* A self-signed certificate, kept until its names change or it nears its end. */}}
+{{- $names := dict "dnsNames" $dnsNames "ipAddresses" $ipAddresses | toJson | sha256sum }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace (printf "%s-gateway-tls" .Release.Name) }}
+{{- $now := now | unixEpoch | atoi }}
+{{- $renewAfter := dig "metadata" "annotations" "l8s.lemonade-server.ai/renew-after" "0" $existing | atoi }}
+{{- $data := dict }}
+{{- if and (eq (dig "metadata" "annotations" "l8s.lemonade-server.ai/names" "" $existing) $names) (lt $now $renewAfter) }}
+{{- $data = $existing.data }}
+{{- else }}
+{{- $certificate := genSelfSignedCertWithKey $service $ipAddresses $dnsNames 825 (genPrivateKey "ecdsa") }}
+{{- $data = dict "tls.crt" ($certificate.Cert | b64enc) "tls.key" ($certificate.Key | b64enc) }}
+{{- $renewAfter = add $now (mul 795 86400) }}
+{{- end }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Release.Name }}-gateway-tls
+  labels:
+    {{- include "l8s.gatewayLabels" . | nindent 4 }}
+  annotations:
+    # Apps trust this certificate itself, so an uninstall keeps it for the next install.
+    helm.sh/resource-policy: keep
+    l8s.lemonade-server.ai/names: {{ $names }}
+    l8s.lemonade-server.ai/renew-after: {{ $renewAfter | quote }}
+type: kubernetes.io/tls
+data:
+  tls.crt: {{ index $data "tls.crt" }}
+  tls.key: {{ index $data "tls.key" }}
+  # What apps trust: the certificate itself, since no CA signs it.
+  ca.crt: {{ index $data "tls.crt" }}
+{{- end }}
+{{- end }}
+{{- end }}

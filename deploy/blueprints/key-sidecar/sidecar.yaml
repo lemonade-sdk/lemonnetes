@@ -1,0 +1,48 @@
+# The key's only holder in the pod: the app sends no key, or a placeholder, to 127.0.0.1:13309.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: any
+spec:
+  template:
+    metadata:
+      annotations:
+        # Envoy reads its configuration as it starts, so a change to it changes the pod template, which rolls the pods.
+        l8s.lemonade-server.ai/key-sidecar-config: "fc6b436e19004a49bc48569cb00192d3a700f483f1a104e44e3b9e69cd4c1d28"
+    spec:
+      initContainers:
+        - name: l8s-key
+          image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+          restartPolicy: Always
+          args: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warning", "--concurrency", "1", "--disable-hot-restart"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: l8s-key-sidecar
+              mountPath: /etc/envoy
+              readOnly: true
+            - name: l8s-key
+              mountPath: /etc/l8s-key
+              readOnly: true
+      volumes:
+        - name: l8s-key-sidecar
+          configMap:
+            name: l8s-key-sidecar
+        - name: l8s-key
+          secret:
+            secretName: l8s-key
+            items:
+              - key: key
+                path: key

@@ -1,0 +1,76 @@
+suite: the dashboard
+templates:
+  - dashboard.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+tests:
+  - it: makes no dashboard unless asked
+    set:
+      metrics.namespace: monitoring
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: makes no dashboard without the gateway, whose metrics it shows
+    set:
+      gateway.enabled: false
+      metrics.namespace: monitoring
+      metrics.dashboard: true
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: puts the dashboards and their project, parsed and in JSON, in Perses's namespace
+    set:
+      gateway.enabled: true
+      metrics.namespace: monitoring
+      metrics.dashboard: true
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - equal:
+          path: metadata.name
+          value: lemonade-dashboard
+      - equal:
+          path: metadata.namespace
+          value: monitoring
+      - equal:
+          path: metadata.labels["perses.dev/resource"]
+          value: "true"
+      - equal:
+          path: data["project.json"]
+          value: '{"kind":"Project","metadata":{"name":"lemonnetes"}}'
+      - matchRegex:
+          path: data["dashboard.json"]
+          pattern: '^\{"kind":"Dashboard","metadata":\{"name":"lemonnetes","project":"lemonnetes"\},"spec":\{.*"panels":\{"[a-z-]+":\{"kind":"Panel"'
+      # YAML 1.1, as Helm reads it, takes an unquoted y for true.
+      - matchRegex:
+          path: data["dashboard.json"]
+          pattern: '"items":\[\{"content":\{"\$ref":"#/spec/panels/nodes-down"\},"height":5,"width":3,"x":0,"y":0\}'
+      - notMatchRegex:
+          path: data["dashboard.json"]
+          pattern: '"true":'
+      - matchRegex:
+          path: data["demo.json"]
+          pattern: '^\{"kind":"Dashboard","metadata":\{"name":"demo","project":"lemonnetes"\},"spec":\{.*"refreshInterval":"5s"'
+      - matchRegex:
+          path: data["demo.json"]
+          pattern: '"items":\[\{"content":\{"\$ref":"#/spec/panels/requests"\},"height":7,"width":10,"x":0,"y":0\}'
+      # The demo's panels are the dashboard's own, copied by each item's $ref.
+      - matchRegex:
+          path: data["demo.json"]
+          pattern: '"gpu-busy":\{"kind":"Panel","spec":\{"display":\{"description":"Whole host: how busy each AMD GPU is'
+      - notMatchRegex:
+          path: data["demo.json"]
+          pattern: '"true":'
+
+  - it: names Perses's namespace as a string, even one YAML would read as a number
+    set:
+      gateway.enabled: true
+      metrics.namespace: "123"
+      metrics.dashboard: true
+    asserts:
+      - equal:
+          path: metadata.namespace
+          value: "123"

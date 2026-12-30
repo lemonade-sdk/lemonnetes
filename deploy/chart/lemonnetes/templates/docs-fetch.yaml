@@ -1,0 +1,282 @@
+{{- $hosts := .Values.tools.docsFetch.hosts | default list | uniq | sortAlpha }}
+{{- if and .Values.tools.enabled $hosts }}
+{{- $description := include "l8s.docsFetchDescription" (dict "hosts" $hosts) }}
+{{- if gt (len $description) 4096 }}
+{{- fail (printf "tools.docsFetch.hosts make the fetch tool's description %d characters, past a Tool's 4,096: list fewer hosts, or one *.example.com for the names under a domain" (len $description)) }}
+{{- end }}
+{{- $fetch := printf "%s-docs-fetch" .Release.Name }}
+{{- $proxy := printf "%s-docs-fetch-proxy" .Release.Name }}
+{{- range list $fetch $proxy }}
+{{- if gt (len .) 63 }}
+{{- fail (printf "the Service %s would be longer than Kubernetes's 63 characters; use a shorter release name" .) }}
+{{- end }}
+{{- end }}
+{{- $envoy := include "l8s.docsFetchProxyConfig" (dict "hosts" $hosts) }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $proxy }}
+  labels:
+    {{- include "l8s.docsFetchProxyLabels" . | nindent 4 }}
+data:
+  envoy.yaml: |
+    {{- $envoy | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $proxy }}
+  labels:
+    {{- include "l8s.docsFetchProxyLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "l8s.docsFetchProxySelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "l8s.docsFetchProxySelectorLabels" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ $envoy | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if .Values.hostKinds }}
+      # On the server, where its image is imported and the gateway runs, rather than on a workstation.
+      {{- include "l8s.onServer" . | nindent 6 }}
+      {{- end }}
+      {{- if .Values.priority }}
+      priorityClassName: {{ include "l8s.priorityClass" . }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      # A listed host is tried once as given: the host's search domains can each take seconds.
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      containers:
+        - name: envoy
+          image: {{ .Values.tools.docsFetch.proxy.image }}
+          # One worker: Envoy starts one per hardware thread, each polling while idle, for a proxy that tunnels a few fetches.
+          args: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warning", "--concurrency", "1"]
+          ports:
+            - name: proxy
+              containerPort: 3128
+          readinessProbe:
+            tcpSocket:
+              port: proxy
+            periodSeconds: 5
+          securityContext:
+            {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+          {{- with .Values.tools.docsFetch.proxy.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/envoy
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $proxy }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $proxy }}
+  labels:
+    {{- include "l8s.docsFetchProxyLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "l8s.docsFetchProxySelectorLabels" . | nindent 4 }}
+  ports:
+    - name: proxy
+      port: 3128
+      targetPort: proxy
+---
+# Only the docs fetcher reaches the proxy, and it reaches only DNS and port 443 outside the excluded
+# ranges, so a listed host that resolves to the cluster or the LAN is refused too.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $proxy }}
+  labels:
+    {{- include "l8s.docsFetchProxyLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "l8s.docsFetchProxySelectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "l8s.docsFetchSelectorLabels" . | nindent 14 }}
+      ports:
+        - port: proxy
+  egress:
+    {{- include "l8s.clusterDNS" . | nindent 4 }}
+    {{- include "l8s.httpsOutsideExcluded" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fetch }}
+  labels:
+    {{- include "l8s.docsFetchLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "l8s.docsFetchSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "l8s.docsFetchSelectorLabels" . | nindent 8 }}
+        l8s.lemonade-server.ai/tool-server: "true"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if .Values.hostKinds }}
+      # On the server, where its image is imported and the gateway runs, rather than on a workstation.
+      {{- include "l8s.onServer" . | nindent 6 }}
+      {{- end }}
+      {{- if .Values.priority }}
+      priorityClassName: {{ include "l8s.priorityClass" . }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      # A listed host is tried once as given, and the proxy, by its bare name, in this namespace first.
+      dnsConfig:
+        options:
+          - name: ndots
+            value: "1"
+      containers:
+        - name: docs-fetch
+          image: {{ required "set tools.docsFetch.image: build it from deploy/docs-fetch" .Values.tools.docsFetch.image }}
+          args:
+            - --transport=streamable-http
+            - --no-readability-js
+            - --proxy-url=http://{{ $proxy }}:3128
+            - --allowed-hosts
+            {{- range $hosts }}
+            - {{ . | quote }}
+            {{- end }}
+          env:
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: "8080"
+          ports:
+            - name: mcp
+              containerPort: 8080
+          readinessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 5
+          securityContext:
+            {{- include "l8s.containerSecurityContext" . | nindent 12 }}
+          {{- with .Values.tools.docsFetch.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fetch }}
+  labels:
+    {{- include "l8s.docsFetchLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "l8s.docsFetchSelectorLabels" . | nindent 4 }}
+  ports:
+    - name: mcp
+      port: 8080
+      targetPort: mcp
+---
+# Only agentgateway reaches the docs fetcher, and it reaches only DNS and the proxy.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $fetch }}
+  labels:
+    {{- include "l8s.docsFetchLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "l8s.docsFetchSelectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "l8s.agentgatewaySelectorLabels" . | nindent 14 }}
+      ports:
+        - port: mcp
+  egress:
+    {{- include "l8s.clusterDNS" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "l8s.docsFetchProxySelectorLabels" . | nindent 14 }}
+      ports:
+        - port: 3128
+---
+apiVersion: l8s.lemonade-server.ai/v1alpha1
+kind: Tool
+metadata:
+  name: docs-fetch
+  labels:
+    {{- include "l8s.docsFetchLabels" . | nindent 4 }}
+spec:
+  server:
+    service:
+      name: {{ $fetch }}
+    port: 8080
+  capabilities:
+    internet: true
+  approvedFor: []
+  isolation: perLabel
+  tools:
+    - name: fetch
+      description: {{ $description | quote }}
+      inputSchema:
+        type: object
+        properties:
+          url: {type: string, format: uri, minLength: 1, description: URL to fetch.}
+          max_length: {type: integer, minimum: 1, maximum: 999999, default: 5000, description: The most characters to return.}
+          start_index:
+            type: integer
+            minimum: 0
+            default: 0
+            description: The character to start the answer at, to read on past an answer cut at max_length.
+          raw:
+            type: boolean
+            default: false
+            description: "Returns the page's HTML as it is, not simplified."
+          timeout_ms:
+            type: integer
+            minimum: 100
+            maximum: 600000
+            default: 30000
+            description: How long, in milliseconds, to wait to connect and for each read of the answer.
+        required: [url]
+{{- end }}

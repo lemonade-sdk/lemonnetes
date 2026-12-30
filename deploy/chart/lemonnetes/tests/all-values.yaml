@@ -1,0 +1,140 @@
+# Under RFC 2606's reserved domains, never a real registry, as the image scan skips it.
+slim: true
+slimImage: example.com/l8s-lemonade:dev
+backend: vulkan
+settings:
+  ctx_size: 8192
+models:
+  - name: Gemma-3-4b
+    recipe: llamacpp
+    weightsMiB: 3187
+    kvCacheKiBPerToken: 20
+    computeKiBPerToken: 174
+    kvCacheMiBPerSlot: 174
+    labels: [vision]
+    recipeOptions:
+      ctx_size: 8192
+    source: huggingface
+    checkpoints:
+      main:
+        checkpoint: ggml-org/gemma-3-4b-it-GGUF:Q4_K_M
+        files:
+          gemma-3-4b-it-Q4_K_M.gguf: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      mmproj:
+        checkpoint: ggml-org/gemma-3-4b-it-GGUF:mmproj-model-f16.gguf
+        files:
+          mmproj-model-f16.gguf: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+engines:
+  - name: gemma-finance
+    model: Gemma-3-4b
+    tags: [finance]
+    ctxSize: 8192
+node: node-a
+gateway:
+  enabled: true
+  image: ghcr.io/example/l8s-gateway:dev
+  resources:
+    requests:
+      cpu: 100m
+  apiServer:
+    cidrs: [192.0.2.1/32]
+    ports: [6443]
+tools:
+  enabled: true
+  agentgateway:
+    image: cr.agentgateway.dev/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695
+    existingSecret: team-agentgateway
+    resources:
+      limits:
+        memory: 128Mi
+  sandboxNamespace: team-sandboxes
+  codeRunner:
+    approvedFor: [finance]
+    runSeconds: 10
+    parallel: 2
+    warmSandboxes: 0
+    resources:
+      limits:
+        memory: 128Mi
+    sandbox:
+      image: gcr.io/distroless/python3-debian13:debug-nonroot@sha256:389e81ee3d6b80a161cd46cab81cf19f12975b5e36ab5f6bacdd865f8e687d03
+      runtimeClassName: kata
+      resources:
+        limits:
+          cpu: 500m
+          memory: 256Mi
+  docsFetch:
+    hosts: [kubernetes.io, helm.sh]
+    image: ghcr.io/example/l8s-docs-fetch:dev
+    resources:
+      limits:
+        memory: 256Mi
+    proxy:
+      image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+      resources:
+        limits:
+          memory: 128Mi
+tls:
+  source: existing
+  existingSecret: gateway-cert
+  dnsNames: [l8s.example.com]
+  ipAddresses: [192.0.2.10]
+sessions:
+  maxLifetimeDays: 7
+clusterResources: true
+devices:
+  amd.com/gpu: 1
+  example.com/npu: 1
+deviceGroups: [992, 44]
+gpuMemoryMiB: 64042
+engineOverheadMiB: 1024
+service:
+  port: 13310
+  type: NodePort
+  externalTrafficPolicy: Local
+apiKey:
+  existingSecret: team-keys
+huggingFace:
+  existingSecret: hf-token
+resources:
+  requests:
+    cpu: "2"
+    memory: 8Gi
+  limits:
+    cpu: "8"
+nodeSelector:
+  kubernetes.io/hostname: node-a
+tolerations:
+  - key: gpu
+    operator: Exists
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: kubernetes.io/arch
+              operator: In
+              values: [amd64]
+storage:
+  size: 50Gi
+  className: fast-ssd
+metrics:
+  podMonitor:
+    enabled: false
+    labels:
+      release: kube-prometheus-stack
+  namespace: monitoring
+  prometheusLabels:
+    app.kubernetes.io/name: prometheus
+  gatewayPodMonitor: true
+  dashboard: true
+clusterDNS:
+  serviceIP: 10.43.0.10
+egress:
+  extraExcludedCIDRs: [10.0.0.0/8, 203.0.113.0/24, "2001:db8::/32"]
+  mirrorCIDRs: [192.168.1.20/32]
+proxy:
+  https: http://10.1.2.3:3128
+  existingSecret: l8s-proxy
+  noProxy: [mirror.corp.example]
+  cidrs: [10.1.2.3/32]

@@ -1,0 +1,27 @@
+# Several hosts in CI: a k3d server and two agents, each agent a host serving on the CPU. The job labels
+# agent-0 trusted for finance and legal, and agent-1 for no tag: the public engine tests the spread over
+# both, and the tagged engines run on agent-0 alone. Their models are engines.json's, which the job
+# installs before this file.
+node: k3d-l8s-server-0
+registry:
+  address: k3d-l8s-server-0:30050
+  clients: [198.19.128.0/17]  # where docker-network.sh puts the nodes
+zot:
+  enabled: true
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchFields: [{key: metadata.name, operator: In, values: [k3d-l8s-server-0]}]
+  pvc:
+    storage: 5Gi
+hostKinds:
+  cpu: {backend: cpu}
+engines:
+  - {name: finance, model: Qwen3-0.6B, tags: [finance], ctxSize: 8192}
+  - {name: finance-legal, model: Qwen3-0.6B, tags: [finance, legal], ctxSize: 4096}
+  - {name: public, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+  - {name: embeddings, model: nomic-embed-text-v1-GGUF, tags: [finance], ctxSize: 2048}
+  - {name: rerank, model: jina-reranker-v1-tiny-en-GGUF, tags: [finance], ctxSize: 2048}
+  - {name: transcriptions, model: Whisper-Tiny, tags: [finance]}
+  - {name: speech, model: kokoro-v1, tags: [finance]}

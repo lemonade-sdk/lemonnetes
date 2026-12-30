@@ -1,0 +1,1 @@
+a Windows host can't join yet: K3s's agent runs on Linux, and Windows nodes, with k3s.exe, are issue 82 (https://github.com/lemonade-sdk/lemonnetes/issues/82)

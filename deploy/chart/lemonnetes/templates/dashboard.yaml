@@ -1,0 +1,44 @@
+{{- if and .Values.gateway.enabled .Values.metrics.dashboard }}
+{{- $dashboards := dict }}
+{{- range $name := list "dashboard" "demo" }}
+{{- $_ := set $dashboards $name ($.Files.Get (printf "files/%s.yaml" $name) | fromYaml) }}
+{{- end }}
+{{- $panels := dict }}
+{{- range $id, $panel := $dashboards.dashboard.spec.panels }}
+{{- $queries := list }}
+{{- range $panel.queries }}
+{{- $queries = append $queries (dict "kind" "TimeSeriesQuery" "spec" (dict "plugin" (dict "kind" "PrometheusTimeSeriesQuery" "spec" .))) }}
+{{- end }}
+{{- $display := dict "name" $panel.name "description" $panel.description }}
+{{- $_ := set $panels $id (dict "kind" "Panel" "spec" (dict "display" $display "plugin" (dict "kind" $panel.chart "spec" $panel.spec) "queries" $queries)) }}
+{{- end }}
+{{- $_ := set $dashboards.dashboard.spec "panels" $panels }}
+{{- $_ := set $dashboards.demo.spec "panels" dict }}
+{{- range $dashboard := $dashboards }}
+{{- range $dashboard.spec.layouts }}
+{{- $items := list }}
+{{- range .spec.items }}
+{{- $name := index . 0 }}
+{{- $_ := set $dashboard.spec.panels $name (get $panels $name | required (printf "a layout names %s, which files/dashboard.yaml has no panel of" $name)) }}
+{{- $items = append $items (dict "x" (index . 1) "y" (index . 2) "width" (index . 3) "height" (index . 4) "content" (dict "$ref" (printf "#/spec/panels/%s" $name))) }}
+{{- end }}
+{{- $_ := set .spec "items" $items }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-dashboard
+  namespace: {{ .Values.metrics.namespace | quote }}
+  labels:
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+    app.kubernetes.io/name: l8s
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: dashboard
+    perses.dev/resource: "true"
+data:
+  project.json: {{ dict "kind" "Project" "metadata" (dict "name" "lemonnetes") | toJson | quote }}
+  {{- range $name, $dashboard := $dashboards }}
+  {{ $name }}.json: {{ toJson $dashboard | quote }}
+  {{- end }}
+{{- end }}

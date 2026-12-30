@@ -1,0 +1,59 @@
+# Perses, read-only, with kube-prometheus-stack's Prometheus as its data source and the dashboard
+# of a Lemonnetes release named lemonade.
+image:
+  digest: sha256:292605f009770f07aa17217e70f877fabbc74858d0af9054d395064e1c411c06
+config:
+  security:
+    readonly: true
+  provisioning:
+    folders:
+      - /etc/perses/provisioning/prometheus
+      - /etc/perses/provisioning/lemonnetes
+    interval: 1m
+volumes:
+  - name: prometheus
+    configMap:
+      name: perses-prometheus
+  - name: lemonnetes
+    configMap:
+      name: lemonade-dashboard
+      optional: true
+volumeMounts:
+  - name: prometheus
+    mountPath: /etc/perses/provisioning/prometheus
+    readOnly: true
+  - name: lemonnetes
+    mountPath: /etc/perses/provisioning/lemonnetes
+    readOnly: true
+testFramework:
+  enabled: false
+extraObjects:
+  # No pod reaches Perses, which runs any query it's given; kubectl port-forward still does.
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: perses
+    spec:
+      podSelector:
+        matchLabels:
+          app.kubernetes.io/name: perses
+      policyTypes:
+        - Ingress
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: perses-prometheus
+    data:
+      prometheus.yaml: |
+        kind: GlobalDatasource
+        metadata:
+          name: prometheus
+        spec:
+          default: true
+          plugin:
+            kind: PrometheusDatasource
+            spec:
+              proxy:
+                kind: HTTPProxy
+                spec:
+                  url: http://kube-prometheus-stack-prometheus.monitoring.svc:9090

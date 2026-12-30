@@ -1,152 +1,378 @@
 # Run Lemonade on Kubernetes
 
-This playbook runs Lemonade's server on Kubernetes, on one host. Install it with the README's [Try it](../../README.md#try-it) steps. This playbook covers what comes after: how it differs from Lemonade on its own, day-to-day changes, the NPU, what to do when something goes wrong, and common questions.
+This playbook runs Lemonnetes day to day: its settings, people's keys, backups, metrics, and uninstall. It picks up after the [Quickstart](quickstart.md), and [design.md](../design.md) defines its terms, such as label, engine, Session, and control. Other tasks have their own playbooks: [Serve models](models.md), [Give keys shared tools](shared-tools.md), [Run it on several hosts](several-hosts.md), [Run it on other distributions and Windows](other-distributions.md), [Connect apps to the gateway](connect-apps.md), [Host agents with Coder](agents-with-coder.md), [Watch the hosts on a dashboard](dashboards.md), [Run AMD's solution blueprints](blueprints/README.md), [Run the demo](run-the-demo.md), [Troubleshooting and questions](troubleshooting.md), and [Upgrade from v0.1.0](upgrade.md).
+
+## Requirements
+
+- **Linux on x86-64, or on Arm with `--cpu`,** with `curl`, WireGuard in the kernel (Linux 5.6 and later), and an AMD GPU with the kernel's amdgpu driver, or `--cpu`. Lemonade's GPU builds are x86-64 only, so the chart runs Lemonade on x86-64 nodes for models that need one, as every recipe but `llamacpp` does.
+- **`kernel.yama.ptrace_scope` of 1 or more,** Ubuntu's default, so an engine can't read another engine's memory through ptrace. `l8s install` stops at 0.
+- **Helm:** `l8s` runs its own Helm v4.3.3, which it fetches into its cache, checked by SHA-256. With no internet, put that release's `helm` at `~/.cache/l8s/helm-v4.3.3/helm` (`%LOCALAPPDATA%\l8s\helm-v4.3.3\helm.exe` on Windows) first. Set `L8S_HELM` to use your own Helm 4, for example an approved or offline one. To run Helm yourself, use 3.17.0 or later.
+- **Port 13308,** so a Lemonade already on the host keeps its 13305. The two then share the GPU's memory with nothing dividing it.
+- **Windows:** Windows 11 or Windows Server 2025 on x64, with WSL (`wsl --install`) and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), set up as the [Quickstart](quickstart.md#on-windows) says. Engines run on the CPU: pods can't use WSL2's `/dev/dxg`.
+- **Disk for the audit log:** `l8s install --audit-days` sets how long K3s keeps its audit log, 14 days by default ([disk use](troubleshooting.md#the-hosts-disk-fills-up)).
+- **The CLI alone** runs on Linux, macOS, and Windows, on x86-64 or Arm, and manages a cluster elsewhere with `l8s install --no-k3s` and its other commands, as on Windows on Arm, where Rancher Desktop doesn't run. `l8s join` joins only Linux hosts.
+
+### What `l8s install` sets on the host
+
+- **K3s,** with WireGuard between hosts and K3s's embedded registry, and AMD's GPU device plugin.
+- **Reboot after a kernel panic,** as every kubelet sets; on a shared machine, pass `--no-panic-reboot` to `l8s install` and `l8s join` ([why](../security.md#the-clusters-own-hardening)).
+- **GPU isolation:** amdgpu's `enforce_isolation` and its cleaner shader on each GPU that offers them, so GPU processes take turns and local memory is cleared between them. On a GPU without either, Lemonade won't start engines of more than one label ([why, and its cost](../design.md#the-back-end-and-gpu-local-memory-cleared)). `--no-gpu-isolation` turns it off.
+
+## Behind a corporate proxy
+
+Set the proxy in your shell, then run `l8s install` or `l8s join` there. They read `HTTPS_PROXY`, `HTTP_PROXY`, and `NO_PROXY`, in either case. `--dry-run` shows what they pass on, with credentials as `***`:
+
+```bash
+export HTTPS_PROXY=http://proxy.example.lan:3128 NO_PROXY=.example.lan
+```
+
+What uses it:
+
+- **K3s and its image pulls** get it from `/etc/rancher/k3s/l8s-proxy.env`, which only root reads. Its `NO_PROXY` always holds local, private, and cluster addresses; on a joined host, the server's name; then yours. Add the host's public addresses, if any.
+- **The download and ROCm build Jobs** fetch through it, and may reach the internet only through it. `l8s install` sets the chart's `proxy` values for them, with `--no-k3s` too; a `--values` file of yours overrides them. With Helm alone, set `proxy.https`, `proxy.noProxy`, and, for a proxy named by its host name, its addresses in `proxy.cidrs`.
+- **On Windows,** set it in Rancher Desktop first, in **Preferences**, **WSL**, **Proxy**, an [experimental setting](https://docs.rancherdesktop.io/ui/preferences/wsl/proxy/).
+- **Credentials in the URL,** as in `http://alice:s3cret@proxy.example.lan:3128`, stay out of the chart's values: `l8s install` puts the URL in the Secret `l8s-proxy`, and sets `proxy.existingSecret` to it. With Helm, make that Secret yourself, with the URL under `url`, and set `proxy.existingSecret` to it and `proxy.https` to the URL without credentials. Anyone who may read Secrets in the namespace can read them.
+
+## Verify a release
+
+Check that a release's files came from Lemonnetes's own Release workflow before you install them. You need the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`. The commands work in bash and PowerShell.
+
+**The chart:**
+
+```bash
+helm pull oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha
+gh attestation verify lemonnetes-0.1.0-alpha.tgz --repo lemonade-sdk/lemonnetes --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v0.1.0-alpha
+```
+
+Then install as the [Quickstart](quickstart.md#1-install) does, adding `--chart lemonnetes-0.1.0-alpha.tgz` to `l8s install`, so Helm installs the file you verified. Its values pin every image by digest: the gateway's, the docs fetcher's, the slim Lemonade image, and Lemonade's own, which vLLM engines and `slim: false` run.
+
+**The CLI,** with the file for your computer, such as `l8s-linux-amd64`, `l8s-macos-arm64`, or `l8s-windows-amd64.exe`:
+
+```bash
+gh release download v0.1.0-alpha --repo lemonade-sdk/lemonnetes --pattern l8s-linux-amd64
+gh attestation verify l8s-linux-amd64 --repo lemonade-sdk/lemonnetes --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v0.1.0-alpha
+```
+
+Every file on the release verifies the same way, the `.deb` and `.rpm` among them. `SHA256SUMS` lists each file's SHA-256, for `sha256sum -c SHA256SUMS --ignore-missing`.
+
+**On a Mac,** download the CLI with curl in a terminal: macOS blocks a file a browser downloads, since the CLI isn't notarized yet. Check it against `SHA256SUMS` before it goes on your PATH. On an Intel Mac, use `l8s-macos-amd64`:
+
+```bash
+curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/l8s-macos-arm64
+curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha/SHA256SUMS
+shasum -a 256 -c SHA256SUMS --ignore-missing
+sudo install -d /usr/local/bin
+sudo install -m 0755 l8s-macos-arm64 /usr/local/bin/l8s
+l8s --version
+```
+
+**The images,** `oci://ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha`, `oci://ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha`, and `oci://ghcr.io/lemonade-sdk/l8s-lemonade:0.1.0-alpha`, verify the same way, each architecture's by its own digest. Each has attested provenance and an attested SPDX SBOM, and [THIRD-PARTY.md](../../THIRD-PARTY.md) lists what the SBOMs leave out. Each CLI file's SBOM is on the release as `<file>.sbom.spdx.json`. `gh attestation verify --bundle-from-oci` checks the attestations' copies on ghcr.io.
+
+**With cosign,** for tools such as Kubernetes admission policies: the Release workflow signs its attestations on ghcr.io keylessly, at the release's tag. With [cosign](https://docs.sigstore.dev/cosign/) 3:
+
+```bash
+cosign verify-attestation --type slsaprovenance1 ghcr.io/lemonade-sdk/l8s-gateway:0.1.0-alpha --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha
+```
+
+The same command checks `ghcr.io/lemonade-sdk/l8s-docs-fetch:0.1.0-alpha`, `ghcr.io/lemonade-sdk/l8s-lemonade:0.1.0-alpha`, `ghcr.io/lemonade-sdk/charts/lemonnetes:0.1.0-alpha`, and `ghcr.io/lemonade-sdk/charts/lemonnetes-crds:0.1.0-alpha`, and each architecture's image.
+
+Only the Release workflow, run for a `v*` tag, makes these attestations, so a file that verifies came from an admin's release. That rests on the repository's settings in [RELEASING.md](../../.github/RELEASING.md#one-time-settings): only admins can create `v*` tags, a published release can't change, and the `release` environment needs an admin's approval.
+
+## Point kubectl and Helm at the cluster
+
+On Linux, `l8s install` keeps K3s's kubeconfig in l8s's directory. Point kubectl and Helm at it, as these playbooks expect. On [Windows](other-distributions.md#windows), they need nothing more.
+
+```bash
+export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
+```
 
 ## How it compares with Lemonade on its own
 
-Both run the same Lemonade server. lemon8s runs it in a locked-down pod, keeps its files on a Kubernetes volume, and requires an API key.
+Both run the same Lemonade server. Lemonade's Linux package runs it as `lemond`, a systemd service, at `localhost:13305` with no key by default. Lemonnetes runs it on K3s, behind a gateway:
 
-Lemonade on its own, installed from its Linux package:
-
-```mermaid
-flowchart TB
-  apps["Apps on the host"] -->|"localhost:13305, no key unless you set one"| lemond["lemond, a systemd service run as the lemonade user"]
-  lemond --- files[("Models, backends, and config in /var/lib/lemonade and /var/cache/lemonade")]
-  lemond --- gpu["GPU"]
-```
-
-lemon8s today, on K3s:
-
-```mermaid
-flowchart TB
-  apps["Apps on the host"] -->|"kubectl port-forward svc/lemonade 13308, API key required"| pod["Pod with Lemonade's own image: non-root, read-only root filesystem, no capabilities"]
-  policy["NetworkPolicy: nothing but the host reaches the pod"] -.- pod
-  volume[("Volume lemonade-models: models, backends, and config")] --- pod
-  secret["Secret: an API key for apps and a separate admin key"] --- pod
-  plugin["AMD's GPU device plugin"] -->|"amd.com/gpu"| pod
-  pod --- gpu["GPU"]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/lemonade-on-kubernetes.dark.svg">
+  <img alt="Apps on any computer reach the gateway over HTTPS on port 13308, each with a person's key; the gateway checks the key and routes by its tags to Lemonade's pod, which runs the slim image or Lemonade's own, non-root, with a read-only root filesystem and no capabilities. A NetworkPolicy lets only the gateway in and nothing out. The pod mounts the volume lemonade-models, with models, backends, and config, which the download Job fills from the internet, beside Lemonade or while it's stopped; a Secret holds Lemonade's key, for the gateway, and an admin key; AMD's GPU device plugin gives the pod amd.com/gpu, the GPU." src="../assets/lemonade-on-kubernetes.light.svg" width="720">
+</picture>
 
 ## Change a setting
 
-[values.yaml](../../deploy/chart/lemon8s/values.yaml) lists the settings. Change one with an upgrade, which keeps your other settings and takes the chart's new defaults, then start the port-forward again, because it follows one pod and the pod restarts:
+Put the setting in a values file, and upgrade with `l8s install --values`. Your other settings stay, and the rest take the chart's new defaults. [values.yaml](../../deploy/chart/lemonnetes/values.yaml) lists every setting. For example, to use ROCm, save as `rocm.yaml`:
 
-```bash
-helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values --set backend=rocm
+```yaml
+backend: rocm
 ```
 
-Other settings work the same way:
+```bash
+l8s install --values rocm.yaml
+```
 
-- **Run on the CPU only:** `--set "devices.amd\.com/gpu=0" --set backend=cpu`. To give the pod the GPU again: `--set "devices.amd\.com/gpu=1" --set backend=auto`.
-- **Another device instead of the GPU:** a device you add joins the default `amd.com/gpu` entry rather than replacing it, so set that entry to 0: `--set "devices.amd\.com/gpu=0" --set "devices.<resource>=1"`. A count of 0 leaves a device out, and later upgrades keep it.
-- **Another Service port:** `--set service.port=13310`, then forward that port instead of 13308. To change only the port on the host, forward another local port instead, as Troubleshooting shows.
-- **Any of Lemonade's settings,** by its name in Lemonade's `config.json`, such as `--set settings.ctx_size=8192`; for the llama.cpp backend, use `backend`. A setting changed through Lemonade itself takes precedence over the chart's.
-- **CPU and memory for the pod,** on a host it shares: `--set resources.requests.cpu=2 --set resources.requests.memory=8Gi`.
-- **Which node it runs on,** in a cluster with more than one: `nodeSelector`, `tolerations`, and `affinity`. On K3s's default storage, set them at install, because the volume stays on the node where the pod first ran.
-- **Keys from a Secret of your own,** with two different, non-empty keys, `api-key` and `admin-api-key`: `--set apiKey.existingSecret=<name>`.
+Other common settings:
 
-The volume's size and storage class are set at install, and an upgrade can't change them.
+- **Devices, by resource name:** `backend: cpu` and `devices: {amd.com/gpu: 0}` for the CPU only, or `devices: {amd.com/gpu-pro-w7900: 1}` for a GPU under the device plugin's product naming. Yours replace `amd.com/gpu`, and a count of 0 leaves one out, in later upgrades too. Back to the GPU after `--cpu`: [A model runs on the CPU](troubleshooting.md#a-model-runs-on-the-cpu-though-the-host-has-a-gpu).
+- **Another Service port:** `service: {port: 13310}`, then use it in the URL. For a port-forward's local port, see [The port-forward fails](troubleshooting.md#the-port-forward-fails).
+- **Lemonade's settings,** by their names in its `config.json`, such as `settings: {ctx_size: 8192}`, never through Lemonade itself ([which, and why](models.md#what-lemonade-features-work-and-how-to-set-them)).
+- **The pod's CPU and memory, on a shared host:** `resources: {requests: {cpu: 2, memory: 8Gi}}`. A memory limit needs room for models held in host memory, and `settings.ctx_size`, or Lemonade sizes the context past it.
+- **The node, in a cluster with several:** `nodeSelector`, `tolerations`, and `affinity`, which the download Job takes too. On K3s's default storage, set them at install: the volume stays on its first pod's node.
+- **Keys from your own Secret:** `apiKey: {existingSecret: <name>}`, with two different, non-empty keys, `api-key` and `admin-api-key`. [GitOps tools](other-distributions.md#gitops-tools) need it.
+- **Leaving out models or engines:** a file's `models` and `engines` replace the release's. `l8s install` refuses a file that leaves out one the release has, and names it, unless you add `--allow-removal`.
+- **The volume's size and storage class** can't change in an upgrade. Set them at install.
 
-## Use the NPU
+## Give each person a key
 
-Lemonade runs models on an AMD XDNA 2 NPU, such as a Strix Halo's, through FastFlowLM, its NPU engine, which step 4 installs in the pod. This has been tested on a Strix Halo with K3s, with the NPU as the pod's only device:
+A key carries the tags of the data in its conversations, and reaches only engines that serve exactly those tags. The gateway checks it on every request, over HTTPS on port 13308, from any computer that reaches the host. Without `engines`, the chart makes one engine per chat model in `models`, for keys with no tags.
 
-1. Install the NPU's driver and firmware as Lemonade's [Linux NPU guide](https://lemonade-server.ai/flm_npu_linux.html) describes, until `cat /sys/bus/pci/drivers/amdxdna/*/fw_version` shows NPU firmware 1.1.0.0 or later. Skip the guide's FastFlowLM and locked-memory steps: the pod has its own FastFlowLM, and the next step raises the limit for pods.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/key-path.dark.svg">
+  <img alt="alice's key, labeled finance, and a key with no label both ask for Qwen3-4B-Instruct-2507-GGUF. The gateway sends alice's requests only to the engine qwen-finance, and the other key's only to qwen-public. Both engines serve the same model in one Lemonade pod, each in its own process with its own prompt cache." src="../assets/key-path.light.svg" width="720">
+</picture>
 
-2. Raise the locked-memory limit that K3s passes to every pod. K3s's default is 8 MB, and FastFlowLM refused to run with 64 MB but ran with 128 MB. 1G was enough for a 4B model, because the memory FastFlowLM maps for the NPU counts against the pod's memory, not this limit. On a host that joined as an agent, use `k3s-agent` in place of `k3s`:
+1. Declare engines in a values file. Each serves one [declared model](models.md#declare-models) to one set of tags, in place of the default engines. Save as `engines.yaml`:
 
-   ```bash
-   sudo mkdir -p /etc/systemd/system/k3s.service.d
-   printf '[Service]\nLimitMEMLOCK=1G\n' | sudo tee /etc/systemd/system/k3s.service.d/memlock.conf
-   sudo systemctl daemon-reload && sudo systemctl restart k3s
+   ```yaml
+   engines:
+     - name: qwen-finance
+       model: Qwen3-4B-Instruct-2507-GGUF
+       tags: [finance]
+     - name: qwen-public
+       model: Qwen3-4B-Instruct-2507-GGUF
+       tags: []
    ```
 
-3. Install a device plugin that offers the NPU, and nothing else, as `devic.es/npu` (the plugin's default name, after its author's domain), and wait until the node offers it. Then give the NPU to lemon8s in place of the GPU, with llama.cpp's models on the CPU. The upgrade restarts the pod, which picks up the new limit:
+   They take the default `ctxSize`, so on the CPU, Lemonade's pod asks Kubernetes for 10,194 MiB of memory for the two. [Size engines](models.md#size-engines) gives each engine's context and memory.
+
+2. Upgrade with them, and check that each engine is ready. `--allow-removal` lets them replace the default engines:
 
    ```bash
-   kubectl apply -f deploy/npu-device-plugin.yaml
-   kubectl wait node --all --for=jsonpath='{.status.allocatable.devic\.es/npu}'=1 --timeout=2m
-   helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values \
-     --set "devices.amd\.com/gpu=0" --set "devices.devic\.es/npu=1" --set backend=cpu
-   kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
+   l8s install --values engines.yaml --allow-removal
+   l8s status
    ```
 
-4. Install FastFlowLM in the pod, and load one of its models:
+   `l8s status` lists `lemonade-qwen-finance-…` with the tags `finance`, and `lemonade-qwen-public-…` with `public`.
+
+3. Add a User for each person, with the tags the User is cleared for:
 
    ```bash
-   kubectl -n lemonade exec deploy/lemonade -- lemonade backends install flm:npu
-   kubectl -n lemonade exec deploy/lemonade -- lemonade load qwen3-0.6b-FLM
+   l8s user add alice --clearance finance
    ```
 
-A pod memory limit also bounds the memory FastFlowLM maps for the NPU. Under a 3 GiB limit, Qwen3-0.6B, which maps 1.5 GB, ran, but Gemma 3 4B, which maps 4.2 GB, failed at its first request with "Failed to load gemma3:4b model!", though Lemonade had reported it loaded. Set the pod's memory requests and limits above what the model maps, or leave them unset.
+   Run it again to change alice's clearance. `l8s user list` lists Users, and `l8s user remove alice` removes alice and closes every key alice holds.
 
-To leave the NPU, set its count to 0 in an upgrade: `--set "devices.devic\.es/npu=0" --set backend=cpu` runs on the CPU only, and `--set "devices.devic\.es/npu=0" --set "devices.amd\.com/gpu=1" --set backend=auto` gives the pod the GPU again.
+4. Issue a key. `l8s key create` saves it for your own `l8s env`, `--print` prints it once to hand on, and `--secret <namespace>/<name>` writes it into a Secret. Lemonnetes keeps only its SHA-256:
 
-## Reach it from another computer
+   ```bash
+   l8s key create --user alice --label finance --expires 30d --print
+   ```
 
-Forward the port over SSH, then use the same URL, key, and model name there:
+   `--label` sets the key's tags, within alice's clearance. A key without one reaches only engines with no tags, such as the default ones. A key lasts at most `sessions.maxLifetimeDays`, 30 days by default. `l8s key list` lists keys by ID, and `l8s key close <ID>` closes one; or pipe the key in, `l8s key close < key.txt`, to keep it out of your shell history.
+
+5. Give alice the key, the gateway's URL, and the certificate to trust. Check the key first:
+
+   ```bash
+   export L8S_KEY=<the key>
+   eval "$(l8s env)"
+   printf 'Authorization: Bearer %s\n' "$OPENAI_API_KEY" | curl --cacert "$L8S_CA" -H @- "$OPENAI_BASE_URL/models"
+   ```
+
+   ```powershell
+   $env:L8S_KEY = '<the key>'
+   l8s env | Invoke-Expression
+   curl.exe --ssl-revoke-best-effort --cacert $env:L8S_CA --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
+   ```
+
+   The answer lists the models alice's key reaches, here `Qwen3-4B-Instruct-2507-GGUF`.
+
+   `l8s env` sets `OPENAI_BASE_URL`; `L8S_MCP_URL`, the gateway's `/mcp`; `OPENAI_API_KEY`, from `L8S_KEY`, else the key `l8s key create` saved; and `L8S_CA`, the certificate's path: the CA with cert-manager, or else the gateway's own. On Windows it prints PowerShell, and sets nothing without a key. Apps trust the certificate for this URL only, never system-wide:
+
+   - **Python's OpenAI SDK** reads the URL and key from the same variables. Outside a namespace `l8s connect` set up, give it a client that trusts only `L8S_CA`, and leave Python's certificate bundle and `SSL_CERT_FILE` alone:
+
+     ```python
+     import os
+     import ssl
+
+     import httpx
+     from openai import OpenAI
+
+     trust = ssl.create_default_context(cafile=os.environ["L8S_CA"])
+     client = OpenAI(http_client=httpx.Client(verify=trust))
+     ```
+
+   - **Node.js:** `l8s env` sets `NODE_EXTRA_CA_CERTS`, which Node adds to its own CAs.
+   - **Other apps:** enter the URL, the key, and the CA file in the app's settings. [Connect apps](connect-apps.md) shows `l8s connect` for apps in the cluster, and Open WebUI, Continue, and n8n.
+
+   Apps name a model as `models` does, send the key as `Authorization: Bearer` or `x-api-key`, and use the routes the [features table](models.md#what-lemonade-features-work-and-how-to-set-them) marks Yes, and `/mcp` for [shared tools](shared-tools.md).
+
+A namespace admin without cluster-wide rights follows [Install as a namespace admin](other-distributions.md#install-as-a-namespace-admin) instead.
+
+### Good to know
+
+- **Who issues keys:** members of the `l8s:operators` group, which `l8s key` acts as; `--as` and `--as-group` change that. A cluster admin can act as the group, so can issue keys for any User in any namespace. To let someone else issue keys, add them to the group in your cluster's authentication.
+- **One gateway per namespace,** since control, the policy inside it, reads every engine there, so a second release there refuses to install.
+- **Address:** the gateway's Service is a [LoadBalancer](other-distributions.md#a-loadbalancer). Its certificate names the gateway's Service names, `localhost`, 127.0.0.1, `tls.ipAddresses`, and `tls.dnsNames`, or with neither set, the node's InternalIP and ExternalIP, where K3s's ServiceLB serves it. A certificate of your own must name `localhost` for `l8s forward`. When they change, apps must trust the new CA or certificate.
+- **Certificate:** from cert-manager if it's installed, otherwise from the chart; `tls.source: cert-manager` or `chart` fixes the choice. `tls.existingSecret` takes your own `kubernetes.io/tls` Secret with `ca.crt`.
+  - **The chart's own** is self-signed and lasts 825 days. The `lemonade-gateway-tls` Secret keeps it across upgrades and uninstalls. A rollback reapplies the old one.
+  - **cert-manager's** is signed by the install's own CA and renewed by cert-manager, so apps notice only a new CA.
+  - **Expiry:** `l8s status` shows when it expires, and for the chart's own, when an upgrade starts replacing it.
+- **Priority:** the gateway, Lemonade, and the tools share the chart's PriorityClass, which keeps them on a node short of memory and never preempts other pods.
+- **What the gateway does with each request** is in [design.md](../design.md#the-gateway). It adds the `L8s-Label` header to every answer to a valid key, as [label.schema.json](../../deploy/chart/lemonnetes/label.schema.json) describes, and shares its prompt cache within the same tags, never across them ([a stated risk](../security.md#threats)). [Errors from the gateway](troubleshooting.md#errors-from-the-gateway) lists each refusal.
+
+### Tune the gateway
+
+Five of the gateway's [bounds](../design.md#bounds-before-and-after-the-key) are settings. Behind a LoadBalancer that rewrites clients' addresses, all clients share `gateway.connectionsPerSource`; `service: {externalTrafficPolicy: Local}` keeps them apart, where your distribution supports it. On the CPU, raise `gateway.headersTimeoutSeconds`, which also bounds a `/v1/messages` stream's silence.
+
+## Run it without the gateway
+
+Without the gateway, every app shares Lemonade's one key, and every conversation shares the engines. Set `gateway: {enabled: false}` in a values file, at install or upgrade, with `engines: []` if you declared engines, since only the gateway routes to them. Apps then reach Lemonade's Service, on port 13308, through a port-forward with Lemonade's `api-key`. Other computers need an SSH forward too, such as `ssh -N -L 13308:localhost:13308 <you>@<host>`. Helm returns before the new pod is ready, so wait for it, then start the port-forward:
 
 ```bash
-ssh -N -L 13308:localhost:13308 <you>@<host>
+kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
+kubectl -n lemonade port-forward svc/lemonade 13308 >/dev/null &
+export OPENAI_BASE_URL=http://localhost:13308/v1
+export OPENAI_API_KEY=$(kubectl -n lemonade get secret lemonade-api-key -o go-template='{{index .data "api-key" | base64decode}}')
+```
+
+```powershell
+kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
+Start-Job { kubectl -n lemonade port-forward svc/lemonade 13308 } | Out-Null
+$env:OPENAI_BASE_URL = 'http://localhost:13308/v1'
+$env:OPENAI_API_KEY = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((kubectl -n lemonade get secret lemonade-api-key -o jsonpath='{.data.api-key}')))
 ```
 
 ## Issue new keys
 
-Apps use the `api-key` in the `lemonade-api-key` Secret. The `admin-api-key` beside it can also change Lemonade's settings, so keep it to yourself; `kubectl -n lemonade exec deploy/lemonade -- lemonade ...` uses it from inside the pod. To replace both keys:
+The `lemonade-api-key` Secret holds Lemonade's two keys: `api-key`, which serves apps without the gateway, and only the gateway with it; and `admin-api-key`, which can also change Lemonade's settings, so keep it to yourself. To replace both, delete the Secret, and run `l8s install` with the flags you installed with, such as `--cpu` or `--no-k3s`:
 
 ```bash
 kubectl -n lemonade delete secret lemonade-api-key
-helm -n lemonade upgrade lemonade deploy/chart/lemon8s --reset-then-reuse-values
+l8s install
 kubectl -n lemonade rollout restart deploy/lemonade
 ```
 
-The old keys stop working once the pod restarts. With a Secret of your own, replace its keys, then run only the last command.
+The old keys stop working once the pod restarts. With the gateway, also run `kubectl -n lemonade rollout restart deploy/lemonade-gateway`; until then, apps get `engine_misconfigured`. With your own Secret, replace its keys and run only the restarts.
+
+## Back up and restore
+
+What to keep:
+
+- **K3s's datastore and token,** `db` and `token` in `/var/lib/rancher/k3s/server` on the K3s server: Users, keys, engines, Tools, and every Secret. Lose them, and people need new keys, and apps the new certificate.
+- **Volumes:** Open WebUI's accounts and chats, Coder's PostgreSQL, workspaces' files, and, with several hosts, zot's images. The models' volume costs only time to lose: the next install downloads them again.
+
+### K3s's datastore
+
+It's SQLite, since `l8s install` sets no `--cluster-init`, so K3s's `etcd-snapshot` doesn't apply. **To back up,** stop K3s on the server, archive its datastore and token with the two files `l8s install` writes beside them, and start it again. Keep the archive encrypted and off the host, since its token decrypts every Secret in it; `install` writes it readable only by you, even over an earlier one:
+
+```bash
+sudo systemctl stop k3s
+sudo tar -C /var/lib/rancher/k3s/server -czf - db token audit.yaml psa.yaml | install -m 600 /dev/stdin "k3s-server-$(date +%F).tgz"
+sudo systemctl start k3s
+```
+
+**To restore,** on a K3s server `l8s install` set up the same way, at the same K3s version, put the archive in place of the server's folder:
+
+```bash
+sudo systemctl stop k3s
+sudo mv /var/lib/rancher/k3s/server /var/lib/rancher/k3s/server.before
+sudo install -d -m 700 /var/lib/rancher/k3s/server /var/lib/rancher/k3s/server/logs
+sudo tar -C /var/lib/rancher/k3s/server -xzf k3s-server-2026-12-16.tgz
+sudo systemctl start k3s
+```
+
+K3s remakes its certificates and the Secrets' key from the datastore and token. If it doesn't start, see [K3s stops after a restore](troubleshooting.md#k3s-stops-after-a-restore). A Secret came back readable this way in a K3s container; the steps are untested with systemd.
+
+**Then close every key,** since keys closed after the backup work again:
+
+```bash
+kubectl -n lemonade delete sessions.l8s.lemonade-server.ai --all
+```
+
+Between K3s's start and that line, the old keys work, so run it before anyone uses the cluster. Then issue new keys as [Give each person a key](#give-each-person-a-key) says. `l8s status` should show every engine ready, and a new key should get its model list.
+
+**Volumes:** on K3s's local-path storage, each volume is a folder under `/var/lib/rancher/k3s/storage` on its host. Copy it while its pods are stopped, such as with Open WebUI's StatefulSet scaled to 0. For Coder, dump its database: `kubectl -n coder exec deploy/postgres -- pg_dump -U coder coder > coder.sql`.
+
+## Collect its metrics
+
+This section is for installs without the gateway. With it, [Watch the hosts on a dashboard](dashboards.md) collects Lemonade's metrics through the gateway, with no key. Lemonade serves `/metrics`: requests, tokens, time to first token, throughput, loaded models, and llama.cpp's metrics per loaded model. `lemonade_cpu_usage_percent` and `lemonade_memory_used_gb` are the host's, not the pod's.
+
+> [!WARNING]
+> Reading `/metrics` takes the `api-key`, which can also call the API. The Prometheus Operator copies the key into its generated configuration Secret, so anyone who reads Secrets in Prometheus's namespace can call the API.
+
+**Admit Prometheus.** The pod's NetworkPolicy keeps it out, so add one of your own, which adds to the chart's. This one admits Prometheus pods in `monitoring`, so match its selectors to yours. It opens Lemonade's whole port, since a NetworkPolicy can't tell paths apart:
+
+```bash
+kubectl -n lemonade apply -f - <<'EOF'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: lemonade-metrics
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: l8s
+      app.kubernetes.io/instance: lemonade
+      app.kubernetes.io/component: lemonade
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - port: 13305
+          protocol: TCP
+EOF
+```
+
+In PowerShell, pipe the YAML as a here-string to `kubectl -n lemonade apply -f -`.
+
+**Scrape with the Prometheus Operator.** The chart can make a PodMonitor that sends the key. By default, kube-prometheus-stack picks up only monitors labeled `release=<its release name>`. For a release named kube-prometheus-stack, save as `podmonitor.yaml`:
+
+```yaml
+metrics:
+  podMonitor:
+    enabled: true
+    labels:
+      release: kube-prometheus-stack
+```
+
+```bash
+l8s install --values podmonitor.yaml
+```
+
+Prometheus's Targets page then lists `podMonitor/lemonade/lemonade/0` as up, and `lemonade_server_up` returns 1. **Without the Prometheus Operator,** admit your scraper the same way, and scrape `lemonade.lemonade.svc:13308` with the `api-key` as bearer token.
 
 ## Uninstall
 
-`helm -n lemonade uninstall lemonade` removes lemon8s and its keys but keeps the models' volume, so a reinstall doesn't download them again. `kubectl -n lemonade delete pvc lemonade-models` removes the volume. K3s has its own [uninstall script](https://docs.k3s.io/installation/uninstall), which leaves the NPU's locked-memory limit behind; to undo the NPU's setup, run `kubectl delete -f deploy/npu-device-plugin.yaml`, then `sudo rm /etc/systemd/system/k3s.service.d/memlock.conf && sudo systemctl daemon-reload && sudo systemctl restart k3s`.
+Uninstall host by host, ending with the server.
 
-## Troubleshooting
-
-**The pod stays Pending.** `kubectl -n lemonade describe pod` shows why. `Insufficient amd.com/gpu` means no device plugin offers the GPU: check that it runs, with `kubectl -n kube-system get pods`, and that the node offers it, with `kubectl get node -o jsonpath='{.items[0].status.allocatable}'`.
-
-**`helm install` stops with "Set deviceGroups".** The pod needs the host groups that may open the GPU's device files. Pass `--set "deviceGroups={$(getent group render | cut -d: -f3)}"`.
-
-**`lemonade load` fails with "Couldn't resolve host name".** The pod can't resolve names, even if the host can. Check with `kubectl -n lemonade exec deploy/lemonade -- getent hosts huggingface.co`. On networks where some of the host's DNS servers don't answer, point K3s at one that does (`resolvectl status` shows which one the host uses):
+1. For each host that joined with `l8s join`, run `l8s node remove <name>` on the server, which stops it serving.
+2. Run `l8s uninstall` on each of those hosts, and last on the host that ran `l8s install`:
 
 ```bash
-echo "nameserver <a DNS server that answers>" | sudo tee /etc/rancher/k3s/resolv.conf
-echo "resolv-conf: /etc/rancher/k3s/resolv.conf" | sudo tee -a /etc/rancher/k3s/config.yaml
-sudo systemctl restart k3s
-kubectl -n kube-system rollout restart deploy/coredns
+l8s uninstall
 ```
 
-**The port-forward fails.** Another program on the host holds port 13308. Forward another local port, such as `kubectl -n lemonade port-forward svc/lemonade 13309:13308`, and use it in the URL.
+Before it removes K3s, or with `--remove-keys` every User and key, it asks you to type yes; `--yes` skips the question, as in a script. `l8s uninstall --dry-run` prints each step first. A run that stops partway finishes when you run it again.
 
-**Apps get "connection refused" after an upgrade or restart.** The port-forward ended with the old pod. Start it again.
+### What it removes
 
-**A small model takes most of the GPU's memory.** Lemonade sizes the context automatically. On a Strix Halo, Qwen3-4B-Instruct-2507 got a 262,144-token context and took about 39 GiB; with `--ctx-size 8192` it took under 4 GiB:
+- **K3s, where `l8s install` installed it,** with everything K3s stored: the release, models, and keys included. With it go the keys `l8s key create` saved, l8s's copy of K3s's kubeconfig, the gateway's CA, config.json, and l8s's cache. `--remove-keys` removes the saved keys on any cluster.
+- **On the server,** it refuses to remove K3s while hosts are joined, or while K3s doesn't answer, so it can't tell, and names the hosts. `--force-agents` removes it anyway.
+- **On a joined host:** K3s's agent, and the files and ufw rules `l8s join` added. Its Node stays on the server, NotReady, until `kubectl delete node <name>` there. Until then, the host keeps its node password, so it can join again under that name.
+- **On a cluster l8s didn't install, or with `--keep-k3s`:** the release, and what Helm leaves, such as the download Jobs, zot's volume, the `lemonade-metrics` policy if you made it, and, once no other Helm release is in the namespace, your `l8s-registry-tls` Secret and the proxy's Secret. With `--keep-k3s`, also the `registries.yaml` l8s wrote for K3s, the load balancer's label on the server's Node, and the gateway's image from `--image-archive`. `sudo systemctl restart k3s` has K3s reread `registries.yaml` now.
+- **The host's own settings:** the `--no-panic-reboot` unit; the GPU isolation rule l8s wrote, with each GPU back at 0; and the kernel settings the kubelet changed, back to their values before l8s. It keeps the kernel settings, and says so, while a kubelet, K3s, or RKE2 runs, or where `/etc/sysctl.d/90-kubelet.conf` was there before l8s. With `--keep-k3s` on the server, it removes the GPU rule only once no Lemonade pod, of any release, runs on its Node.
 
-```bash
-kubectl -n lemonade exec deploy/lemonade -- lemonade load Qwen3-4B-Instruct-2507-GGUF --ctx-size 8192
-```
+### What it keeps
 
-To make that the default for every model, set `settings.ctx_size=8192` in an upgrade.
+On a cluster l8s didn't install, and with `--keep-k3s` on one it did:
 
-**A model runs on the CPU, though the host has a GPU.** With `backend=auto`, Lemonade picks the best llama.cpp build already on the volume, and downloads one only when there's none. So once only the CPU build is there, `auto` keeps using it. Set the backend you want, and give the pod the GPU again if you ran it on the CPU only: `--set backend=vulkan --set "devices.amd\.com/gpu=1"`, in an upgrade.
-
-**Loading an NPU model fails with "FLM NPU validation failed".** The rest of the message says why. "NPU firmware is incompatible" means the host needs newer NPU firmware, and "Memlock limits are too low" means K3s's locked-memory limit hasn't been raised, or the pod started before it was: raise it, then restart the pod with `kubectl -n lemonade rollout restart deploy/lemonade`. Both are steps in [Use the NPU](#use-the-npu).
-
-**The host's disk fills up.** On K3s, the volume lives on the host's disk, under `/var/lib/rancher/k3s/storage` by default, and its size isn't enforced. Delete models you don't need with `kubectl -n lemonade exec deploy/lemonade -- lemonade delete <model>`, or install K3s with `--default-local-storage-path` pointing at a larger disk.
-
-## Questions
-
-**How useful is it today?** It gives apps on one host, and on other computers through SSH, one Lemonade server with an API key, managed by Kubernetes. For one person, Lemonade on its own does the same with fewer steps. lemon8s becomes more useful after more features land: data tags, more hosts behind one URL, and access for each person.
-
-**How safe is it?** It keeps three promises: only its host can reach it, every request but Lemonade's liveness check needs the API key, and that key can't change Lemonade's settings. The pod runs without root, privileges, or a writable root filesystem. There's no TLS yet, and everyone shares one key.
-
-**Does it run on Windows?** Not yet. Kubernetes needs Linux for its control plane, and K3s has no Windows build. On Windows 10 or 11, [Rancher Desktop](https://rancherdesktop.io) runs K3s in WSL2, and running lemon8s there, on the CPU first, is planned.
-
-**Does it work with other GPUs, or with NPUs?** Today the chart requests any device a device plugin offers, through `devices`. AMD's GPU device plugin and a Strix Halo's NPU, as [Use the NPU](#use-the-npu) describes, have each served models; other GPUs, and the GPU and NPU together in one pod, haven't been tested.
-
-**Why Kubernetes instead of Lemonade on its own?** For one person on one host, Lemonade on its own is simpler. Kubernetes is the base for what's planned: several hosts behind one URL, access for each person, and standard tools, such as Helm, role-based access control, and NetworkPolicy, to run it.
+- **The models' volume,** so a reinstall downloads nothing. `--remove-models` deletes it.
+- **Users, keys, and the gateway's certificate,** so open keys work again after a reinstall, and apps keep trusting the gateway. Close keys with `l8s key close`. `--remove-keys` deletes the certificate and the custom resource definitions, with every User and key of every install on the cluster; it asks first, unless you pass `--yes`.
+- **K3s,** with `--keep-k3s`, and AMD's GPU device plugin, which other workloads may use. `helm -n kube-system uninstall amd-gpu` removes the plugin.
+- **Each host's image copies, with several hosts and `--keep-k3s`:** on each host, `sudo k3s crictl rmi` each image that `sudo k3s crictl images` lists under the registry's address.
+- **Rancher Desktop, on Windows:** Reset Kubernetes, on its Troubleshooting page, removes the rest.
+- **agent-sandbox, with tools:** `kubectl delete -f agent-sandbox.yaml` removes it and its namespace, `agent-sandbox-system`.
+- **The `lemonade` namespace,** as `helm uninstall` does. `kubectl delete namespace lemonade` deletes it.

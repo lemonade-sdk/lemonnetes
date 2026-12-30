@@ -1,0 +1,92 @@
+# promtool's tests of the scope recording rules in kube-prometheus-stack.yaml's
+# additionalPrometheusRulesMap, which CI extracts to /rules/scopes.yaml and runs.
+rule_files:
+  - /rules/scopes.yaml
+evaluation_interval: 1m
+tests:
+  - name: each pod counts once, in its scope, and a component no rule names counts as system
+    interval: 1m
+    input_series:
+      - series: node_cpu_seconds_total{instance="node-a", cpu="0", mode="user"}
+        values: 0+60x20
+      - series: node_cpu_seconds_total{instance="node-a", cpu="0", mode="idle"}
+        values: 0+60x20
+      - series: node_memory_MemTotal_bytes{instance="node-a"}
+        values: 8000000000x20
+      - series: node_memory_MemAvailable_bytes{instance="node-a"}
+        values: 6000000000x20
+      # Lemonade and its engines.
+      - series: container_cpu_usage_seconds_total{namespace="lemonade", pod="lemonade-a", uid="u1", node="node-a"}
+        values: 0+30x20
+      - series: container_memory_working_set_bytes{namespace="lemonade", pod="lemonade-a", uid="u1", node="node-a"}
+        values: 1000000000x20
+      - series: kube_pod_labels{namespace="lemonade", pod="lemonade-a", uid="u1", label_app_kubernetes_io_name="l8s", label_app_kubernetes_io_component="lemonade"}
+        values: 1x20
+      # The gateway.
+      - series: container_cpu_usage_seconds_total{namespace="lemonade", pod="lemonade-gateway-a", uid="u2", node="node-a"}
+        values: 0+7.5x20
+      - series: container_memory_working_set_bytes{namespace="lemonade", pod="lemonade-gateway-a", uid="u2", node="node-a"}
+        values: 100000000x20
+      - series: kube_pod_labels{namespace="lemonade", pod="lemonade-gateway-a", uid="u2", label_app_kubernetes_io_name="l8s", label_app_kubernetes_io_component="gateway"}
+        values: 1x20
+      # Prometheus, which relabeling classified by its namespace.
+      - series: container_cpu_usage_seconds_total{namespace="monitoring", pod="prometheus-0", uid="u3", node="node-a", scope="system"}
+        values: 0+3.75x20
+      - series: container_memory_working_set_bytes{namespace="monitoring", pod="prometheus-0", uid="u3", node="node-a", scope="system"}
+        values: 200000000x20
+      # A workspace, with no pod name.
+      - series: container_cpu_usage_seconds_total{namespace="agents", uid="u4", node="node-a", scope="agents-supervised"}
+        values: 0+15x20
+      - series: container_memory_working_set_bytes{namespace="agents", uid="u4", node="node-a", scope="agents-supervised"}
+        values: 300000000x20
+      # Sandboxes calls claimed.
+      - series: container_cpu_usage_seconds_total{namespace="lemonade", pod="sandbox-a", uid="u5", node="node-a"}
+        values: 0+7.5x20
+      - series: container_memory_working_set_bytes{namespace="lemonade", pod="sandbox-a", uid="u5", node="node-a"}
+        values: 40000000x20
+      - series: kube_pod_labels{namespace="lemonade", pod="sandbox-a", uid="u5", label_l8s_lemonade_server_ai_claimed="true"}
+        values: 1x20
+      - series: container_cpu_usage_seconds_total{namespace="lemonade", pod="sandbox-b", uid="u6", node="node-a"}
+        values: 0+3.75x20
+      - series: container_memory_working_set_bytes{namespace="lemonade", pod="sandbox-b", uid="u6", node="node-a"}
+        values: 50000000x20
+      - series: kube_pod_labels{namespace="lemonade", pod="sandbox-b", uid="u6", label_l8s_lemonade_server_ai_claimed="true"}
+        values: 1x20
+      # A component no rule names.
+      - series: container_cpu_usage_seconds_total{namespace="lemonade", pod="lemonade-registry-a", uid="u7", node="node-a"}
+        values: 0+3.75x20
+      - series: container_memory_working_set_bytes{namespace="lemonade", pod="lemonade-registry-a", uid="u7", node="node-a"}
+        values: 60000000x20
+      - series: kube_pod_labels{namespace="lemonade", pod="lemonade-registry-a", uid="u7", label_app_kubernetes_io_name="l8s", label_app_kubernetes_io_component="registry"}
+        values: 1x20
+    promql_expr_test:
+      - expr: l8s:scope_cpu_cores:rate5m
+        eval_time: 10m
+        exp_samples:
+          - labels: l8s:scope_cpu_cores:rate5m{node="node-a", scope="host"}
+            value: 1
+          - labels: l8s:scope_cpu_cores:rate5m{node="node-a", scope="serving"}
+            value: 0.5
+          - labels: l8s:scope_cpu_cores:rate5m{node="node-a", scope="system"}
+            value: 0.25
+          - labels: l8s:scope_cpu_cores:rate5m{node="node-a", scope="agents-supervised"}
+            value: 0.25
+          - labels: l8s:scope_cpu_cores:rate5m{node="node-a", scope="unattributed"}
+            value: 0.1875
+          - labels: l8s:scope_cpu_cores:rate5m{node="node-a", scope="people"}
+            value: 0
+      - expr: l8s:scope_memory_bytes
+        eval_time: 10m
+        exp_samples:
+          - labels: l8s:scope_memory_bytes{node="node-a", scope="host"}
+            value: 2000000000
+          - labels: l8s:scope_memory_bytes{node="node-a", scope="serving"}
+            value: 1000000000
+          - labels: l8s:scope_memory_bytes{node="node-a", scope="system"}
+            value: 360000000
+          - labels: l8s:scope_memory_bytes{node="node-a", scope="agents-supervised"}
+            value: 300000000
+          - labels: l8s:scope_memory_bytes{node="node-a", scope="unattributed"}
+            value: 90000000
+          - labels: l8s:scope_memory_bytes{node="node-a", scope="people"}
+            value: 0

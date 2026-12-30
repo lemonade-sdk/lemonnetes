@@ -1,0 +1,24 @@
+engines:
+  - name: finance
+    model: Qwen3-0.6B
+    tags: [finance]
+    ctxSize: 8192
+  - name: finance-legal
+    model: Qwen3-0.6B
+    tags: [finance, legal]
+    ctxSize: 4096
+# Short enough that a long prefill outlasts it, so the tests show heartbeats, Lemonade's or the
+# gateway's, hold a stream open.
+gateway:
+  idleTimeoutSeconds: 2
+# The code runner, for finance data: keys at finance or public run code, and keys with legal don't.
+# The docs fetcher, for public keys; the API server's name is listed so the tests show the proxy's
+# NetworkPolicy refuses a listed host that resolves to the cluster.
+tools:
+  enabled: true
+  codeRunner:
+    approvedFor: [finance]
+    # Short, so a test runs out of it.
+    runSeconds: 10
+  docsFetch:
+    hosts: [kubernetes.io, kubernetes.default.svc.cluster.local]
