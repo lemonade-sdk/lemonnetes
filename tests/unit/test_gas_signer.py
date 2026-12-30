@@ -3,6 +3,10 @@
 import importlib.machinery
 import importlib.util
 import pathlib
+import socket
+import subprocess
+import sys
+import time
 
 import pytest
 from conftest import ROOT
@@ -131,3 +135,72 @@ def test_a_pod_signs_its_burst_then_one_per_interval() -> None:
     assert not limit.take("pod", 5)
     assert limit.take("pod", 10)
     assert limit.take("another pod", 10)
+
+
+@pytest.fixture(scope="module")
+def server() -> tuple[str, int]:
+    """The signer itself, on a free local port, with no API server, so any request reaching its TokenReview fails."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    argv = [
+        sys.executable,
+        str(GAS / "signer.py"),
+        "--port",
+        str(port),
+        "--auth",
+        "/nonexistent",
+        "--allowed",
+        SESSIONS,
+    ]
+    process = subprocess.Popen([*argv, "--node", "host-1"], stdout=subprocess.DEVNULL)
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            break
+        except OSError:
+            assert time.monotonic() < deadline, "the signer didn't listen"
+            time.sleep(0.1)
+    yield "127.0.0.1", port
+    process.terminate()
+    process.wait()
+
+
+def exchange(server: tuple[str, int], request: bytes) -> tuple[bytes, float]:
+    """What the signer answers `request`, and in how many seconds, once it answers or closes."""
+    start = time.monotonic()
+    with socket.create_connection(server, timeout=signer.READ_TIMEOUT + 5) as conn:
+        conn.sendall(request)
+        answer = b""
+        while chunk := conn.recv(4096):
+            answer += chunk
+    return answer, time.monotonic() - start
+
+
+@pytest.mark.parametrize(
+    ("length", "status"),
+    [(None, b"411"), ("-1", b"400"), ("ten", b"400"), ("1025", b"413")],
+)
+def test_the_signer_refuses_a_missing_or_unusable_length_before_reading_or_reviewing(
+    server: tuple[str, int], length: str | None, status: bytes
+) -> None:
+    header = f"content-length: {length}\r\n" if length is not None else ""
+    request = f"POST /sign HTTP/1.1\r\nhost: signer\r\nauthorization: Bearer t\r\n{header}\r\n".encode()
+    answer, _ = exchange(server, request)
+    assert answer.startswith(b"HTTP/1.0 " + status), answer
+
+
+def test_the_signer_drops_a_caller_that_withholds_its_body(server: tuple[str, int]) -> None:
+    request = b"POST /sign HTTP/1.1\r\nhost: signer\r\ncontent-length: 80\r\n\r\n"
+    _, seconds = exchange(server, request)
+    assert seconds < signer.READ_TIMEOUT + 2
+
+
+def test_the_signer_drops_a_caller_that_withholds_its_headers(server: tuple[str, int]) -> None:
+    _, seconds = exchange(server, b"POST /sign HTTP/1.1\r\nhost: sig")
+    assert seconds < signer.READ_TIMEOUT + 2
+
+
+def test_the_stand_in_waits_as_long_as_the_signer_may_take() -> None:
+    assert tpm2_sign.TIMEOUT > signer.READ_TIMEOUT + signer.REVIEW_TIMEOUT + signer.SIGN_TIMEOUT

@@ -23,6 +23,10 @@ SERVICE_ACCOUNT = pathlib.Path("/var/run/secrets/kubernetes.io/serviceaccount")
 POD_NAME = "authentication.kubernetes.io/pod-name"
 POD_UID = "authentication.kubernetes.io/pod-uid"
 NODE_NAME = "authentication.kubernetes.io/node-name"
+# The longest a caller may take to send its request, the API server its TokenReview, and the TPM a signature.
+READ_TIMEOUT = 5
+REVIEW_TIMEOUT = 10
+SIGN_TIMEOUT = 15
 
 
 def admit(status: dict, allowed: str, node: str) -> tuple[str, str]:
@@ -81,7 +85,7 @@ def review(token: str) -> dict:
         method="POST",
     )
     context = ssl.create_default_context(cafile=str(SERVICE_ACCOUNT / "ca.crt"))
-    with urllib.request.urlopen(request, timeout=10, context=context) as answer:
+    with urllib.request.urlopen(request, timeout=REVIEW_TIMEOUT, context=context) as answer:
         return json.load(answer).get("status", {})
 
 
@@ -110,7 +114,7 @@ def sign(digest: bytes, handle: str, auth: str) -> bytes:
             ],
             check=True,
             capture_output=True,
-            timeout=15,
+            timeout=SIGN_TIMEOUT,
         )
         signature = out.read_bytes()
     if len(signature) != 64:
@@ -120,6 +124,8 @@ def sign(digest: bytes, handle: str, auth: str) -> bytes:
 
 def handler(args: argparse.Namespace, limit: Limit) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
+        timeout = READ_TIMEOUT
+
         def answer(self, status: int, body: bytes) -> None:
             self.send_response(status)
             self.send_header("content-type", "application/json")
@@ -130,6 +136,15 @@ def handler(args: argparse.Namespace, limit: Limit) -> type[BaseHTTPRequestHandl
         def do_POST(self) -> None:
             if self.path != "/sign":
                 return self.answer(404, json.dumps({"error": "not found"}).encode())
+            # The body is read, bounded, before the token is reviewed, so no caller holds a thread past READ_TIMEOUT.
+            length = self.headers.get("content-length")
+            if length is None:
+                return self.answer(411, json.dumps({"error": "no content-length"}).encode())
+            if not length.isdigit():
+                return self.answer(400, json.dumps({"error": "an unusable content-length"}).encode())
+            if int(length) > 1024:
+                return self.answer(413, json.dumps({"error": "a digest's request is under 1 KiB"}).encode())
+            body = self.rfile.read(int(length))
             token = self.headers.get("authorization", "").removeprefix("Bearer ").strip()
             try:
                 pod, uid = admit(review(token), args.allowed, args.node)
@@ -147,8 +162,7 @@ def handler(args: argparse.Namespace, limit: Limit) -> type[BaseHTTPRequestHandl
                 )
                 return self.answer(403, json.dumps({"error": str(e)}).encode())
             try:
-                length = int(self.headers.get("content-length", "0"))
-                digest = bytes.fromhex(json.loads(self.rfile.read(min(length, 1024)))["digest"])
+                digest = bytes.fromhex(json.loads(body)["digest"])
                 if len(digest) != 32:
                     raise ValueError("not a SHA-256 digest")
             except (ValueError, KeyError) as e:
