@@ -100,7 +100,7 @@ annotations:
       description: Codex as the agents workspace's default agent, locked to the gateway, with the gateway's shared tools over /mcp; the gateway serves a Responses request's tool namespaces
     - kind: fixed
       description: A vLLM model downloads and registers where the download Job or the import sees no GPU, where Lemonade refused it and the install crash-looped
-    - kind: fixed
-      description: "The chart refuses a tag named public in an engine's tags or an approvedFor, and l8s in --clearance and --label: public is the empty label, tags: [], and an engine tagged public refused every key without tags"
+    - kind: changed
+      description: "Breaking: the chart refuses a tag named public in an engine's tags or an approvedFor, and l8s in --clearance and --label: public is the empty label, tags: [], and an engine tagged public refused every key without tags"
     - kind: changed
       description: "Known issue: Lemonade's server can't load a vLLM model offline when its config.json names no quant_method (lemonade-sdk/lemonade#4034), which lemonade-sdk/lemonade#4035 fixes"
