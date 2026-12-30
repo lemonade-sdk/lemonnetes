@@ -370,9 +370,12 @@ alice_id=$("$coder" users show alice -o json | jq -b -e -r .id)
 # as does a run after the key closed or expired, or one whose key an earlier demo issued at the interactive class.
 live_key "l8s-key-$alice_id"
 if [ -n "$session" ] && [ "$issuer" = "$namespace" ]; then
-  spec=$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" -o json) || exit 2
-  # Only a key as an earlier demo issued it: no tags, at the default interactive class.
-  if jq -b -e '(.spec.class // "interactive") == "interactive" and (.spec.label // []) == []' <<< "$spec" > /dev/null; then
+  spec=$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" --ignore-not-found -o json) || exit 2
+  # A Session gone since live_key read it is no live key; otherwise, only a key as an earlier demo issued it: no tags,
+  # at the default interactive class.
+  if [ -z "$spec" ]; then
+    session=
+  elif jq -b -e '(.spec.class // "interactive") == "interactive" and (.spec.label // []) == []' <<< "$spec" > /dev/null; then
     "$l8s" -n "$issuer" key close --as l8s-demo --as-group l8s:operators "$old"
     session=
   fi

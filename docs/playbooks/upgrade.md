@@ -9,7 +9,7 @@ Everything else stays: Users, keys, Open WebUI, Coder, and the models.
 
 ## Upgrade in place
 
-Put the new `l8s` where the Quickstart put v0.1.0-alpha.1's, or update it with your package manager, and run `l8s install` again. The release keeps its values and models, so don't give `--model` or `--values` again, but repeat the host's own flags you installed with: `--cpu`, `--no-k3s`, `--no-panic-reboot`, or `--no-gpu-isolation`. Add `--no-k3s` too on a cluster that kept v0.1.0-alpha's networks. l8s keeps a chart you gave it, as with the chart file above, so then give this release's, with the host's flags as above: `l8s install --chart oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 <host flags>`. It ends with `l8s: installed.` Then load the new certificate for apps on your computer:
+Put the new `l8s` where the Quickstart put v0.1.0-alpha.1's, or update it with your package manager, and run `l8s install` again. The release keeps its values and models, so don't give `--model` or `--values` again, but repeat the host's own flags you installed with: `--cpu`, `--no-k3s`, `--no-panic-reboot`, or `--no-gpu-isolation`. On a cluster that kept v0.1.0-alpha's networks, add `--no-k3s`, and leave out `--no-panic-reboot` and `--no-gpu-isolation`, which l8s then refuses, since they set up only the K3s it installs. l8s keeps a chart you gave it, as with the chart file above, so then give this release's, with the host's flags as above: `l8s install --chart oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 <host flags>`. It ends with `l8s: installed.` Then load the new certificate for apps on your computer:
 
 ```bash
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
