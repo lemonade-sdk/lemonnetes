@@ -371,11 +371,12 @@ alice_id=$("$coder" users show alice -o json | jq -b -e -r .id)
 live_key "l8s-key-$alice_id"
 if [ -n "$session" ] && [ "$issuer" = "$namespace" ]; then
   spec=$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" --ignore-not-found -o json) || exit 2
-  # A Session gone since live_key read it is no live key; otherwise, only a key as an earlier demo issued it: no tags,
-  # at the default interactive class.
+  # A Session gone since live_key read it is no live key; otherwise, only a key as an earlier demo issued it: alice's,
+  # with no tags, at the default interactive class.
   if [ -z "$spec" ]; then
     session=
-  elif jq -b -e '(.spec.class // "interactive") == "interactive" and (.spec.label // []) == []' <<< "$spec" > /dev/null; then
+  elif jq -b -e '(.spec.class // "interactive") == "interactive" and (.spec.label // []) == [] and
+    any(.metadata.ownerReferences[]?; .kind == "User" and .name == "alice")' <<< "$spec" > /dev/null; then
     "$l8s" -n "$issuer" key close --as l8s-demo --as-group l8s:operators "$old"
     session=
   fi
