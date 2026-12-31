@@ -70,6 +70,60 @@ tests:
           path: data["engine-0.json"]
           pattern: '"ctx_size": 16384'
 
+  - it: splits the Node's CPUs among the llama.cpp engines on the CPU, so engines answering at once don't oversubscribe them
+    template: configmap.yaml
+    set:
+      node: node-a
+      engines:
+        - {name: chat, model: Qwen3-0.6B-GGUF, tags: []}
+        - {name: chat-legal, model: Qwen3-0.6B-GGUF, tags: [legal]}
+    kubernetesProvider:
+      scheme: *nodeScheme
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: node-a}
+          status: {allocatable: {cpu: "8"}}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"llamacpp_args": "[^"]*--threads 4'
+      - matchRegex:
+          path: data["engine-1.json"]
+          pattern: '"llamacpp_args": "[^"]*--threads 4'
+
+  - it: splits Lemonade's CPU limit, when it sets one, and gives each engine at least one thread
+    template: configmap.yaml
+    set:
+      node: node-a
+      resources.limits.cpu: 1500m
+      engines:
+        - {name: chat, model: Qwen3-0.6B-GGUF, tags: []}
+        - {name: chat-legal, model: Qwen3-0.6B-GGUF, tags: [legal]}
+    asserts:
+      - matchRegex:
+          path: data["engine-0.json"]
+          pattern: '"llamacpp_args": "[^"]*--threads 1[ "]'
+
+  - it: leaves a llama.cpp engine on a device its own threads
+    template: configmap.yaml
+    set:
+      node: node-a
+      engines: null
+      devices: {amd.com/gpu: 1}
+      deviceGroups: [992]
+    kubernetesProvider:
+      scheme: *nodeScheme
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: node-a}
+          status: {allocatable: {cpu: "8"}}
+    asserts:
+      - notMatchRegex:
+          path: data["engine-0.json"]
+          pattern: --threads
+
   - it: gives a default engine on a device a context of 16384 for each of its slots, which holds an agent's first request
     template: configmap.yaml
     set:
