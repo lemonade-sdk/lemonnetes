@@ -125,6 +125,20 @@ impl Run {
     /// Runs the command; while `waiting` spins, the command's output passes on through it, and
     /// its log's last line, if it has a log, says why it still waits.
     pub fn run(&self, waiting: Option<&Waiting>) -> Result<(), String> {
+        // A root command runs on the terminal as it is, with the stage line cleared, so sudo asks
+        // for its password there itself; the log holds only how it ended.
+        if self.root && crate::console::staged() {
+            let ran = crate::console::paused(|| self.execute(waiting));
+            let ended = ran
+                .as_ref()
+                .map_or_else(|e| format!("failed: {e}"), |()| "succeeded".to_owned());
+            crate::console::detail(&format!("l8s: {self} {ended}"));
+            return ran;
+        }
+        self.execute(waiting)
+    }
+
+    fn execute(&self, waiting: Option<&Waiting>) -> Result<(), String> {
         let command_line = self.command();
         let (program, args) = match (self.root, command_line.split_first()) {
             (true, _) => ("sudo", command_line.as_slice()),
@@ -134,15 +148,12 @@ impl Run {
         let mut command = Command::new(program);
         // l8s's own standard output holds only what it prints for you to keep, such as a join token.
         command.args(args).stdout(std::io::stderr());
-        // While a stage line shows, the command's output goes to the log, and sudo asks for its
-        // password, if it needs one, with the line cleared.
-        if crate::console::staged()
+        // While a stage line shows, the output of a command not run as root goes to the log.
+        if !self.root
+            && crate::console::staged()
             && let (Some(out), Some(err)) = (crate::console::log_handle(), crate::console::log_handle())
         {
             command.stdout(out).stderr(err);
-            if self.root {
-                crate::console::paused(|| Command::new("sudo").arg("-v").status()).map_err(|e| format!("sudo: {e}"))?;
-            }
         }
         let checked = match (&self.stdin, self.stdin_sha256) {
             (Some(Input::File(path)), Some(sha256)) => Some(checked_read(path, sha256)?),

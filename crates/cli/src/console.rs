@@ -223,16 +223,23 @@ pub struct Log {
 
 impl Log {
     /// A new log in `dir`, for `command`, such as `install`, named by the UTC time it began.
+    /// The log and its directory are yours alone: 0600 in 0700, on Unix.
     pub fn create(dir: &Path, command: &str) -> Result<Self, String> {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut making = std::fs::DirBuilder::new();
+        making.recursive(true);
+        let mut opening = File::options();
+        opening.create_new(true).append(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+            making.mode(0o700);
+            opening.mode(0o600);
+        }
+        making.create(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let time = Timestamp::now().strftime("%Y%m%dT%H%M%SZ");
         let path = std::path::absolute(dir.join(format!("{command}-{time}.log")))
             .map_err(|e| format!("{}: {e}", dir.display()))?;
-        let file = File::options()
-            .create_new(true)
-            .append(true)
-            .open(&path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let file = opening.open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(Self { path, file })
     }
 
@@ -558,6 +565,37 @@ mod tests {
         assert!(cleared.trim_matches(['\r', ' ']).is_empty(), "{cleared:?}");
         stages.resume();
         assert!(text(stages).ends_with(&format!("{} Installing K3s   0s", GLYPHS.spinner[1])));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_log_is_its_user_s_alone() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("l8s-console-mode-{}", std::process::id()));
+        let logs = dir.join("l8s").join("logs");
+        let log = Log::create(&logs, "install").unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let (file, folder) = (mode(log.path()), mode(&logs));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((file, folder), (0o600, 0o700), "{file:o} {folder:o}");
+    }
+
+    #[test]
+    fn a_note_ci_looks_for_prints_whole_off_a_terminal_and_on_one() {
+        let note = "l8s: deleting Tool code-runner, whose approvedFor changes from [finance] to [], which a Tool never does in place; the upgrade creates it again";
+        for terminal in [false, true] {
+            let mut stages = Stages::new(Vec::new(), terminal);
+            stages.width = 40;
+            stages.begin(Stage::new("Upgrading Lemonnetes", "Upgraded Lemonnetes"));
+            stages.note(note);
+            stages.finish();
+            let said = text(stages);
+            // What a terminal shows of each line: the text after its last carriage return.
+            assert!(
+                said.lines().any(|line| line.rsplit('\r').next() == Some(note)),
+                "{said:?}"
+            );
+        }
     }
 
     #[test]
