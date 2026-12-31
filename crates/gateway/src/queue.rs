@@ -375,11 +375,19 @@ impl Ticket {
             return;
         };
         if waiter.stays && waiter.engines.iter().all(|e| engines.contains(&e.as_str())) {
-            waiter.others = engines
-                .iter()
-                .filter(|e| !waiter.engines.iter().any(|own| own == *e) && waiter.failed.as_deref() != Some(**e))
-                .map(|e| (*e).to_owned())
-                .collect();
+            // Every request kept on those engines learns the others, so the oldest still goes
+            // first should its own fail, whichever heard of them.
+            for waiter in state.waiters.values_mut() {
+                if waiter.stays && waiter.engines.iter().all(|e| engines.contains(&e.as_str())) {
+                    waiter.others = engines
+                        .iter()
+                        .filter(|e| {
+                            !waiter.engines.iter().any(|own| own == *e) && waiter.failed.as_deref() != Some(**e)
+                        })
+                        .map(|e| (*e).to_owned())
+                        .collect();
+                }
+            }
             return;
         }
         let had = waiter.engines.clone();

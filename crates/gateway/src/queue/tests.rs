@@ -472,3 +472,24 @@ async fn a_request_kept_on_its_cache_engine_goes_to_one_that_got_ready_since_onc
     drop(lost);
     assert_eq!(cached.try_slot().map(|s| s.engine().to_owned()).as_deref(), Some("b"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn requests_kept_on_one_cache_engine_all_learn_of_one_that_got_ready_and_keep_their_order() {
+    let queue = queue(1, 0, 8);
+    let lost = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    let mut older = queue.join(Interactive, on(&["a"]), None, true, None).unwrap();
+    let mut later = queue.join(Interactive, on(&["a"]), None, true, None).unwrap();
+    // Only the later one hears of b before a fails.
+    later.serve(&["a", "b"]);
+    queue.failed("a");
+    drop(lost);
+    // Its slot held, as a request holds it while it's served.
+    let held = older.try_slot();
+    assert_eq!(
+        held.as_ref().map(Slot::engine),
+        Some("b"),
+        "the older request goes first, and to the engine that stands"
+    );
+    let later = later.try_slot().map(|s| s.engine().to_owned());
+    assert!(later.is_none(), "the later one waits its turn, not {later:?}");
+}
