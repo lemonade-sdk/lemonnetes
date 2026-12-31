@@ -213,6 +213,13 @@ impl Run {
         for thread in passing {
             let _ = thread.join();
         }
+        // A command with a log of its own, as rdctl start has, keeps it, and the run's log gets it too.
+        if let (Some(path), false) = (&self.log, self.root) {
+            crate::console::log_only(&format!("l8s: {} holds:", path.display()));
+            for line in fs::read_to_string(path).unwrap_or_default().lines() {
+                crate::console::log_only(line);
+            }
+        }
         match (ran, &self.stdout, partial) {
             (Ok(status), Some(path), Some(partial)) if status.success() => {
                 fs::rename(&partial, path).map_err(|e| format!("{}: {e}", path.display()))

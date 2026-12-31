@@ -78,11 +78,9 @@ impl Waiting {
     }
 
     fn on_stderr(what: String, showing: bool) -> Self {
-        // While a stage line shows, the wait goes to the log, and its reasons to the stage line.
-        if crate::console::staged()
-            && let Some(log) = crate::console::log_handle()
-        {
-            return Self::lines(what, Box::new(log));
+        // While a stage line shows, the wait's reasons go to the stage line, and each to the log.
+        if crate::console::staged() {
+            return Self::new(what, Shown::Quiet);
         }
         let dumb = std::env::var_os("TERM").is_some_and(|term| term == "dumb");
         if !std::io::stderr().is_terminal() || dumb {
@@ -125,8 +123,8 @@ impl Waiting {
         let reason = reason.as_str();
         let before = lock(&self.0.seen).replace(reason.to_owned());
         crate::console::progress(reason);
-        // While a stage line shows, the wait's lines go to the log already.
-        if !crate::console::staged() && before.as_deref() != Some(reason) {
+        // Every changed reason reaches the log, however soon after another, as the terminal's lines don't.
+        if before.as_deref() != Some(reason) {
             let waited = live::wait(self.0.started.elapsed());
             crate::console::log_only(&format!("l8s: {} {waited} {}: {reason}", now_utc(), self.0.what));
         }
@@ -187,9 +185,7 @@ impl Waiting {
     /// Stops showing the wait, and says `said`, such as `a Node is Ready`, with how long it took.
     pub fn done(&self, said: &str) {
         let waited = live::wait(self.0.started.elapsed());
-        if !crate::console::staged() {
-            crate::console::log_only(&format!("l8s: {} {said}, after {waited}", now_utc()));
-        }
+        crate::console::log_only(&format!("l8s: {} {said}, after {waited}", now_utc()));
         let mut shown = lock(&self.0.shown);
         match &mut *shown {
             Shown::Lines { out, .. } => {
