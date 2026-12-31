@@ -156,6 +156,13 @@ tests:
       - equal: {path: spec.template.spec.securityContext.fsGroup, value: 64010}
       - equal: {path: spec.template.spec.securityContext.fsGroupChangePolicy, value: OnRootMismatch}
 
+  - it: holds an agent's session pod unready until GAS's session door listens, where a session starts
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - equal:
+          path: 'spec.template.spec.containers[?(@.name == "gateway")].readinessProbe.exec.command'
+          value: [test, -S, /run/gas/session/door.sock]
+
   - it: gives each GAS socket a group of its own, holding its server and its one client, as GAS's installer does
     asserts:
       - contains:

@@ -489,6 +489,13 @@ spec:
             - /bin/bash
             - -c
             - until [ -s /etc/gas-trust/mcp-servers.json ]; do sleep 1; done; cp /etc/gas-trust/mcp-servers.json /var/lib/gas/mcp-servers.json && . /opt/gas/stack/scripts/tool_gating.env.sh && axis_guest_claude_tty_argv default && exec /bin/bash /opt/gas/stack/gateway/run_unified.sh
+          {{- if not $pool }}
+          # Ready once a session can start at its door; a warm pod's waits for its claim's key, so it's ready before.
+          readinessProbe:
+            exec:
+              command: [test, -S, /run/gas/session/door.sock]
+            periodSeconds: 1
+          {{- end }}
           # Restarted, so GAS starts over with them, when whether it may trust /mcp changes, as with a rotated key.
           livenessProbe:
             exec:

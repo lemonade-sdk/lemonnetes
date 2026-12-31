@@ -31,6 +31,12 @@ tests:
       - notExists: {path: spec}
         documentSelector: {path: kind, value: PersistentVolumeClaim, skipEmptyTemplates: true}
 
+  - it: leaves a warm pod ready before its claim, whose key GAS's gateway waits for before its session door opens
+    template: gas.yaml
+    documentSelector: {path: kind, value: SandboxTemplate}
+    asserts:
+      - notExists: {path: 'spec.podTemplate.spec.containers[?(@.name == "gateway")].readinessProbe'}
+
   - it: admits nothing through agent-sandbox's own policy, so only the chart's applies
     template: gas.yaml
     documentSelector: {path: kind, value: SandboxTemplate}
