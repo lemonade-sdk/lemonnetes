@@ -284,7 +284,11 @@ impl Queue {
         let room = |state: &State, engine: &str| {
             state.free(engine, class) > 0 || state.waiting(engine, class) < state.limits.waiting
         };
-        let stays = stays && engines.first().is_some_and(|first| room(&state, first));
+        // Under the lock, as its engine may have failed since the request chose it.
+        let stays = stays
+            && engines
+                .first()
+                .is_some_and(|first| room(&state, first) && !state.suspect(first, now));
         let others = if stays { engines.split_off(1) } else { Vec::new() };
         let home = state
             .open(&engines, class, now)
