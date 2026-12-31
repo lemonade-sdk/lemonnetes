@@ -4,6 +4,10 @@
 Beside the key sidecar's Envoy, in the one volume they share, it writes the key Envoy injects: empty until a claim
 holds the pod, then the claim's key, asked for again before it expires. GAS's own containers never see either. It asks
 only once the claim's label reaches the pod, so a waiting pod costs the gateway nothing.
+
+It also writes the list of MCP servers GAS starts with: the gateway's /mcp, trusted as the gateway says for the key
+it holds (the l8s-mcp-trusted header on /v1/models), and rewrites it as that changes. With no --token, beside an agent's
+own key sidecar, it does only that, through the sidecar.
 """
 
 import argparse
@@ -23,8 +27,10 @@ CLAIMED = 'l8s.lemonade-server.ai/claimed="true"'
 RENEW_BEFORE = 600
 UNCLAIMED_WAIT = 2
 BUSY_WAIT = 30
-# How often a held key is checked at the gateway, so one a changed claim ended is replaced within minutes.
+# How often a held key is checked at the gateway, so one a changed claim ended is replaced within minutes, and how
+# often an agent's own key sidecar is asked whether GAS may trust /mcp, which a rotated key may change.
 RECHECK = 300
+TRUST_RECHECK = 60
 
 
 def due(expires_at: str, now: float) -> bool:
@@ -52,6 +58,16 @@ def claimed(labels: pathlib.Path) -> bool:
     return CLAIMED in labels.read_text().splitlines()
 
 
+def write_trust(path: pathlib.Path, header: str | None, screening: str, mcp_url: str) -> None:
+    """Writes GAS's list of MCP servers whole: the gateway's /mcp, trusted only if the gateway said so for the key and
+    screening isn't always."""
+    trusted = header == "true" and screening != "always"
+    part = path.with_name(f".{path.name}.part")
+    part.write_text(json.dumps([{"name": "l8s", "url": mcp_url, "trusted": trusted}]))
+    part.chmod(0o644)
+    os.replace(part, path)
+
+
 def write_key(path: pathlib.Path, key: str) -> None:
     """Replaces the key at `path` whole, so Envoy never reads half of one."""
     part = path.with_name(f".{path.name}.part")
@@ -69,36 +85,54 @@ def ask(url: str, token: str, context: ssl.SSLContext) -> tuple[int, dict]:
         return refused.code, json.loads(refused.read() or b"{}")
 
 
-def works(url: str, key: str, context: ssl.SSLContext) -> bool:
-    """Whether the gateway still takes `key`: its Session may have ended with a changed claim."""
-    request = urllib.request.Request(url, headers={"authorization": f"Bearer {key}"})
+def models(url: str, key: str | None, context: ssl.SSLContext | None) -> tuple[bool, str | None]:
+    """Whether the gateway still takes the key, `key` or the sidecar's, since its Session may have ended with a changed
+    claim, and what the gateway says of trusting /mcp for it."""
+    headers = {"authorization": f"Bearer {key}"} if key else {}
     try:
-        with urllib.request.urlopen(request, timeout=30, context=context):
-            return True
+        with urllib.request.urlopen(
+            urllib.request.Request(url, headers=headers), timeout=30, context=context
+        ) as answer:
+            return True, answer.headers.get("l8s-mcp-trusted")
     except urllib.error.HTTPError as refused:
-        return refused.code != 401
+        return refused.code != 401, None
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--url", required=True, help="the gateway's /sandbox/key")
-    parser.add_argument("--ca", required=True, type=pathlib.Path, help="the gateway's CA")
-    parser.add_argument("--token", required=True, type=pathlib.Path, help="the pod's projected token")
-    parser.add_argument("--key", required=True, type=pathlib.Path, help="where Envoy reads the key")
-    parser.add_argument("--labels", required=True, type=pathlib.Path, help="the pod's labels, from the Downward API")
+    parser.add_argument("--url", help="the gateway's /sandbox/key, for a warm pod's key")
+    parser.add_argument("--ca", type=pathlib.Path, help="the gateway's CA")
+    parser.add_argument("--token", type=pathlib.Path, help="the pod's projected token, for a warm pod's key")
+    parser.add_argument("--key", type=pathlib.Path, help="where Envoy reads the key")
+    parser.add_argument("--labels", type=pathlib.Path, help="the pod's labels, from the Downward API")
+    parser.add_argument("--trust", required=True, type=pathlib.Path, help="where GAS reads its MCP servers")
+    parser.add_argument("--screening", required=True, choices=["whenInternet", "always", "off"])
+    parser.add_argument("--mcp-url", required=True, help="the gateway's /mcp, as GAS reaches it")
+    parser.add_argument("--models", help="with no --token: /v1/models through the agent's key sidecar")
     args = parser.parse_args()
+    if not args.token:
+        while True:
+            try:
+                _, header = models(args.models, None, None)
+                write_trust(args.trust, header, args.screening, args.mcp_url)
+            except (OSError, ValueError) as e:
+                print(f"keyfetch: {e}", file=sys.stderr, flush=True)
+            time.sleep(TRUST_RECHECK)
     if not args.key.exists():
         write_key(args.key, "")
     context = ssl.create_default_context(cafile=str(args.ca))
     while not claimed(args.labels):
         time.sleep(UNCLAIMED_WAIT)
-    models = args.url.removesuffix("/sandbox/key") + "/v1/models"
+    listed = args.url.removesuffix("/sandbox/key") + "/v1/models"
     expires_at = None
     while True:
         try:
-            if expires_at and not due(expires_at, time.time()) and works(models, args.key.read_text(), context):
-                time.sleep(RECHECK)
-                continue
+            if expires_at:
+                working, header = models(listed, args.key.read_text(), context)
+                write_trust(args.trust, header, args.screening, args.mcp_url)
+                if working and not due(expires_at, time.time()):
+                    time.sleep(RECHECK)
+                    continue
             status, body = ask(args.url, args.token.read_text().strip(), context)
         except (OSError, ValueError) as e:
             print(f"keyfetch: {e}", file=sys.stderr, flush=True)
@@ -107,6 +141,7 @@ def main() -> int:
         if status == 200:
             write_key(args.key, body["key"])
             expires_at = body["expires_at"]
+            write_trust(args.trust, models(listed, body["key"], context)[1], args.screening, args.mcp_url)
             print(f"keyfetch: a key, until {body['expires_at']}", flush=True)
         wait = wait_after(status, body.get("expires_at"), time.time())
         if wait is None:

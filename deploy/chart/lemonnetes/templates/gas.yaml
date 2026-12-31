@@ -49,10 +49,6 @@
 {{- if and $perAgent $production (not (has $gas.governance.host $gas.signer.hosts)) }}
 {{- fail "gas.shape perAgent with GAS's production profile: gas.governance.host must be one of gas.signer.hosts, whose signer signs the ledgers" }}
 {{- end }}
-{{- /* With tools on, any Tool may reach the internet, the chart's docs fetcher or one an operator adds later, which the
-chart can't see, and an agent's key may have no tags, which the chart can't read, so /mcp is trusted only with tools
-off. */}}
-{{- $internet := .Values.tools.enabled }}
 {{- $port := .Values.service.port }}
 {{- $gatewayHost := printf "%s.%s.svc" .Release.Name .Release.Namespace }}
 {{- $signerURL := printf "http://%s-gas-signer.%s.svc:13500" .Release.Name .Release.Namespace }}
@@ -79,7 +75,6 @@ off. */}}
 {{- if mod (int $agent.memoryMiB) 2 }}
 {{- fail (printf "gas.agents %s: memoryMiB must be even, as Firecracker takes it" $agent.name) }}
 {{- end }}
-{{- $trusted := and (eq $gas.taintScreening "whenInternet") (not $internet) }}
 {{- $labels := dict "app.kubernetes.io/name" "l8s" "app.kubernetes.io/instance" $.Release.Name "app.kubernetes.io/component" "gas" "l8s.lemonade-server.ai/gas-agent" $agent.name }}
 ---
 apiVersion: v1
@@ -117,8 +112,6 @@ data:
         "snapshot_template" true
         "jail" (dict "enabled" false))
       | toPrettyJson | nindent 4 }}
-  # The gateway's /mcp, through the key sidecar, which adds the key.
-  mcp-servers.json: {{ list (dict "name" "l8s" "url" "http://127.0.0.1:13305/mcp" "trusted" $trusted) | toJson | quote }}
   # The accounts that may start the session, the file GAS calls its desk users: the console container's.
   console-users: |
     gas-console
@@ -270,7 +263,7 @@ spec:
       labels:
         {{- toYaml $labels | nindent 8 }}
       annotations:
-        l8s.lemonade-server.ai/gas-config: {{ dict "a" $agent "g" $gas "t" $trusted | toJson | sha256sum }}
+        l8s.lemonade-server.ai/gas-config: {{ dict "a" $agent "g" $gas | toJson | sha256sum }}
     spec:
       {{- with ternary $gas.governance.host $agent.host $perAgent }}
       {{- include "l8s.gasPin" . | nindent 6 }}
@@ -312,6 +305,9 @@ spec:
             - --token=/var/run/secrets/l8s-sandbox-key/token
             - --key=/etc/l8s-key/key
             - --labels=/etc/podinfo/labels
+            - --trust=/etc/gas-trust/mcp-servers.json
+            - --screening={{ $gas.taintScreening }}
+            - --mcp-url=http://127.0.0.1:13305/mcp
           startupProbe:
             exec:
               command: [test, -f, /etc/l8s-key/key]
@@ -331,6 +327,7 @@ spec:
             - {name: key, mountPath: /etc/l8s-key}
             - {name: sandbox-key-token, mountPath: /var/run/secrets/l8s-sandbox-key, readOnly: true}
             - {name: podinfo, mountPath: /etc/podinfo, readOnly: true}
+            - {name: trust, mountPath: /etc/gas-trust}
             - {name: gateway-ca, mountPath: /etc/l8s-ca, readOnly: true}
         {{- end }}
         - name: l8s-key
@@ -352,6 +349,32 @@ spec:
             - {name: config, mountPath: /etc/envoy/key-sds.yaml, subPath: key-sds.yaml, readOnly: true}
             - {name: key, mountPath: /etc/l8s-key, readOnly: true}
             - {name: gateway-ca, mountPath: /etc/l8s-ca, readOnly: true}
+        {{- if not $pool }}
+        # Asks the gateway, through the key sidecar, whether GAS may trust /mcp for the key it holds, and writes GAS's
+        # MCP servers so, again each minute, so a rotated key's label counts.
+        - name: mcp-trust
+          image: {{ $gas.image }}
+          restartPolicy: Always
+          command:
+            - python3
+            - /opt/l8s/keyfetch.py
+            - --models=http://127.0.0.1:13305/v1/models
+            - --trust=/etc/gas-trust/mcp-servers.json
+            - --screening={{ $gas.taintScreening }}
+            - --mcp-url=http://127.0.0.1:13305/mcp
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - {name: trust, mountPath: /etc/gas-trust}
+        {{- end }}
         # GAS's broker and helper start first, as GAS's units do, so its gateway finds their sockets.
         - name: broker
           image: {{ $gas.image }}
@@ -449,11 +472,19 @@ spec:
             - {name: tmp, mountPath: /tmp}
         - name: gateway
           image: {{ $gas.image }}
-          # GAS's launch of Claude Code in the microVM, as its installer computes it, then its gateway.
+          # Once the key sidecar's keyfetch has written GAS's MCP servers, for the key it holds, a copy of them, which GAS
+          # reads only as it starts; then GAS's launch of Claude Code in the microVM, as its installer computes it, and
+          # its gateway.
           command:
             - /bin/bash
             - -c
-            - . /opt/gas/stack/scripts/tool_gating.env.sh && axis_guest_claude_tty_argv default && exec /bin/bash /opt/gas/stack/gateway/run_unified.sh
+            - until [ -s /etc/gas-trust/mcp-servers.json ]; do sleep 1; done; cp /etc/gas-trust/mcp-servers.json /var/lib/gas/mcp-servers.json && . /opt/gas/stack/scripts/tool_gating.env.sh && axis_guest_claude_tty_argv default && exec /bin/bash /opt/gas/stack/gateway/run_unified.sh
+          # Restarted, so GAS starts over with them, when whether it may trust /mcp changes, as with a rotated key.
+          livenessProbe:
+            exec:
+              command: [/bin/sh, -c, "[ ! -e /var/lib/gas/mcp-servers.json ] || cmp -s /etc/gas-trust/mcp-servers.json /var/lib/gas/mcp-servers.json"]
+            periodSeconds: 30
+            failureThreshold: 1
           workingDir: /var/lib/gas
           env:
             {{- $gateway := dict
@@ -491,7 +522,7 @@ spec:
               "AXIS_SELECTOR_URL" "http://127.0.0.1:13305"
               "AXIS_SELECTOR_UID" "65532"
               "AXIS_SELECTOR_MODEL" $agent.model
-              "GAS_MCP_SERVERS" "/etc/gas/mcp-servers.json"
+              "GAS_MCP_SERVERS" "/var/lib/gas/mcp-servers.json"
               "GAS_INGRESS" (ternary "off" "on" (eq $gas.taintScreening "off"))
               "DEFENSECLAW_CONSULT" (ternary "off" "enforce" (eq $gas.taintScreening "off"))
               "AXIS_SESSION" $name
@@ -517,7 +548,7 @@ spec:
             {{- end }}
             - {name: state, mountPath: /var/lib/gas, subPath: gateway}
             - {name: tmp, mountPath: /tmp}
-            - {name: config, mountPath: /etc/gas/mcp-servers.json, subPath: mcp-servers.json, readOnly: true}
+            - {name: trust, mountPath: /etc/gas-trust, readOnly: true}
             - {name: config, mountPath: /etc/gas/console-users, subPath: console-users, readOnly: true}
             # The tokens, as copies only GAS's gateway's account reads, as GAS checks.
             - {name: state, mountPath: /etc/gas/mcp-token, subPath: secrets/mcp-token}
@@ -608,6 +639,8 @@ spec:
         - {name: ledger, emptyDir: {}}
         {{- end }}
         - {name: run, emptyDir: {medium: Memory, sizeLimit: 16Mi}}
+        # GAS's MCP servers, as keyfetch writes them for the key the sidecar holds.
+        - {name: trust, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
         - {name: state, emptyDir: {}}
         - {name: tmp, emptyDir: {}}
         {{- if $perAgent }}

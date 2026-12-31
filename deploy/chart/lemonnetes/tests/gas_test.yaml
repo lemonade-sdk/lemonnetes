@@ -100,38 +100,6 @@ tests:
           path: spec.template.spec.volumes
           content: {name: key, secret: {secretName: l8s-key-gas-alice, items: [{key: key, path: key}]}}
 
-  - it: trusts /mcp by default, with tools off
-    documentSelector: {path: kind, value: ConfigMap}
-    asserts:
-      - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":true'}
-
-  - it: makes /mcp untrusted under always, so its results taint the session
-    set:
-      gas.taintScreening: always
-    documentSelector: {path: kind, value: ConfigMap}
-    asserts:
-      - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":false'}
-
-  - it: doesn't trust /mcp under whenInternet when the docs fetcher, which reaches the internet, serves the agent's key
-    set:
-      gas.taintScreening: whenInternet
-      tools.enabled: true
-      tools.docsFetch.hosts: [kubernetes.io]
-    documentSelector: {path: kind, value: ConfigMap}
-    asserts:
-      - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":false'}
-
-  - it: doesn't trust /mcp under whenInternet with tools on, whatever tags an agent's entry names, which its key may not have
-    set:
-      gas.taintScreening: whenInternet
-      tools.enabled: true
-      tools.docsFetch.hosts: [kubernetes.io]
-      gas.agents:
-        - {name: bob, host: host-1, keySecret: l8s-key-gas-bob, model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
-    documentSelector: {path: kind, value: ConfigMap}
-    asserts:
-      - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":false'}
-
   - it: turns screening off only in the dev profile
     set:
       gas.profile: dev
@@ -288,14 +256,6 @@ tests:
     asserts:
       - equal: {path: spec.template.spec.priorityClassName, value: l8s-lemonade-lemonade-gas-50000}
 
-  - it: doesn't trust /mcp for an untagged key whenever tools are on, since any Tool, the chart's or not, may reach the internet
-    set:
-      tools.enabled: true
-      tools.docsFetch.hosts: []
-    documentSelector: {path: kind, value: ConfigMap}
-    asserts:
-      - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":false'}
-
   - it: reserves and bounds the broker's and DefenseClaw's memory and CPU
     documentSelector: {path: kind, value: StatefulSet}
     asserts:
@@ -303,3 +263,40 @@ tests:
       - exists: {path: 'spec.template.spec.initContainers[?(@.name == "broker")].resources.limits.memory'}
       - exists: {path: 'spec.template.spec.containers[?(@.name == "policy")].resources.requests.cpu'}
       - exists: {path: 'spec.template.spec.containers[?(@.name == "policy")].resources.limits.memory'}
+
+  - it: leaves whether GAS trusts /mcp to the key the sidecar holds, which the chart can't read
+    asserts:
+      - notExists: {path: 'data["mcp-servers.json"]'}
+        documentSelector: {path: kind, value: ConfigMap}
+      - equal:
+          path: 'spec.template.spec.initContainers[?(@.name == "mcp-trust")].command'
+          value:
+            - python3
+            - /opt/l8s/keyfetch.py
+            - --models=http://127.0.0.1:13305/v1/models
+            - --trust=/etc/gas-trust/mcp-servers.json
+            - --screening=whenInternet
+            - --mcp-url=http://127.0.0.1:13305/mcp
+        documentSelector: {path: kind, value: StatefulSet}
+
+  - it: keeps /mcp untrusted under always, whatever the gateway says of the key
+    set:
+      gas.taintScreening: always
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - contains:
+          path: 'spec.template.spec.initContainers[?(@.name == "mcp-trust")].command'
+          content: --screening=always
+
+  - it: starts GAS from a copy of the servers keyfetch wrote, and again once they change
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[?(@.name == "gateway")].env
+          content: {name: GAS_MCP_SERVERS, value: /var/lib/gas/mcp-servers.json}
+      - matchRegex:
+          path: 'spec.template.spec.containers[?(@.name == "gateway")].command[2]'
+          pattern: '^until \[ -s /etc/gas-trust/mcp-servers.json \]; do sleep 1; done; cp /etc/gas-trust/mcp-servers.json /var/lib/gas/mcp-servers.json && '
+      - equal:
+          path: 'spec.template.spec.containers[?(@.name == "gateway")].livenessProbe.exec.command[2]'
+          value: "[ ! -e /var/lib/gas/mcp-servers.json ] || cmp -s /etc/gas-trust/mcp-servers.json /var/lib/gas/mcp-servers.json"

@@ -277,8 +277,8 @@ gas:
   image: ""
   # production, GAS's protected profile, or dev, which GAS itself says is for development.
   profile: production
-  # GAS screens every tool result either way. whenInternet: the gateway's /mcp is trusted only while tools are off,
-  # since any Tool may reach the internet; always: /mcp's results always taint a session, which may then
+  # GAS screens every tool result either way. whenInternet: the gateway's /mcp is trusted when no Tool that reaches
+  # the internet may serve the agent's key, as the gateway says for the key the pod holds; always: /mcp's results always taint a session, which may then
   # call only trusted servers, so a session gets one /mcp call; off: GAS screens nothing, dev profile only.
   taintScreening: whenInternet
   # The PriorityClass value of GAS's pods, below priority's, the engines', so when both wait for room the engines are

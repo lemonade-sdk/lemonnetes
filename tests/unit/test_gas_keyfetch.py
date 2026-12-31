@@ -2,6 +2,7 @@
 
 import datetime
 import importlib.util
+import json
 import pathlib
 import sys
 
@@ -52,3 +53,17 @@ def test_it_asks_only_once_a_claim_has_labelled_its_pod(tmp_path: pathlib.Path) 
 
 def test_a_held_key_is_checked_again_every_few_minutes_so_a_new_one_comes_soon_after_a_revocation() -> None:
     assert keyfetch.wait_after(200, "2026-12-30T13:00:00Z", NOW) == keyfetch.RECHECK
+
+
+def test_gas_trusts_mcp_as_the_gateway_says_for_the_key_unless_screening_is_always(tmp_path: pathlib.Path) -> None:
+    trust = tmp_path / "mcp-servers.json"
+    for header, screening, trusted in [
+        ("true", "whenInternet", True),
+        ("false", "whenInternet", False),
+        ("true", "always", False),
+        (None, "whenInternet", False),
+    ]:
+        keyfetch.write_trust(trust, header, screening, "http://127.0.0.1:13305/mcp")
+        assert json.loads(trust.read_text()) == [
+            {"name": "l8s", "url": "http://127.0.0.1:13305/mcp", "trusted": trusted}
+        ]

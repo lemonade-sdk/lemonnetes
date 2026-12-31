@@ -135,3 +135,9 @@ def logged(*target: str, has: str) -> list[str]:
         assert time.monotonic() < deadline, f"no line with {has} in {target}'s log"
         time.sleep(1)
     return lines
+
+
+def test_gas_trusts_mcp_as_the_gateway_says_for_the_key() -> None:
+    # The CI install serves no tools, so no tool reaching the internet may serve the key.
+    servers = json.loads(kubectl("exec", SESSION, "-c", "gateway", "--", "cat", "/var/lib/gas/mcp-servers.json"))
+    assert servers == [{"name": "l8s", "url": "http://127.0.0.1:13305/mcp", "trusted": True}]

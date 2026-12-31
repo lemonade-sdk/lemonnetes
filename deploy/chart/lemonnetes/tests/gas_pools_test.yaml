@@ -127,3 +127,12 @@ tests:
     documentSelector: {path: kind, value: SandboxWarmPool}
     asserts:
       - notExists: {path: spec.replicas}
+
+  - it: has keyfetch write GAS's servers for the claim's key, as the gateway says it may trust /mcp
+    template: gas.yaml
+    documentSelector: {path: kind, value: SandboxTemplate}
+    asserts:
+      - contains:
+          path: 'spec.podTemplate.spec.initContainers[?(@.name == "keyfetch")].command'
+          content: --trust=/etc/gas-trust/mcp-servers.json
+      - notExists: {path: 'spec.podTemplate.spec.initContainers[?(@.name == "mcp-trust")]'}
