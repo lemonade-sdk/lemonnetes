@@ -134,6 +134,16 @@ impl Run {
         let mut command = Command::new(program);
         // l8s's own standard output holds only what it prints for you to keep, such as a join token.
         command.args(args).stdout(std::io::stderr());
+        // While a stage line shows, the command's output goes to the log, and sudo asks for its
+        // password, if it needs one, with the line cleared.
+        if crate::console::staged()
+            && let (Some(out), Some(err)) = (crate::console::log_handle(), crate::console::log_handle())
+        {
+            command.stdout(out).stderr(err);
+            if self.root {
+                crate::console::paused(|| Command::new("sudo").arg("-v").status()).map_err(|e| format!("sudo: {e}"))?;
+            }
+        }
         let checked = match (&self.stdin, self.stdin_sha256) {
             (Some(Input::File(path)), Some(sha256)) => Some(checked_read(path, sha256)?),
             (Some(Input::File(path)), None) => {
@@ -658,6 +668,9 @@ pub enum Step {
     /// unless the release's own values set `engineParallel`, which Helm then keeps.
     CpuSlots(PathBuf),
     Kube(Kube),
+    /// Begins a stage of the plan, which the terminal shows as one line; the plan doesn't print
+    /// it.
+    Stage(crate::console::Stage),
     /// Stops unless Rancher Desktop already runs, or will start, at the settings l8s starts it with.
     RancherDesktop,
     /// Makes the registry's CA in the directory, unless it's there; its key stays there, off the
@@ -728,6 +741,7 @@ impl Step {
             | Step::Private { .. }
             | Step::CpuSlots(_) => "write",
             Step::Kube(_) => "kube",
+            Step::Stage(_) => "stage",
         }
     }
 }
@@ -735,6 +749,7 @@ impl Step {
 impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Step::Stage(stage) => write!(f, "{}", stage.doing),
             Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) => match run.deadline {
                 Some((limit, _)) => write!(f, "{run}, stopped after {}", spoken(limit)),
                 None => write!(f, "{run}"),
@@ -842,7 +857,7 @@ impl fmt::Display for Plan {
                 helm.display()
             )?;
         }
-        for step in &self.0 {
+        for step in self.0.iter().filter(|step| !matches!(step, Step::Stage(_))) {
             if let Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) = step
                 && let (Some(Input::File(path)), Some(sha256)) = (&run.stdin, run.stdin_sha256)
             {
@@ -883,8 +898,16 @@ impl Plan {
             fetch_helm(helm)?;
         }
         let mut client: Option<Client> = None;
+        // Steps before the plan's first stage show as part of it.
+        if let Some(Step::Stage(first)) = self.0.iter().find(|step| matches!(step, Step::Stage(_))) {
+            crate::console::begin(first.clone());
+        }
         for step in &self.0 {
-            eprintln!("l8s: [{}] {step}", step.tag());
+            if let Step::Stage(stage) = step {
+                crate::console::begin(stage.clone());
+                continue;
+            }
+            crate::console::detail(&format!("l8s: [{}] {step}", step.tag()));
             match step {
                 Step::Helm(run) | Step::HelmUpgrade(run) if step.upgrades(&settings.release) => {
                     // An upgrade with --rollback-on-failure, whose rollback Helm may not finish, goes
@@ -940,7 +963,7 @@ impl Plan {
                 Step::RancherDesktop => {
                     check_rancher_desktop(rancher_desktop_settings("rdctl")?.as_ref())?;
                 }
-                Step::Removes(_) => {}
+                Step::Removes(_) | Step::Stage(_) => {}
                 Step::Fits(fits) => {
                     if client.is_none() {
                         client = Some(settings.client(false).await?);
@@ -971,6 +994,7 @@ impl Plan {
                 }
             }
         }
+        crate::console::finish();
         Ok(())
     }
 }
@@ -1141,9 +1165,9 @@ async fn device_plugin(client: Client, plugin: &DevicePlugin) -> Result<(), Stri
         .map(|list| list.items)
         .map_err(|e| unread("Helm's releases in kube-system", e));
     if let Some(found) = device_plugin_runs(&nodes, &daemon_sets, revisions.as_deref())? {
-        eprintln!(
+        crate::console::note(&format!(
             "l8s: {found} already runs AMD's GPU device plugin, so l8s installs none of its own and leaves that one as it is"
-        );
+        ));
         return Ok(());
     }
     plugin.fetch.run(None)?;
@@ -1757,9 +1781,9 @@ async fn apply_definitions(client: Client, path: &Path, chart: &Path, namespace:
                     ));
                 }
                 Some(_) => {
-                    eprintln!(
+                    crate::console::note(&format!(
                         "l8s: Helm release {release} owns CustomResourceDefinition {name}, so l8s leaves it to that release"
-                    );
+                    ));
                     continue;
                 }
             }
@@ -1767,8 +1791,8 @@ async fn apply_definitions(client: Client, path: &Path, chart: &Path, namespace:
         match api.patch(&name, &apply, &Patch::Apply(&definition)).await {
             Ok(_) => {}
             Err(kube::Error::Api(status)) if status.is_forbidden() => {
-                eprintln!(
-                    "l8s: you may not apply custom resource definitions, so the cluster's stay as a cluster admin applied them, as other-distributions.md says"
+                crate::console::note(
+                    "l8s: you may not apply custom resource definitions, so the cluster's stay as a cluster admin applied them, as other-distributions.md says",
                 );
                 return Ok(());
             }
@@ -1862,9 +1886,9 @@ async fn delete_changed_tools(client: Client, namespace: &str, manifests: &[Valu
     };
     for (name, why) in changed_tools(manifests, &live) {
         match tools.delete(&name, &DeleteParams::default()).await {
-            Ok(_) => eprintln!(
+            Ok(_) => crate::console::note(&format!(
                 "l8s: deleting Tool {name}, whose {why}, which a Tool never does in place; {then} creates it again"
-            ),
+            )),
             Err(kube::Error::Api(status)) if status.is_not_found() => {}
             Err(kube::Error::Api(status)) if status.is_forbidden() => {
                 return Err(format!(

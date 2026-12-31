@@ -78,6 +78,12 @@ impl Waiting {
     }
 
     fn on_stderr(what: String, showing: bool) -> Self {
+        // While a stage line shows, the wait goes to the log, and its reasons to the stage line.
+        if crate::console::staged()
+            && let Some(log) = crate::console::log_handle()
+        {
+            return Self::lines(what, Box::new(log));
+        }
         let dumb = std::env::var_os("TERM").is_some_and(|term| term == "dumb");
         if !std::io::stderr().is_terminal() || dumb {
             Self::lines(what, Box::new(std::io::stderr()))
@@ -118,6 +124,7 @@ impl Waiting {
         let reason: String = reason.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
         let reason = reason.as_str();
         *lock(&self.0.seen) = Some(reason.to_owned());
+        crate::console::progress(reason);
         if let Shown::Lines { throttle, out } = &mut *lock(&self.0.shown) {
             let now = Instant::now();
             if throttle.admit(now, reason) {
@@ -130,6 +137,10 @@ impl Waiting {
 
     /// Prints `line`, which stays, above the line that waits.
     pub fn note(&self, line: &str) {
+        if crate::console::staged() {
+            crate::console::note(&format!("l8s: {line}"));
+            return;
+        }
         match &mut *lock(&self.0.shown) {
             Shown::Lines { out, .. } => {
                 let _ = writeln!(out, "l8s: {line}");
@@ -207,7 +218,7 @@ fn clear(shown: &mut Shown) {
 
 /// The terminal's width, read once per wait: on Unix, what `stty size` says of the terminal, which
 /// follows a resize, else `COLUMNS`, else 80, as on Windows, where std can't ask the console.
-fn width() -> usize {
+pub fn width() -> usize {
     #[cfg(unix)]
     let columns = (|| {
         let tty = std::fs::File::open("/dev/tty").ok()?;

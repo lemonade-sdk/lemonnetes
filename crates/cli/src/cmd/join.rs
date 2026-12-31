@@ -24,6 +24,7 @@ use x509_cert::der::Decode;
 use crate::cmd::install::Os;
 use crate::cmd::node::TAG;
 use crate::config::Settings;
+use crate::console::Stage;
 use crate::host::gpu::{AmdGpu, GpuIsolation, GpuRule, gpu_isolation_note};
 use crate::host::hardware::{HARDWARE, Report};
 use crate::host::k3s::{
@@ -676,6 +677,8 @@ pub fn plan(
         Some((JOIN_DEADLINE, JOIN_STUCK)),
         host.proxy.as_ref().map(|proxy| (proxy, std::slice::from_ref(&server))),
     );
+    steps.insert(0, Step::Stage(Stage::install(format!("K3s {}", token.k3s))));
+    steps.push(Step::Stage(Stage::new("Joining the cluster", "Joined the cluster")));
     steps.extend(registered(token, name, &host.report)?);
     Ok(Plan(steps))
 }
