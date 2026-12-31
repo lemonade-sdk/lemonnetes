@@ -520,7 +520,7 @@ impl Shell {
     pub const fn default_for(os: Os) -> Self {
         match os {
             Os::Windows => Shell::Powershell,
-            Os::Linux | Os::Other => Shell::Sh,
+            Os::Linux | Os::MacOs | Os::Other => Shell::Sh,
         }
     }
 

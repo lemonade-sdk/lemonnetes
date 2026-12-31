@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::cluster::fits::{Fits, may_run_on};
 use crate::cluster::helm::{HELM_VERSION, check_release, fetch_helm, helm_output, pinned};
-use crate::cmd::install::{CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, Removals, device_plugin_runs};
+use crate::cmd::install::{CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, Os, Removals, device_plugin_runs};
 use crate::cmd::node::Admission;
 use crate::cmd::status::{self, condition};
 use crate::cmd::uninstall::{
@@ -36,7 +36,8 @@ use crate::config::{File, Settings};
 use crate::host::gpu::GPU_ISOLATION_RULE;
 use crate::host::k3s::{KERNEL_BEFORE, KUBELET_SYSCTLS_FILE};
 use crate::host::rancher_desktop::{
-    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, check_rancher_desktop, rancher_desktop_settings,
+    RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, RANCHER_DESKTOP_LIMA_NODE, check_rancher_desktop,
+    rancher_desktop_settings,
 };
 use crate::progress::{self, Waiting};
 
@@ -938,7 +939,7 @@ impl Plan {
                     write_private(path, text.to_string().as_bytes())?;
                 }
                 Step::RancherDesktop => {
-                    check_rancher_desktop(rancher_desktop_settings("rdctl")?.as_ref())?;
+                    check_rancher_desktop(rancher_desktop_settings("rdctl", Os::this())?.as_ref())?;
                 }
                 Step::Removes(_) => {}
                 Step::Fits(fits) => {
@@ -1679,7 +1680,7 @@ pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
 }
 
 /// How to give a pod of `nodes` more memory: in WSL, where a Node runs in it, as Rancher Desktop's
-/// on Windows does, else by asking for less.
+/// on Windows does, or in Rancher Desktop's VM on macOS, else by asking for less.
 pub fn memory_fix(nodes: &[Node]) -> &'static str {
     let wsl = nodes.iter().any(|node| {
         node.status
@@ -1687,8 +1688,13 @@ pub fn memory_fix(nodes: &[Node]) -> &'static str {
             .and_then(|s| s.node_info.as_ref())
             .is_some_and(|info| info.kernel_version.contains("WSL2"))
     });
+    let lima = nodes
+        .iter()
+        .any(|node| node.metadata.name.as_deref() == Some(RANCHER_DESKTOP_LIMA_NODE));
     if wsl {
         "Kubernetes runs in WSL, which gets half the computer's memory unless told otherwise: put memory=10GB, or more, under [wsl2] in %UserProfile%\\.wslconfig, run wsl --shutdown, and l8s install again"
+    } else if lima {
+        "Kubernetes runs in Rancher Desktop's virtual machine: give it 10 GB, or more, with rdctl set --virtual-machine.memory-in-gb=10, which restarts it, or in its Preferences, and run l8s install again"
     } else {
         "free memory on the Node, or serve a smaller model, a shorter ctxSize, or a lower engineParallel, and run l8s install again"
     }
@@ -2788,6 +2794,9 @@ mod tests {
         assert_eq!(bytes("16314040Ki"), Some(16_314_040.0 * 1024.0));
         assert_eq!(bytes("1000Ti"), Some(1000.0 * 1024f64.powi(4)));
         assert_eq!(bytes("500m"), Some(0.5));
+        // Rancher Desktop's VM on a Mac, which rdctl resizes.
+        let lima = crate::test_support::node(RANCHER_DESKTOP_LIMA_NODE, "6.6.58-0-virt", "5952180Ki");
+        assert!(memory_fix(&[lima]).contains("rdctl set --virtual-machine.memory-in-gb=10"));
     }
 
     #[test]

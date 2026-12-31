@@ -57,6 +57,8 @@ Build the docs fetcher's image the same way, and name it in `tools.docsFetch.ima
 docker build -t l8s-docs-fetch:dev deploy/docs-fetch
 ```
 
+On a Mac, `bash .github/scripts/install-mac.sh` builds `l8s` from the clone, with Rust and Rancher Desktop if they're missing, and installs with it the released chart at Chart.yaml's version, as the [Quickstart](../docs/playbooks/quickstart.md#on-a-mac) does; it builds no image, so it tries a change to the CLI, not to the chart or an image. `--dry-run` stops before Rancher Desktop starts, with `l8s install`'s plan.
+
 Other distributions load images their own way:
 
 - **K3s:** `docker save <image> | sudo install -D -m 600 /dev/stdin /var/lib/rancher/k3s/agent/images/<name>.tar`. K3s imports it, and its embedded registry shares it with the other hosts.
@@ -269,7 +271,7 @@ Lemonnetes follows [Lemonade's philosophy](https://github.com/lemonade-sdk/lemon
 Every error says what happened and what to do next, as the CLI's do in [install.rs](../crates/cli/src/cmd/install.rs):
 
 ```text
-l8s: l8s installs K3s on Linux and Rancher Desktop on Windows; here, pass --no-k3s to install on the cluster your kubeconfig reaches
+l8s: l8s installs K3s on Linux and Rancher Desktop on Windows and macOS; here, pass --no-k3s to install on the cluster your kubeconfig reaches
 l8s: kernel.yama.ptrace_scope is 0, so an engine could read another engine's memory, and Lemonade's pod won't start: set it to 1 with sudo sysctl kernel.yama.ptrace_scope=1, and keep it with: echo kernel.yama.ptrace_scope=1 | sudo tee /etc/sysctl.d/90-l8s-ptrace.conf
 ```
 

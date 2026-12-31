@@ -4,7 +4,7 @@ This playbook runs Lemonnetes day to day: its settings, people's keys, backups, 
 
 - **For people:** [Connect apps to the gateway](connect-apps.md), and [Run the demo](run-the-demo.md).
 - **For operators:** [Serve models](models.md), [Run it on several hosts](several-hosts.md), [Watch the hosts on a dashboard](dashboards.md), [Upgrade](upgrade.md), and [Troubleshooting and questions](troubleshooting.md).
-- **For builders:** [Host agents with Coder](agents-with-coder.md), [Give keys shared tools](shared-tools.md), [Run AMD's solution blueprints](blueprints/README.md), and [Run it on other distributions and Windows](other-distributions.md).
+- **For builders:** [Host agents with Coder](agents-with-coder.md), [Give keys shared tools](shared-tools.md), [Run AMD's solution blueprints](blueprints/README.md), and [Run it on other distributions, Windows, and macOS](other-distributions.md).
 
 ## Requirements
 
@@ -13,8 +13,9 @@ This playbook runs Lemonnetes day to day: its settings, people's keys, backups, 
 - **Helm:** `l8s` runs its own Helm v4.3.3, which it fetches into its cache, checked by SHA-256. With no internet, put that release's `helm` at `~/.cache/l8s/helm-v4.3.3/helm` (`%LOCALAPPDATA%\l8s\helm-v4.3.3\helm.exe` on Windows) first. Set `L8S_HELM` to use your own Helm 4, for example an approved or offline one. To run Helm yourself, use 3.17.0 or later.
 - **Port 13308,** so a Lemonade already on the host keeps its 13305. The two then share the GPU's memory with nothing dividing it.
 - **Windows:** Windows 11 or Windows Server 2025 on x64, with WSL (`wsl --install`) and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), set up as the [Quickstart](quickstart.md#on-windows) says. Engines run on the CPU: pods can't use WSL2's `/dev/dxg`.
+- **macOS:** a Mac with Apple silicon or an Intel chip, with [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), set up as the [Quickstart](quickstart.md#on-a-mac) says. Engines run on the CPU, and on Apple silicon only `llamacpp` models; Rancher Desktop's virtual machine gives pods no GPU yet.
 - **Disk for the audit log:** `l8s install --audit-days` sets how long K3s keeps its audit log, 14 days by default ([disk use](troubleshooting.md#the-hosts-disk-fills-up)).
-- **The CLI alone** runs on Linux, macOS, and Windows, on x86-64 or Arm, and manages a cluster elsewhere with `l8s install --no-k3s` and its other commands, as on Windows on Arm, where Rancher Desktop doesn't run. `l8s join` joins only Linux hosts.
+- **The CLI alone** runs on Linux, macOS, and Windows, on x86-64 or Arm, and manages a cluster elsewhere with `l8s install --no-k3s` and its other commands, as on Windows on Arm, where Rancher Desktop doesn't run. `l8s join` joins only Linux hosts, so a Windows PC or a Mac is the only host of the Lemonnetes it installs.
 
 ### What `l8s install` sets on the host
 
@@ -113,7 +114,7 @@ Only the Release workflow, run for a `v*` tag, makes these attestations, so a fi
 
 ## Point kubectl and Helm at the cluster
 
-On Linux, `l8s install` keeps K3s's kubeconfig in l8s's directory. Point kubectl at it, and put the Helm `l8s` fetched on your `PATH`, as these playbooks expect. On [Windows](other-distributions.md#windows), Rancher Desktop's kubectl and Helm need nothing more.
+On Linux, `l8s install` keeps K3s's kubeconfig in l8s's directory. Point kubectl at it, and put the Helm `l8s` fetched on your `PATH`, as these playbooks expect. On [Windows and a Mac](other-distributions.md#windows-and-macos), Rancher Desktop's kubectl and Helm need nothing more.
 
 ```bash
 export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
@@ -391,6 +392,6 @@ On a cluster l8s didn't install, and with `--keep-k3s` on one it did:
 - **Users, keys, and the gateway's certificate,** so open keys work again after a reinstall, and apps keep trusting the gateway. Close keys with `l8s key close`. `--remove-keys` deletes the certificate and the custom resource definitions, with every User and key of every install on the cluster; it asks first, unless you pass `--yes`.
 - **K3s,** with `--keep-k3s`, and AMD's GPU device plugin, which other workloads may use. `helm -n kube-system uninstall amd-gpu` removes the plugin.
 - **Each host's image copies, with several hosts and `--keep-k3s`:** on each host, `sudo k3s crictl rmi` each image that `sudo k3s crictl images` lists under the registry's address.
-- **Rancher Desktop, on Windows:** Reset Kubernetes, on its Troubleshooting page, removes the rest.
+- **Rancher Desktop, on Windows and a Mac:** Reset Kubernetes, on its Troubleshooting page, removes the rest.
 - **agent-sandbox, with tools:** `kubectl delete -f agent-sandbox.yaml` removes it and its namespace, `agent-sandbox-system`.
 - **The `lemonade` namespace,** as `helm uninstall` does. `kubectl delete namespace lemonade` deletes it.

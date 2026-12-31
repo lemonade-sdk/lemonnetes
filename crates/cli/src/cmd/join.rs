@@ -563,6 +563,9 @@ impl NewHost {
             Os::Windows => {
                 return Err("a Windows host can't join yet: K3s's agent runs on Linux, and Windows nodes, with k3s.exe, are issue 82 (https://github.com/lemonade-sdk/lemonnetes/issues/82)".to_owned());
             }
+            Os::MacOs => {
+                return Err("a Mac can't join: l8s join joins a Linux host to the K3s server's cluster, and on a Mac, l8s install runs Lemonnetes on Rancher Desktop's Kubernetes alone".to_owned());
+            }
             Os::Other => return Err("l8s join joins a Linux host".to_owned()),
         }
         if self.k3s == Found::Joined {
@@ -1145,6 +1148,12 @@ mod tests {
         };
         let refused = windows.check("host-2").unwrap_err();
         golden("join-windows", &format!("{refused}\n"));
+        let mac = NewHost {
+            os: Os::MacOs,
+            ..linux()
+        };
+        let refused = mac.check("host-2").unwrap_err();
+        assert!(refused.contains("joins a Linux host"), "{refused}");
         let k3s = NewHost {
             k3s: Found::Other,
             ..linux()
