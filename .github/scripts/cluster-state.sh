@@ -17,6 +17,16 @@ for dir in "${dirs[@]}"; do
     echo "::endgroup::"
   done
 done
+# The join job runs l8s in its l8s-join-* containers, as alice or root, which keep their logs.
+if [ "$flavor" = join ]; then
+  for container in $(docker ps --format '{{.Names}}' --filter name=l8s-join-); do
+    for log in $(docker exec "$container" sh -c 'ls /home/*/.local/state/l8s/logs/*.log /root/.local/state/l8s/logs/*.log 2> /dev/null'); do
+      echo "::group::l8s's log $log in $container"
+      docker exec "$container" cat "$log"
+      echo "::endgroup::"
+    done
+  done
+fi
 
 # On the run's page, which anyone can read without signing in, unlike the log: the pods, the last events, the end of
 # Lemonade's and the gateway's logs, and up to 3 pods that aren't Ready, within a step's 10 warnings.
