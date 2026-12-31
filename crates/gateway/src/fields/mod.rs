@@ -124,6 +124,8 @@ pub struct Checked<'a> {
     body: Body<'a>,
     pub model: String,
     pub(crate) tools: bool,
+    /// A field the request set that the gateway leaves out rather than refuse it.
+    pub dropped: Option<&'static str>,
     pub namespaced: Namespaced,
     /// What goes to the engine in place of the body's own fields of those names.
     set: Replaced,
@@ -206,7 +208,11 @@ fn within_request_rules(route: Route, checked: &[(String, &RawValue)]) -> Result
 
 pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
     within_depth(body)?;
-    let fields = top_level(body)?;
+    let mut fields = top_level(body)?;
+    // The one operator field left out rather than refused: clients such as GAIA always send it,
+    // and llama-server picks the slot whose cache holds the longest part of the prompt anyway.
+    let dropped = fields.iter().any(|(k, _)| k == "id_slot").then_some("id_slot");
+    fields.retain(|(k, _)| k != "id_slot");
     let raw = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
     let model = raw("model")
         .and_then(|value| serde_json::from_str::<String>(value).ok())
@@ -302,6 +308,7 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
         body: Body::Json(fields),
         model,
         tools,
+        dropped,
         namespaced,
         set,
     })

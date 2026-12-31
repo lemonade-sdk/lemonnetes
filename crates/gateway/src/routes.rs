@@ -1,15 +1,17 @@
 //! The routes the gateway serves, and how a request reaches its engine: the key decides, control
 //! places the request, and the answer comes back carrying its label.
 
+use std::collections::{BTreeSet, HashMap};
 use std::convert::Infallible;
 use std::sync::Arc;
 
 use bytes::Bytes;
 use control::crd::Class;
-use control::{KeyHash, TraceId};
+use control::{Candidate, KeyHash, TraceId};
 use http::header::{ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
@@ -23,6 +25,8 @@ use crate::{Body, BoxError, Gateway};
 enum Served {
     Engine(Route),
     Models,
+    /// Lemonade's health route, which its clients, as GAIA, read before anything else.
+    Health,
     Tools,
 }
 
@@ -39,13 +43,14 @@ fn served(method: &Method, path: &str, anthropic: bool, trace_id: TraceId) -> Re
         .or_else(|| match path {
             "/mcp" => Some(Served::Tools),
             "/v1/models" => Some(Served::Models),
+            "/v1/health" => Some(Served::Health),
             _ => path
                 .strip_prefix(MODEL_PATH)
                 .filter(|id| !id.is_empty() && !id.contains('/'))
                 .map(|_| Served::Models),
         });
     match found {
-        Some(served @ Served::Models) if method == Method::GET => Ok(served),
+        Some(served @ (Served::Models | Served::Health)) if method == Method::GET => Ok(served),
         Some(served @ Served::Engine(_)) if method == Method::POST => Ok(served),
         Some(served @ Served::Tools) if [Method::POST, Method::DELETE].contains(method) => Ok(served),
         Some(served) => {
@@ -59,7 +64,7 @@ fn served(method: &Method, path: &str, anthropic: bool, trace_id: TraceId) -> Re
                 trace_id,
             );
             let allowed = match served {
-                Served::Models => "GET",
+                Served::Models | Served::Health => "GET",
                 Served::Engine(_) => "POST",
                 // GET would open MCP's stream for a server's own messages, which no tool sends yet.
                 Served::Tools => "POST, DELETE",
@@ -74,7 +79,7 @@ fn served(method: &Method, path: &str, anthropic: bool, trace_id: TraceId) -> Re
                     StatusCode::NOT_FOUND,
                     "route_not_served",
                     format!(
-                        "no such route: the gateway serves {}, /v1/models, /v1/models/{{id}}, and /mcp, and all but /v1/messages and /mcp also under /api",
+                        "no such route: the gateway serves {}, /v1/models, /v1/models/{{id}}, /v1/health, and /mcp, and all but /v1/messages and /mcp also under /api",
                         listed.join(", ")
                     ),
                 ),
@@ -276,7 +281,8 @@ impl Gateway {
         let key = key(request.headers());
         let name = match served {
             Served::Engine(route) => route.as_str(),
-            Served::Models => MODELS,
+            // It lists the models, as /v1/models does.
+            Served::Models | Served::Health => MODELS,
             Served::Tools => TOOLS,
         };
         // A caller without a valid key gets its refusal and loses the connection.
@@ -299,6 +305,10 @@ impl Gateway {
         let answered = match served {
             Served::Models => self
                 .models(&key, trace_id, path.strip_prefix(MODEL_PATH))
+                .inspect(|r| self.metrics.request(name, &tags, "ok", r.status())),
+            Served::Health => self
+                .health(&key, trace_id)
+                .await
                 .inspect(|r| self.metrics.request(name, &tags, "ok", r.status())),
             Served::Engine(route) => match class(request.headers(), best) {
                 Ok(class) => {
@@ -338,6 +348,85 @@ impl Gateway {
         Ok(labeled(response, &label))
     }
 
+    /// Lemonade's health answer, cut to what its clients read: its status, the oldest version of
+    /// the Lemonades still serving `key`, and as loaded, the models `key` may use whose every engine
+    /// Lemonade confirmed loaded, by the names it uses, each with the smallest window and fewest
+    /// parallel requests of those engines, which a request gets wherever it lands. Nothing of
+    /// another label's models, or of their engines' checkpoints or arguments.
+    async fn health(&self, key: &KeyHash, trace_id: TraceId) -> Result<Response<Body>, Refusal> {
+        let endpoints: BTreeSet<String> = (self.control.list_models(key, trace_id)?.engines.into_iter())
+            .map(|engine| engine.endpoint)
+            .collect();
+        // At once, so one stalled Lemonade holds the answer for its own timeout, not each one's.
+        let answers = endpoints.into_iter().map(|endpoint| async move {
+            let health = self.ask(&endpoint, "/api/v1/health").await;
+            (
+                endpoint,
+                health.and_then(|answer| serde_json::from_slice::<LemonadeHealth>(&answer).ok()),
+            )
+        });
+        let asked: HashMap<String, LemonadeHealth> = futures::future::join_all(answers)
+            .await
+            .into_iter()
+            .filter_map(|(endpoint, health)| Some((endpoint, health?)))
+            .collect();
+        // Read again once Lemonade answered, as an answer held to its end is: a key closed or
+        // narrowed meanwhile is refused, and only the engines that still serve a model count.
+        let now = self.control.list_models(key, trace_id)?;
+        let mut versions = Vec::new();
+        let mut loaded = Vec::new();
+        for model in &now.models {
+            let engines: Vec<&Candidate> = now.engines.iter().filter(|e| e.model == model.name).collect();
+            versions.extend(
+                engines
+                    .iter()
+                    .filter_map(|engine| asked.get(&engine.endpoint)?.version.clone()),
+            );
+            // Lemonade names a model it loaded with or without its `user.` prefix.
+            let entries: Option<Vec<&Loaded>> = engines
+                .iter()
+                .map(|engine| {
+                    let named =
+                        |e: &&Loaded| e.model_name.strip_prefix("user.").unwrap_or(&e.model_name) == engine.deployment;
+                    asked.get(&engine.endpoint)?.all_models_loaded.iter().find(named)
+                })
+                .collect();
+            let Some(entries) = entries.filter(|entries| !entries.is_empty()) else {
+                continue;
+            };
+            let requests = entries.iter().filter_map(|e| e.parallel.as_ref()?.requests).min();
+            let Some(mut entry) = entries
+                .into_iter()
+                .min_by_key(|e| e.window().unwrap_or(u64::MAX))
+                .cloned()
+            else {
+                continue;
+            };
+            if let Some(parallel) = entry.parallel.as_mut() {
+                parallel.requests = requests;
+            }
+            // Its whole window, for a client that reads no other, is the one a request has.
+            let window = entry.window();
+            if let Some(options) = entry.recipe_options.as_mut() {
+                options.ctx_size = window;
+            }
+            let mut entry = json!(entry);
+            if let Some(fields) = entry.as_object_mut() {
+                fields.insert("model_name".to_owned(), json!(model.name));
+                fields.insert("id".to_owned(), json!(model.name));
+            }
+            loaded.push(entry);
+        }
+        let release =
+            |version: &String| -> Vec<u64> { version.split('.').map(|part| part.parse().unwrap_or(0)).collect() };
+        let version = versions
+            .iter()
+            .min_by_key(|version| release(version))
+            .ok_or_else(Refusal::not_ready)?;
+        let body = json!({"status": "ok", "version": version, "all_models_loaded": loaded});
+        Ok(full(StatusCode::OK, "application/json", body.to_string()))
+    }
+
     /// A model `key` may not use is refused the same as one that doesn't exist.
     fn models(&self, key: &KeyHash, trace_id: TraceId, one: Option<&str>) -> Result<Response<Body>, Refusal> {
         let list = self.control.list_models(key, trace_id)?;
@@ -362,6 +451,55 @@ impl Gateway {
         };
         Ok(full(StatusCode::OK, "application/json", body.to_string()))
     }
+}
+
+/// What Lemonade's clients, as GAIA, read of its health answer; the rest stays out of the gateway's.
+#[derive(Deserialize)]
+struct LemonadeHealth {
+    version: Option<String>,
+    #[serde(default)]
+    all_models_loaded: Vec<Loaded>,
+}
+
+/// A loaded model's kind, and the window and parallel requests its engine runs with.
+#[derive(Clone, Deserialize, Serialize)]
+struct Loaded {
+    #[serde(skip_serializing)]
+    model_name: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recipe: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recipe_options: Option<Window>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parallel: Option<Parallel>,
+}
+
+impl Loaded {
+    /// The window one request gets: its share of the engine's, if Lemonade reports one.
+    fn window(&self) -> Option<u64> {
+        let share = self.parallel.as_ref().and_then(|p| p.context_tokens);
+        share.or_else(|| self.recipe_options.as_ref()?.ctx_size)
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Window {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ctx_size: Option<u64>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+struct Parallel {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    requests: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kv: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on_overflow: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context_tokens: Option<u64>,
 }
 
 #[cfg(test)]

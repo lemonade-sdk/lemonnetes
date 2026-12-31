@@ -9,7 +9,7 @@ use common::{
 };
 use control::crd::Class;
 use control::policy::Denial;
-use control::{Answer, TraceId};
+use control::{Answer, Asked, TraceId};
 use kube::ResourceExt;
 
 #[tokio::test]
@@ -96,6 +96,7 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
 
     a_sent_answer_ending_after_its_session_closed_is_audited_as_delivered(&mut world, &captured);
     a_label_is_audited_as_its_tags_sorted_and_joined_by_commas(&mut world, &captured);
+    a_field_the_gateway_left_out_is_named_on_the_requests_opened_line(&world, &captured);
     a_moved_request_is_audited_on_each_engine(&mut world, &captured);
 
     for who in ["alice", "bob"] {
@@ -154,6 +155,20 @@ fn a_label_is_audited_as_its_tags_sorted_and_joined_by_commas(world: &mut World,
     );
     let line = captured.audit().pop().unwrap();
     assert_eq!(line["l8s.label"], "finance,legal", "{line}");
+}
+
+fn a_field_the_gateway_left_out_is_named_on_the_requests_opened_line(world: &World, captured: &Captured) {
+    let asked = Asked {
+        class: Class::Interactive,
+        dropped: Some("id_slot"),
+    };
+    let opened = world
+        .control
+        .open_request(&key_hash("key-c"), TraceId::random(), None, asked);
+    assert!(opened.is_ok());
+    let line = captured.audit().pop().unwrap();
+    assert_eq!(line["l8s.action"], "request_opened", "{line}");
+    assert_eq!(line["l8s.dropped"], "id_slot", "{line}");
 }
 
 fn a_moved_request_is_audited_on_each_engine(world: &mut World, captured: &Captured) {

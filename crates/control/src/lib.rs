@@ -23,7 +23,7 @@ mod wire;
 mod writers;
 
 pub use call::{
-    Answer, Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened, ThinkingSwitch,
+    Answer, Asked, Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened, ThinkingSwitch,
 };
 pub use decide::{TAGS_HEADER, ToolCall};
 pub use facts::{Control, DEFAULT_MAX_SESSION_LIFETIME, STALE_AFTER, Stores, api_failure};

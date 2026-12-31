@@ -95,6 +95,20 @@ pub struct KeyHolder {
     pub class: Class,
 }
 
+/// How a request asks to be served: its class, and a field the gateway left out of it, which its
+/// audit line names.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Asked {
+    pub class: Class,
+    pub dropped: Option<&'static str>,
+}
+
+impl From<Class> for Asked {
+    fn from(class: Class) -> Self {
+        Self { class, dropped: None }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RequestOpened {
     pub request: u64,
@@ -112,6 +126,8 @@ pub struct ModelList {
     pub label: Label,
     /// Ascending by name, without duplicates.
     pub models: Vec<ListedModel>,
+    /// The ready engines that serve them to the key, each once.
+    pub engines: Vec<Candidate>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

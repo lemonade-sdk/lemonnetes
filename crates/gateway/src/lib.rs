@@ -39,6 +39,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use control::Control;
+use futures::future::{BoxFuture, Shared};
 use http_body_util::combinators::BoxBody;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
@@ -85,6 +86,9 @@ pub struct Config {
     pub tools: Option<String>,
 }
 
+/// A Lemonade's answer to a GET, or none, once it comes.
+type Asked = Shared<BoxFuture<'static, Option<Bytes>>>;
+
 pub struct Gateway {
     control: Control,
     config: Config,
@@ -102,6 +106,8 @@ pub struct Gateway {
     /// By engine, the endpoint it was asked to load at, so a failed load isn't asked again until
     /// its Lemonade is replaced: Lemonade unloads every engine to retry a failed load.
     load_asked: Mutex<HashMap<String, String>>,
+    /// By URL, each GET a Lemonade is answering, which every caller asking it meanwhile shares.
+    asking: Arc<Mutex<HashMap<String, Asked>>>,
     metrics: Arc<Metrics>,
     tools: Option<mcp::Tools>,
 }
@@ -130,6 +136,7 @@ impl Gateway {
             waits: Mutex::default(),
             sticky: Mutex::default(),
             load_asked: Mutex::default(),
+            asking: Arc::default(),
             metrics: Arc::default(),
             tools: config.tools.clone().map(mcp::Tools::new),
             config,

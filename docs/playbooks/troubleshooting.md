@@ -23,7 +23,7 @@ Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s
 | 400 | none, and no body | The gateway can't read the request as HTTP, as with a stray carriage return in a header |
 | 404 | `route_not_served` | The gateway doesn't serve that path. The message lists those it does |
 | 404 | `model_not_found` | `/v1/models/{id}` names no model the key's tags may use. `/v1/models` lists those |
-| 405 | `method_not_allowed` | Send `/v1/models` as GET, `/mcp` as POST or DELETE, and other paths as POST |
+| 405 | `method_not_allowed` | Send `/v1/models` and `/v1/health` as GET, `/mcp` as POST or DELETE, and other paths as POST |
 | 408, 413 | `body_timeout`, `body_too_large` | Send the body within 30 seconds, and under 16 MiB |
 | 429 | `user_bodies_busy` | The person's share of request bodies is full, across their keys ([bounds](../design.md#bounds-before-and-after-the-key)). Retry after `Retry-After` |
 | 503 | `engine_busy`, `gateway_busy` | The engine's slots and queue are full, or the gateway's share of request bodies is ([bounds](../design.md#bounds-before-and-after-the-key)). Retry after `Retry-After` |

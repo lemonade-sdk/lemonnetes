@@ -12,9 +12,9 @@ use k8s_openapi::jiff::Timestamp;
 use kube::{Resource, ResourceExt};
 
 use crate::call::{
-    Answer, Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened, ThinkingSwitch,
+    Answer, Asked, Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened, ThinkingSwitch,
 };
-use crate::crd::{Class, HOST_KIND_LABEL, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, User};
+use crate::crd::{HOST_KIND_LABEL, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, User};
 use crate::facts::{Control, SERVICE_SLICES};
 use crate::policy::{self, Denial, Label};
 use crate::wire::{KeyHash, Name, TraceId};
@@ -517,13 +517,15 @@ impl Control {
         key: &KeyHash,
         trace_id: TraceId,
         model: Option<&Name>,
-        class: Class,
+        asked: impl Into<Asked>,
     ) -> Result<RequestOpened, ErrorReply> {
+        let asked = asked.into();
         let mut requests = self.inner.requests.lock();
         let holder = self.holder(key)?;
         let audit = Audit {
             model: model.map(Name::as_str),
-            class: Some(class.as_str()),
+            class: Some(asked.class.as_str()),
+            dropped: asked.dropped,
             ..Audit::of("request_opened", &holder, trace_id)
         };
         let (candidates, unready) = match self.candidates(&holder, model) {
@@ -613,9 +615,9 @@ impl Control {
         })?;
         let models: BTreeSet<ListedModel> = candidates
             .0
-            .into_iter()
+            .iter()
             .map(|c| ListedModel {
-                name: c.model,
+                name: c.model.clone(),
                 created: c.model_created,
             })
             .collect();
@@ -623,6 +625,7 @@ impl Control {
             session: holder.session.uid().unwrap_or_default(),
             label: holder.label,
             models: models.into_iter().collect(),
+            engines: candidates.0,
         })
     }
 
@@ -944,6 +947,8 @@ struct Audit<'a> {
     model: Option<&'a str>,
     /// The class the request is served as.
     class: Option<&'static str>,
+    /// A field the gateway left out of the request rather than refuse it.
+    dropped: Option<&'static str>,
     deployment: Option<&'a str>,
     node: Option<&'a str>,
     tool: Option<&'a str>,
@@ -1006,6 +1011,7 @@ impl<'a> Audit<'a> {
                 l8s.request = self.request,
                 gen_ai.request.model = self.model,
                 l8s.class = self.class,
+                l8s.dropped = self.dropped,
                 l8s.deployment = self.deployment,
                 k8s.node.name = self.node,
                 gen_ai.tool.name = self.tool,

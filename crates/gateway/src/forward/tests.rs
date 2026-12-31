@@ -303,7 +303,7 @@ fn no_prompt_or_answer_reaches_the_gateways_log_at_any_level() {
         }
         // Refused before the engine: a field the operator sets, and a message or a Responses
         // tool llama-server would log whole.
-        let operator = r#"{"model": "Qwen3-0.6B", "messages": [], "id_slot": "CANARY"}"#;
+        let operator = r#"{"model": "Qwen3-0.6B", "messages": [], "n_ctx": "CANARY"}"#;
         let message = r#"{"model": "Qwen3-0.6B", "messages": [{"content": "CANARY"}]}"#;
         let tool = r#"{"model": "Qwen3-0.6B", "input": "hi", "tools": [{"type": "function", "name": 1, "description": "CANARY"}]}"#;
         for (path, body, code) in [
@@ -695,6 +695,25 @@ fn a_streamed_answer_that_errs_or_ends_short_reaches_its_client_as_sent_and_ends
     assert_eq!(ended, expected, "{log}");
 }
 
+#[test]
+fn a_slot_a_request_picks_never_reaches_its_engine_and_its_audit_line_says_so() {
+    let log = logged(|_| async {
+        let (world, engine) = World::alice();
+        let gateway = world.gateway(config());
+        let body = r#"{"model": "Qwen3-0.6B", "messages": [], "id_slot": 1}"#;
+        let (call, sent) = through(&gateway, &engine, post(CHATS, KEY, body)).await;
+        assert!(!sent.text.contains("id_slot"), "{}", sent.text);
+        sent.json(r#"{"model": "x", "choices": []}"#).await;
+        assert_eq!(call.await.unwrap().unwrap().status(), StatusCode::OK);
+    });
+    let opened = log
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|line| line["fields"]["l8s.action"] == "request_opened")
+        .expect("an opened line");
+    assert_eq!(opened["fields"]["l8s.dropped"], "id_slot", "{opened}");
+}
+
 /// A chat through `gateway`, as the engine that took it first got it, with that engine's index.
 async fn on_one_of_two(gateway: &Arc<Gateway>, engines: &[Engine], key: &str) -> (Call, Sent, usize) {
     let call = tokio::spawn(gateway.clone().handle(post(CHATS, key, CHAT)));
@@ -1083,4 +1102,20 @@ async fn a_body_its_namespaces_lengthen_holds_the_budget_for_what_it_sends() {
     running.json(r#"{"model": "x", "choices": []}"#).await;
     first.await.unwrap().unwrap().into_body().collect().await.unwrap();
     waiting.abort();
+}
+
+#[tokio::test]
+async fn the_body_read_is_freed_once_its_compact_form_is_built() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
+    let padding = " ".repeat(1 << 20);
+    let read = Bytes::from(format!(r#"{{"model": "Qwen3-0.6B",{padding}"messages": []}}"#));
+    let (call, sent) = through(&gateway, &engine, post(CHATS, KEY, read.clone())).await;
+    // While the request waits for its answer, only this test holds what the gateway read.
+    assert!(
+        read.is_unique(),
+        "the gateway still holds the body it read, past its budget"
+    );
+    sent.json(r#"{"model": "x", "choices": []}"#).await;
+    assert_eq!(call.await.unwrap().unwrap().status(), StatusCode::OK);
 }

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use control::{Answer, Candidate, Control, KeyHash, Name, TraceId};
+use control::{Answer, Asked, Candidate, Control, KeyHash, Name, TraceId};
 use http::header::{ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
 use http::{HeaderValue, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use crate::admit::{Caller, Dispatched, Moved};
 use crate::budget::{MAX_BODY, Received, fitted, holding, shrunk};
-use crate::fields::{self, Namespaced, Route};
+use crate::fields::{self, Route};
 use crate::refusal::Refusal;
 use crate::routes::CLASS;
 use crate::stream::{Begun, End, Ended, Passed, begun, lost, media, pumped};
@@ -89,19 +89,13 @@ impl Gateway {
         // known. A JSON body is checked in place, then built now, so one padded with whitespace
         // holds only what goes on while it waits; its engine's name and sampling go in once the
         // engine is known, which may not be the one it first waits for.
-        let (requested, agent, sent_type, form, compact, namespaced) = if route == Route::Transcriptions {
+        let (requested, agent, sent_type, form, compact, (namespaced, dropped)) = if route == Route::Transcriptions {
             let content_type = content_type.as_ref().and_then(|v| v.to_str().ok());
             let checked = fields::check_form(route, content_type, body).await?;
             let found = (checked.model.clone(), checked.tools, checked.content_type());
-            (
-                found.0,
-                found.1,
-                found.2,
-                Some(checked),
-                Vec::new(),
-                Namespaced::default(),
-            )
+            (found.0, found.1, found.2, Some(checked), Vec::new(), Default::default())
         } else {
+            // Moved in, so what was read is freed once its compact form is built.
             let json = body;
             let checked = fields::check(route, &json)?;
             let compact = checked.body_for("");
@@ -111,7 +105,7 @@ impl Gateway {
                 checked.content_type(),
                 None,
                 compact,
-                checked.namespaced,
+                (checked.namespaced, checked.dropped),
             )
         };
         // What it holds is its allocation, which may be more than its length, with room for a
@@ -126,7 +120,11 @@ impl Gateway {
         let model = Name::new(requested.as_str()).map_err(|_| {
             Refusal::new(StatusCode::BAD_REQUEST, "invalid_model", "the model name isn't valid").param("model")
         })?;
-        let mut opened = self.open_held(&key, trace_id, &model, caller.class).await?;
+        let asked = Asked {
+            class: caller.class,
+            dropped,
+        };
+        let mut opened = self.open_held(&key, trace_id, &model, asked).await?;
         let guard = Opened {
             control: self.control.clone(),
             key,
