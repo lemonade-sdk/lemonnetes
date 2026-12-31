@@ -136,3 +136,29 @@ tests:
     documentSelector: {path: kind, value: Deployment, matchMany: true}
     asserts:
       - notExists: {path: spec.template.spec.securityContext.supplementalGroups}
+
+  - it: refuses, in the dev profile too, an agent whose host runs no signer, whose ledger no TPM could sign
+    template: gas.yaml
+    set:
+      gas.profile: dev
+      gas.witness.url: ""
+      gas.witness.publicKeySecret: ""
+      gas.authoritySecret: ""
+      gas.agents:
+        - {name: alice, keySecret: l8s-key-gas-alice, model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
+    asserts:
+      - failedTemplate:
+          errorPattern: "gas.agents alice: with gas.signer.enabled, an agent's host must be one of gas.signer.hosts"
+
+  - it: refuses, in the dev profile too, an agent on a host that isn't a signer's
+    template: gas.yaml
+    set:
+      gas.profile: dev
+      gas.witness.url: ""
+      gas.witness.publicKeySecret: ""
+      gas.authoritySecret: ""
+      gas.agents:
+        - {name: alice, host: host-3, keySecret: l8s-key-gas-alice, model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
+    asserts:
+      - failedTemplate:
+          errorPattern: "gas.agents alice: with gas.signer.enabled, an agent's host must be one of gas.signer.hosts"

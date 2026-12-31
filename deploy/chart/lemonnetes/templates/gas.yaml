@@ -46,8 +46,8 @@
 {{- if and $perAgent (not $gas.governance.host) }}
 {{- fail "gas.shape perAgent runs each agent's GAS gateway and broker on the governance host: set gas.governance.host" }}
 {{- end }}
-{{- if and $perAgent $production (not (has $gas.governance.host $gas.signer.hosts)) }}
-{{- fail "gas.shape perAgent with GAS's production profile: gas.governance.host must be one of gas.signer.hosts, whose signer signs the ledgers" }}
+{{- if and $perAgent $gas.signer.enabled (not (has $gas.governance.host $gas.signer.hosts)) }}
+{{- fail "gas.shape perAgent with gas.signer.enabled: gas.governance.host must be one of gas.signer.hosts, whose signer signs the ledgers" }}
 {{- end }}
 {{- $port := .Values.service.port }}
 {{- $gatewayHost := printf "%s.%s.svc" .Release.Name .Release.Namespace }}
@@ -69,8 +69,9 @@
 {{- if gt (len $name) 52 }}
 {{- fail (printf "the GAS session %s would make names longer than Kubernetes allows; use a shorter agent name" $name) }}
 {{- end }}
-{{- if and $production (not $perAgent) (not (has ($agent.host | default "") $gas.signer.hosts)) }}
-{{- fail (printf "gas.agents %s: in GAS's production profile an agent's host must be one of gas.signer.hosts, whose signer signs its ledger" $agent.name) }}
+{{- /* The ledger's key, and its signer, are its host's; production signs every ledger, so it takes the signer. */}}
+{{- if and $gas.signer.enabled (not $perAgent) (not (has ($agent.host | default "") $gas.signer.hosts)) }}
+{{- fail (printf "gas.agents %s: with gas.signer.enabled, an agent's host must be one of gas.signer.hosts, whose signer signs its ledger with that host's TPM key: set its host to one of them" $agent.name) }}
 {{- end }}
 {{- if mod (int $agent.memoryMiB) 2 }}
 {{- fail (printf "gas.agents %s: memoryMiB must be even, as Firecracker takes it" $agent.name) }}
