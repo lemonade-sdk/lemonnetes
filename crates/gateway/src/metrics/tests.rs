@@ -239,6 +239,34 @@ async fn an_engine_control_no_longer_serves_stops_reporting_its_slots() {
     assert!(!after.contains("l8s_gateway_engine_slots{"), "{after}");
 }
 
+#[tokio::test]
+async fn an_engine_control_no_longer_serves_stops_reporting_its_idle_leases() {
+    let (mut world, _engine, _ready) = World::unready();
+    let gateway = world.gateway(config());
+    let agent = claim(control::crd::Class::Agent);
+    let engines = vec!["engine-finance".to_owned()];
+    drop(
+        gateway
+            .queue
+            .join(&agent, engines, None, false, None)
+            .unwrap()
+            .try_slot()
+            .unwrap(),
+    );
+    let leases = r#"l8s_gateway_engine_leases{engine="engine-finance"} 1"#;
+    let before = scraped(&gateway, None).await;
+    assert!(before.lines().any(|line| line == leases), "{before}");
+    let (_, _, _, old, _, _) = objects(0);
+    world
+        .deployments
+        .apply_watcher_event(&watcher::Event::Delete(old.clone()));
+    world
+        .control
+        .observe::<control::crd::ModelDeployment>(&Ok(watcher::Event::Delete(old)));
+    let after = scraped(&gateway, None).await;
+    assert!(!after.contains("l8s_gateway_engine_leases{"), "{after}");
+}
+
 #[test]
 fn an_engine_gone_with_its_leases_stops_reporting_them() {
     let metrics = Metrics::default();

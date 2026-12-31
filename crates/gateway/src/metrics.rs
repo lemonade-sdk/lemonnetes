@@ -448,7 +448,11 @@ impl Gateway {
             reported.keys().map(|engine| (engine.clone(), (0, 0))).collect();
         loads.extend(self.queue.loads());
         let leases = self.queue.leases();
-        for engine in leases.keys() {
+        // An engine control deleted keeps idle leases until they expire, but isn't reported.
+        for engine in leases
+            .keys()
+            .filter(|engine| !engines_known || reported.contains_key(*engine))
+        {
             loads.entry(engine.clone()).or_default();
         }
         let now = Instant::now();
