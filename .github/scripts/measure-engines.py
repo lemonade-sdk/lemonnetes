@@ -226,7 +226,7 @@ def ask(
         failure = f"the request failed: {error!r}"
     if failure is None and not done:
         failure = "the stream ended without [DONE]"
-    if failure is None and not usage:
+    if failure is None and not all(isinstance(usage.get(k), int) for k in ("prompt_tokens", "completion_tokens")):
         failure = "the engine reported no token counts, so its rates can't be measured"
     ended = time.perf_counter()
     first = first or ended
@@ -330,7 +330,8 @@ def measure(
                 return results, [f"{name}, {which}: {answer['failure']}"]
             if not run:
                 continue
-            answer["right"] = expected in answer["text"]
+            # Each prompt asks for its answer alone, which a model may still set in bold or end with a period.
+            answer["right"] = answer["text"].strip().strip("*`.").strip() == expected
             after = pod.read("pgmajfault") if pod else None
             answer["faults"] = after - faults if faults is not None and after is not None else None
             results[name].append(answer)

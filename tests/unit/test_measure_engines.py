@@ -184,3 +184,38 @@ def test_a_data_field_counts_with_or_without_its_space(engine: str, failure: str
         assert answer["failure"] is None, answer["failure"]
     else:
         assert answer["failure"].startswith(failure), answer["failure"]
+
+
+@pytest.mark.parametrize(
+    ("engine", "right"),
+    [
+        (b'data: {"choices": [{"delta": {"content": "391"}}]}\n\n' + USAGE + DONE, True),
+        (b'data: {"choices": [{"delta": {"content": " **391**."}}]}\n\n' + USAGE + DONE, True),
+        (b'data: {"choices": [{"delta": {"content": "3910"}}]}\n\n' + USAGE + DONE, False),
+        (b'data: {"choices": [{"delta": {"content": "not 391; the answer is 392"}}]}\n\n' + USAGE + DONE, False),
+    ],
+    indirect=["engine"],
+)
+def test_an_answer_is_right_only_when_it_is_the_answer_alone(engine: str, right: bool) -> None:
+    load = measure_engines.Sampler(measure_engines.Card(None), None)
+    results, failures = measure_engines.measure(
+        engine, ssl.create_default_context(), "key", "model", [("short", "prompt", "391")], 1, 8, load, None
+    )
+    assert failures == []
+    assert results["short"][0]["right"] is right
+
+
+@pytest.mark.parametrize(
+    ("engine", "failure"),
+    [
+        (
+            CONTENT + b'data: {"choices": [], "usage": {"total_tokens": 43}}\n\n' + DONE,
+            "the engine reported no token counts",
+        )
+    ],
+    indirect=["engine"],
+)
+def test_a_usage_with_no_token_counts_is_a_failed_run(engine: str, failure: str) -> None:
+    answer = measure_engines.ask(engine, ssl.create_default_context(), "key", "model", "prompt", 8)
+    assert answer["failure"] is not None
+    assert answer["failure"].startswith(failure), answer["failure"]
