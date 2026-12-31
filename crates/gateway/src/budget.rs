@@ -12,6 +12,7 @@ use http_body_util::{BodyExt, Full, Limited};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
+use crate::fields::Namespaced;
 use crate::refusal::Refusal;
 use crate::{BoxError, Gateway, Infallible};
 
@@ -42,14 +43,53 @@ pub(crate) struct Received {
 /// A request's share of the body budget: its person's, then the gateway's.
 pub(crate) type Budget = (OwnedSemaphorePermit, OwnedSemaphorePermit);
 
-/// `body` as it goes on, holding `budget`, shrunk to the body's `size`, until it's sent and dropped.
-pub(crate) fn holding(body: Bytes, mut budget: Budget, size: usize) -> BoxBody<Bytes, Infallible> {
+/// `budget`, shrunk to a body's `size`.
+pub(crate) fn shrunk(mut budget: Budget, size: usize) -> Budget {
     for permit in [&mut budget.0, &mut budget.1] {
         drop(permit.split(permit.num_permits().saturating_sub(size)));
     }
+    budget
+}
+
+/// `budget` shrunk to `held`, then grown by what `namespaced`'s flat names add to the body sent, and
+/// a further hold on its names' bytes, which stay as long as the answer.
+pub(crate) fn fitted(budget: &mut Budget, held: usize, namespaced: &Namespaced) -> Result<Option<Budget>, Refusal> {
+    let more = |permit: &OwnedSemaphorePermit, bytes: usize| {
+        let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
+        Arc::clone(permit.semaphore())
+            .try_acquire_many_owned(bytes)
+            .map_err(|_| {
+                Refusal::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "gateway_busy",
+                    "the gateway is holding too much for other requests",
+                )
+                .hint("try again shortly")
+            })
+    };
+    for permit in [&mut budget.0, &mut budget.1] {
+        drop(permit.split(permit.num_permits().saturating_sub(held)));
+        let short = held.saturating_sub(permit.num_permits());
+        if short > 0 && !namespaced.is_empty() {
+            permit.merge(more(permit, short)?);
+        }
+    }
+    // From the person's share and the gateway's alike, until the answer ends.
+    let names = namespaced.bytes();
+    if names == 0 {
+        return Ok(None);
+    }
+    Ok(Some((more(&budget.0, names)?, more(&budget.1, names)?)))
+}
+
+/// `body` as it goes on, holding `held`, its budget, until it's sent and dropped.
+pub(crate) fn holding<H>(body: Bytes, held: H) -> BoxBody<Bytes, Infallible>
+where
+    H: Send + Sync + 'static,
+{
     Full::new(body)
         .map_frame(move |frame| {
-            let _ = &budget;
+            let _ = &held;
             frame
         })
         .boxed()

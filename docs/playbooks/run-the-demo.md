@@ -160,7 +160,13 @@ Do these steps in order:
 
 ### Watch the requests
 
-Run `l8s watch` on the K3s server, in a terminal beside the demo. It shows each engine's busy and free slots, each request and tool call from its person through the gateway to its engine and host, ending with its outcome, and each host's GPU use. Press **f**, **l**, or **h** for one person's, label's, or host's requests, again for the next, **p** to pause, and **q** to quit. `--plain`, or no terminal, prints a line as each request ends. It never shows a prompt, an answer, or a key.
+Run this on the K3s server, in a terminal beside the demo:
+
+```bash
+l8s watch
+```
+
+It shows each engine's busy and free slots, each request and tool call from its person through the gateway to its engine and host, ending with its outcome, and each host's GPU use. Press **f**, **l**, or **h** for one person's, label's, or host's requests, again for the next, **p** to pause, and **q** to quit. `--plain`, or no terminal, prints a line as each request ends. It never shows a prompt, an answer, or a key.
 
 ## On one host
 

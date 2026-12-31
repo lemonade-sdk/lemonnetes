@@ -12,7 +12,7 @@ Add more computers to one Lemonnetes, behind the same gateway and URL. You need 
 
 ## Before you start
 
-- **Hosts:** Linux with IPv4, on the server's architecture, each with `curl`, the CLI, from the [Quickstart's](quickstart.md#on-linux) first three lines, without `l8s install`, and WireGuard in its kernel (Linux 5.6 and later). The K3s server also needs Helm. CI runs x86-64 hosts on K3s v1.37.2; Arm hosts are untested.
+- **Hosts:** Linux with IPv4, on the server's architecture, each with `curl`, the CLI, from the [Quickstart's](quickstart.md#on-linux) first three lines, without `l8s install`, and WireGuard in its kernel (Linux 5.6 and later). The K3s server also needs Helm. CI runs x86-64 hosts on K3s v1.37.4; Arm hosts are untested.
 - **Ports:** open TCP 6443 (the API server, and the embedded registry on every host), 5001 (the embedded registry), 10250 (the kubelet), and 30050 (zot), and UDP 51820 (WireGuard, which encrypts what crosses the LAN, prompts included). With ufw on, also let in the pods' and Services' networks, 198.18.0.0/16 and 198.19.0.0/17 ([K3s's requirements](https://docs.k3s.io/installation/requirements)). `l8s join` lets in those networks, and every port but 30050, from the LAN it shares with the server.
 
 - **Clocks that agree,** through NTP or a time server on one host, such as chrony with `local stratum 10`. Point the others' timesyncd at it with `printf '[Time]\nNTP=server\n' | sudo install -D -m 0644 /dev/stdin /etc/systemd/timesyncd.conf.d/ntp.conf` and `sudo systemctl restart systemd-timesyncd`. The join token lasts 30 minutes, and logs compare times across hosts.
@@ -220,7 +220,7 @@ engines:
    service-cidr: 198.19.0.0/17
    cluster-dns: 198.19.0.10
    EOF
-   curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/v1.37.2+k3s1/install.sh
+   curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/v1.37.4+k3s1/install.sh
    curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/ROCm/k8s-device-plugin/releases/download/amd-gpu-helm-0.22.0/amd-gpu-0.22.0.tgz
    echo "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b  k3s-install.sh" | sha256sum -c
    echo "791ada88f09b5159ad89f2c006b61079d075d020f924cafd5fe3e31712232695  amd-gpu-0.22.0.tgz" | sha256sum -c
@@ -229,7 +229,7 @@ engines:
    If both checks print `OK`, install. The label keeps K3s's load balancer from publishing the gateway on every host:
 
    ```bash
-   INSTALL_K3S_VERSION=v1.37.2+k3s1 sh k3s-install.sh
+   INSTALL_K3S_VERSION=v1.37.4+k3s1 sh k3s-install.sh
    mkdir -p -m 700 ~/.config/l8s
    sudo cat /etc/rancher/k3s/k3s.yaml | install -m 600 /dev/stdin ~/.config/l8s/kubeconfig
    export KUBECONFIG=~/.config/l8s/kubeconfig

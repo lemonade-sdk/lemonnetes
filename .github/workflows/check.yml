@@ -26,7 +26,7 @@ env:
   # The oldest Helm the chart takes, for people who run helm themselves: pulls by digest came in 3.17.0.
   HELM3_MINIMUM: v3.17.0
   MODEL: Qwen3-0.6B-GGUF
-  RUFF_VERSION: 0.17.6
+  RUFF_VERSION: 0.17.8
   # git and cargo give up on a stalled transfer, and cargo retries more than its default 3 times.
   GIT_HTTP_LOW_SPEED_LIMIT: "1024"
   GIT_HTTP_LOW_SPEED_TIME: "20"
@@ -490,10 +490,10 @@ jobs:
         run: |
           rustup toolchain install
           mkdir -p "$RUNNER_TEMP/bin"
-          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.1/cargo-deny-0.22.1-x86_64-unknown-linux-musl.tar.gz \
-            13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d "$RUNNER_TEMP/cargo-deny.tar.gz"
+          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz \
+            f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c "$RUNNER_TEMP/cargo-deny.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-deny.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 \
-            cargo-deny-0.22.1-x86_64-unknown-linux-musl/cargo-deny
+            cargo-deny-0.22.3-x86_64-unknown-linux-musl/cargo-deny
           bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/EmbarkStudios/cargo-about/releases/download/0.9.3/cargo-about-0.9.3-x86_64-unknown-linux-musl.tar.gz \
             3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4 "$RUNNER_TEMP/cargo-about.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-about.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=1 \
@@ -576,8 +576,8 @@ jobs:
           bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz \
             dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e "$RUNNER_TEMP/cargo-mutants.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-mutants.tar.gz" -C "$RUNNER_TEMP/bin" cargo-mutants
-          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-musl.tar.gz \
-            20e8811cceb5e48aadaec635b5f8429933d358ab701891f2eebb31a8e1c080a1 "$RUNNER_TEMP/cargo-nextest.tar.gz"
+          bash "$GITHUB_WORKSPACE/.github/scripts/fetch.sh" https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.155/cargo-nextest-0.9.155-x86_64-unknown-linux-musl.tar.gz \
+            1fa5aff4abf87311a070010485aed1d71758181e6d520b9077558b0b2474ea64 "$RUNNER_TEMP/cargo-nextest.tar.gz"
           tar -xzf "$RUNNER_TEMP/cargo-nextest.tar.gz" -C "$RUNNER_TEMP/bin" cargo-nextest
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
@@ -1771,8 +1771,8 @@ jobs:
         env:
           DISABLE_AUTOUPDATER: "1"
           # The Windows x64 build of the Claude Code the workspace image pins, for Linux, in deploy/coder/claude-code/Dockerfile.
-          CLAUDE_CODE_VERSION: 2.1.334
-          CLAUDE_CODE_SHA256: b4b2b03ec6e746ee8c6a317b1b58d76066317213f3bbde13922eb82ff6f82618
+          CLAUDE_CODE_VERSION: 2.1.358
+          CLAUDE_CODE_SHA256: d1c090f2df26b29a0c4995e74ebaf5b69296809abbe0eafcc6fd5e0e2cdbba22
         run: |
           source .github/scripts/annotate-failures.sh "PowerShell steps"
           pinned=$(sed -n 's|.*/claude-code-linux-x64-\([0-9.]*[0-9]\)\.tgz.*|\1|p' deploy/coder/claude-code/Dockerfile)
@@ -2403,8 +2403,8 @@ jobs:
         if: matrix.flavor == 'kind'
         timeout-minutes: 5
         env:
-          CERT_MANAGER: https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml
-          CERT_MANAGER_SHA256: c04a51295adda2b1a775146751f973e787190778c7f35180861d9678876e5c74
+          CERT_MANAGER: https://github.com/cert-manager/cert-manager/releases/download/v1.22.0/cert-manager.yaml
+          CERT_MANAGER_SHA256: 31988d40b809e2a07393c3fbcb954601bc262fb50e2c6bfb394f8acf57a348fd
         run: |
           source .github/scripts/annotate-failures.sh "cert-manager on kind"
           bash .github/scripts/fetch.sh "$CERT_MANAGER" "$CERT_MANAGER_SHA256" "$RUNNER_TEMP/cert-manager.yaml"
@@ -3308,6 +3308,13 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh "Open WebUI and the code runner"
           export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
+          # The playbook's l8s watch, which with no terminal prints a line as each request ends.
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/run-the-demo.md "## What you'll see" "$RUNNER_TEMP/watch" --language bash --containing 'l8s watch' --count 1
+          PATH=$PWD:$PATH bash -euo pipefail "$RUNNER_TEMP/watch/1.sh" > "$RUNNER_TEMP/watch.log" 2> "$RUNNER_TEMP/watch.err" &
+          watch=$!
+          # The block's l8s watch is the wrapper's child, so it ends with it.
+          trap 'pkill -P "$watch" 2>/dev/null; kill "$watch" 2>/dev/null || true' EXIT
+          timeout 120 bash -c "until grep -q 'l8s: following the gateway' '$RUNNER_TEMP/watch.err'; do sleep 1; done" || { cat "$RUNNER_TEMP/watch.err"; exit 1; }
           curl -sf --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:8080/health
           token=$(curl -sf -H 'Content-Type: application/json' -d '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}' \
             http://localhost:8080/api/v1/auths/signup | jq -e -r .token)
@@ -3336,6 +3343,15 @@ jobs:
           ran=$(sed -n 's/^data: *//p' "$RUNNER_TEMP/mcp.out" | grep . || cat "$RUNNER_TEMP/mcp.out")
           echo "The code runner's answer: $ran"
           jq -e 'select(.id == 2) | .result.structuredContent | .exitCode == 0 and .stdout == "42\n"' <<< "$ran"
+          # Open WebUI's chat, as alice, its key's person, at interactive, through an engine to its host, and the code runner's call.
+          chat="  alice  .*interactive  Qwen3-0.6B -> [^@ ]+@[^ ]+  completed"
+          timeout 60 bash -c "until grep -qE '$chat' '$RUNNER_TEMP/watch.log' && grep -q '  alice  .*tool code-runner' '$RUNNER_TEMP/watch.log'; do sleep 1; done" ||
+            { echo "::error::l8s watch didn't show Open WebUI's request and the code runner's call"; cat "$RUNNER_TEMP/watch.log" "$RUNNER_TEMP/watch.err"; exit 1; }
+          cat "$RUNNER_TEMP/watch.log"
+          line=$(grep -m 1 -E "$chat" "$RUNNER_TEMP/watch.log")
+          route=$(sed -E 's/.* -> ([^ ]+)  completed.*/\1/' <<< "$line")
+          kubectl -n lemonade get modeldeployment "${route%@*}" -o name
+          kubectl get node "${route#*@}" -o name
 
       - name: The agents playbook's Give a person an agent and Uninstall as written, with bob's key working until it's closed, and the internet out of the workspace's reach
         timeout-minutes: 15
@@ -3663,7 +3679,6 @@ jobs:
             diagnose: ""
             file: ""
             ps-check: ""
-            retries: ""
             values: .llm.model
             model: Gemma-3-4b-it-GGUF
             # The five sections the app's prompt asks for, in its words; the last, Technical Quality, also fails a report cut off
@@ -3692,13 +3707,11 @@ jobs:
             ps-save: 'ConvertTo-Json -Depth 100 -InputObject $team > team.json'
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
-            # That the team ran the calculator, not its product: the calculator takes only + - * /, and in some runs the
-            # model named another operator, which it refuses, and gave up, so the run steps get one more try. The status
-            # is the result message's, by its type, which AutoGen Studio sends before it records the run as complete.
-            retries: 1
+            # The calculator's own product, which the task's operands and operator give at temperature 0. The status is the result
+            # message's, by its type, which AutoGen Studio sends before it records the run as complete.
             check: >-
               jq -e 'any(.messages[]; .type == "result" and .status == "complete") and ([.messages[] | select(.data.type == "ToolCallExecutionEvent")
-              | .data.content[]] | any(.name == "calculator"))' team.json
+              | .data.content[]] | any(.name == "calculator" and .content == "7006652.0"))' team.json
             summary: jq -r '"\([.messages[] | select(.type == "message")] | length) messages, status \([.messages[] | select(.type == "result") | .status] | first)"' team.json
             # The messages' types and statuses, and the tool calls' results, which the check reads.
             diagnose: >-
@@ -3738,7 +3751,6 @@ jobs:
       PS_CHECK: ${{ matrix.ps-check || matrix.check }}
       SUMMARY: ${{ matrix.summary }}
       DIAGNOSE: ${{ matrix.diagnose }}
-      RETRIES: ${{ matrix.retries }}
     steps: &blueprint-steps
       - *checkout
 
@@ -3792,11 +3804,6 @@ jobs:
           fi
           git ls-files --others --exclude-standard > "$RUNNER_TEMP/untracked"
           bash .github/scripts/blueprint-leg.sh "$name" bash 2>&1 | tee leg.log
-          # A leg whose check reads what the model did runs its run steps once more when the check fails, with a warning.
-          if [ "$RETRIES" = 1 ] && ! bash -euo pipefail -xc "$CHECK"; then
-            echo "::warning title=${PLAYBOOK##*/}::the model's answer failed the check above; running the playbook's run steps once more"
-            bash .github/scripts/blueprint-leg.sh "$name" bash run 2>&1 | tee leg.log
-          fi
           # Each command as it runs, so a failure's annotation shows which check failed.
           bash -euo pipefail -xc "$CHECK"
           echo "::notice title=${PLAYBOOK##*/}::$(bash -euo pipefail -c "$SUMMARY") in $SECONDS s"
@@ -3825,10 +3832,6 @@ jobs:
           pwsh -NoProfile -Command '"PowerShell $($PSVersionTable.PSVersion) on $($PSVersionTable.OS)"'
           ln -sf "$(command -v curl)" "$RUNNER_TEMP/bin/curl.exe"
           bash .github/scripts/blueprint-leg.sh "$name" powershell 2>&1 | tee leg.log
-          if [ "$RETRIES" = 1 ] && ! bash -euo pipefail -xc "$PS_CHECK"; then
-            echo "::warning title=${PLAYBOOK##*/} in PowerShell::the model's answer failed the check above; running the playbook's run steps once more"
-            bash .github/scripts/blueprint-leg.sh "$name" powershell run 2>&1 | tee leg.log
-          fi
           bash -euo pipefail -xc "$PS_CHECK"
           bash .github/scripts/blueprint-leg.sh "$name" powershell remove
 
@@ -3856,7 +3859,6 @@ jobs:
             # Keys the pull requests' legs use, which actionlint reads in this job's matrix too.
             before: ""
             ps-check: ""
-            retries: ""
             values: .llm.model
             model: Qwen3-4B-Instruct-2507-GGUF
             # Its playbook adds this to the shared step's l8s connect, for the browser.
@@ -3923,9 +3925,10 @@ jobs:
             model: Qwen3-4B-Instruct-2507-GGUF
             # Its playbook adds this to the shared step's l8s connect.
             connect: --internet
-            # Without Yahoo Finance's data, the app asks the model nothing.
+            # Without Yahoo Finance's data, the app asks the model nothing and reports this sentence, which the model never sees;
+            # a model may write "No data is available" itself, of a figure it lacks.
             check: >-
-              jq -e '.[0] | contains("No data is available") | not' analysis.json &&
+              jq -e '.[0] | contains("No data is available for AMD in the selected date range") | not' analysis.json &&
               jq -e '.[0] | contains("RECOMMENDATION FOR AMD") and test("\\b(BUY|SELL|HOLD)\\b")' analysis.json &&
               jq -e '.[1][-1].content[0].text | length > 0 and (startswith("The chat response could not be generated") | not)' chat.json
             summary: jq -rs '"a report of \(.[0][0] | length) characters, and an answer of \(.[1][1][-1].content[0].text | length)"' analysis.json chat.json

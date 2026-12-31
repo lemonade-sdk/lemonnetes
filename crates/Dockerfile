@@ -50,13 +50,13 @@ RUN case $BUILDARCH in \
 FROM download AS tools
 ARG BUILDARCH
 RUN case $BUILDARCH in \
-      amd64) arch=x86_64; set -- 32581c8e13f27a807bb244aaaac870522f5b51263c766cf77b1a99771ce9fa5c \
-        b45933cd4e6ad7be0b70bf62de81efd7ff33c6d254bfba059137aa0a6a9b6783 70ef940ef90d04d122f0176fdb8d6c39069191b484a1eaa29b327370c2e1c3c0 ;; \
-      arm64) arch=aarch64; set -- 70bb4c9cc71a6d16211b9079996e3cd588671053312adeff4d043499ed887601 \
-        a5c316bafde3585b85c55c568dbb9153f144f7dbbaa6c663c2a9037e3df66fe9 a47e13fba89c2895f5a5c3d0844acd2a5fd416eceb3a6f9dfb26e28155099f4e ;; \
+      amd64) arch=x86_64; set -- 58b40e7992d49d967f0f024577d608524ef10dc125ea6edc5aa9ab5828c80ecd \
+        b45933cd4e6ad7be0b70bf62de81efd7ff33c6d254bfba059137aa0a6a9b6783 058db8a8d2e1f1948398319954d8793ca87f3cf917793b84fa482aaf1f895789 ;; \
+      arm64) arch=aarch64; set -- 87ebabb438bd71cc31c1a8602dd9e1d7c227f84aa120f85d57b3477d3bab9c38 \
+        a5c316bafde3585b85c55c568dbb9153f144f7dbbaa6c663c2a9037e3df66fe9 cfde10d1fe6eef20d7cd8cf80e82164d55f097bda1b6019d5010863e85c39b39 ;; \
     esac; \
     mkdir /tools; \
-    for release in rust-cross/cargo-zigbuild/v0.24.1 rust-secure-code/cargo-auditable/v0.7.8 LukeMathWalker/cargo-chef/v0.1.78; do \
+    for release in rust-cross/cargo-zigbuild/v0.25.1 rust-secure-code/cargo-auditable/v0.7.8 LukeMathWalker/cargo-chef/v0.1.79; do \
       name=${release#*/}; \
       name=${name%/*}; \
       curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "/tools/$name.tar.xz" \

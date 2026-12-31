@@ -1532,3 +1532,71 @@ async fn a_retagged_engine_cuts_its_open_answers_and_any_other_change_lets_them_
     retagged.spec.trusted_for = vec!["finance".to_owned(), "legal".to_owned()];
     assert_eq!(after_replacement(retagged), Err(Denial::RequestCut));
 }
+
+#[tokio::test]
+async fn a_request_taken_off_its_engine_is_dispatched_again_and_only_by_its_own_key() {
+    let world = World::new();
+    let (control, own, other) = (&world.control, key_hash("key-a"), key_hash("key-b"));
+    let request = control
+        .open_request(&own, TraceId::random(), None, Class::default())
+        .unwrap()
+        .request;
+    let dispatch = || control.dispatch(&own, request, &name(DEPLOYMENT));
+    assert_eq!(
+        denial(control.requeue_request(&own, request)),
+        Denial::RequestNotStarted
+    );
+    dispatch().unwrap();
+    assert_eq!(denial(control.requeue_request(&other, request)), Denial::UnknownRequest);
+    assert_eq!(denial(dispatch()), Denial::RequestNotUnstarted);
+    control.requeue_request(&own, request).unwrap();
+    dispatch().unwrap();
+}
+
+#[tokio::test]
+async fn a_requeued_request_goes_again_only_where_its_key_may_and_not_once_its_session_closes() {
+    let mut world = World::new();
+    put(&mut world.models, model("other", "Other-GGUF", &["finance"]));
+    let mut serving_other = deployment("engine-other-model", NODE, &["finance"]);
+    serving_other.spec.model_name = "other".to_owned();
+    put(&mut world.deployments, serving_other);
+    put(&mut world.deployments, deployment("engine-legal", NODE, &["legal"]));
+    for engine in ["engine-other-model", "engine-legal"] {
+        put(&mut world.endpoint_slices, endpoint_slice(engine, NODE, true));
+    }
+    world.register(&[DEPLOYMENT, OTHER_DEPLOYMENT, "engine-other-model", "engine-legal"]);
+    let key = key_hash("key-a");
+    let requeued = || {
+        let opened = world
+            .control
+            .open_request(&key, TraceId::random(), Some(&name(MODEL)), Class::default());
+        let request = opened.unwrap().request;
+        world.control.dispatch(&key, request, &name(DEPLOYMENT)).unwrap();
+        world.control.requeue_request(&key, request).unwrap();
+        request
+    };
+
+    // A refused dispatch ends its request, so each engine gets one of its own.
+    let again = |engine: &str| world.control.dispatch(&key, requeued(), &name(engine));
+    assert_eq!(denial(again("engine-legal")), Denial::DeploymentServesOtherLabel);
+    assert!(matches!(
+        denial(again("engine-other-model")),
+        Denial::DeploymentServesOtherModel { .. }
+    ));
+    assert_eq!(again(OTHER_DEPLOYMENT).unwrap().deployment, OTHER_DEPLOYMENT);
+
+    let closed = requeued();
+    remove(
+        &mut world.sessions,
+        session("key-a", &user("alice", &["finance", "legal"]), &["finance"]),
+    );
+    assert_eq!(
+        code(world.control.dispatch(&key, closed, &name(OTHER_DEPLOYMENT))),
+        ErrorCode::InvalidApiKey
+    );
+    assert_eq!(
+        denial(world.control.requeue_request(&key, closed)),
+        Denial::UnknownRequest,
+        "it ended"
+    );
+}

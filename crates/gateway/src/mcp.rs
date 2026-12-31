@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::Instant;
 
-use crate::budget::holding;
+use crate::budget::{holding, shrunk};
 use crate::refusal::Refusal;
 use crate::routes::full;
 use crate::stream::Passed;
@@ -455,7 +455,7 @@ impl Gateway {
             return Err(Box::new(full(StatusCode::OK, "application/json", body.to_string())));
         }
         let size = received.body.len();
-        let body = holding(received.body, received.budget, size);
+        let body = holding(received.body, shrunk(received.budget, size));
         let Some(tool) = &message.tool else {
             return Ok((body, message.id, None));
         };

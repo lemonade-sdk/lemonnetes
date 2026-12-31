@@ -158,7 +158,7 @@ fn check_k3s_version(version: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "{version} isn't a K3s version, such as v1.37.2+k3s1: l8s join joins K3s clusters"
+            "{version} isn't a K3s version, such as v1.37.4+k3s1: l8s join joins K3s clusters"
         ))
     }
 }
