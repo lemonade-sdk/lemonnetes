@@ -48,7 +48,7 @@ The merge generates the release notes from the pull requests merged since the la
 **Check:** **Releases** has a draft, `v<version>`, marked **Pre-release**, with notes that start with the prototype warning, and twenty-two files attached:
 
 - **The charts:** `lemonnetes-<version>.tgz`, and its custom resource definitions as a chart of their own, `lemonnetes-crds-<version>.tgz`.
-- **The CLI:** `l8s` for Linux, macOS, and Windows, each on amd64 and arm64, each with its SPDX SBOM, `<file>.sbom.spdx.json`.
+- **The CLI:** `l8s` for Linux, macOS, and Windows, each on amd64 and arm64, each with its SPDX SBOM, `<file>.sbom.spdx.json`. The Linux files are named as `uname -m` prints, `l8s-linux-x86_64` and `l8s-linux-aarch64`.
 - **Packages:** the CLI for apt and dnf, `l8s-linux-<arch>.deb` and `.rpm`, on amd64 and arm64.
 - **Licenses and sources:** `NOTICES.html`, the licenses of the third-party code in the gateway and the CLI; and `sources-<version>.tar` and `lemonade-sources-<version>.tar`, the source of the docs fetcher's and the slim Lemonade image's copyleft code.
 - **`SHA256SUMS`.**
@@ -72,7 +72,7 @@ It doesn't run Trivy or cargo-deny again: they passed these same bytes at the dr
 
 **Check:** the run passes. ghcr.io creates a package private the first time a release pushes it, so make each new one public next: in the organization's **Packages**, open it, then **Package settings → Change visibility → Public**, which can't be undone. The release pushes **charts/lemonnetes**, **charts/lemonnetes-crds**, **l8s-gateway**, **l8s-docs-fetch**, and **l8s-lemonade**. Then, on a computer that isn't logged in to ghcr.io:
 
-- The [Quickstart](../docs/playbooks/quickstart.md)'s download URLs answer, which they don't until the release is published: `curl -fsSIL -o /dev/null https://github.com/lemonade-sdk/lemonnetes/releases/download/v<version>/l8s-linux-amd64`, and the same for `l8s-linux-amd64.deb`, `l8s-linux-amd64.rpm`, and `l8s-windows-amd64.exe`;
+- The [Quickstart](../docs/playbooks/quickstart.md)'s download URLs answer, which they don't until the release is published: `curl -fsSIL -o /dev/null https://github.com/lemonade-sdk/lemonnetes/releases/download/v<version>/l8s-linux-x86_64`, and the same for `l8s-linux-amd64.deb`, `l8s-linux-amd64.rpm`, and `l8s-windows-amd64.exe`;
 - `docker pull ghcr.io/lemonade-sdk/l8s-gateway:<version>`, `docker pull ghcr.io/lemonade-sdk/l8s-docs-fetch:<version>`, and `docker pull ghcr.io/lemonade-sdk/l8s-lemonade:<version>` work;
 - [Verify a release](../docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) succeeds, its `gh attestation verify` and its `cosign verify-attestation` alike.
 

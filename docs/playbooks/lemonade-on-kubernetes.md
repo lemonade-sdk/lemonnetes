@@ -50,11 +50,11 @@ gh attestation verify lemonnetes-0.1.0-alpha.2.tgz --repo lemonade-sdk/lemonnete
 
 Then install as the [Quickstart](quickstart.md#1-install) does, adding `--chart lemonnetes-0.1.0-alpha.2.tgz` to `l8s install`, so Helm installs the file you verified. Its values pin every image by digest: the gateway's, the docs fetcher's, the slim Lemonade image, and Lemonade's own, which vLLM engines and `slim: false` run.
 
-**The CLI,** with the file for your computer, such as `l8s-linux-amd64`, `l8s-macos-arm64`, or `l8s-windows-amd64.exe`:
+**The CLI,** with the file for your computer, such as `l8s-linux-x86_64`, `l8s-macos-arm64`, or `l8s-windows-amd64.exe`:
 
 ```bash
-gh release download v0.1.0-alpha.2 --repo lemonade-sdk/lemonnetes --pattern l8s-linux-amd64
-gh attestation verify l8s-linux-amd64 --repo lemonade-sdk/lemonnetes --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v0.1.0-alpha.2
+gh release download v0.1.0-alpha.2 --repo lemonade-sdk/lemonnetes --pattern l8s-linux-x86_64
+gh attestation verify l8s-linux-x86_64 --repo lemonade-sdk/lemonnetes --signer-workflow lemonade-sdk/lemonnetes/.github/workflows/release.yml --source-ref refs/tags/v0.1.0-alpha.2
 ```
 
 Every file on the release verifies the same way, the `.deb` and `.rpm` among them. `SHA256SUMS` lists each file's SHA-256, for `sha256sum -c SHA256SUMS --ignore-missing`.
@@ -95,9 +95,9 @@ cosign verify-attestation --type slsaprovenance1 "ghcr.io/lemonade-sdk/charts/le
 A file from the release, such as the CLI, by its provenance, which GitHub's API gives without a sign-in, 60 requests an hour from one address, or more with a token in `GITHUB_TOKEN`, which the commands send. On a Mac, use `shasum -a 256` in place of `sha256sum`:
 
 ```bash
-printf 'Authorization: Bearer %s\n' "${GITHUB_TOKEN:-}" | curl -fsSL ${GITHUB_TOKEN:+-H @-} -o l8s.json "https://api.github.com/repos/lemonade-sdk/lemonnetes/attestations/sha256:$(sha256sum l8s-linux-amd64 | cut -d' ' -f1)"
+printf 'Authorization: Bearer %s\n' "${GITHUB_TOKEN:-}" | curl -fsSL ${GITHUB_TOKEN:+-H @-} -o l8s.json "https://api.github.com/repos/lemonade-sdk/lemonnetes/attestations/sha256:$(sha256sum l8s-linux-x86_64 | cut -d' ' -f1)"
 jq '[.attestations[].bundle | select(.dsseEnvelope.payload | @base64d | fromjson | .predicateType == "https://slsa.dev/provenance/v1")][0]' l8s.json > l8s.sigstore.json
-cosign verify-blob-attestation --bundle l8s.sigstore.json --type slsaprovenance1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha.2 l8s-linux-amd64
+cosign verify-blob-attestation --bundle l8s.sigstore.json --type slsaprovenance1 --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity https://github.com/lemonade-sdk/lemonnetes/.github/workflows/release.yml@refs/tags/v0.1.0-alpha.2 l8s-linux-x86_64
 ```
 
 ```powershell

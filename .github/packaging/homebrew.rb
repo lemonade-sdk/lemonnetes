@@ -17,12 +17,12 @@ class L8s < Formula
 
   on_linux do
     on_arm do
-      url "${url}/l8s-linux-arm64"
-      sha256 "${linux_arm64}"
+      url "${url}/l8s-linux-aarch64"
+      sha256 "${linux_aarch64}"
     end
     on_intel do
-      url "${url}/l8s-linux-amd64"
-      sha256 "${linux_amd64}"
+      url "${url}/l8s-linux-x86_64"
+      sha256 "${linux_x86_64}"
     end
   end
 

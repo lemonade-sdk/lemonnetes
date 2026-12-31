@@ -15,8 +15,7 @@ You need Linux on x86-64, or on Arm with `--cpu`, with `sudo`, `curl`, and Linux
 Put the CLI on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
 
 ```bash
-arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.2/l8s-linux-$arch
+curl -fsSLo l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.2/l8s-linux-$(uname -m)
 sudo install l8s /usr/local/bin/
 l8s install
 ```

@@ -12,8 +12,7 @@ Everything else stays: Users, keys, Open WebUI, Coder, and the models.
 Start once a release newer than v0.1.0-alpha.1 is published, as the downloads below name. Put the new `l8s` where the Quickstart put v0.1.0-alpha.1's, or update it with your package manager, and run `l8s install` again. The release keeps its values and models, so don't give `--model` or `--values` again, but repeat the host's own flags you installed with: `--cpu`, `--no-k3s`, `--no-panic-reboot`, or `--no-gpu-isolation`. On a cluster that kept v0.1.0-alpha's networks, add `--no-k3s`, and leave out `--no-panic-reboot` and `--no-gpu-isolation`, which l8s then refuses, since they set up only the K3s it installs. If you installed with a chart file, as the step above and v0.1.0-alpha.1's notes say, l8s kept it: first delete the `chart` line, and any `chartVersion` line, from l8s's `config.json`, in `~/.config/l8s` or `%LOCALAPPDATA%\l8s`, so it installs this release's own chart. It ends with `l8s: installed.` Then load the new certificate for apps on your computer:
 
 ```bash
-arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.2/l8s-linux-$arch
+curl -fsSLo l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.2/l8s-linux-$(uname -m)
 sudo install l8s /usr/local/bin/
 l8s install
 eval "$(l8s env)"
