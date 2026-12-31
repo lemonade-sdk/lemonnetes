@@ -761,3 +761,16 @@ async fn a_revoked_sessions_waiting_request_moves_to_another_engine() {
     queue.failed("a");
     assert_eq!(alice.try_slot().expect("b serves it").engine(), "b");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_persons_request_from_a_leased_session_takes_another_engine_while_its_lease_s_is_suspect() {
+    let queue = leased(LEASE);
+    drop(agent(&queue, "alice", &["a"]).try_slot().unwrap());
+    queue.failed("a");
+    let claim = Claim {
+        session: "alice".to_owned(),
+        ..claim(Interactive)
+    };
+    let mut person = queue.join(&claim, on(&["a", "b"]), None, false, None).unwrap();
+    assert_eq!(person.try_slot().expect("b is idle").engine(), "b");
+}

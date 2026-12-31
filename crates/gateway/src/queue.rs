@@ -147,9 +147,12 @@ impl State {
         self.suspects.get(engine).is_some_and(|s| now < s.until)
     }
 
-    /// Whether `session` holds a lease on `engine` while it's suspect, so its requests wait for it.
-    fn held_through(&self, engine: &str, session: &str, now: Instant) -> bool {
-        self.suspect(engine, now) && self.leases.get(engine).is_some_and(|l| l.contains_key(session))
+    /// Whether `claim`'s session holds a lease on `engine` while it's suspect, so its leased requests wait for it;
+    /// people's take no lease, so they don't.
+    fn held_through(&self, engine: &str, claim: &Claim, now: Instant) -> bool {
+        !waited_for(claim.class)
+            && self.suspect(engine, now)
+            && self.leases.get(engine).is_some_and(|l| l.contains_key(&claim.session))
     }
 
     /// Ends the leases on `engine`, and lets the requests that stayed for it go to their others.
@@ -170,7 +173,7 @@ impl State {
         engines
             .iter()
             .filter(|e| self.free(e, claim.class) > 0 && (all || !self.suspect(e, now)))
-            .filter(|e| !self.held_through(e, &claim.session, now))
+            .filter(|e| !self.held_through(e, claim, now))
             .find_map(|e| match self.leasable(e, claim.class, &claim.session, rank) {
                 Leasing::Full => None,
                 leasing => Some((e, leasing)),
@@ -448,7 +451,8 @@ impl Queue {
             let State { waiters, leases, .. } = &mut *state;
             let leased = leases.get(engine);
             for waiter in waiters.values_mut() {
-                let held = leased.is_some_and(|l| l.contains_key(&waiter.claim.session));
+                let held =
+                    !waited_for(waiter.claim.class) && leased.is_some_and(|l| l.contains_key(&waiter.claim.session));
                 if waiter.stays && !held && waiter.engines.iter().any(|e| e == engine) {
                     waiter.stays = false;
                     waiter.engines.append(&mut waiter.others);
@@ -512,7 +516,7 @@ impl Queue {
             state.open_for(engine, class, &claim.session) > 0 || state.waiting(engine, class) < state.limits.waiting
         };
         // One whose session leases a suspect engine waits for it alone.
-        let held = engines.iter().position(|e| state.held_through(e, &claim.session, now));
+        let held = engines.iter().position(|e| state.held_through(e, claim, now));
         let stays = if let Some(held) = held {
             let engine = engines.remove(held);
             engines.insert(0, engine);
