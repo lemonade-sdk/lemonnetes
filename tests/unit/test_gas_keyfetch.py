@@ -134,3 +134,25 @@ def test_a_failed_trust_check_after_a_new_key_keeps_the_key_and_leaves_mcp_untru
         process.kill()
         process.wait()
         server.shutdown()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="keyfetch runs in a Linux pod")
+def test_a_failed_trust_check_through_the_sidecar_leaves_mcp_untrusted(tmp_path: pathlib.Path) -> None:
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    trust = tmp_path / "mcp-servers.json"
+    # Left trusted by the last check before the container restarted.
+    keyfetch.write_trust(trust, "true", "whenInternet", "http://127.0.0.1:13305/mcp")
+    keyfetch_py = ROOT / "deploy" / "gas" / "keyfetch.py"
+    args = [f"--trust={trust}", "--screening=whenInternet", "--mcp-url=http://127.0.0.1:13305/mcp"]
+    args += [f"--models=http://127.0.0.1:{server.server_address[1]}/v1/models"]
+    process = subprocess.Popen([sys.executable, keyfetch_py, *args], stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 10
+        while json.loads(trust.read_text())[0]["trusted"] and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert json.loads(trust.read_text())[0]["trusted"] is False, "it kept the last check's trust"
+    finally:
+        process.kill()
+        process.wait()
+        server.shutdown()

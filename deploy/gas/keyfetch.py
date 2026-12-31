@@ -98,6 +98,18 @@ def models(url: str, key: str | None, context: ssl.SSLContext | None) -> tuple[b
         return refused.code != 401, None
 
 
+def check_trust(url: str, key: str | None, context: ssl.SSLContext | None, args: argparse.Namespace) -> bool:
+    """Whether the gateway still takes the key, having written GAS's MCP servers as it says to trust /mcp for it; a
+    check that fails writes /mcp untrusted before it raises, so no earlier answer's trust outlives it."""
+    try:
+        working, header = models(url, key, context)
+    except (OSError, ValueError):
+        write_trust(args.trust, None, args.screening, args.mcp_url)
+        raise
+    write_trust(args.trust, header, args.screening, args.mcp_url)
+    return working
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--url", help="the gateway's /sandbox/key, for a warm pod's key")
@@ -113,8 +125,7 @@ def main() -> int:
     if not args.token:
         while True:
             try:
-                _, header = models(args.models, None, None)
-                write_trust(args.trust, header, args.screening, args.mcp_url)
+                check_trust(args.models, None, None, args)
             except (OSError, ValueError) as e:
                 print(f"keyfetch: {e}", file=sys.stderr, flush=True)
             time.sleep(TRUST_RECHECK)
@@ -128,8 +139,7 @@ def main() -> int:
     while True:
         try:
             if expires_at:
-                working, header = models(listed, args.key.read_text(), context)
-                write_trust(args.trust, header, args.screening, args.mcp_url)
+                working = check_trust(listed, args.key.read_text(), context, args)
                 if working and not due(expires_at, time.time()):
                     time.sleep(RECHECK)
                     continue
@@ -143,14 +153,12 @@ def main() -> int:
             expires_at = body["expires_at"]
             print(f"keyfetch: a key, until {body['expires_at']}", flush=True)
             try:
-                header = models(listed, body["key"], context)[1]
+                check_trust(listed, body["key"], context, args)
             except (OSError, ValueError) as e:
-                # Untrusted until the next check reads the gateway's answer, with the key kept.
+                # Checked again after the wait, with the key kept.
                 print(f"keyfetch: {e}", file=sys.stderr, flush=True)
-                write_trust(args.trust, None, args.screening, args.mcp_url)
                 time.sleep(BUSY_WAIT)
                 continue
-            write_trust(args.trust, header, args.screening, args.mcp_url)
         wait = wait_after(status, body.get("expires_at"), time.time())
         if wait is None:
             print(f"keyfetch: refused, {status}: {body.get('error', body)}", file=sys.stderr, flush=True)
