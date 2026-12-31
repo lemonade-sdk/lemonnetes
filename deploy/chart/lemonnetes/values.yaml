@@ -346,8 +346,7 @@ huggingFace:
   existingSecret: ""
 
 # CPU and memory for Lemonade's pod and the download Job, which requests 250m and 512Mi of what this leaves unset;
-# with a memory limit, also set settings.ctx_size. On the CPU, its llama.cpp engines split the CPU limit, else the
-# request, else the Node's CPUs, so engines answering at once don't each take every CPU.
+# with a memory limit, also set settings.ctx_size.
 resources: {}
 
 # Where Lemonade's pod and the download Job run; on K3s's local-path storage, set them at install.

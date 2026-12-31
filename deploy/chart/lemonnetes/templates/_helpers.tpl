@@ -203,34 +203,6 @@ supplementalGroups:
 {{- end }}
 {{- end }}
 
-{{- /* The threads each llama.cpp engine on the CPU of a Lemonade on Node `index . 1` gets, with `index . 2` its engines:
-the CPUs Lemonade may use, by its CPU limit, else its request, else the Node's allocatable CPUs as Helm reads them,
-split among those engines, at least 1 each, so engines answering at once don't each take every CPU and thrash. Empty
-when Helm can't read the Node, as with helm template. */}}
-{{- define "l8s.cpuThreads" -}}
-{{- $root := index . 0 }}
-{{- $engines := index . 2 }}
-{{- $recipes := dict }}
-{{- range include "l8s.models" $root | fromJsonArray }}
-{{- $_ := set $recipes .name .recipe }}
-{{- end }}
-{{- $count := 0 }}
-{{- range $engines }}
-{{- if has (get $recipes .model) (list "llamacpp" "llamacpp-hrx") }}
-{{- $count = add1 $count }}
-{{- end }}
-{{- end }}
-{{- $cpu := dig "limits" "cpu" (dig "requests" "cpu" "" ($root.Values.resources | default dict)) ($root.Values.resources | default dict) }}
-{{- if not $cpu }}
-{{- $cpu = dig "status" "allocatable" "cpu" "" (lookup "v1" "Node" "" (index . 1) | default dict) }}
-{{- end }}
-{{- $cpu = toString $cpu }}
-{{- if and $cpu $count }}
-{{- $millis := ternary (trimSuffix "m" $cpu | int) (mulf (float64 $cpu) 1000 | int) (hasSuffix "m" $cpu) }}
-{{- max 1 (div $millis (mul 1000 $count)) }}
-{{- end }}
-{{- end }}
-
 {{- /* Each Lemonade the chart runs, as JSON: with hostKinds, one per Node a cluster admin labeled with a host
 kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise the one on node, holding every engine. */}}
 {{- define "l8s.lemonades" -}}
@@ -238,16 +210,9 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- $lemonades := list }}
 {{- if not .Values.hostKinds }}
 {{- $node := include "l8s.node" . }}
-{{- $threads := "" }}
-{{- if or (eq .Values.backend "cpu") (empty (include "l8s.devices" . | fromJson)) }}
-{{- $threads = include "l8s.cpuThreads" (list . $node $engines) }}
-{{- end }}
 {{- range $engines }}
 {{- $_ := set . "node" $node }}
 {{- $_ := set . "service" (printf "%s-lemonade" $.Release.Name) }}
-{{- if $threads }}
-{{- $_ := set . "threads" (int $threads) }}
-{{- end }}
 {{- end }}
 {{- $lemonades = append $lemonades (dict "name" .Release.Name "node" $node "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "backend" .Values.backend "gpuMemoryMiB" (.Values.gpuMemoryMiB | default 0) "engines" $engines) }}
 {{- else }}
@@ -369,14 +334,6 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- $_ := set $engine "ctxSize" (ternary 4096 (get $contexts .model) $onCPU) }}
 {{- end }}
 {{- $on = append $on $engine }}
-{{- end }}
-{{- end }}
-{{- if $onCPU }}
-{{- $threads := include "l8s.cpuThreads" (list $ $host $on) }}
-{{- range $on }}
-{{- if $threads }}
-{{- $_ := set . "threads" (int $threads) }}
-{{- end }}
 {{- end }}
 {{- end }}
 {{- /* A ROCm build runs on TheRock's runtime, which llama.cpp's ROCm build installs. */}}
@@ -805,12 +762,7 @@ changed engine is a new one, and Lemonade never reloads a name with other option
 {{- if and $engine.thinking (ne ($model.thinking | default "") "Optional") }}
 {{- fail (printf "engine %s sets thinking, but its model, %s, isn't marked thinking: Optional, as a model whose chat template takes enable_thinking is" $engine.name $model.name) }}
 {{- end }}
-{{- /* On the CPU, its share of the CPUs, which llama-server takes for a batch's prompt too. */}}
-{{- $threads := "" }}
-{{- if and $engine.threads (not (or (hasKey $flags "-t") (hasKey $flags "--threads"))) }}
-{{- $threads = printf "--threads %d" (int $engine.threads) }}
-{{- end }}
-{{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" (list $model ($engine.thinking | default false))) $args $batch $flashAttention $cache $slots $threads))) }}
+{{- $_ := set $options $argsOption (join " " (compact (list (include "l8s.modelArgs" (list $model ($engine.thinking | default false))) $args $batch $flashAttention $cache $slots))) }}
 {{- end }}
 {{- $definition := dict "recipe" $model.recipe "checkpoints" $checkpoints "recipe_options" $options }}
 {{- with $model.source }}
