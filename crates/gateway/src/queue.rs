@@ -478,6 +478,12 @@ impl Queue {
                     waiter.stays = false;
                     waiter.engines.append(&mut waiter.others);
                 }
+                // One already waiting whose session leases it waits for it alone, as one that joins now does.
+                if held && !waiter.stays && waiter.engines.iter().any(|e| e == engine) {
+                    waiter.others = waiter.engines.iter().filter(|e| *e != engine).cloned().collect();
+                    waiter.engines = vec![engine.to_owned()];
+                    waiter.stays = true;
+                }
             }
         }
         // Requests may wait for it alone by now, so its slots are given out once it's back.

@@ -824,3 +824,30 @@ async fn a_request_kept_on_its_cache_engine_goes_to_one_that_got_ready_since_onc
     drop(lost);
     assert_eq!(cached.try_slot().map(|s| s.engine().to_owned()).as_deref(), Some("b"));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_leased_request_already_waiting_when_its_engine_fails_waits_for_it_not_another() {
+    let queue = leased(LEASE);
+    drop(agent(&queue, "alice", &["a"]).try_slot().unwrap());
+    let person = |engine: &str| {
+        let claim = Claim {
+            session: format!("person-{engine}"),
+            ..claim(Interactive)
+        };
+        queue
+            .join(&claim, on(&[engine]), None, false, None)
+            .unwrap()
+            .try_slot()
+            .unwrap()
+    };
+    let (on_a, on_b) = (person("a"), person("b"));
+    let mut alice = agent(&queue, "alice", &["a", "b"]);
+    assert!(alice.try_slot().is_none(), "both engines are busy");
+    queue.failed("a");
+    drop(on_b);
+    assert!(alice.try_slot().is_none(), "alice took b, with her lease still on a");
+    drop(on_a);
+    let slot = tokio::time::timeout(SUSPECT_FIRST * 2, alice.slot()).await;
+    assert_eq!(slot.unwrap().expect("a is back").engine(), "a");
+    assert_eq!(queue.leases(), BTreeMap::from([("a".to_owned(), 1)]));
+}
