@@ -2,6 +2,8 @@
 
 Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s logs` often say why first. Fixes with `sudo` are for Linux hosts.
 
+`l8s install`, `l8s join`, and the other long commands show a line for each stage. Each step and each command's output goes to a log, in `~/.local/state/l8s/logs` (or `$XDG_STATE_HOME/l8s/logs`) on Linux and macOS, and `%LOCALAPPDATA%\l8s\logs` on Windows; a failure prints the log's last lines and its path. `--verbose` (`-v`) shows them as they run.
+
 ## Errors from the gateway
 
 `error.code` says why; on `/v1/messages`, `error.message` starts with it. Other codes, such as `model_load_error`, are Lemonade's own. The answer's `x-request-id` header finds its request's audit lines, as their `trace_id`.

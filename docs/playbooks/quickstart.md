@@ -49,9 +49,15 @@ Homebrew and Scoop update it with each release.
 
 ### Check every part
 
-While the model downloads, the terminal may sit quiet for several minutes. It's done when the install prints its next steps:
+The install shows a line for each stage, with a check mark once it's done, and the model's download as it goes, which can take several minutes. It's done when it prints its next steps:
 
 ```text
+✓ Installed K3s v1.37.2+k3s1   41s
+✓ Checked the cluster (2.3 GiB to download at most)   3.1s
+✓ Installed the GPU's device plugin   6.0s
+✓ Installed Lemonnetes 0.1.0-alpha.1   3m12s
+✓ Started Lemonade and the gateway   2.0s
+✓ Engines ready   12s
 l8s: installed. Give alice a key, and say hello:
 ```
 
