@@ -359,6 +359,9 @@ pub fn pull(log: &str) -> Option<String> {
     let mut file: Option<String> = None;
     let mut progress: Option<String> = None;
     let mut last: Option<String> = None;
+    // Whether the pull fetched a file, once a file's line says: a file the volume holds says it was
+    // already downloaded.
+    let mut fetched: Option<bool> = None;
     // The server's lines start with a timestamp, such as `2026-12-16 17:40:23.231 [Info]`, or as
     // its libwebsockets writes them, `[2026/12/16 17:47:21:5716] W:`.
     let server = |s: &str| {
@@ -379,7 +382,7 @@ pub fn pull(log: &str) -> Option<String> {
                     .map(|name| format!("installing backend {name}"))
             });
         if let Some(started) = started {
-            (doing, total, file, progress, last) = (Some(started), None, None, None, None);
+            (doing, total, file, progress, last, fetched) = (Some(started), None, None, None, None, None);
         } else if let Some(rest) = segment.strip_prefix("Total: ")
             && let Some((size, files)) = rest.split_once(", ")
         {
@@ -393,6 +396,7 @@ pub fn pull(log: &str) -> Option<String> {
             && count.parse::<u64>().is_ok()
         {
             let already = name.ends_with("(already downloaded)");
+            fetched = Some(fetched.unwrap_or(false) || !already);
             let mut said = name.split(" (").next().unwrap_or(name).to_owned();
             if count != "1" {
                 said = format!("file {index} of {count}, {said}");
@@ -412,7 +416,12 @@ pub fn pull(log: &str) -> Option<String> {
             progress = Some(format!("{} of {} ({percent}%){speed}", bytes(done), bytes(size)));
             last = None;
         } else if let Some(name) = segment.strip_prefix("Model pulled successfully: ") {
-            last = Some(format!("downloaded {}", name.trim_start_matches("user.")));
+            let name = name.trim_start_matches("user.");
+            last = Some(if fetched == Some(false) {
+                format!("{name} was already downloaded")
+            } else {
+                format!("downloaded {name}")
+            });
         } else if let Some(name) = segment.strip_prefix("Backend installed successfully: ") {
             last = Some(format!("installed backend {name}"));
         } else {
@@ -723,5 +732,8 @@ mod tests {
             said("downloading Qwen3-1.7B-GGUF, file 1 of 2, Qwen3-1.7B-Q4_0.gguf, 1.0 GiB in all")
         );
         assert_eq!(pull(""), None);
+        // A model whose files the volume holds, as one a later install declared already, isn't downloaded again.
+        let there = "Pulling model: user.Qwen3-0.6B-GGUF\n[1/1] Qwen3-0.6B-Q4_0.gguf (already downloaded)\nModel pulled successfully: user.Qwen3-0.6B-GGUF\n";
+        assert_eq!(pull(there), said("Qwen3-0.6B-GGUF was already downloaded"));
     }
 }
