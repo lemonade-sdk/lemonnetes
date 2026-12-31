@@ -211,7 +211,18 @@ def test_an_answer_is_right_only_when_it_is_the_answer_alone(engine: str, right:
         (
             CONTENT + b'data: {"choices": [], "usage": {"total_tokens": 43}}\n\n' + DONE,
             "the engine reported no token counts",
-        )
+        ),
+        (
+            CONTENT + b'data: {"choices": [], "usage": {"prompt_tokens": null, "completion_tokens": 3}}\n\n' + DONE,
+            "the engine reported no token counts",
+        ),
+        # An earlier failure stays the reason, and counts that aren't numbers still count in no rate.
+        (
+            CONTENT
+            + b'data: {"error": {"type": "server_error"}, "usage": {"prompt_tokens": "40", "completion_tokens": 3}}\n\n'
+            + DONE,
+            "the engine sent an error event",
+        ),
     ],
     indirect=["engine"],
 )

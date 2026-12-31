@@ -226,8 +226,10 @@ def ask(
         failure = f"the request failed: {error!r}"
     if failure is None and not done:
         failure = "the stream ended without [DONE]"
-    if failure is None and not all(isinstance(usage.get(k), int) for k in ("prompt_tokens", "completion_tokens")):
-        failure = "the engine reported no token counts, so its rates can't be measured"
+    if not all(isinstance(usage.get(k), int) for k in ("prompt_tokens", "completion_tokens")):
+        failure = failure or "the engine reported no token counts, so its rates can't be measured"
+        # Counts that aren't numbers time nothing.
+        usage = {}
     ended = time.perf_counter()
     first = first or ended
     completion = usage.get("completion_tokens", 0)
