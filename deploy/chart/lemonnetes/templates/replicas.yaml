@@ -31,6 +31,9 @@ metadata:
   labels:
     {{- include "l8s.chartLabels" $ | nindent 4 }}
     {{- toYaml $selector | nindent 4 }}
+  annotations:
+    {{- /* Argo CD makes it in the models' volume's wave, since the volume binds only at its first pod. */}}
+    argocd.argoproj.io/sync-wave: "1"
 spec:
   replicas: 1
   # A second pod can't get the first's devices.

@@ -751,8 +751,10 @@ new objects in place of the old, and no live object changes its label. */}}
 {{- if eq .name $name }}
 {{- /* checkpointsAs renames a Model whose checkpoints were a map, which can't become a list in place. */}}
 {{- $object := dict "name" $name "source" (.source | default "huggingface") "checkpoints" .checkpoints "checkpointsAs" "list" "approvedFor" (include "l8s.approvedFor" (list $root $name) | fromJsonArray) }}
+{{- /* A replica's routes too, so a route added in values never reaches an engine of the old server. */}}
 {{- if .replica }}
 {{- $_ := set $object "engine" "Replica" }}
+{{- $_ := set $object "routes" (.replica.routes | default list) }}
 {{- end }}
 {{- $fixed = toJson $object }}
 {{- end }}

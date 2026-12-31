@@ -1,11 +1,12 @@
 {{- /* helm test: the gateway answers its readiness over TLS, as the chart's CA vouches, and refuses a request
 without a key with 401. With tests.keySecret, a short-lived key's Secret, a chat model the key reaches
-answers through it, from Lemonade; the Secret is optional, so helm test runs either way. Without the gateway,
+answers through it, from Lemonade or a replica that serves chat; the Secret is optional, so helm test runs either way. Without the gateway,
 Lemonade's own Service answers its liveness, and its models only with its key. */}}
 {{- $chat := list }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $labels := .labels | default list }}
-{{- if and (has .recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) (eq (len (without $labels "embeddings" "embedding" "reranking")) (len $labels)) }}
+{{- $replicaChat := and .replica (has "/v1/chat/completions" (.replica.routes | default list)) }}
+{{- if or $replicaChat (and (has .recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) (eq (len (without $labels "embeddings" "embedding" "reranking")) (len $labels))) }}
 {{- $chat = append $chat .name }}
 {{- end }}
 {{- end }}

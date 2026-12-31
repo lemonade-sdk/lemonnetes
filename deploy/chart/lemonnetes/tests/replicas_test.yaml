@@ -93,7 +93,7 @@ tests:
           path: spec.containers[0].env[1]
           value:
             name: CHAT_MODELS
-            value: ""
+            value: Qwen3-0.6B-Replica
 
   - it: runs each engine as a Deployment of one pod, replaced whole, with the restricted pod's settings and its devices
     template: replicas.yaml
@@ -252,18 +252,60 @@ tests:
           path: kind
           value: Deployment
 
+  - it: has Argo CD make each replica's Deployment in the models' volume's wave, which binds at its first pod
+    asserts:
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/sync-wave"]
+          value: "1"
+        template: replicas.yaml
+        documentSelector:
+          path: kind
+          value: Deployment
+      - equal:
+          path: metadata.annotations["argocd.argoproj.io/sync-wave"]
+          value: "1"
+        template: pvc.yaml
+        documentSelector:
+          path: metadata.name
+          value: lemonade-models
+
+  - it: makes a replica model that serves another route a new Model, which no old engine serves
+    template: engines.yaml
+    set:
+      models:
+        - <<: *replica
+          replica:
+            image: example.com/llama-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            args: [-m, "$(L8S_MODEL_DIR)/Qwen3-0.6B-Q4_0.gguf", --port, "$(L8S_PORT)", --parallel, "1", --cache-ram, "0"]
+            slots: 1
+            routes: [/v1/chat/completions, /v1/responses]
+            memoryMiB: 1024
+    asserts:
+      - notEqual:
+          path: metadata.name
+          value: lemonade-qwen3-0.6b-replica-fb6596d2
+        documentSelector:
+          path: kind
+          value: Model
+      - equal:
+          path: metadata.name
+          value: lemonade-qwen3-0.6b-replica-395a1595
+        documentSelector:
+          path: kind
+          value: Model
+
   - it: names its version in the pod and the Service's selector, but not the Deployment's, which can't change
     asserts:
       - equal:
           path: spec.template.metadata.labels["l8s.lemonade-server.ai/version"]
-          value: "43d0bccf"
+          value: "a000d6e8"
         template: replicas.yaml
         documentSelector:
           path: kind
           value: Deployment
       - equal:
           path: spec.selector["l8s.lemonade-server.ai/version"]
-          value: "43d0bccf"
+          value: "a000d6e8"
         template: replicas.yaml
         documentSelector:
           path: kind
@@ -278,14 +320,14 @@ tests:
     asserts:
       - notEqual:
           path: spec.selector["l8s.lemonade-server.ai/version"]
-          value: "43d0bccf"
+          value: "a000d6e8"
         template: replicas.yaml
         documentSelector:
           path: kind
           value: Service
       - notEqual:
           path: metadata.name
-          value: lemonade-replica-chat-43d0bccf
+          value: lemonade-replica-chat-a000d6e8
         template: replicas.yaml
         documentSelector:
           path: kind
@@ -302,14 +344,14 @@ tests:
     asserts:
       - equal:
           path: metadata.name
-          value: lemonade-replica-chat-43d0bccf
+          value: lemonade-replica-chat-a000d6e8
         template: replicas.yaml
         documentSelector:
           path: kind
           value: Service
       - equal:
           path: spec.engineServiceName
-          value: lemonade-replica-chat-43d0bccf
+          value: lemonade-replica-chat-a000d6e8
         template: engines.yaml
         documentSelector:
           path: kind
@@ -322,9 +364,9 @@ tests:
           path: spec
           value:
             nodeName: host-1
-            modelName: lemonade-qwen3-0.6b-replica-4a3bf637
+            modelName: lemonade-qwen3-0.6b-replica-fb6596d2
             trustedFor: [finance]
-            engineServiceName: lemonade-replica-chat-43d0bccf
+            engineServiceName: lemonade-replica-chat-a000d6e8
             slots: 1
         documentSelector:
           path: kind
@@ -355,7 +397,7 @@ tests:
           value: []
       - equal:
           path: spec.engineServiceName
-          value: lemonade-replica-qwen3-0-6b-replica-9541c1-3a117a31
+          value: lemonade-replica-qwen3-0-6b-replica-9541c1-0788f631
 
   - it: lets only the gateway reach a replica, and a replica reach nothing
     template: networkpolicy.yaml
@@ -432,4 +474,4 @@ tests:
     asserts:
       - notEqual:
           path: spec.template.metadata.labels["l8s.lemonade-server.ai/version"]
-          value: "43d0bccf"
+          value: "a000d6e8"
