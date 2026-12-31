@@ -282,6 +282,10 @@ spec:
       enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
+        # The broker's group, which owns the ledger's volume, so dirs-broker can make its directory where storage makes
+        # new volumes root's alone; GAS gives each socket a group of its own.
+        fsGroup: 64010
+        fsGroupChangePolicy: OnRootMismatch
         {{- if not $perAgent }}
         {{- with $gas.kvmGroups }}
         supplementalGroups: {{ toJson . }}

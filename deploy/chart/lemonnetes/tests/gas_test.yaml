@@ -150,6 +150,12 @@ tests:
           path: 'spec.template.spec.containers[?(@.name == "policy")].readinessProbe.exec.command'
           value: [/bin/bash, -c, ": <>/dev/tcp/127.0.0.1/18970"]
 
+  - it: gives the ledger's volume the broker's group, so its directory can be made on storage whose new volumes are root's
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - equal: {path: spec.template.spec.securityContext.fsGroup, value: 64010}
+      - equal: {path: spec.template.spec.securityContext.fsGroupChangePolicy, value: OnRootMismatch}
+
   - it: gives each GAS socket a group of its own, holding its server and its one client, as GAS's installer does
     asserts:
       - contains:
@@ -167,8 +173,6 @@ tests:
       - contains:
           path: spec.template.spec.containers[?(@.name == "gateway")].env
           content: {name: GATEWAY_CHANNEL_GID, value: "64025"}
-        documentSelector: {path: kind, value: StatefulSet}
-      - notExists: {path: spec.template.spec.securityContext.fsGroup}
         documentSelector: {path: kind, value: StatefulSet}
       - matchRegex: {path: 'data["sandbox-helper.json"]', pattern: '"control_socket_group": 64020'}
         documentSelector: {path: kind, value: ConfigMap}
