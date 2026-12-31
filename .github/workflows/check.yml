@@ -555,6 +555,12 @@ jobs:
           if ! grep -qE '^ +\[you\] +rdctl start ' "$log" || ! grep -qF '"context":"rancher-desktop"' "$log"; then
             echo "::error::l8s install's plan, after install-mac.sh, doesn't start Rancher Desktop with rdctl start for its rancher-desktop context"; exit 1
           fi
+          # shellcheck source=/dev/null
+          . .github/scripts/released-images.sh
+          if [ "$released_version" = "$version" ] && ! grep -qxF "This clone's chart, $version, with its release's images:" "$log"; then
+            echo "::error::install-mac.sh doesn't install this clone's chart with the images released-images.sh names for $version"; exit 1
+          fi
+          grep -q '^Trusted CAs: ' "$log" || { echo "::error::install-mac.sh doesn't say which CAs l8s passes the download"; exit 1; }
           grep -qF 'The dry run stops here.' "$log" || { echo "::error::install-mac.sh --dry-run doesn't stop where it says"; exit 1; }
           if pgrep -f 'Rancher Desktop' > /dev/null; then
             echo "::error::install-mac.sh --dry-run started Rancher Desktop"; exit 1

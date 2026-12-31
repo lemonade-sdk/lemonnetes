@@ -64,6 +64,21 @@ pub fn notify(text: &str) {
         .status();
 }
 
+/// Once `command`, started at `started`, ran at least `NOTIFY_AFTER`, says in a notification
+/// whether it `succeeded`, unless it was a dry run.
+pub fn notify_ended(command: &str, started: Instant, succeeded: bool, dry_run: bool) {
+    let took = started.elapsed();
+    if dry_run || took < NOTIFY_AFTER {
+        return;
+    }
+    let waited = live::wait(took);
+    notify(&if succeeded {
+        format!("{command} finished, after {waited}")
+    } else {
+        format!("{command} failed, after {waited}: the terminal says why")
+    });
+}
+
 /// One thing l8s waits for, shown until `done` or dropped.
 #[derive(Clone)]
 pub struct Waiting(Arc<Inner>);

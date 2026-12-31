@@ -651,20 +651,12 @@ pub fn plan(
         steps.push(proxy.chart_values(path.clone()));
         (path, proxy)
     });
-    // The CAs the cluster's Jobs trust besides the image's, for a network that re-signs HTTPS; one file for each
-    // release, as for the CPU's slots.
-    let trusted_cas = host.trusted_cas.as_ref().map(|trusted| {
-        let name = format!("trusted-cas.{}.{}.json", settings.namespace, settings.release);
-        let path = settings.dirs.cache.join(name);
-        steps.push(trusted.chart_values(path.clone()));
-        path
-    });
     steps.extend(chart_steps(
         &installed,
         chart,
         options,
         proxy.as_ref().map(|(path, proxy)| (path.as_path(), *proxy)),
-        trusted_cas.as_deref(),
+        host.trusted_cas.as_ref(),
         (!cpu).then(|| host.render_gid.filter(|_| k3s).into_iter().collect()),
         host.gpu_memory_mib.filter(|_| k3s && !cpu),
     ));
@@ -807,14 +799,14 @@ fn refuse_what_doesnt_apply(host: &Host, options: &Options, recorded: Option<K3s
 /// chart, on the cluster `installed` reaches; empty groups keep the release's own, and on the GPU,
 /// the release's `devices` and `backend` stay, such as a GPU named by product, else the chart's.
 /// `gpu_memory_mib` is the GPU memory the chart checks the engines against; `proxy`, the proxy and
-/// its values file, and `trusted_cas`, the values file of the CAs the Jobs trust, which Helm reads
+/// its values file, and `trusted_cas`, the CAs the Jobs trust, whose values file Helm reads
 /// before `options.values`, so a file given there wins.
 fn chart_steps(
     installed: &Settings,
     chart: String,
     options: &Options,
     proxy: Option<(&Path, &Proxy)>,
-    trusted_cas: Option<&Path>,
+    trusted_cas: Option<&TrustedCas>,
     device_groups: Option<Vec<u32>>,
     gpu_memory_mib: Option<u64>,
 ) -> Vec<Step> {
@@ -886,11 +878,19 @@ fn chart_steps(
         steps.push(Step::CpuSlots(path.clone()));
         path
     });
+    // The CAs the cluster's Jobs trust besides the image's, for a network that re-signs HTTPS; one file for each
+    // release, too.
+    let trusted_cas = trusted_cas.map(|trusted| {
+        let name = format!("trusted-cas.{}.{}.json", installed.namespace, installed.release);
+        let path = installed.dirs.cache.join(name);
+        steps.push(trusted.chart_values(path.clone()));
+        path
+    });
     chart_args.extend(
         cpu.iter()
             .map(PathBuf::as_path)
             .chain(proxy.map(|(values, _)| values))
-            .chain(trusted_cas)
+            .chain(trusted_cas.as_deref())
             .chain(options.values.iter().map(PathBuf::as_path))
             .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
     );

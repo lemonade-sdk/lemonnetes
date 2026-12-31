@@ -6,23 +6,32 @@
 #   bash .github/scripts/install-mac.sh                 # the default model
 #   bash .github/scripts/install-mac.sh --model NAME    # another llamacpp model from l8s models catalog
 #   bash .github/scripts/install-mac.sh --dry-run       # every step up to Rancher Desktop's start, then l8s's plan
+#   bash .github/scripts/install-mac.sh --trust-ca FILE # CAs in PEM for the download to trust, if l8s finds none
 #
 # Safe to run again: each step skips what's done. Everything it prints also goes to mac-report/install.log at the
-# clone's root, which holds no key. l8s installs the released chart at Chart.yaml's version.
+# clone's root, which holds no key. l8s installs this clone's chart with the images its release pins, which
+# released-images.sh names; where Chart.yaml names another version, the released chart at Chart.yaml's version. On a
+# network that re-signs HTTPS, l8s passes the download the CAs added to the Mac's System and login keychains.
 
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")/../.." && pwd)
 model=""
+trust_ca=""
 dry_run=0
 while [ $# -gt 0 ]; do
   case $1 in
     --model) model=${2:?--model takes a name}; shift 2 ;;
+    --trust-ca) trust_ca=${2:?--trust-ca takes a file}; shift 2 ;;
     --dry-run) dry_run=1; shift ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "unknown flag: $1" >&2; exit 2 ;;
   esac
 done
+if [ -n "$trust_ca" ] && [ "$trust_ca" != none ] && [ ! -r "$trust_ca" ]; then
+  echo "--trust-ca: no file to read at $trust_ca" >&2
+  exit 2
+fi
 
 mkdir -p "$here/mac-report"
 log="$here/mac-report/install.log"
@@ -85,7 +94,7 @@ fi
 (cd "$here/crates" && rustup toolchain install && cargo --version)
 
 step "l8s, built from this clone (a few minutes the first time)"
-# Built as a release is, so l8s install takes the released chart at the clone's version, as a release's l8s does.
+# Built as a release is, at the clone's version, which picks the images below.
 version=$(sed -n 's/^version: //p' "$here/deploy/chart/lemonnetes/Chart.yaml")
 [ -n "$version" ] || die "deploy/chart/lemonnetes/Chart.yaml names no version"
 (cd "$here/crates" && L8S_VERSION=$version cargo build --release -p cli --locked)
@@ -105,6 +114,44 @@ echo "$l8s: $("$l8s" --version)"
 if [ "$(command -v l8s)" != "$l8s" ]; then
   echo "warning: $(command -v l8s || echo 'no l8s') comes first on PATH, not $l8s; remove it, or put $bin first"
 fi
+
+step "The chart, and its images"
+# This clone's chart, with what it adds since its release, such as the trustedCAs a network that re-signs HTTPS needs,
+# runs its release's images, which l8s otherwise has a released chart pin; config.json then names the chart, for later
+# l8s commands. A chart at a version not yet released here would need images built from the clone, so then l8s
+# installs the released chart at that version, named outright, over any chart config.json names.
+# shellcheck source=released-images.sh
+. "$here/.github/scripts/released-images.sh"
+if [ "$released_version" = "$version" ]; then
+  install_args=(--chart "$here/deploy/chart/lemonnetes" --gateway-image "$released_gateway"
+    --lemonade-image "$released_lemonade")
+  echo "This clone's chart, $version, with its release's images:"
+  echo "  $released_gateway"
+  echo "  $released_lemonade"
+else
+  install_args=(--chart oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "$version")
+  echo "warning: released-images.sh names $released_version's images, not $version's, so l8s installs the released" \
+    "chart at $version, from ghcr.io, which may lack this clone's chart changes"
+fi
+if [ -n "$model" ]; then
+  install_args+=(--model "$model")
+fi
+if [ -n "$trust_ca" ]; then
+  install_args+=(--trust-ca "$trust_ca")
+fi
+# The CAs l8s passes the download Job, from l8s install's plan, which names how many but not the certificates.
+trusted_cas() {
+  local cas
+  # awk reads to the end, so printf never meets a closed pipe.
+  cas=$(printf '%s\n' "$1" | awk '!found && (i = index($0, "{\"trustedCAs\":")) { print substr($0, i); found = 1 }')
+  if [ -n "$cas" ]; then
+    echo "Trusted CAs: $cas"
+  else
+    echo "Trusted CAs: none besides the public ones, as l8s found none added to this Mac's keychains; if the download" \
+      "fails with curl's error 60, on a network that re-signs HTTPS, run this again with --trust-ca FILE, its root" \
+      "certificate in PEM"
+  fi
+}
 
 step "Rancher Desktop"
 app="/Applications/Rancher Desktop.app"
@@ -147,12 +194,16 @@ if [ "$dry_run" = 1 ]; then
       "at login, in the background"
   fi
   step "l8s install's plan"
-  "$l8s" --dry-run install ${model:+--model "$model"}
+  status=0
+  plan=$("$l8s" --dry-run install "${install_args[@]}" 2>&1) || status=$?
+  printf '%s\n' "$plan"
+  [ "$status" = 0 ] || die "l8s --dry-run install exited $status"
+  trusted_cas "$plan"
   trap - ERR
   cat <<EOF
 
 The dry run stops here. Without --dry-run, it starts Rancher Desktop as above, then runs:
-  l8s install${model:+ --model $model}
+  l8s install ${install_args[*]}
   l8s status
   l8s user add $me
   l8s key create --user $me
@@ -188,7 +239,8 @@ else
 fi
 
 step "l8s install (the model's download can sit quiet for several minutes)"
-"$l8s" install ${model:+--model "$model"}
+trusted_cas "$("$l8s" --dry-run install "${install_args[@]}" 2>&1 || true)"
+"$l8s" install "${install_args[@]}"
 
 step "l8s status"
 "$l8s" status

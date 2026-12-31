@@ -1055,14 +1055,25 @@ jobs:
             echo "lemonade-digest=$lemonade"
           } >> "$GITHUB_OUTPUT"
 
-      - name: The Homebrew formula and Scoop manifest the release's pull request writes pin each file by its SHA-256
+      - name: The Homebrew formula and Scoop manifest the release's pull request writes pin each file by its SHA-256, and its released-images.sh the images the chart pins
         env:
           VERSION: ${{ steps.package.outputs.version }}
+          DIGEST: ${{ steps.package.outputs.digest }}
+          LEMONADE_DIGEST: ${{ steps.package.outputs.lemonade-digest }}
         run: |
-          source .github/scripts/annotate-failures.sh "The Homebrew formula and Scoop manifest the release's pull request writes pin each file by its SHA-256"
+          source .github/scripts/annotate-failures.sh "The Homebrew formula and Scoop manifest the release's pull request writes pin each file by its SHA-256, and its released-images.sh the images the chart pins"
           release=$RUNNER_TEMP/release
           out=$RUNNER_TEMP/manifests
-          python3 -I .github/scripts/package-manifests.py --release "$release" --version "$VERSION" --out "$out"
+          python3 -I .github/scripts/package-manifests.py --release "$release" --version "$VERSION" --out "$out" \
+            --gateway-digest "$DIGEST" --lemonade-digest "$LEMONADE_DIGEST"
+          # As install-mac.sh reads it: the images the packaged chart pins.
+          (
+            # shellcheck source=/dev/null
+            . "$out/.github/scripts/released-images.sh"
+            [ "$released_version" = "$VERSION" ]
+            helm show values "$release/lemonnetes-$VERSION.tgz" | grep -xF "  image: $released_gateway"
+            helm show values "$release/lemonnetes-$VERSION.tgz" | grep -xF "slimImage: $released_lemonade"
+          )
           url=https://github.com/lemonade-sdk/lemonnetes/releases/download/v$VERSION
           for file in l8s-macos-arm64 l8s-macos-amd64 l8s-linux-arm64 l8s-linux-amd64; do
             grep -qxF "      url \"$url/$file\"" "$out/Formula/l8s.rb"
@@ -1122,16 +1133,18 @@ jobs:
             [[ $(sed -n 's/^Digest: //p' "$RUNNER_TEMP/dry-run-push.log") == sha256:* ]]
           done
 
-      # publish's mac-images job checks the same once the images and the chart are on ghcr.io.
+      # The published-images job checks the same once the images and the chart are on ghcr.io.
       - name: Every image the chart runs on a Mac, as l8s install renders it there, has a linux/arm64 build, and a linux/amd64 one
         env:
           VERSION: ${{ steps.package.outputs.version }}
         run: |
           source .github/scripts/annotate-failures.sh "Every image the chart runs on a Mac has a linux/arm64 build"
-          # l8s install's values on a Mac: Rancher Desktop's Node, which offers no GPU, and its default model.
+          # l8s install's values on a Mac: Rancher Desktop's Node, which offers no GPU, and its default model. Offline,
+          # Helm reads no Node or API server, so the values name them, as Rancher Desktop's cluster would answer.
           helm template lemonade "$RUNNER_TEMP/release/lemonnetes-$VERSION.tgz" --namespace lemonade \
             --set-json 'models=["Qwen3-4B-Instruct-2507-GGUF"]' --set-json 'devices={"amd.com/gpu":0}' --set-json 'backend="cpu"' \
-            --set engineParallel=2 > "$RUNNER_TEMP/mac.yaml"
+            --set engineParallel=2 --set node=lima-rancher-desktop \
+            --set "gateway.apiServer.cidrs={192.0.2.1/32}" --set "gateway.apiServer.ports={6443}" > "$RUNNER_TEMP/mac.yaml"
           # And each of the release's own images, the docs fetcher's too, which the Mac's values may leave off.
           helm show values "$RUNNER_TEMP/release/lemonnetes-$VERSION.tgz" | grep -E '^ *(slimImage|image): ghcr\.io/lemonade-sdk/l8s-' |
             sed 's/slimImage:/image:/' >> "$RUNNER_TEMP/mac.yaml"
@@ -1332,29 +1345,32 @@ jobs:
           path: ${{ runner.temp }}
 
       - &manifests-commit
-        name: Commit the release's formula and Scoop manifest to a branch of their own
+        name: Commit the release's formula, Scoop manifest, and released-images.sh to a branch of their own
         id: manifests
         env:
           VERSION: ${{ needs.package.outputs.version }}
+          DIGEST: ${{ needs.package.outputs.digest }}
+          LEMONADE_DIGEST: ${{ needs.package.outputs.lemonade-digest }}
         run: |
-          source .github/scripts/annotate-failures.sh "Commit the release's formula and Scoop manifest to a branch of their own"
-          python3 -I .github/scripts/package-manifests.py --release "$RUNNER_TEMP/release" --version "$VERSION" --out .
+          source .github/scripts/annotate-failures.sh "Commit the release's formula, Scoop manifest, and released-images.sh to a branch of their own"
+          python3 -I .github/scripts/package-manifests.py --release "$RUNNER_TEMP/release" --version "$VERSION" --out . \
+            --gateway-digest "$DIGEST" --lemonade-digest "$LEMONADE_DIGEST"
           git switch -c "manifests-v$VERSION"
-          git add Formula/l8s.rb bucket/l8s.json
-          # The script writes the two manifests and nothing else.
+          git add Formula/l8s.rb bucket/l8s.json .github/scripts/released-images.sh
+          # The script writes the two manifests and released-images.sh, and nothing else.
           if ! git diff --quiet || [ -n "$(git ls-files --others --exclude-standard)" ]; then
             git status --short
-            echo "::error::package-manifests.py changed files besides the two manifests"
+            echo "::error::package-manifests.py changed files besides the two manifests and released-images.sh"
             exit 1
           fi
           # Unchanged CLIs leave some, or all, as they are.
           if git diff --cached --quiet; then
-            echo "The manifests already point at v$VERSION's files."
+            echo "The manifests and released-images.sh already point at v$VERSION's files and images."
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -qm "Point Homebrew and Scoop at v$VERSION"
+            commit -qm "Point Homebrew, Scoop, and install-mac.sh at v$VERSION"
           git show --stat HEAD
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
@@ -1749,10 +1765,12 @@ jobs:
           skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
           helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
           chart=oci://ghcr.io/lemonade-sdk/charts/lemonnetes
-          # l8s install's values on a Mac: Rancher Desktop's Node, which offers no GPU, and its default model.
+          # l8s install's values on a Mac: Rancher Desktop's Node, which offers no GPU, and its default model. Offline,
+          # Helm reads no Node or API server, so the values name them, as Rancher Desktop's cluster would answer.
           bash .github/scripts/retry.sh helm template lemonade "$chart" --version "$VERSION" --namespace lemonade \
             --set-json 'models=["Qwen3-4B-Instruct-2507-GGUF"]' --set-json 'devices={"amd.com/gpu":0}' --set-json 'backend="cpu"' \
-            --set engineParallel=2 > "$RUNNER_TEMP/mac.yaml"
+            --set engineParallel=2 --set node=lima-rancher-desktop \
+            --set "gateway.apiServer.cidrs={192.0.2.1/32}" --set "gateway.apiServer.ports={6443}" > "$RUNNER_TEMP/mac.yaml"
           bash .github/scripts/retry.sh helm show values "$chart" --version "$VERSION" | grep -E '^ *(slimImage|image): ghcr\.io/lemonade-sdk/l8s-' |
             sed 's/slimImage:/image:/' >> "$RUNNER_TEMP/mac.yaml"
           [ "$(grep -c 'image: ghcr\.io/lemonade-sdk/l8s-' "$RUNNER_TEMP/mac.yaml")" -ge 3 ]

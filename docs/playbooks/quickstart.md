@@ -47,7 +47,7 @@ cd lemonnetes
 bash .github/scripts/install-mac.sh
 ```
 
-Run it again after a failure, and it skips what's done; it logs to `mac-report/install.log`. Add `--model Qwen3-0.6B-GGUF` for a smaller model, or `--dry-run` to stop before Rancher Desktop starts and see what `l8s install` would do.
+Run it again after a failure, and it skips what's done; it logs to `mac-report/install.log`. Add `--model Qwen3-0.6B-GGUF` for a smaller model, or `--dry-run` to stop before Rancher Desktop starts and see what `l8s install` would do. On a network that re-signs HTTPS, as a corporate TLS inspection does, the model's download trusts the CAs your organization added to the Mac's keychains; if the script says it found none, add `--trust-ca FILE`, with the network's root certificate in PEM.
 
 From the next release, Homebrew or a download installs the CLI instead, beside [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), whose Kubernetes runs in a virtual machine. `l8s install` finds Rancher Desktop's `rdctl` in the app, so you needn't open it first or open a new terminal. On its first start, `l8s install` gives the virtual machine 10 GB on a 16 GB Mac, or half the memory of a Mac with 24 GB or more, and has Rancher Desktop start at login, in the background. It never shrinks a virtual machine you already set up; if yours has too little for the model, `l8s install` stops and says the `rdctl start --virtual-machine.memory-in-gb=` command that resizes it. Install Rancher Desktop with `brew install --cask rancher`, or from its site; then Homebrew puts the CLI on your PATH, with its zsh completions:
 

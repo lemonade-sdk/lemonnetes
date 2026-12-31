@@ -54,8 +54,7 @@ impl RancherDesktopHere {
     /// Rancher Desktop on this host, which runs `os`.
     pub fn this(os: Os) -> Self {
         let home = std::env::home_dir();
-        let is_file = |path: &Path| path.is_file();
-        let rdctl = find_rdctl(os, std::env::var_os("PATH"), home.as_deref(), &is_file);
+        let rdctl = find_rdctl(os, std::env::var_os("PATH"), home.as_deref(), &Path::is_file);
         let first_start = os == Os::MacOs && matches!(rancher_desktop_settings(&rdctl, os), Ok(None));
         Self {
             first_start_memory_gb: first_start

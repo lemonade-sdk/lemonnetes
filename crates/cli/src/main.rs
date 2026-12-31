@@ -728,15 +728,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             }
             .run(&settings, dry_run)
             .await;
-            let took = started.elapsed();
-            if !dry_run && took >= progress::NOTIFY_AFTER {
-                let waited = cluster::live::wait(took);
-                progress::notify(&if installed.is_ok() {
-                    format!("l8s install finished, after {waited}")
-                } else {
-                    format!("l8s install failed, after {waited}: the terminal says why")
-                });
-            }
+            progress::notify_ended("l8s install", started, installed.is_ok(), dry_run);
             installed?;
         }
         Command::Uninstall(args) => args.run(&settings, dry_run).await?,

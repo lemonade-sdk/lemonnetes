@@ -57,7 +57,7 @@ Build the docs fetcher's image the same way, and name it in `tools.docsFetch.ima
 docker build -t l8s-docs-fetch:dev deploy/docs-fetch
 ```
 
-On a Mac, `bash .github/scripts/install-mac.sh` builds `l8s` from the clone, with Rust and Rancher Desktop if they're missing, and installs with it the released chart at Chart.yaml's version, as the [Quickstart](../docs/playbooks/quickstart.md#on-a-mac) does; it builds no image, so it tries a change to the CLI, not to the chart or an image. `--dry-run` stops before Rancher Desktop starts, with `l8s install`'s plan.
+On a Mac, `bash .github/scripts/install-mac.sh` builds `l8s` from the clone, with Rust and Rancher Desktop if they're missing, and installs with it the clone's chart with the images of its release, which `.github/scripts/released-images.sh` names, as the [Quickstart](../docs/playbooks/quickstart.md#on-a-mac) does; where Chart.yaml names a version it doesn't, the released chart at that version. It builds no image, so it tries a change to the CLI or the chart, not to an image, and only a chart change those images run. `--dry-run` stops before Rancher Desktop starts, with `l8s install`'s plan.
 
 Other distributions load images their own way:
 

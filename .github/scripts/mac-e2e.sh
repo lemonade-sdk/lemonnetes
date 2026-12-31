@@ -8,7 +8,8 @@
 #
 #   --l8s PATH    the CLI to test [default: crates/target/debug/l8s, else l8s on PATH]
 #   --model NAME  a catalog model for l8s install to serve [default: l8s install's]
-#   --chart REF   the chart [default: l8s's release's; for a development build, the released one at Chart.yaml's version]
+#   --chart REF   the chart [default: this clone's, with the images released-images.sh names, where it names
+#                 Chart.yaml's version; else l8s's release's, or for a development build, the released one at that version]
 #   --keep        leave Lemonnetes installed, rather than l8s uninstall at the end
 #   --yes         let it install Rancher Desktop with Homebrew when it isn't in /Applications
 #
@@ -36,7 +37,7 @@ while [ $# -gt 0 ]; do
     --chart) chart=${2:?--chart takes a reference}; shift 2 ;;
     --keep) keep=1; shift ;;
     --yes) yes=1; shift ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "unknown flag: $1" >&2; exit 2 ;;
   esac
 done
@@ -177,21 +178,30 @@ if [ ! -x "$HOME/.rd/bin/rdctl" ] && [ -x "$rd_bin/rdctl" ]; then
 fi
 run rdctl-version rdctl version || finish
 
-# A development build installs no chart by default, so it gets the released one at this clone's version.
+# By default, this clone's chart with its release's images, as install-mac.sh installs it, where released-images.sh
+# names Chart.yaml's version; else a development build, which installs no chart by default, gets the released one at
+# this clone's version.
 chart_args=()
+image_args=()
+version=$(sed -n 's/^version: //p' "$here/deploy/chart/lemonnetes/Chart.yaml")
+# shellcheck source=released-images.sh
+. "$here/.github/scripts/released-images.sh"
 if [ -n "$chart" ]; then
   chart_args=(--chart "$chart")
+elif [ "$released_version" = "$version" ]; then
+  chart_args=(--chart "$here/deploy/chart/lemonnetes")
+  image_args=(--gateway-image "$released_gateway" --lemonade-image "$released_lemonade")
+  note "l8s installs this clone's chart, $version, with its release's images"
 else
   probe=$("$l8s" --dry-run install 2>&1)
   case $probe in
     *"development build"*)
-      version=$(sed -n 's/^version: //p' "$here/deploy/chart/lemonnetes/Chart.yaml")
       chart_args=(--chart oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version "$version")
       note "l8s is a development build, so it installs the released chart $version"
       ;;
   esac
 fi
-install_args=(${chart_args[@]+"${chart_args[@]}"})
+install_args=(${chart_args[@]+"${chart_args[@]}"} ${image_args[@]+"${image_args[@]}"})
 [ -z "$model" ] || install_args+=(--model "$model")
 
 echo "== Install"
