@@ -62,7 +62,7 @@ You need `l8s`, `kubectl`, and Helm.
 2. Install Open WebUI's chart, 19.0.0, from its registry by digest, so Helm takes no other bytes, with the release's settings file, in either shell. Helm waits until it runs; the first install downloads a 1.5 GB image:
 
    ```bash
-   helm install open-webui oci://ghcr.io/open-webui/helm-charts/open-webui@sha256:1254d8f79b804c84a2c5bee68a7503e85394f6453ec52cdb81e3b422b0635cf5 --namespace open-webui -f https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha.1/deploy/open-webui/values.yaml --wait --timeout 15m
+   helm install open-webui oci://ghcr.io/open-webui/helm-charts/open-webui@sha256:1254d8f79b804c84a2c5bee68a7503e85394f6453ec52cdb81e3b422b0635cf5 --namespace open-webui -f https://raw.githubusercontent.com/lemonade-sdk/lemonnetes/v0.1.0-alpha.2/deploy/open-webui/values.yaml --wait --timeout 15m
    ```
 
 3. Forward its port, open `http://localhost:8080`, and create the first account, which administers Open WebUI and its key. On Windows, run the port-forward in a second PowerShell window, without `>/dev/null &`:

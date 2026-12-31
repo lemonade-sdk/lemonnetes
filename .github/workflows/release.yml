@@ -426,8 +426,8 @@ jobs:
         again: [false, true]
         # cache: Checks' build cache for this platform, which the first runner reads on a pull request.
         build:
-          - {platform: linux/amd64, file: l8s-linux-amd64, cache: cli}
-          - {platform: linux/arm64, file: l8s-linux-arm64}
+          - {platform: linux/amd64, file: l8s-linux-x86_64, cache: cli}
+          - {platform: linux/arm64, file: l8s-linux-aarch64}
           - {platform: windows/amd64, file: l8s-windows-amd64.exe, cache: cli-windows}
           - {platform: windows/arm64, file: l8s-windows-arm64.exe}
     steps:
@@ -518,8 +518,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {runner: ubuntu-24.04, file: l8s-linux-amd64}
-          - {runner: ubuntu-24.04-arm, file: l8s-linux-arm64}
+          - {runner: ubuntu-24.04, file: l8s-linux-x86_64}
+          - {runner: ubuntu-24.04-arm, file: l8s-linux-aarch64}
           - {runner: macos-15, file: l8s-macos-arm64}
           - {runner: macos-15-intel, file: l8s-macos-amd64}
           - {runner: windows-2025, file: l8s-windows-amd64.exe}
@@ -538,6 +538,8 @@ jobs:
           FILE: ${{ matrix.file }}
         run: |
           chmod +x "$RUNNER_TEMP/cli/$FILE"
+          # A Linux CLI is named as uname -m prints its machine, so the Quickstart's download names it.
+          case $FILE in l8s-linux-*) [ "$FILE" = "l8s-linux-$(uname -m)" ] || { echo "::error::$FILE runs on $(uname -m)"; exit 1; } ;; esac
           version=$(tr -d '\r' < deploy/chart/lemonnetes/Chart.yaml | sed -n 's/^version: //p')
           [ "$("$RUNNER_TEMP/cli/$FILE" --version | tr -d '\r')" = "l8s $version" ]
           "$RUNNER_TEMP/cli/$FILE" install --dry-run --no-k3s --cpu | tee "$RUNNER_TEMP/plan"
@@ -726,7 +728,7 @@ jobs:
       - name: Write the CLI's completions for bash, zsh, and fish, and its manual page, which the packages install
         run: |
           source .github/scripts/annotate-failures.sh "Write the CLI's completions for bash, zsh, and fish, and its manual page, which the packages install"
-          cli=$RUNNER_TEMP/release/l8s-linux-amd64
+          cli=$RUNNER_TEMP/release/l8s-linux-x86_64
           chmod +x "$cli"
           share=$RUNNER_TEMP/share
           mkdir "$share"
@@ -744,10 +746,12 @@ jobs:
           epoch=$(git log -1 --format=%ct)
           nfpm=$(grep -om1 'docker.io/goreleaser/nfpm:[^ ]*' .github/pins/Dockerfile)
           mkdir "$RUNNER_TEMP/again-packages"
-          for arch in amd64 arm64; do
+          # Debian's and RPM's names for each architecture's packages, and uname -m's for its CLI.
+          for pair in amd64:x86_64 arm64:aarch64; do
+            arch=${pair%:*}
             stage=$RUNNER_TEMP/stage-$arch
             mkdir "$stage"
-            cp "$RUNNER_TEMP/release/l8s-linux-$arch" "$stage/l8s"
+            cp "$RUNNER_TEMP/release/l8s-linux-${pair#*:}" "$stage/l8s"
             cp LICENSE "$RUNNER_TEMP/image/NOTICES.html" "$RUNNER_TEMP"/share/l8s.{bash,zsh,fish} "$stage/"
             gzip -9nc "$RUNNER_TEMP/share/l8s.1" > "$stage/l8s.1.gz"
             # The tag's run packages on another runner, with another hostname and a checkout at another time.
@@ -780,14 +784,14 @@ jobs:
           # The arm64 packages can't run here, so their CLI is compared with the one the arm64 runner ran.
           for arch in amd64:x86_64 arm64:aarch64; do
             # shellcheck disable=SC2016 # Expanded in the container.
-            docker run --rm --network none -v "$RUNNER_TEMP/release:/release:ro" -e ARCH="${arch%:*}" "$ubuntu" sh -ec '
+            docker run --rm --network none -v "$RUNNER_TEMP/release:/release:ro" -e ARCH="${arch%:*}" -e MACHINE="${arch#*:}" "$ubuntu" sh -ec '
               deb=/release/l8s-linux-$ARCH.deb
               [ "$(dpkg-deb -f "$deb" Architecture)" = "$ARCH" ]
               list=$(dpkg-deb -c "$deb")
               for file in doc/l8s/NOTICES.html bash-completion/completions/l8s zsh/vendor-completions/_l8s fish/vendor_completions.d/l8s.fish man/man1/l8s.1.gz; do
                 printf "%s\n" "$list" | grep -q " ./usr/share/$file\$"
               done
-              [ "$(dpkg-deb --fsys-tarfile "$deb" | tar -xOf - ./usr/bin/l8s | sha256sum)" = "$(sha256sum < "/release/l8s-linux-$ARCH")" ]'
+              [ "$(dpkg-deb --fsys-tarfile "$deb" | tar -xOf - ./usr/bin/l8s | sha256sum)" = "$(sha256sum < "/release/l8s-linux-$MACHINE")" ]'
             # shellcheck disable=SC2016 # Expanded in the container.
             docker run --rm --network none -v "$RUNNER_TEMP/release:/release:ro" -e ARCH="${arch%:*}" -e RPM_ARCH="${arch#*:}" "$fedora" sh -ec '
               rpm=/release/l8s-linux-$ARCH.rpm
@@ -796,7 +800,7 @@ jobs:
               for file in doc/l8s/NOTICES.html bash-completion/completions/l8s zsh/site-functions/_l8s fish/vendor_completions.d/l8s.fish man/man1/l8s.1.gz; do
                 printf "%s\n" "$list" | grep -qx "/usr/share/$file"
               done
-              [ "$(rpm2archive - < "$rpm" | tar -xzOf - ./usr/bin/l8s | sha256sum)" = "$(sha256sum < "/release/l8s-linux-$ARCH")" ]'
+              [ "$(rpm2archive - < "$rpm" | tar -xzOf - ./usr/bin/l8s | sha256sum)" = "$(sha256sum < "/release/l8s-linux-$RPM_ARCH")" ]'
           done
 
       - name: Package the chart, with the gateway's, the docs fetcher's, and the slim Lemonade images pinned by digest, add the notices and the CLI's SBOMs, and write the checksums
@@ -885,7 +889,7 @@ jobs:
           out=$RUNNER_TEMP/manifests
           python3 -I .github/scripts/package-manifests.py --release "$release" --version "$VERSION" --out "$out"
           url=https://github.com/lemonade-sdk/lemonnetes/releases/download/v$VERSION
-          for file in l8s-macos-arm64 l8s-macos-amd64 l8s-linux-arm64 l8s-linux-amd64; do
+          for file in l8s-macos-arm64 l8s-macos-amd64 l8s-linux-aarch64 l8s-linux-x86_64; do
             grep -qxF "      url \"$url/$file\"" "$out/Formula/l8s.rb"
             grep -qxF "      sha256 \"$(sha256sum < "$release/$file" | cut -d' ' -f1)\"" "$out/Formula/l8s.rb"
           done
@@ -896,7 +900,7 @@ jobs:
           ruby -c "$out/Formula/l8s.rb"
           # A file that differs from SHA256SUMS stops it.
           cp -r "$release" "$RUNNER_TEMP/tampered"
-          printf x >> "$RUNNER_TEMP/tampered/l8s-linux-amd64"
+          printf x >> "$RUNNER_TEMP/tampered/l8s-linux-x86_64"
           if python3 -I .github/scripts/package-manifests.py --release "$RUNNER_TEMP/tampered" --version "$VERSION" --out "$RUNNER_TEMP/tampered-manifests"; then
             echo "::error::package-manifests.py wrote manifests for a file that differs from SHA256SUMS"
             exit 1

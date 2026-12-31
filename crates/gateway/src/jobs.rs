@@ -115,7 +115,13 @@ pub async fn volume(client: Client, namespace: &str, claim: &str) -> Result<Vec<
     let claim: PersistentVolumeClaim = serde_json::from_str(claim).map_err(|e| format!("CLAIM: {e}"))?;
     let name = claim.metadata.name.clone().unwrap_or_default();
     let made = Api::<PersistentVolumeClaim>::namespaced(client, namespace)
-        .create(&PostParams::default(), &claim)
+        .create(
+            &PostParams {
+                field_manager: Some("l8s-volume".to_owned()),
+                ..PostParams::default()
+            },
+            &claim,
+        )
         .await;
     Ok(vec![made_or_there(&name, made.map(drop))?])
 }

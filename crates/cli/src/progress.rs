@@ -78,11 +78,9 @@ impl Waiting {
     }
 
     fn on_stderr(what: String, showing: bool) -> Self {
-        // While a stage line shows, the wait goes to the log, and its reasons to the stage line.
-        if crate::console::staged()
-            && let Some(log) = crate::console::log_handle()
-        {
-            return Self::lines(what, Box::new(log));
+        // While a stage line shows, the wait's reasons go to the stage line, and each to the log.
+        if crate::console::staged() {
+            return Self::new(what, Shown::Quiet);
         }
         let dumb = std::env::var_os("TERM").is_some_and(|term| term == "dumb");
         if !std::io::stderr().is_terminal() || dumb {
@@ -125,8 +123,8 @@ impl Waiting {
         let reason = reason.as_str();
         let before = lock(&self.0.seen).replace(reason.to_owned());
         crate::console::progress(reason);
-        // While a stage line shows, the wait's lines go to the log already.
-        if !crate::console::staged() && before.as_deref() != Some(reason) {
+        // Every changed reason reaches the log, however soon after another, as the terminal's lines don't.
+        if before.as_deref() != Some(reason) {
             let waited = live::wait(self.0.started.elapsed());
             crate::console::log_only(&format!("l8s: {} {waited} {}: {reason}", now_utc(), self.0.what));
         }
@@ -187,9 +185,7 @@ impl Waiting {
     /// Stops showing the wait, and says `said`, such as `a Node is Ready`, with how long it took.
     pub fn done(&self, said: &str) {
         let waited = live::wait(self.0.started.elapsed());
-        if !crate::console::staged() {
-            crate::console::log_only(&format!("l8s: {} {said}, after {waited}", now_utc()));
-        }
+        crate::console::log_only(&format!("l8s: {} {said}, after {waited}", now_utc()));
         let mut shown = lock(&self.0.shown);
         match &mut *shown {
             Shown::Lines { out, .. } => {
@@ -352,13 +348,18 @@ fn lemonade_bytes(text: &str) -> Option<u64> {
 
 /// What Lemonade's CLI says in `log`, the download Job's, whose lines, or segments after a
 /// carriage return, alternate with Lemonade's server's own log: the model it pulls or the backend
-/// it installs, how far along, and the file; or else its last line, such as a failure.
+/// it installs, how far along, and the file; or else the chart's last own line, such as a failure.
 pub fn pull(log: &str) -> Option<String> {
     let mut doing: Option<String> = None;
     let mut total: Option<String> = None;
     let mut file: Option<String> = None;
     let mut progress: Option<String> = None;
     let mut last: Option<String> = None;
+    // Whether the pull fetched a file, once a file's line says: a file the volume holds says it was
+    // already downloaded. Only a log that holds the pull's start says so of every file, since a
+    // tail may start past a file it fetched.
+    let mut fetched: Option<bool> = None;
+    let mut whole = false;
     // The server's lines start with a timestamp, such as `2026-12-16 17:40:23.231 [Info]`, or as
     // its libwebsockets writes them, `[2026/12/16 17:47:21:5716] W:`.
     let server = |s: &str| {
@@ -379,7 +380,8 @@ pub fn pull(log: &str) -> Option<String> {
                     .map(|name| format!("installing backend {name}"))
             });
         if let Some(started) = started {
-            (doing, total, file, progress, last) = (Some(started), None, None, None, None);
+            (doing, total, file, progress, last, fetched) = (Some(started), None, None, None, None, None);
+            whole = segment.starts_with("Pulling model: ");
         } else if let Some(rest) = segment.strip_prefix("Total: ")
             && let Some((size, files)) = rest.split_once(", ")
         {
@@ -393,6 +395,7 @@ pub fn pull(log: &str) -> Option<String> {
             && count.parse::<u64>().is_ok()
         {
             let already = name.ends_with("(already downloaded)");
+            fetched = Some(fetched.unwrap_or(false) || !already);
             let mut said = name.split(" (").next().unwrap_or(name).to_owned();
             if count != "1" {
                 said = format!("file {index} of {count}, {said}");
@@ -412,10 +415,17 @@ pub fn pull(log: &str) -> Option<String> {
             progress = Some(format!("{} of {} ({percent}%){speed}", bytes(done), bytes(size)));
             last = None;
         } else if let Some(name) = segment.strip_prefix("Model pulled successfully: ") {
-            last = Some(format!("downloaded {}", name.trim_start_matches("user.")));
+            let name = name.trim_start_matches("user.");
+            last = Some(if whole && fetched == Some(false) {
+                format!("{name} was already downloaded")
+            } else {
+                format!("downloaded {name}")
+            });
         } else if let Some(name) = segment.strip_prefix("Backend installed successfully: ") {
             last = Some(format!("installed backend {name}"));
-        } else {
+        } else if segment.starts_with("l8s: ") {
+            // The chart's own lines, such as why a model didn't import; Lemonade's other lines stay
+            // in the log, as its own words about registrations read as more than they do.
             last = Some(segment.to_owned());
         }
     }
@@ -723,5 +733,17 @@ mod tests {
             said("downloading Qwen3-1.7B-GGUF, file 1 of 2, Qwen3-1.7B-Q4_0.gguf, 1.0 GiB in all")
         );
         assert_eq!(pull(""), None);
+        // A model whose files the volume holds, as one a later install declared already, isn't downloaded again.
+        let there = "Pulling model: user.Qwen3-0.6B-GGUF\n[1/1] Qwen3-0.6B-Q4_0.gguf (already downloaded)\nModel pulled successfully: user.Qwen3-0.6B-GGUF\n";
+        assert_eq!(pull(there), said("Qwen3-0.6B-GGUF was already downloaded"));
+        // A tail that starts past the pull's first file, which it fetched, can't say every file was there.
+        let cut = "Progress: 100% (1.0/1.0 MB)\n[2/2] mmproj.gguf (already downloaded)\nModel pulled successfully: user.Qwen3-VL-GGUF\n";
+        assert_eq!(pull(cut), said("downloaded Qwen3-VL-GGUF"));
+        // Lemonade's own lines, such as the removal of an engine's old registration, which deletes no
+        // file another model uses, stay in the log: the stage line says only what l8s says.
+        let removed =
+            format!("{there}Model deleted successfully: user.lemonade-qwen3-4b-instruct-2507-gguf-ccfe24-0a1b2c3d\n");
+        assert_eq!(pull(&removed), said("Qwen3-0.6B-GGUF was already downloaded"));
+        assert_eq!(pull("Model deleted successfully: user.lemonade-qwen-0a1b2c3d\n"), None);
     }
 }

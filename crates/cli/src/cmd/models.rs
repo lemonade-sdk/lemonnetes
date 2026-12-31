@@ -493,6 +493,14 @@ fn engine_name(model: &str, tags: &[String]) -> String {
     )
 }
 
+/// What l8s models add says before its plan: one short line by default, and the whole of it with
+/// `--verbose` and in the log.
+#[derive(Debug)]
+pub struct Note {
+    pub short: String,
+    pub full: String,
+}
+
 /// Adds `names` to the release's `values`, keeping the models and engines it has, and upgrades
 /// it as l8s install --values does. With
 /// engines in `values`, or `tags`, each new model gets an engine for `tags`, as one already served
@@ -505,7 +513,7 @@ pub fn add(
     catalog: &Catalog,
     names: &[String],
     tags: &[String],
-) -> Result<(Plan, Option<String>), String> {
+) -> Result<(Plan, Option<Note>), String> {
     let mut engines = array(values, "engines");
     let mut note = None;
     if engines.is_empty() && !tags.is_empty() {
@@ -517,10 +525,13 @@ pub fn add(
             ));
         }
         engines = default_engines(&array(values, "models"), catalog);
-        note = Some(format!(
-            "release {} served the chart's default engines; its values now list them, with the new ones, so a model added later gets an engine only from l8s models add or its values",
-            settings.release
-        ));
+        note = Some(Note {
+            short: "the install's default engines are now listed in its values, beside the new ones".to_owned(),
+            full: format!(
+                "release {} served the chart's default engines; its values now list them, with the new ones, so a model added later gets an engine only from l8s models add or its values",
+                settings.release
+            ),
+        });
     }
     let mut models = array(values, "models");
     for name in names {
@@ -614,7 +625,7 @@ fn default_engines(models: &[Value], catalog: &Catalog) -> Vec<Value> {
 }
 
 /// `add` for the release, refusing a name that's neither in the chart's catalog nor declared.
-pub fn add_plan(settings: &Settings, names: &[String], tags: &[String]) -> Result<(Plan, Option<String>), String> {
+pub fn add_plan(settings: &Settings, names: &[String], tags: &[String]) -> Result<(Plan, Option<Note>), String> {
     let values = release_values(settings)?;
     let declared = array(&values, "models");
     let catalog = catalog(settings)?;
@@ -864,8 +875,14 @@ mod tests {
             plan.to_string().contains(r#"engines=[{"model":"Qwen3-4B-Instruct-2507-GGUF","name":"qwen3-4b-instruct-2507-gguf-ccfe24","tags":[]},{"model":"qwen.q4","name":"qwen-q4-8651ef","tags":[]},{"model":"Qwen3-0.6B-GGUF","name":"qwen3-0-6b-gguf-finance","tags":["finance"]}]"#),
             "{plan}"
         );
+        let note = note.unwrap();
+        // One short line by default, which a newcomer follows; the whole of it with --verbose and in the log.
         assert_eq!(
-            note.unwrap(),
+            note.short,
+            "the install's default engines are now listed in its values, beside the new ones"
+        );
+        assert_eq!(
+            note.full,
             "release lemonade served the chart's default engines; its values now list them, with the new ones, so a model added later gets an engine only from l8s models add or its values"
         );
         let off = json!({"models": ["Qwen3-4B-Instruct-2507-GGUF"], "gateway": {"enabled": false}});

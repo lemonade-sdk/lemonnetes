@@ -157,6 +157,17 @@ async fn volume_makes_the_claim_once_then_finds_it_there_and_fails_on_a_refusal(
             .map(String::as_str),
         Some("lemonade")
     );
+    let managers: Vec<_> = made
+        .metadata
+        .managed_fields
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|entry| entry.manager)
+        .collect();
+    assert!(
+        managers.iter().any(|m| m == "l8s-volume") && !managers.iter().any(|m| m == "unknown"),
+        "{managers:?}"
+    );
     // A size the API server refuses, as the chart's admission policy refuses any but its own.
     let refused = json!({
         "apiVersion": "v1",

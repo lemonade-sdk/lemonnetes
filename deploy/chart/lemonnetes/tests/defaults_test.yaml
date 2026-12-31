@@ -70,6 +70,35 @@ tests:
           path: data["engine-0.json"]
           pattern: '"ctx_size": 16384'
 
+  - it: names a CPU engine the same whether or not Helm can read the Node, as for Argo CD or a namespace's admin
+    template: engines.yaml
+    set:
+      node: node-a
+      engines: null
+    kubernetesProvider:
+      scheme: *nodeScheme
+      objects:
+        - kind: Node
+          apiVersion: v1
+          metadata: {name: node-a}
+          status: {allocatable: {cpu: "8"}}
+    asserts:
+      - equal:
+          path: metadata.name
+          value: &cpuEngine lemonade-qwen3-0-6b-gguf-cbe189-0b6e15a0
+        documentIndex: 1
+
+  - it: names a CPU engine the same when Helm can't read the Node
+    template: engines.yaml
+    set:
+      node: node-a
+      engines: null
+    asserts:
+      - equal:
+          path: metadata.name
+          value: *cpuEngine
+        documentIndex: 1
+
   - it: gives a default engine on a device a context of 16384 for each of its slots, which holds an agent's first request
     template: configmap.yaml
     set:

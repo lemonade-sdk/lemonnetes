@@ -97,20 +97,3 @@ vulnerabilities:
       overflow a heap buffer in BusyBox's wget when it resumes a download. The chart runs the image only as the push
       container, whose script runs BusyBox's sh, find, head, and cat, and oras push to zot; it never runs wget.
     expired_at: 2027-01-17
-  - id: CVE-2026-136270
-    purls: ["pkg:apk/wolfi/glibc-2.44", "pkg:apk/wolfi/glibc-2.44-locale-posix", "pkg:apk/wolfi/ld-linux-2.44"]
-    statement: >-
-      glibc, fixed in Wolfi's 2.44-r34 but not yet in cr.agentgateway.dev/agentgateway:v1.8.1, whose glibc is 2.44-r31.
-      Checked 2026-12-28: v1.8.1 is agentgateway's newest release, and its tag's digest is unchanged. OUTPUT_CHARSET can
-      escalate privilege through an AT_SECURE program, which runs setuid, setgid, or with added capabilities. The image
-      has no setuid or setgid file, and the chart runs it as uid 65532 with allowPrivilegeEscalation false and every
-      capability dropped, so AT_SECURE never applies.
-    expired_at: 2027-01-31
-  - id: CVE-2026-146838
-    purls: ["pkg:apk/wolfi/glibc-2.44", "pkg:apk/wolfi/glibc-2.44-locale-posix", "pkg:apk/wolfi/ld-linux-2.44"]
-    statement: >-
-      glibc, fixed in Wolfi's 2.44-r34 but not yet in cr.agentgateway.dev/agentgateway:v1.8.1, whose glibc is 2.44-r31.
-      Checked 2026-12-28: v1.8.1 is agentgateway's newest release, and its tag's digest is unchanged. A buffer overflow in
-      glibc's character conversion can run code. The chart runs only /app/agentgateway from the image, and none of its
-      256 undefined dynamic symbols is an iconv, gconv, or setlocale function.
-    expired_at: 2027-01-31

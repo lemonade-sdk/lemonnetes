@@ -718,16 +718,17 @@ jobs:
           docs=(README.md THIRD-PARTY.md .github/RELEASING.md docs)
           missing=0
           # Each file the docs link to, name with a placeholder, or name as NOTICES.html, for each architecture: an amd64
-          # file stands for the arm64 one, and <file> for each CLI.
+          # file stands for the arm64 one, an x86_64 or $(uname -m) one for both machines, and <file> for each CLI.
           # shellcheck disable=SC2016 # The docs' own $arch.
           while read -r file; do
             curl -fsSIL --retry 3 -o /dev/null "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/$file" ||
               { echo "::error::The docs name $file, which the v$version release doesn't have"; missing=1; }
-          done < <({ grep -rhoE "releases/download/v$escaped/[[:alnum:]._\$-]+" "${docs[@]}" | sed 's|.*/||'
+          done < <({ grep -rhoE "releases/download/v$escaped/[[:alnum:]._\$-]+(\(uname -m\))?" "${docs[@]}" | sed 's|.*/||'
             grep -rhoE -e '`[[:alnum:]_-]*<(version|arch|file)>[[:alnum:]_-]*(\.[a-z]+)+`' -e '`NOTICES\.html`' "${docs[@]}" |
               tr -d '`' | sed "s/<version>/$version/"; } |
-            sed -E 's/^(.*)(amd64|arm64|<arch>|\$arch)(.*)$/\1amd64\3\n\1arm64\3/' |
-            awk '/<file>/ { each[$0] = 1; next } { print } /^l8s-[a-z]+-[a-z0-9]+(\.exe)?$/ { cli[$0] = 1 }
+            sed -E -e 's/^(.*)(amd64|arm64|<arch>|\$arch)(.*)$/\1amd64\3\n\1arm64\3/' \
+              -e 's/^(.*)(x86_64|aarch64|\$\(uname -m\))(.*)$/\1x86_64\3\n\1aarch64\3/' |
+            awk '/<file>/ { each[$0] = 1; next } { print } /^l8s-[a-z]+-[a-z0-9_]+(\.exe)?$/ { cli[$0] = 1 }
               END { for (name in each) for (c in cli) { file = name; sub(/<file>/, c, file); print file } }' | sort -u)
           while read -r repo; do
             # ghcr.io refuses a token for a repository it doesn't have, so the manifest's request fails too.
@@ -831,6 +832,11 @@ jobs:
           image() { kubectl -n lemonade get deploy lemonade -o jsonpath='{.spec.template.spec.containers[0].image}'; }
           [ "$(image)" = l8s-lemonade:ci ]
           slim=$(ask)
+          # The engine that answered, on the CPU, took its share of the pod's CPUs from LLAMA_ARG_THREADS.
+          # shellcheck disable=SC2016 # Expanded in Lemonade's container.
+          kubectl -n lemonade exec deploy/lemonade -c lemonade -- sh -c 'for p in /proc/[0-9]*; do
+              grep -q llama-server "$p/cmdline" 2>/dev/null && tr "\0" "\n" < "$p/environ" | grep -qx "LLAMA_ARG_THREADS=[1-9][0-9]*" && exit 0
+            done; echo "no llama-server has LLAMA_ARG_THREADS" >&2; exit 1'
           # devices again, as the upgrade above sets it, since --reuse-values drops a null.
           helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reuse-values --set "devices.amd\.com/gpu=0" --set slim=false
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
@@ -1285,7 +1291,7 @@ jobs:
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello" --language bash --containing 'l8s chat ' --count 1
           cat "$RUNNER_TEMP/try-it/1.sh" > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          download="curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
+          download="curl -fsSLo l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$(uname -m)"
           install="l8s install"
           grep -qxF "$download" "$script" ||
             { echo "::error::The Quickstart no longer runs '$download' for this job to replace; update the job with it"; exit 1; }
@@ -1922,7 +1928,7 @@ jobs:
         timeout-minutes: 5
         run: |
           source .github/scripts/annotate-failures.sh "Download Rancher Desktop"
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o rancher-desktop.msi \
+          curl --ssl-revoke-best-effort -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o rancher-desktop.msi \
             https://github.com/rancher-sandbox/rancher-desktop/releases/download/v1.25.0/Rancher.Desktop.Setup.1.25.0.msi
           echo "4d75ded96424bcf0429fa310cbf61fb057fbd7860f6376eecbc20ed2623372a393f5fb242efd6767ccb4b0091b096ee77e62c07097011864cc4be30014275ff0  rancher-desktop.msi" |
             sha512sum -c -
@@ -2142,7 +2148,7 @@ jobs:
           Set-Content no-gateway.yaml 'gateway: {enabled: false}'
           helm -n lemonade upgrade lemonade "lemonnetes-$env:CHART_VERSION.tgz" --reset-then-reuse-values -f no-gateway.yaml --wait --timeout 10m
           . "$env:RUNNER_TEMP\no-gateway\1.ps1"
-          $models = curl.exe -sSf --retry 30 --retry-delay 1 --retry-all-errors --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
+          $models = curl.exe --ssl-revoke-best-effort -sSf --retry 30 --retry-delay 1 --retry-all-errors --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
           $ids = (($models -join "`n") | ConvertFrom-Json).data.id
           Write-Output "Lemonade lists these models, without the gateway: $ids"
           if ($ids -notcontains 'Qwen3-4B-Instruct-2507-GGUF') { throw "Lemonade doesn't list Qwen3-4B-Instruct-2507-GGUF through the port-forward" }
@@ -2262,10 +2268,10 @@ jobs:
             { echo "::error::Upgrade in place no longer runs '$download', '$upgrade', then '$load' in PowerShell; update this job with it"; exit 1; }
           # The base release's CLI, checked against its SHA256SUMS, in the folder the Quickstart puts it in, on PATH.
           work=$RUNNER_TEMP/upgrade && mkdir -p "$work"
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/SHA256SUMS" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/SHA256SUMS"
+          curl --ssl-revoke-best-effort -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
+          curl --ssl-revoke-best-effort -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/SHA256SUMS" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/SHA256SUMS"
           # v0.1.0-alpha.1's CLI can't read Helm's release after an oci:// chart's pull lines, so its install takes the release's chart file.
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/lemonnetes-$BASE.tgz" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/lemonnetes-$BASE.tgz"
+          curl --ssl-revoke-best-effort -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/lemonnetes-$BASE.tgz" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/lemonnetes-$BASE.tgz"
           bin="$(cygpath "$LOCALAPPDATA")/Programs/l8s"
           (cd "$work" && [ "$(sha256sum -c SHA256SUMS --ignore-missing | grep -cxE "(l8s-windows-amd64\.exe|lemonnetes-${BASE//./\\.}\.tgz): OK")" = 2 ] &&
             mkdir -p "$bin" base && mv l8s-windows-amd64.exe "$bin/l8s.exe" && mv "lemonnetes-$BASE.tgz" base/)
@@ -3451,7 +3457,7 @@ jobs:
           source .github/scripts/annotate-failures.sh "The Quickstart's steps"
           dir=$RUNNER_TEMP/quickstart
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
-          download="curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$arch"
+          download="curl -fsSLo l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-linux-\$(uname -m)"
           install="l8s install --chart $GITHUB_WORKSPACE/deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:dev --lemonade-image l8s-lemonade:dev "
           # l8s status exits 1 until every part is ready, as the walk-through says.
           status="timeout 900 bash -c 'until l8s status; do sleep 10; done'"

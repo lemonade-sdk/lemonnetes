@@ -16,7 +16,7 @@ Set-Content -Encoding ascii (Join-Path $env:USERPROFILE '.wslconfig') @('[wsl2]'
 
 $rootfs = Join-Path $dir 'rootfs.tar.gz'
 # Invoke-WebRequest retries only an HTTP error status, not a connection that fails or stalls, which curl retries.
-curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o $rootfs $env:UBUNTU_WSL_URL
+curl.exe --ssl-revoke-best-effort -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o $rootfs $env:UBUNTU_WSL_URL
 if ($LASTEXITCODE -ne 0) { throw "curl exited $LASTEXITCODE for $env:UBUNTU_WSL_URL" }
 $hash = (Get-FileHash -Algorithm SHA256 $rootfs).Hash
 if ($hash -ne $env:UBUNTU_WSL_SHA256) { throw "$env:UBUNTU_WSL_URL is $hash, not $env:UBUNTU_WSL_SHA256" }
@@ -35,7 +35,7 @@ $scriptSha256 = [regex]::Match($install, 'const K3S_INSTALL_SH_SHA256: &str = "(
 $networks = [regex]::Match($install, 'const K3S_NETWORKS: &str = "([^"]+)"').Groups[1].Value
 if (-not $k3sVersion -or -not $scriptSha256 -or -not $networks) { throw "crates/cli/src/host/k3s.rs no longer names K3S_VERSION, K3S_INSTALL_SH_SHA256, and K3S_NETWORKS" }
 $script = Join-Path $dir 'k3s-install.sh'
-curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o $script "https://raw.githubusercontent.com/k3s-io/k3s/$k3sVersion/install.sh"
+curl.exe --ssl-revoke-best-effort -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o $script "https://raw.githubusercontent.com/k3s-io/k3s/$k3sVersion/install.sh"
 if ($LASTEXITCODE -ne 0) { throw "curl exited $LASTEXITCODE for K3s's install.sh at $k3sVersion" }
 $hash = (Get-FileHash -Algorithm SHA256 $script).Hash
 if ($hash -ne $scriptSha256) { throw "K3s's install.sh at $k3sVersion is $hash, not $scriptSha256" }

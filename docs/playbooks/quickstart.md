@@ -15,8 +15,7 @@ You need Linux on x86-64, or on Arm with `--cpu`, with `sudo`, `curl`, and Linux
 Put the CLI on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
 
 ```bash
-arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-linux-$arch
+curl -fsSLo l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.2/l8s-linux-$(uname -m)
 sudo install l8s /usr/local/bin/
 l8s install
 ```
@@ -29,7 +28,7 @@ You need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://doc
 
 ```powershell
 $bin = "$env:LOCALAPPDATA\Programs\l8s"
-curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o "$bin\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-windows-amd64.exe
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --create-dirs -o "$bin\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.2/l8s-windows-amd64.exe
 [Environment]::SetEnvironmentVariable("Path", [Environment]::GetEnvironmentVariable("Path", "User") + ";$bin", "User")
 $env:Path += ";$bin"
 l8s install
@@ -41,7 +40,7 @@ For Tab completion, add `l8s completions powershell | Out-String | Invoke-Expres
 
 A package manager can install `l8s` in place of the download, before `l8s install`:
 
-- **apt or dnf:** on Debian or Ubuntu, `curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-linux-amd64.deb && sudo apt install ./l8s-linux-amd64.deb`; on Fedora, `sudo dnf install https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-linux-amd64.rpm`. For an Arm computer, use the `arm64` files. Both install `l8s`'s completions for bash, zsh, and fish, and `man l8s`.
+- **apt or dnf:** on Debian or Ubuntu, `curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.2/l8s-linux-amd64.deb && sudo apt install ./l8s-linux-amd64.deb`; on Fedora, `sudo dnf install https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.2/l8s-linux-amd64.rpm`. For an Arm computer, use the `arm64` files. Both install `l8s`'s completions for bash, zsh, and fish, and `man l8s`.
 - **Homebrew,** on a Mac or Linux: `brew tap lemonade-sdk/lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `brew install lemonade-sdk/lemonnetes/l8s`, with its completions and `man l8s`.
 - **Scoop,** on Windows: `scoop bucket add lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `scoop install lemonnetes/l8s`.
 
@@ -52,10 +51,10 @@ Homebrew and Scoop update it with each release.
 The install shows a line for each stage, with a check mark once it's done, and the model's download as it goes, which can take several minutes. It's done when it prints its next steps:
 
 ```text
-✓ Installed K3s v1.37.2+k3s1   41s
+✓ Installed K3s v1.37.4+k3s1   41s
 ✓ Checked the cluster (2.3 GiB to download at most)   3.1s
 ✓ Installed the GPU's device plugin   6.0s
-✓ Installed Lemonnetes 0.1.0-alpha.1   3m12s
+✓ Installed Lemonnetes 0.1.0-alpha.2   3m12s
 ✓ Started Lemonade and the gateway   2.0s
 ✓ Engines ready   12s
 l8s: installed. Give alice a key, and say hello:
@@ -186,16 +185,16 @@ l8s chat --user bob --list
 
 It says the key reaches no model yet, since no engine serves `legal`.
 
-Give `legal` an engine. In a text editor, save this as `engines.yaml`, in the folder your terminal is in. Its two engines replace the default ones: Qwen3-4B-Instruct-2507-GGUF for `public`, and Qwen3-0.6B-GGUF for `legal`. `ctxSize` is how many tokens, pieces of words, one request may hold. On the CPU, an engine without one gets 4,096, so agents such as Claude Code need an engine declared with 16,384 or more ([Size engines](models.md#size-engines)):
+Give `legal` an engine. In a text editor, save this as `engines.yaml`, in the folder your terminal is in. Its two engines replace the default ones: Qwen3-0.6B-GGUF for `public`, and Qwen3-4B-Instruct-2507-GGUF, the larger model, for `legal`. `ctxSize` is how many tokens, pieces of words, one request may hold. On the CPU, an engine without one gets 4,096, so agents such as Claude Code need an engine declared with 16,384 or more ([Size engines](models.md#size-engines)):
 
 ```yaml
 engines:
   - name: chat
-    model: Qwen3-4B-Instruct-2507-GGUF
+    model: Qwen3-0.6B-GGUF
     tags: []
     ctxSize: 4096
   - name: legal
-    model: Qwen3-0.6B-GGUF
+    model: Qwen3-4B-Instruct-2507-GGUF
     tags: [legal]
     ctxSize: 4096
 ```
@@ -207,7 +206,7 @@ l8s install --values engines.yaml --allow-removal
 l8s status
 ```
 
-`l8s status` lists two engines, `lemonade-chat-…` with the tags `public`, and `lemonade-legal-…` with `legal`. Run `l8s chat --user bob --list` again, and bob's key reaches `Qwen3-0.6B-GGUF`. alice's key now reaches only Qwen3-4B-Instruct-2507-GGUF.
+`l8s status` lists two engines, `lemonade-chat-…` with the tags `public`, and `lemonade-legal-…` with `legal`. Run `l8s chat --user bob --list` again, and bob's key reaches `Qwen3-4B-Instruct-2507-GGUF`. alice's key now reaches only Qwen3-0.6B-GGUF.
 
 ## 6. Take a key back
 

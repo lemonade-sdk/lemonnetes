@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 782" width="840" height="782" role="img" aria-labelledby="t d">
   <title id="t">Lemonnetes's layers, and what you can swap</title>
-  <desc id="d">Six layers from the bottom up, with observability beside them. 1, hardware: AMD GPUs on Vulkan or ROCm; CPUs, x86-64, and arm64 for llama.cpp on one host; the NPU is planned. 2, Kubernetes: K3s, which l8s install sets up, swappable for any Kubernetes 1.36 or 1.37, such as kind, k0s, RKE2, kubeadm, minikube, or Rancher Desktop on Windows; AMD's device plugin, swappable for another plugin; DRA is planned. 3, engines: Lemonade, with llama.cpp, whisper.cpp, Kokoro, stable-diffusion.cpp, and vLLM, in the slim image or Lemonade's own; replica engines such as Plasm are coming. 4, Lemonnetes's own core, not swappable: the gateway, whose certificate you can swap, control, the custom resources, the l8s CLI, and the Helm chart. 5, optional tools over MCP: agentgateway, the code runner, whose sandboxes can use a VM runtime, the optional docs fetcher, and your own MCP servers. 6, apps and agents: any client with a key, and optional Open WebUI, Coder with any agent, and AMD's blueprints. 7, optional Prometheus and Perses, or your own Prometheus, read the gateway, Lemonade's engines, and each host.</desc>
+  <desc id="d">Lemonnetes's layers, from the bottom: hardware, with AMD GPUs and CPUs, and the NPU planned; Kubernetes, K3s or any Kubernetes 1.36 or later, with AMD's device plugin or another, and DRA planned; engines, Lemonade in its slim image or its own, with replica engines such as Plasm coming; the core, which isn't swappable: the gateway, control, the custom resources, the l8s CLI, and the Helm chart; optional tools over MCP; and apps and agents, any client with a key, and optional Open WebUI, Coder, and blueprints. Beside them, optional Prometheus and Perses, or your own Prometheus.</desc>
   <defs>
     <symbol id="sw" viewBox="0 0 16 16"><path d="M2 5.5 H13 M10 2.5 L13 5.5 L10 8.5 M14 10.5 H3 M6 7.5 L3 10.5 L6 13.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   </defs>
@@ -35,7 +35,7 @@
     <text x="332.25" y="153" font-size="12" font-weight="700" text-anchor="middle" fill="#8FD173">optional</text>
     <rect x="419.5" y="94" width="125.75" height="88" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
     <text x="431.5" y="115" font-size="14" font-weight="700">Coder</text>
-    <text x="431.5" y="132" fill="#A1ABB6">Claude Code</text>
+    <text x="431.5" y="132" fill="#A1ABB6">coding agents</text>
     <rect x="431.5" y="140" width="71" height="18" rx="9" fill="#1C2E16" stroke="#8FD173" stroke-width="1.2"/>
     <text x="467.0" y="153" font-size="12" font-weight="700" text-anchor="middle" fill="#8FD173">optional</text>
     <use href="#sw" x="431.5" y="166" width="14" height="14" color="#9BBBFF"/>
@@ -132,7 +132,7 @@
     <text x="162" y="617" fill="#A1ABB6">minikube; Rancher Desktop on</text>
     <text x="162" y="634" fill="#A1ABB6">Windows</text>
     <use href="#sw" x="162" y="642" width="14" height="14" color="#9BBBFF"/>
-    <text x="180" y="653" font-size="12.5" font-weight="700" fill="#9BBBFF">any Kubernetes 1.36 or 1.37</text>
+    <text x="180" y="653" font-size="12.5" font-weight="700" fill="#9BBBFF">any Kubernetes 1.36 or later</text>
     <rect x="422" y="562" width="148" height="102" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
     <text x="434" y="583" font-size="14" font-weight="700">AMD's device</text>
     <text x="434" y="600" fill="#A1ABB6">plugin: the GPU</text>

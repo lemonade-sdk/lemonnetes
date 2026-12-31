@@ -209,7 +209,7 @@ tools:
   # Shared tools at the gateway's /mcp; needs agent-sandbox v1.0.12: docs/playbooks/shared-tools.md.
   enabled: false
   agentgateway:
-    image: cr.agentgateway.dev/agentgateway:v1.8.1@sha256:d6298255637ec9712b02287d7eb097dc419dd2093b0946567714b51838b9b695
+    image: cr.agentgateway.dev/agentgateway:v1.9.0@sha256:0901adf21d6f3826ecefb63724e1501704815eb7e60fd09e9382200624f10673
     # A Secret whose key, key, is 64 hex characters, that seals session IDs, in place of the chart's.
     existingSecret: ""
     resources:
@@ -346,7 +346,9 @@ huggingFace:
   existingSecret: ""
 
 # CPU and memory for Lemonade's pod and the download Job, which requests 250m and 512Mi of what this leaves unset;
-# with a memory limit, also set settings.ctx_size.
+# with a memory limit, also set settings.ctx_size. On the CPU, its llama.cpp engines split its CPU limit, or else its
+# CPUs, so engines answering at once don't each take every CPU. The split is set when Lemonade starts: an engine added
+# later shares it until Lemonade's pod next restarts, which still gives no engine more than the pod's CPUs.
 resources: {}
 
 # Where Lemonade's pod and the download Job run; on K3s's local-path storage, set them at install.

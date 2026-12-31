@@ -396,6 +396,16 @@ pub fn log_to(log: Option<Log>, verbose: bool) {
     let mut console = lock(&CONSOLE);
     console.log = log;
     console.verbose = verbose;
+    console.stages = None;
+}
+
+/// Prints `short` on the terminal, or `full` with `--verbose`, and writes `full` to the log.
+pub fn brief(short: &str, full: &str) {
+    let mut console = lock(&CONSOLE);
+    if let Some(log) = console.log() {
+        log.line(full);
+    }
+    eprintln!("{}", if console.verbose { full } else { short });
 }
 
 /// A handle on the log, for a command's output while a stage line shows.
@@ -479,8 +489,8 @@ pub fn finish() {
     }
 }
 
-/// Ends the stage under way with a cross, and gives the log's last lines and its path, to show
-/// before the error, if the steps went to the log alone.
+/// Ends the stage under way with a cross, and gives what to show before the error: the log's
+/// last lines and its path, if the steps went to the log alone, else its path.
 pub fn failed() -> Option<String> {
     let mut console = lock(&CONSOLE);
     let shown = console.stages.as_ref().is_some_and(Stages::under_way);
@@ -488,7 +498,12 @@ pub fn failed() -> Option<String> {
         stages.fail();
     }
     let log = console.log.as_ref()?;
-    (shown && !console.verbose).then(|| failure(log))
+    // The terminal showed the steps as they ran, or no stage hid them, so the path alone is news.
+    Some(if shown && !console.verbose {
+        failure(log)
+    } else {
+        format!("l8s: the whole log: {}", log.path().display())
+    })
 }
 
 /// The last lines of `log`, and where it is.
@@ -617,18 +632,37 @@ mod tests {
         let waiting = crate::progress::Waiting::start("waiting for the test");
         waiting.update("the test still runs");
         waiting.done("the test ended");
+        // A command with a log of its own, as rdctl start has.
+        let mut own = crate::plan::Run::new(["sh", "-c", "echo in-its-own-log; exit 3"]);
+        own.log = Some(dir.join("own.log"));
+        let own = own.run(None);
+        // With --verbose, a failure still says where the log is, though its lines showed as they ran.
+        let reported = failed();
+        // Off --verbose, a stage line shows, and a wait's reasons each reach the log, however soon
+        // one follows another.
+        lock(&CONSOLE).verbose = false;
+        begin(Stage::new("Testing", "Tested"));
+        let staged = crate::progress::Waiting::start("waiting for the staged test");
+        staged.update("a first reason");
+        staged.update("a second reason, at once");
+        finish();
         log_to(None, false);
         let logged = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         ran.unwrap();
+        assert!(own.is_err());
         for said in [
             "to-stdout",
             "to-stderr",
             "waiting for the test: the test still runs",
             "the test ended, after ",
+            "in-its-own-log",
+            "waiting for the staged test: a first reason",
+            "waiting for the staged test: a second reason, at once",
         ] {
             assert!(logged.contains(said), "{said} not in {logged}");
         }
+        assert_eq!(reported, Some(format!("l8s: the whole log: {}", path.display())));
     }
 
     #[test]

@@ -301,7 +301,7 @@ engines:
    kubectl label namespace lemonade pod-security.kubernetes.io/enforce=restricted
    kubectl -n lemonade create secret generic l8s-registry-tls --from-file=tls.crt --from-file=tls.key --from-file=ca.crt
    rm tls.key
-   helm install lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --namespace lemonade -f hosts.yaml --timeout 30m
+   helm install lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.2 --namespace lemonade -f hosts.yaml --timeout 30m
    ```
 
 ## On a shared machine, hang rather than reboot on a kernel panic
@@ -374,7 +374,7 @@ Upgrade with `l8s` or the Helm CLI, since the chart reads hosts, passwords, and 
 **First, apply the new version's custom resource definitions.** The chart refuses to upgrade until you do:
 
 ```bash
-helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 | kubectl apply --server-side --force-conflicts --field-manager=helm -f -
+helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.2 | kubectl apply --server-side --force-conflicts --field-manager=helm -f -
 ```
 
 **Then upgrade.** The chart refuses two upgrades whose Jobs would run before their passwords exist: one that builds for ROCm from a release before the ROCm build Jobs' own registry password, and one with hosts from a release before the download Job's own registry password. Uninstall such a release with `helm -n lemonade uninstall lemonade`, which keeps the custom resource definitions and both volumes, then install as above.
