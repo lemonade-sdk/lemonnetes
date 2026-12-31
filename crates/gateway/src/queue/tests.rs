@@ -851,3 +851,30 @@ async fn a_leased_request_already_waiting_when_its_engine_fails_waits_for_it_not
     assert_eq!(slot.unwrap().expect("a is back").engine(), "a");
     assert_eq!(queue.leases(), BTreeMap::from([("a".to_owned(), 1)]));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_request_rejoining_with_its_aged_turn_takes_an_idle_lease_its_class_alone_couldn_t() {
+    let queue = Queue::new(Limits {
+        slots: 1,
+        kept: 0,
+        waiting: 1,
+        aging: AGING,
+        lease: LEASE * 10,
+    });
+    drop(agent(&queue, "alice", &["a"]).try_slot().unwrap());
+    let background = |session: &str, engine: &str, turn: Option<Turn>| {
+        let claim = Claim {
+            session: session.to_owned(),
+            ..claim(Background)
+        };
+        queue.join(&claim, on(&[engine]), turn, false, None)
+    };
+    let carol = background("carol", "b", None).expect("b has room");
+    let turn = carol.turn();
+    tokio::time::advance(AGING * 2).await;
+    let _bob = background("bob", "a", None).expect("a has a place for one background request");
+    // b went, so carol joins a again at her turn, two classes better by now than background.
+    drop(carol);
+    let mut again = background("carol", "a", Some(turn)).expect("an aged request takes alice's idle lease");
+    assert_eq!(again.try_slot().expect("at once").engine(), "a");
+}

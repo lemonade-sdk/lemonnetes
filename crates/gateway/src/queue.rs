@@ -556,8 +556,12 @@ impl Queue {
                     .is_some_and(|first| room(&state, first) && !state.suspect(first, now))
         };
         let others = if stays { engines.split_off(1) } else { Vec::new() };
+        // A request joining again at its turn ranks as it has aged, as a grant ranks it.
+        let aging = state.limits.aging.as_millis().max(1);
+        let aged = turn.map_or(0, |turn| now.saturating_duration_since(turn.since).as_millis() / aging);
+        let rank = (class as u32).saturating_sub(u32::try_from(aged).unwrap_or(u32::MAX));
         let home = state
-            .open(&engines, claim, class as u32, now)
+            .open(&engines, claim, rank, now)
             .map(|(engine, _)| engine)
             .or_else(|| {
                 engines
