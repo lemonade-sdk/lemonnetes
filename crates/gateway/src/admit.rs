@@ -163,8 +163,8 @@ pub(crate) struct Moved {
     pub(crate) turn: Turn,
     /// The engine, which it doesn't go back to.
     pub(crate) from: String,
-    /// Its slot there, held until the request joins again, so none that joined later goes first; a
-    /// replica's exchange gave its own back.
+    /// Its slot there, held until the request joins again, so none that joined later goes first; none
+    /// where a replica's exchange keeps it, as past the headers timeout.
     pub(crate) slot: Option<Slot>,
 }
 

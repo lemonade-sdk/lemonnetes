@@ -226,7 +226,7 @@ impl Gateway {
             if opened.candidates.is_empty() || self.control.requeue_request(&key, guard.request).is_err() {
                 return Err(refusal);
             }
-            // A replica's slot is its exchange's, which gave it back as the replica failed.
+            // Held until the request joins again, a replica's too, which its exchange gave back with the failure.
             let moved = Moved {
                 turn,
                 from: engine.deployment,
@@ -393,10 +393,11 @@ impl Gateway {
         Ok(out)
     }
 
-    /// The engine's answer to `upstream`, and for a Lemonade engine, its `slot` back; or why there's
-    /// none. A replica, such as Plasm's front, can't tell that its client left and goes on with an
-    /// answer no one reads, so its exchange runs in a task of its own, which holds the slot until
-    /// the answer ends, read or not, or the replica fails before it answers.
+    /// The engine's answer to `upstream`, and its `slot` back for a Lemonade engine, or for a replica
+    /// that failed before it answered, so the gateway passes it over before the slot goes; or why
+    /// there's none. A replica, such as Plasm's front, can't tell that its client left and goes on
+    /// with an answer no one reads, so its exchange runs in a task of its own, which holds the slot
+    /// until the answer ends, read or not.
     async fn exchanged(
         &self,
         engine: &Candidate,
@@ -416,7 +417,7 @@ impl Gateway {
         let (told, answer) = tokio::sync::oneshot::channel();
         let (headers, idle) = (self.config.headers_timeout, self.config.idle_timeout);
         tokio::spawn(async move {
-            let _slot = slot;
+            let mut slot = Some(slot);
             let mut told = Some(told);
             let mut asked = std::pin::pin!(asked);
             // A stream whose client left before its headers ends here: closing its connection cancels
@@ -450,9 +451,10 @@ impl Gateway {
             };
             let (parts, mut incoming) = match response {
                 Ok(response) => response.into_parts(),
+                // Its slot goes back with the failure, so the gateway passes the replica over first.
                 Err(error) => {
                     if let Some(told) = told.take() {
-                        drop(told.send(Err(Some(error))));
+                        drop(told.send(Err(Some((error, slot.take())))));
                     }
                     return;
                 }
@@ -498,12 +500,12 @@ impl Gateway {
         });
         // The task says whether the headers timeout ended it, so the refusal never depends on
         // which of two clocks fired first.
-        let response = match answer.await {
-            Ok(Ok(response)) => Ok(response),
-            Ok(Err(None)) => Err(Unanswered::Late),
-            Ok(Err(Some(_))) | Err(_) => Err(Unanswered::Failed),
-        };
-        (response, None)
+        match answer.await {
+            Ok(Ok(response)) => (Ok(response), None),
+            Ok(Err(None)) => (Err(Unanswered::Late), None),
+            Ok(Err(Some((_, slot)))) => (Err(Unanswered::Failed), slot),
+            Err(_) => (Err(Unanswered::Failed), None),
+        }
     }
 }
 

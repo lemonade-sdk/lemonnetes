@@ -988,6 +988,34 @@ async fn a_replica_that_fails_before_it_answers_passes_its_request_on_and_is_pas
 }
 
 #[tokio::test]
+async fn a_replica_that_fails_before_it_answers_is_passed_over_before_its_slot_goes_to_a_waiting_request() {
+    let (world, engines) = replicas();
+    let gateway = world.gateway(config());
+    // Each replica's one slot taken, then a request waiting for either.
+    let (first, failing, on) = on_one_of_two(&gateway, &engines, KEY).await;
+    let other = tokio::spawn(gateway.clone().handle(post(CHATS, KEY, CHAT)));
+    let busy = engines[1 - on].take().await;
+    let waiting = tokio::spawn(gateway.clone().handle(post(CHATS, OTHER_KEY, CHAT)));
+    waits_at(&gateway, ["engine-finance", "engine-finance-1"][on]).await;
+    drop(failing);
+    // The failed replica gets neither the moved request nor the waiting one.
+    let again = tokio::time::timeout(Duration::from_secs(1), engines[on].take()).await;
+    assert!(again.is_err(), "a request went to the replica that just failed");
+    answered(other, busy).await;
+    let next = engines[1 - on].take().await;
+    let then = engines[1 - on].take();
+    answered_either(first, waiting, next, then).await;
+}
+
+/// `a` and `b` each answered, by the two requests the engine takes next.
+async fn answered_either(a: Call, b: Call, first: Sent, then: impl std::future::Future<Output = Sent>) {
+    first.json(r#"{"model": "x", "choices": []}"#).await;
+    then.await.json(r#"{"model": "x", "choices": []}"#).await;
+    assert_eq!(a.await.unwrap().unwrap().status(), StatusCode::OK);
+    assert_eq!(b.await.unwrap().unwrap().status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn a_replica_that_fails_after_its_answer_began_isnt_sent_the_request_again() {
     let began = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\n";
     let (world, engines) = replicas();
