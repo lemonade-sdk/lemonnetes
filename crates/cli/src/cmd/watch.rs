@@ -195,7 +195,7 @@ impl Row {
         let (_, outcome) = self.ended.as_ref()?;
         let took = self
             .took()
-            .map_or_else(String::new, |took| format!(" in {}", live::wait(took)));
+            .map_or_else(String::new, |took| format!(" in {}", live::timing(took)));
         Some(match outcome {
             Outcome::Completed => format!("completed{took}"),
             Outcome::Withheld(reason) => format!("answer withheld: {}", words(reason)),
@@ -1290,7 +1290,7 @@ mod tests {
         assert_eq!(
             ended,
             [
-                "03:47:23  alice  finance  interactive  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  failed in 1.4s"
+                "03:47:23  alice  finance  interactive  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  failed in 1.44s"
             ]
         );
     }
@@ -1315,7 +1315,7 @@ mod tests {
         assert_eq!(
             ended,
             [
-                "03:47:20  alice  finance  interactive  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  completed in 0.1s"
+                "03:47:20  alice  finance  interactive  Qwen3-0.6B -> lemonade-finance-5304c89c@l8s-watch-control-plane  completed in 93ms"
             ]
         );
         assert_eq!(trace.rows().count(), KEPT);

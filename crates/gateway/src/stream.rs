@@ -167,11 +167,13 @@ where
 {
     let media = media(response.headers());
     let whole = media.starts_with("application/json");
-    let streamed = media.starts_with("text/event-stream") && response.status().is_success();
+    let streamed = media.starts_with("text/event-stream");
+    // A failure's stream may end without an event, and goes to its client unless the engine is lost.
+    let failed = !response.status().is_success();
     if !whole && !streamed {
         return Some(response.map(Begun::from));
     }
-    let pings = streamed && route == Route::Messages;
+    let pings = streamed && !failed && route == Route::Messages;
     let within = if pings { PING_EVERY } else { silence };
     let (parts, mut rest) = response.into_parts();
     let mut until = Instant::now() + within;
@@ -184,7 +186,7 @@ where
     } {
         match tokio::time::timeout_at(until, rest.frame()).await {
             Ok(Some(Ok(frame))) => read.extend_from_slice(&frame.into_data().unwrap_or_default()),
-            Ok(None) if whole => break,
+            Ok(None) if whole || failed => break,
             Err(_) if streamed && (pings || !read.is_empty()) => break,
             _ => return None,
         }

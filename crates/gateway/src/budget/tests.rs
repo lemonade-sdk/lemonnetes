@@ -316,7 +316,7 @@ async fn a_labels_waiting_requests_hold_their_own_share_whatever_another_label_h
     let full = refusal(called(&gateway, post(COMPLETIONS, "l8s-d", CHAT)).await);
     assert_eq!(
         full["error"]["message"],
-        "too many requests are queued for this label's engines; try again shortly"
+        "too many requests are queued for this label's engines"
     );
     let waited = refusal(called(&gateway, post(COMPLETIONS, "l8s-b", CHAT)).await);
     assert_eq!(waited["error"]["code"], "engine_busy");

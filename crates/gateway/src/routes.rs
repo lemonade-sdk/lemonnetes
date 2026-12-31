@@ -146,9 +146,15 @@ fn refused(refusal: &Refusal, anthropic: bool, trace_id: TraceId) -> Response<Bo
             _ => "invalid_request_error",
         };
         let message = format!("{}: {}", refusal.code, refusal.message);
+        let mut error = json!({"type": kind, "message": message});
+        if let Some(hint) = refusal.hint
+            && let Some(error) = error.as_object_mut()
+        {
+            error.insert("hint".to_owned(), json!(hint));
+        }
         json!({
             "type": "error",
-            "error": {"type": kind, "message": message},
+            "error": error,
             "request_id": trace_id.to_string(),
         })
     } else {
@@ -159,7 +165,13 @@ fn refused(refusal: &Refusal, anthropic: bool, trace_id: TraceId) -> Response<Bo
             status if status.is_server_error() => "server_error",
             _ => "invalid_request_error",
         };
-        json!({"error": {"message": refusal.message, "type": kind, "param": refusal.param, "code": refusal.code}})
+        let mut error = json!({"message": refusal.message, "type": kind, "param": refusal.param, "code": refusal.code});
+        if let Some(hint) = refusal.hint
+            && let Some(error) = error.as_object_mut()
+        {
+            error.insert("hint".to_owned(), json!(hint));
+        }
+        json!({"error": error})
     };
     let mut response = full(refusal.status, "application/json", body.to_string());
     if let Some(seconds) = refusal.retry_after() {
@@ -343,8 +355,9 @@ impl Gateway {
                 Refusal::new(
                     StatusCode::NOT_FOUND,
                     "model_not_found",
-                    "no model of that name serves this key: use one that /v1/models lists",
+                    "no model of that name serves this key",
                 )
+                .hint("use one that /v1/models lists")
             })?,
         };
         Ok(full(StatusCode::OK, "application/json", body.to_string()))

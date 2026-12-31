@@ -523,7 +523,7 @@ async fn a_request_waits_for_a_slot_as_long_as_the_slot_wait_and_no_longer_and_i
             let body = refused.into_body().collect().await.unwrap().to_bytes();
             assert_eq!(
                 serde_json::from_slice::<Value>(&body).unwrap()["error"]["message"],
-                "the engine serving Qwen3-0.6B at this key's label stayed full: this request waited 1 s for one of its 1 slots; try again shortly"
+                "the engine serving Qwen3-0.6B at this key's label stayed full: this request waited 1 s for one of its 1 slots"
             );
         } else {
             tokio::time::sleep(wait / 2).await;

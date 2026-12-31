@@ -430,8 +430,9 @@ pub(crate) fn within_responses_shapes<'a>(
             return Err(Refusal::new(
                 StatusCode::BAD_REQUEST,
                 "invalid_body",
-                "extra_params' tools replace the request's, so a namespace among the request's tools would go unserved: send it without extra_params' tools",
-            ));
+                "extra_params' tools replace the request's, so a namespace among the request's tools would go unserved",
+            )
+            .hint("send it without extra_params' tools"));
         }
         Some((tools, namespaced)) => {
             set.push(("tools", Some(tools)));
