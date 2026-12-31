@@ -476,7 +476,7 @@ tests:
               done < /etc/lemonade/engines.txt
             fi
             if [ "$engines" -gt 0 ]; then
-              cpus=$(awk '$1 != "max" { print int($1 / $2) }' /sys/fs/cgroup/cpu.max 2>/dev/null)
+              cpus=$(awk '$1 != "max" { print int($1 / $2) }' /sys/fs/cgroup/cpu.max 2>/dev/null || true)
               [ -n "$cpus" ] || cpus=$(nproc)
               export LLAMA_ARG_THREADS=$(( cpus / engines > 1 ? cpus / engines : 1 ))
             fi
