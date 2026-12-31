@@ -53,4 +53,6 @@ annotations:
     - kind: fixed
       description: "l8s watch's compact screen pads no row for a class it doesn't have, so a refusal's reason stays whole"
     - kind: changed
+      description: "The Quickstart's legal engine runs Qwen3-4B-Instruct-2507-GGUF, and its public engine Qwen3-0.6B-GGUF, the same two models with the same memory"
+    - kind: changed
       description: "Known issue: Lemonade's server can't load a vLLM model offline when its config.json names no quant_method (lemonade-sdk/lemonade#4034), which lemonade-sdk/lemonade#4035 fixes"

@@ -180,16 +180,16 @@ l8s chat --user bob --list
 
 It says the key reaches no model yet, since no engine serves `legal`.
 
-Give `legal` an engine. In a text editor, save this as `engines.yaml`, in the folder your terminal is in. Its two engines replace the default ones: Qwen3-4B-Instruct-2507-GGUF for `public`, and Qwen3-0.6B-GGUF for `legal`. `ctxSize` is how many tokens, pieces of words, one request may hold. On the CPU, an engine without one gets 4,096, so agents such as Claude Code need an engine declared with 16,384 or more ([Size engines](models.md#size-engines)):
+Give `legal` an engine. In a text editor, save this as `engines.yaml`, in the folder your terminal is in. Its two engines replace the default ones: Qwen3-0.6B-GGUF for `public`, and Qwen3-4B-Instruct-2507-GGUF, the larger model, for `legal`. `ctxSize` is how many tokens, pieces of words, one request may hold. On the CPU, an engine without one gets 4,096, so agents such as Claude Code need an engine declared with 16,384 or more ([Size engines](models.md#size-engines)):
 
 ```yaml
 engines:
   - name: chat
-    model: Qwen3-4B-Instruct-2507-GGUF
+    model: Qwen3-0.6B-GGUF
     tags: []
     ctxSize: 4096
   - name: legal
-    model: Qwen3-0.6B-GGUF
+    model: Qwen3-4B-Instruct-2507-GGUF
     tags: [legal]
     ctxSize: 4096
 ```
@@ -201,7 +201,7 @@ l8s install --values engines.yaml --allow-removal
 l8s status
 ```
 
-`l8s status` lists two engines, `lemonade-chat-…` with the tags `public`, and `lemonade-legal-…` with `legal`. Run `l8s chat --user bob --list` again, and bob's key reaches `Qwen3-0.6B-GGUF`. alice's key now reaches only Qwen3-4B-Instruct-2507-GGUF.
+`l8s status` lists two engines, `lemonade-chat-…` with the tags `public`, and `lemonade-legal-…` with `legal`. Run `l8s chat --user bob --list` again, and bob's key reaches `Qwen3-4B-Instruct-2507-GGUF`. alice's key now reaches only Qwen3-0.6B-GGUF.
 
 ## 6. Take a key back
 
