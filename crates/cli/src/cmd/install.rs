@@ -503,6 +503,15 @@ impl DevicePluginKind {
         }
     }
 
+    /// Whether a Node's `resource` is this plugin's: AMD's names a GPU by product after its own, as
+    /// amd.com/gpu-pro-w7900, and the NPU's is its name alone.
+    fn offered_as(self, resource: &str) -> bool {
+        match self {
+            Self::Gpu => resource.starts_with(self.resource()),
+            Self::Npu => resource == self.resource(),
+        }
+    }
+
     /// What runs this plugin, by `found`, where l8s leaves it as it is, or none, where l8s installs its own;
     /// `revisions`, those of its Helm release in kube-system, or why l8s couldn't list them. Refuses that
     /// release when l8s didn't install it, or when l8s can't read it and finds no plugin otherwise.
@@ -588,7 +597,7 @@ impl DevicePluginKind {
                         node.status
                             .iter()
                             .flat_map(|status| status.allocatable.iter().flatten())
-                            .any(|(resource, quantity)| resource.starts_with(self.resource()) && quantity.0 != "0")
+                            .any(|(resource, quantity)| self.offered_as(resource) && quantity.0 != "0")
                     })
                     .map(|node| format!("Node {}", node.metadata.name.as_deref().unwrap_or_default()))
             })
@@ -4189,6 +4198,14 @@ mod tests {
         .unwrap();
         assert_eq!(
             DevicePluginKind::Npu.runs(std::slice::from_ref(&gpu), &[], Ok(&[])),
+            Ok(None)
+        );
+        // Nor is another resource whose name begins as the NPU's.
+        let other: Node = serde_json::from_value(json!({"metadata": {"name": "host-3"},
+            "status": {"allocatable": {"devic.es/npu-sim": "1"}}}))
+        .unwrap();
+        assert_eq!(
+            DevicePluginKind::Npu.runs(std::slice::from_ref(&other), &[], Ok(&[])),
             Ok(None)
         );
     }
