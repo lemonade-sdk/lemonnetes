@@ -36,6 +36,22 @@ env:
   GIT_HTTP_LOW_SPEED_TIME: "20"
 
 jobs:
+  secrets:
+    name: No secret in the repository, by Trivy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Trivy's secret scan, without the CLI tests' fixture key
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
+            fs --quiet --scanners secret --exit-code 1 --skip-files /repo/crates/cli/tests/fixtures/gateway.key /repo
+
   images:
     name: The chart's images
     runs-on: ubuntu-24.04
@@ -157,7 +173,8 @@ jobs:
         run: |
           source .github/scripts/annotate-failures.sh 'HIGH and CRITICAL vulnerabilities with a fix, by Trivy'
           docker run --rm -v "$RUNNER_TEMP:/out" "$(grep -om1 'docker.io/aquasec/trivy:[^ ]*' .github/pins/Dockerfile)" \
-            image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format sarif --output /out/trivy.sarif "$IMAGE"
+            image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --format sarif --output /out/trivy-all.sarif "$IMAGE"
+          python3 .github/scripts/sarif-without-kernel.py "$RUNNER_TEMP/trivy-all.sarif" "$RUNNER_TEMP/trivy.sarif"
 
       - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:

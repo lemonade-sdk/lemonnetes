@@ -140,21 +140,24 @@ impl ServerHandler for Runner {
     }
 }
 
-fn setting(name: &str) -> Result<String, String> {
-    std::env::var(name).map_err(|_| format!("{name} is unset"))
+fn setting<T>(name: &str) -> Result<T, String>
+where
+    T: std::str::FromStr,
+    T::Err: std::fmt::Display,
+{
+    match std::env::var(name) {
+        Ok(text) if !text.is_empty() => text.parse().map_err(|e| format!("{name}: {e}")),
+        _ => Err(format!("{name} is unset")),
+    }
 }
 
 async fn run() -> Result<(), String> {
-    let namespace = setting("L8S_SANDBOX_NAMESPACE")?;
-    let pool = setting("L8S_SANDBOX_POOL")?;
-    let hosts = setting("L8S_RUNNER_HOSTS")?;
-    let limit: u64 = setting("L8S_RUN_SECONDS")?
-        .parse()
-        .map_err(|e| format!("L8S_RUN_SECONDS: {e}"))?;
-    let runs: usize = setting("L8S_RUNS")?.parse().map_err(|e| format!("L8S_RUNS: {e}"))?;
-    let cluster_dns: IpAddr = setting("L8S_CLUSTER_DNS")?
-        .parse()
-        .map_err(|e| format!("L8S_CLUSTER_DNS: {e}"))?;
+    let namespace: String = setting("L8S_SANDBOX_NAMESPACE")?;
+    let pool: String = setting("L8S_SANDBOX_POOL")?;
+    let hosts: String = setting("L8S_RUNNER_HOSTS")?;
+    let limit: u64 = setting("L8S_RUN_SECONDS")?;
+    let runs: usize = setting("L8S_RUNS")?;
+    let cluster_dns: IpAddr = setting("L8S_CLUSTER_DNS")?;
     let client = kube::Client::try_default().await.map_err(|e| e.to_string())?;
     let limit = Duration::from_secs(limit);
     let stopping = CancellationToken::new();

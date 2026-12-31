@@ -11,96 +11,28 @@ sources:
 keywords: [lemonade, llm, inference, llama.cpp, gpu, amd, gateway]
 dependencies:
   - name: zot
-    version: 0.1.136
+    version: 0.2.3
     repository: https://zotregistry.dev/helm-charts
     condition: zot.enabled
 annotations:
   artifacthub.io/license: Apache-2.0
   artifacthub.io/prerelease: "true"
   artifacthub.io/changes: |
-    - kind: added
-      description: l8s node token and l8s join, which join a host to the cluster with one command
-    - kind: added
-      description: l8s connect, which connects a namespace's apps to the gateway with a key in a Secret, and l8s key rotate
-    - kind: added
-      description: Where models fit and why requests wait, in l8s status and the gateway, and the problems l8s status recognizes, each with its fix
-    - kind: added
-      description: l8s uninstall, which removes Lemonnetes and the K3s l8s install installed, and sets back the kernel settings l8s changed
-    - kind: added
-      description: The CLI as .deb and .rpm packages, and from Homebrew and Scoop, with its completions and manual page; the custom resource definitions as a chart of their own; and l8s install --cpu on Arm Linux hosts
-    - kind: changed
-      description: "Breaking: Lemonade's pods run Lemonnetes's slim image by default, for amd64 and arm64, except a pod with a vLLM engine; slim: false keeps Lemonade's own image"
-    - kind: changed
-      description: "Breaking: a vLLM model names its Hugging Face revision and the SHA-256 of every file in its snapshot, or the chart refuses it"
-    - kind: changed
-      description: "Breaking: the catalog follows Lemonade's own model list and names"
-    - kind: changed
-      description: Engines sized to the GPU, and started as their model cards say
-    - kind: changed
-      description: "Breaking: Lemonnetes's own networks in 198.18.0.0/15, for new clusters"
     - kind: security
-      description: "Breaking: l8s install and l8s join have each amdgpu GPU that can run one process at a time and clear its local memory between processes, and Lemonade starts engines of more than one label on a host only where every GPU does"
+      description: "Breaking: without cert-manager, a CA the chart makes signs the gateway's certificate, and no Secret keeps its key, so Python apps on Windows trust it. The upgrade replaces the certificate once: run each l8s connect again as you first ran it and restart that namespace's pods, the new CA in agents' l8s-ca ConfigMap with the workspaces restarted, and l8s env again for apps outside the cluster"
     - kind: security
-      description: Coder workspaces in their own user namespace
-    - kind: added
-      description: AMD's solution blueprints, twelve AI apps that call your models through the gateway, each with a playbook, eleven of which CI runs
-    - kind: added
-      description: l8s watch, which shows each request through the gateway live, with each engine's busy slots and speed
-    - kind: changed
-      description: "Breaking: l8s key create saves the key for l8s env and prints its path; --print prints the key once and saves nothing"
+      description: "Breaking: the chart refuses llama-server's --cache-reuse in a model's arguments and in settings, beside the other cache flags"
     - kind: fixed
-      description: "Breaking: a Model's top_k above 2147483647 is refused at apply, where before control stopped reading every Model and the gateway refused everyone"
+      description: "l8s install --cpu leaves the host's GPUs and their isolation rule as they are, where it set amdgpu's enforce_isolation"
     - kind: fixed
-      description: A CPU-only Lemonade pod starts on an amdgpu host with several labels' engines, where it crash-looped
-    - kind: changed
-      description: Every pod carries Kubernetes's recommended part-of and managed-by labels, so this upgrade restarts each pod once
-    - kind: changed
-      description: "Breaking: Kubernetes 1.36 or later, where v0.1.0-alpha took 1.35"
-    - kind: changed
-      description: "Breaking: Helm 3.17.0 or later, which pulls charts by digest"
-    - kind: changed
-      description: "Breaking: l8s install sets up again only a K3s it created, and refuses a registries.yaml it didn't write; --remove-k3s, --restart-k3s, --quiet, --server-kind, --device-group, and --time-server go"
-    - kind: changed
-      description: "Breaking: a plain helm upgrade --reuse-values from an earlier release is refused, naming the missing value; upgrade with --reset-then-reuse-values, as l8s does"
-    - kind: changed
-      description: "Breaking: values the custom resources would refuse are refused at render: negative quantities, integers past their maximums, tags that don't fit a node label, and a hostKinds kind without its backend"
-    - kind: changed
-      description: "Breaking: --cache-idle-slots is refused for every declared model"
-    - kind: changed
-      description: "Breaking: the gateway drops its l8s_gateway_tokens_total metric, for Lemonade's own token counters, and its L8s-Cold-Start header"
-    - kind: changed
-      description: "Breaking: the gateway's errors follow OpenAI's and Anthropic's: a busy engine is 503 (was 429), an engine timeout 504 (was 502), OpenAI's error types, WWW-Authenticate on a 401, and x-request-id on every answer"
-    - kind: changed
-      description: "Breaking: every gateway setting is required, L8S_POD_NAME among them, which the chart sets: run the gateway image with its own release's chart"
-    - kind: added
-      description: A code label on l8s_gateway_requests_total, and the L8sRequestsFailing alert
-    - kind: security
-      description: "Breaking: the gateway's /mcp refuses a request with an Origin header"
-    - kind: changed
-      description: "Breaking: Kubernetes refuses a PerLabel Tool without internet, and a ModelDeployment without engineServiceName, at apply, where control left them unserved; Ready's reason NotAdmitted is now NotAccepted, and a Tool has no Accepted condition"
-    - kind: changed
-      description: "Breaking: the custom resources' fields follow Kubernetes's API conventions: delete every Session and Tool before upgrading, and issue new keys; l8s install refuses until they're gone"
+      description: "On Windows, l8s install's refusal of Rancher Desktop's settings names rdctl start, which works whether Rancher Desktop runs or not, and it asks for a new PowerShell when rdctl isn't on PATH"
     - kind: fixed
-      description: With the gateway off, Lemonade's NetworkPolicy admits helm test's pod
+      description: "l8s models add names a missing cluster before it fetches Helm, and its help no longer says Lemonade stops"
     - kind: fixed
-      description: l8s user add clears a person to public only, where lowering a clearance to none failed
-    - kind: added
-      description: "People before agents: each key has a class, interactive, completion, agent, or background, set with l8s key create --class; a request may ask for a later one with the l8s-class header; the gateway serves earlier classes first, on whichever engine frees a slot, and the audit log and l8s watch show each request's class. Thanks to Joe (jgmelber)"
+      description: "l8s chat --list says when the key reaches no model"
     - kind: fixed
-      description: zot frees a removed model's files a revision after its removal, once the previous revision recorded them, l8s status no longer reports an evicted pod that a newer one replaced, and removing a blueprint removes its image
-    - kind: changed
-      description: "Breaking: a change to a chart Tool's server, capabilities, approvedFor, or isolation replaces the Tool: l8s install deletes it first, and with Helm alone the chart refuses until you delete it; a rollback Helm can't finish over such a Tool, l8s finishes"
+      description: "demo.sh issues the workspace's key at the agent class, so people's requests go first"
     - kind: fixed
-      description: A vLLM engine's pod sets HF_HUB_OFFLINE and puts Triton's and vLLM's caches on its writable /tmp, so vLLM models load offline once Lemonade ships lemonade-sdk/lemonade#4035
-    - kind: changed
-      description: Lemonade's server v2026.52.0
-    - kind: fixed
-      description: Control takes back a memory resize the kubelet defers, which kept every new pod off the node, and reports the engines WaitingForMemory; it asks again every 30 s
-    - kind: added
-      description: Codex as the agents workspace's default agent, locked to the gateway, with the gateway's shared tools over /mcp; the gateway serves a Responses request's tool namespaces
-    - kind: fixed
-      description: A vLLM model downloads and registers where the download Job or the import sees no GPU, where Lemonade refused it and the install crash-looped
-    - kind: changed
-      description: "Breaking: the chart refuses a tag named public in an engine's tags or an approvedFor, and l8s in --clearance and --label: public is the empty label, tags: [], and an engine tagged public refused every key without tags"
+      description: "Clearer refusals for --expires without a unit, kernel.yama.ptrace_scope, and a host's clock"
     - kind: changed
       description: "Known issue: Lemonade's server can't load a vLLM model offline when its config.json names no quant_method (lemonade-sdk/lemonade#4034), which lemonade-sdk/lemonade#4035 fixes"

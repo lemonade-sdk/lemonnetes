@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use control::crd::{Class, Thinking};
+use control::crd::{Class, ModelDeployment, Thinking};
 use control::policy::Denial;
 use control::{KeyHash, Name};
 use http::header::{AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER, SET_COOKIE};
@@ -693,6 +693,227 @@ fn a_streamed_answer_that_errs_or_ends_short_reaches_its_client_as_sent_and_ends
         .map(|(.., kind)| (json!("request_failed"), json!(kind)))
         .collect();
     assert_eq!(ended, expected, "{log}");
+}
+
+/// A chat through `gateway`, as the engine that took it first got it, with that engine's index.
+async fn on_one_of_two(gateway: &Arc<Gateway>, engines: &[Engine], key: &str) -> (Call, Sent, usize) {
+    let call = tokio::spawn(gateway.clone().handle(post(CHATS, key, CHAT)));
+    let (sent, on) = tokio::select! {
+        sent = engines[0].take() => (sent, 0),
+        sent = engines[1].take() => (sent, 1),
+    };
+    (call, sent, on)
+}
+
+async fn answered(call: Call, sent: Sent) {
+    sent.json(r#"{"model": "x", "choices": []}"#).await;
+    assert_eq!(call.await.unwrap().unwrap().status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_request_whose_engine_dies_before_it_answers_goes_to_another_once() {
+    let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n";
+    for (begins, second_dies) in [
+        (String::new(), false),
+        (head.to_owned(), false),
+        (format!("{head}: ping\n\n: ping\n\n"), false),
+        (String::new(), true),
+    ] {
+        let (world, engines) = World::hosts(2);
+        let gateway = world.gateway(Config {
+            engine_parallel: 1,
+            ..config()
+        });
+        let (call, mut first, on) = on_one_of_two(&gateway, &engines, KEY).await;
+        first.socket.write_all(begins.as_bytes()).await.unwrap();
+        drop(first);
+        let other = &engines[1 - on];
+        let second = other.take().await;
+        let named = second.text.contains(r#""model":"user.engine-finance"#);
+        assert!(named, "{}", second.text);
+        if second_dies {
+            drop(second);
+            let response = call.await.unwrap().unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+            assert_eq!(refusal_code(response).await, "engine_unreachable");
+        } else {
+            answered(call, second).await;
+            // The next goes past the failed engine, though it's as idle as the other.
+            let (next, sent, took) = on_one_of_two(&gateway, &engines, OTHER_KEY).await;
+            assert_eq!(took, 1 - on, "it went to the failed engine");
+            answered(next, sent).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_moved_request_waits_for_another_engine_past_the_time_its_own_is_passed_over() {
+    let (world, engines) = World::hosts(2);
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let (call, first, on) = on_one_of_two(&gateway, &engines, KEY).await;
+    let other = vec![["engine-finance-1", "engine-finance"][on].to_owned()];
+    let ticket = gateway.queue.join(Class::Interactive, other, None, false, None);
+    let busy = ticket.unwrap().try_slot().unwrap();
+    drop(first);
+    // Its engine is offered again after 2 s, and it stays where it is.
+    let back = tokio::time::timeout(Duration::from_secs(3), engines[on].take()).await;
+    assert!(back.is_err(), "it went back to the engine that failed it");
+    drop(busy);
+    answered(call, engines[1 - on].take().await).await;
+}
+
+#[tokio::test]
+async fn a_request_whose_engine_dies_or_is_lost_within_its_json_answer_goes_to_another() {
+    let short = "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 99\r\n\r\n{\"model\":";
+    let error = r#"{"error": {"message": "m", "type": "backend_error"}}"#;
+    let lost = format!(
+        "HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{error}",
+        error.len()
+    );
+    for begins in [short, &lost] {
+        let (world, engines) = World::hosts(2);
+        let gateway = world.gateway(config());
+        let (call, mut first, on) = on_one_of_two(&gateway, &engines, KEY).await;
+        first.socket.write_all(begins.as_bytes()).await.unwrap();
+        drop(first);
+        answered(call, engines[1 - on].take().await).await;
+    }
+}
+
+#[tokio::test]
+async fn a_request_moves_to_an_engine_that_wasnt_ready_when_it_opened() {
+    let (mut world, engines) = World::hosts(2);
+    let first = objects(0).3;
+    world
+        .deployments
+        .apply_watcher_event(&watcher::Event::Delete(first.clone()));
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let taken = || {
+        let engine = vec!["engine-finance-1".to_owned()];
+        let ticket = gateway.queue.join(Class::Interactive, engine, None, false, None);
+        ticket.unwrap().try_slot().unwrap()
+    };
+    let busy = taken();
+    let call = tokio::spawn(gateway.clone().handle(post(CHATS, KEY, CHAT)));
+    waits_at(&gateway, "engine-finance-1").await;
+    put(&mut world.deployments, first.clone());
+    world
+        .control
+        .observe::<ModelDeployment>(&Ok(watcher::Event::Apply(first)));
+    let sent = engines[0].take().await;
+    drop(busy);
+    drop(sent);
+    answered(call, engines[1].take().await).await;
+}
+
+#[tokio::test]
+async fn a_request_its_own_engine_fails_moves_to_one_that_got_ready_while_it_waited() {
+    let (mut world, engines) = World::hosts(2);
+    let first = objects(0).3;
+    world
+        .deployments
+        .apply_watcher_event(&watcher::Event::Delete(first.clone()));
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let taken = |engine: &str| {
+        let ticket = gateway
+            .queue
+            .join(Class::Interactive, vec![engine.to_owned()], None, false, None);
+        ticket.unwrap().try_slot().unwrap()
+    };
+    let (busy, busy_first) = (taken("engine-finance-1"), taken("engine-finance"));
+    let call = tokio::spawn(gateway.clone().handle(post(CHATS, KEY, CHAT)));
+    waits_at(&gateway, "engine-finance-1").await;
+    put(&mut world.deployments, first.clone());
+    world
+        .control
+        .observe::<ModelDeployment>(&Ok(watcher::Event::Apply(first)));
+    drop(busy);
+    let sent = engines[1].take().await;
+    drop(busy_first);
+    drop(sent);
+    answered(call, engines[0].take().await).await;
+}
+
+#[tokio::test]
+async fn an_engine_lost_in_its_json_answer_is_passed_over_before_its_slot_goes_to_the_next() {
+    let error = r#"{"error": {"message": "m", "type": "backend_error"}}"#;
+    let (world, engines) = World::hosts(3);
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let third = gateway.queue.join(
+        Class::Interactive,
+        vec!["engine-finance-2".to_owned()],
+        None,
+        false,
+        None,
+    );
+    let busy = third.unwrap().try_slot().unwrap();
+    let (call, first, on) = on_one_of_two(&gateway, &engines, KEY).await;
+    drop(first);
+    let moved_to = &engines[1 - on];
+    let second = moved_to.take().await;
+    let next = tokio::spawn(gateway.clone().handle(post(CHATS, OTHER_KEY, CHAT)));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while gateway
+            .queue
+            .loads()
+            .values()
+            .map(|(_, waiting)| waiting)
+            .sum::<usize>()
+            < 1
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the next request waited");
+    second.answer(500, "application/json", error).await;
+    call.await.unwrap().unwrap();
+    let back = tokio::time::timeout(Duration::from_millis(500), moved_to.take()).await;
+    assert!(back.is_err(), "the next request went to the engine that was just lost");
+    drop(busy);
+    answered(next, engines[2].take().await).await;
+}
+
+#[tokio::test]
+async fn a_request_whose_answer_began_isnt_sent_again_when_its_engine_dies() {
+    let began = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\n";
+    let (world, engines) = World::hosts(2);
+    let gateway = world.gateway(config());
+    let (call, mut first, on) = on_one_of_two(&gateway, &engines, KEY).await;
+    first.socket.write_all(began.as_bytes()).await.unwrap();
+    let response = call.await.unwrap().unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    drop(first);
+    let (given, cut) = read(response.into_body()).await;
+    let given = String::from_utf8_lossy(&given);
+    assert!(given.contains(r#""content":"4""#) && cut, "{given}");
+    let again = tokio::time::timeout(Duration::from_secs(1), engines[1 - on].take()).await;
+    assert!(again.is_err(), "it was sent again after its answer began");
+}
+
+#[tokio::test]
+async fn an_engine_lost_after_its_answer_began_is_passed_over() {
+    let lost = "data: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\ndata: {\"error\":{\"type\":\"backend_error\"}}\n\ndata: [DONE]\n\n";
+    let (world, engines) = World::hosts(2);
+    let gateway = world.gateway(config());
+    let (call, sent, on) = on_one_of_two(&gateway, &engines, KEY).await;
+    sent.answer(200, "text/event-stream", lost).await;
+    read(call.await.unwrap().unwrap().into_body()).await;
+    let (next, sent, took) = on_one_of_two(&gateway, &engines, KEY).await;
+    assert_eq!(took, 1 - on, "its session went back to the lost engine");
+    answered(next, sent).await;
 }
 
 #[tokio::test]

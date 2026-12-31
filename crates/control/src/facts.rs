@@ -29,7 +29,7 @@ use crate::decide::Requests;
 
 /// How long a kind may fail before control stops deciding from its cache. An API server that
 /// stops answering fails each kind's round-trip within 15 s, so while it doesn't answer, a
-/// revocation takes effect within 80 s.
+/// revocation takes effect within 75 s.
 pub const STALE_AFTER: Duration = Duration::from_secs(60);
 
 /// The longest a session lives unless the operator sets another maximum: 30 days.

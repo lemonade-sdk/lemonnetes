@@ -7,6 +7,21 @@ Point an OpenAI-compatible app at the gateway, in the cluster or outside it. The
 - **A model name** from the install's [`models`](models.md#declare-models). An app's model list shows only those the key's tags may use.
 - **The certificate,** at the path in `L8S_CA`. Outside the cluster, trust it for this URL only, never system-wide.
 
+**Python's OpenAI SDK** reads the URL and key from the same variables. Outside a namespace `l8s connect` set up, give it a client that trusts only `L8S_CA`, and leave Python's certificate bundle and `SSL_CERT_FILE` alone:
+
+```python
+import os
+import ssl
+
+import httpx
+from openai import OpenAI
+
+trust = ssl.create_default_context(cafile=os.environ["L8S_CA"])
+client = OpenAI(http_client=httpx.Client(verify=trust))
+```
+
+**Node.js** adds `NODE_EXTRA_CA_CERTS`, which `l8s env` sets, to its own CAs.
+
 ## Apps in the cluster
 
 `l8s connect` sets up a namespace for apps that call the gateway, making it if it's missing. Run it in bash or PowerShell:
@@ -31,7 +46,7 @@ kubectl -n demo-app rollout restart deployment
 
 ## Open WebUI
 
-[Open WebUI](https://github.com/open-webui/open-webui) is a chat app for the browser. You'll install it in the cluster, with a key of alice's. Checked with Open WebUI 0.14.0, from its Helm chart 19.0.0; [deploy/open-webui/values.yaml](../../deploy/open-webui/values.yaml) pins its image by digest.
+[Open WebUI](https://github.com/open-webui/open-webui) is a chat app for the browser. You'll install it in the cluster, with a key of alice's. Checked with Open WebUI 0.14.3, from its Helm chart 19.0.0; [deploy/open-webui/values.yaml](../../deploy/open-webui/values.yaml) pins its image by digest.
 
 > [!WARNING]
 > One install shares one key: everyone signed in acts as the key's person, at its label, and the gateway's audit records every chat under that person. Install one Open WebUI per person, or per group that may share a key, each in its own namespace.
@@ -108,7 +123,7 @@ The file holds the key, so keep it private. `caBundlePath` trusts the certificat
    N8N_VERSION_NOTIFICATIONS_ENABLED=false
    ```
 
-2. With the key in `L8S_KEY`, start n8n on the host's network, with the certificate mounted read-only. n8n reaches the gateway at the host's address, or at `localhost` through `l8s forward`:
+2. Start n8n on the host's network, with the certificate mounted read-only. n8n reaches the gateway at the host's address, or at `localhost` through `l8s forward`:
 
    ```bash
    eval "$(l8s env)"

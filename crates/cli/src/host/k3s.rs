@@ -18,7 +18,7 @@ use crate::config::{K3sOrigin, Settings};
 use crate::host::proxy::{K3S_PROXY_ENV, Proxy};
 use crate::plan::{Input, Run, Step};
 
-pub const K3S_VERSION: &str = "v1.37.2+k3s1";
+pub const K3S_VERSION: &str = "v1.37.4+k3s1";
 /// K3s's install script at `K3S_VERSION`'s tag.
 pub const K3S_INSTALL_SH_SHA256: &str = "ed01f89fd977bf20ac1516bbebf8370bf3ddbaa55dac8aba610956a4c78cc00b";
 pub const K3S_KUBECONFIG: &str = "/etc/rancher/k3s/k3s.yaml";
@@ -316,11 +316,15 @@ pub fn kernel_record(before: Option<&str>) -> Option<Step> {
     ))
 }
 
-/// Refuses a host where `kernel.yama.ptrace_scope` is 0, where Lemonade's pod won't start.
-pub fn check_ptrace_scope() -> Result<(), String> {
-    let scope = fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").unwrap_or_default();
+/// This host's `kernel.yama.ptrace_scope`, empty without Yama.
+pub fn ptrace_scope() -> String {
+    fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").unwrap_or_default()
+}
+
+/// Refuses a host whose `kernel.yama.ptrace_scope` is 0, where Lemonade's pod won't start.
+pub fn check_ptrace_scope(scope: &str) -> Result<(), String> {
     if scope.trim() == "0" {
-        return Err("kernel.yama.ptrace_scope is 0, so an engine could read another engine's memory, and Lemonade's pod won't start: set it to 1 with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it".to_owned());
+        return Err("kernel.yama.ptrace_scope is 0, so an engine could read another engine's memory, and Lemonade's pod won't start: set it to 1 with sudo sysctl kernel.yama.ptrace_scope=1, and keep it with: echo kernel.yama.ptrace_scope=1 | sudo tee /etc/sysctl.d/90-l8s-ptrace.conf".to_owned());
     }
     Ok(())
 }

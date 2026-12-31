@@ -1,6 +1,6 @@
 # How Lemonnetes works, and why
 
-This page explains how Lemonnetes fits together, and why. The first four sections give you the model in five minutes; the rest cover one part each. [security.md](security.md) covers the risks that remain, [findings.md](findings.md) every measurement, and [ROADMAP.md](../ROADMAP.md) what comes next. To try it, [run the demo](playbooks/run-the-demo.md).
+The first four sections give you the model in five minutes; the rest cover one part each. [security.md](security.md) covers the risks that remain, [findings.md](findings.md) every measurement, and [ROADMAP.md](../ROADMAP.md) what comes next. To try it, [run the demo](playbooks/run-the-demo.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/architecture.dark.svg">
@@ -39,7 +39,7 @@ Lemonnetes's own core sits in a stack of pieces you can swap or leave out, each 
 ## A request's path
 
 1. A client sends a request over HTTPS, with its key as `Authorization: Bearer` or `x-api-key`.
-2. Before it knows the key, the gateway caps connections and bodies ([bounds](#bounds-before-and-after-the-key)). A missing or invalid key gets only `invalid_api_key`.
+2. Before it knows the key, the gateway caps connections and bodies ([bounds](#bounds-before-and-after-the-key)). A missing or invalid key gets only `invalid_api_key`, or `unavailable` while the gateway isn't ready.
 3. It finds the key's Session by its SHA-256, and refuses fields the route doesn't allow ([field rules](#field-rules-per-route)).
 4. Control decides from Kubernetes objects and the request's metadata, never its prompt: the Session, its expiry, and the person's clearance.
 5. The gateway picks a ready engine whose label equals the key's, and waits for a free slot ([routing](#routing-by-the-keys-exact-label)).
@@ -89,7 +89,7 @@ The gateway carries no engine code, so Lemonnetes serves every engine Lemonade d
 
 The chart registers each model once per label that uses it, under a name of its own, so each label's conversations run in their own process. A `{research, hr}` key reaches only the `{research, hr}` engine.
 
-- **Why:** a shared engine's prompt cache tells one person whether another sent a given prompt ([findings](findings.md#a-shared-engine-tells-one-person-whether-another-person-sent-a-given-prompt)), measured with llama-server's `--kv-unified`, which the chart doesn't set.
+- **Why:** a shared engine's prompt cache tells one person whether another sent a given prompt ([findings](findings.md#a-shared-engine-tells-one-person-whether-another-person-sent-a-given-prompt)), measured with llama-server's `--kv-unified`, which the chart refuses.
 - **The cost:** a weight copy per engine, 3,645 MiB of GTT for Qwen3-4B ([findings](findings.md#each-labels-engine-holds-its-own-copy-of-the-models-weights)), and a shared GPU: 43.3 tok/s each for two engines, against 75.1 for one ([findings](findings.md#engines-of-different-labels-split-the-gpus-decode-throughput-with-no-priority-between-them)).
 - **One pod:** engines share one pod and uid, so the pod refuses to start when the host's `kernel.yama.ptrace_scope` is 0, warns without Yama, and turns core dumps off.
 - **Ruled out:** a per-request cache key, which llama.cpp, FastFlowLM, and Lemonade lack; routing by subset, which puts two labels in one engine; and one shared weight copy, which llama.cpp can't load.
@@ -100,13 +100,13 @@ A request reuses the cache of the slot it lands on: the one sharing the longest 
 
 ### llama.cpp's host-memory cache, off
 
-Every model on `llamacpp` and `llamacpp-hrx` runs with `--cache-ram 0`, which also stops saving idle slots to that cache. That cache, up to 8 GiB per engine by default, can put one conversation into another's answer ([llama.cpp issue 27148](https://github.com/ggml-org/llama.cpp/issues/27148)), and lies outside the pod's memory budget. The chart puts the flags after a model's own arguments, so they win, and refuses a model that sets them, quoted or not. It also refuses `--kv-unified`, `-kvu`, `--kv-unified-per-slot`, and `--slot-save-path`: one KV cache shared across slots was the condition of the measured prompt-timing leak and of [llama.cpp issue 25992](https://github.com/ggml-org/llama.cpp/issues/25992), which returned one request's answer to another, and slots saved to disk outlive the engine and label whose cache they hold.
+Every model on `llamacpp` and `llamacpp-hrx` runs with `--cache-ram 0`, which also stops saving idle slots to that cache. That cache, up to 8 GiB per engine by default, can put one conversation into another's answer ([llama.cpp issue 27148](https://github.com/ggml-org/llama.cpp/issues/27148)), and lies outside the pod's memory budget. The chart puts the flags after a model's own arguments, so they win, and refuses a model that sets them, quoted or not. It also refuses `--cache-reuse`, which reuses cached chunks of earlier prompts beyond their shared prefix, and `--kv-unified`, `-kvu`, `--kv-unified-per-slot`, and `--slot-save-path`: one KV cache shared across slots was the condition of the measured prompt-timing leak and of [llama.cpp issue 25992](https://github.com/ggml-org/llama.cpp/issues/25992), which returned one request's answer to another, and slots saved to disk outlive the engine and label whose cache they hold.
 
 ### A fixed context per engine
 
 Each llama.cpp engine gets `--parallel N` and a fixed `ctx_size` of N times one request's context. N is `engineParallel`, 4 by default; `l8s install` gives 2 on the CPU, where each slot's KV cache takes host memory ([measured](playbooks/models.md#size-engines)). The chart refuses `--parallel` in an engine's model's arguments. Left alone, Lemonade sizes the context to free memory: 262,144 tokens and 40,155 MiB of GTT for Qwen3-4B on a Strix Halo ([findings](findings.md#on-a-strix-halo-the-gpus-memory-is-system-memory-capped-at-625-gib-and-lemonades-default-context-fills-it)).
 
-An engine that sets no `ctxSize` gets its model's own on a device, or 65,536 or 32,768 where its KV cache is small enough and the engine still fits ([how](playbooks/models.md#size-engines)), or else 16,384, which holds an agent's first request, such as Claude Code's of 9,600 to 9,800 tokens. On the CPU, it gets 4,096.
+An engine that sets no `ctxSize` gets its model's own on a device, or else 16,384, which holds an agent's first request, such as Claude Code's of 9,600 to 9,800 tokens. On the CPU, it gets 4,096.
 
 Every `llamacpp` and `llamacpp-hrx` engine runs with `-fa on` unless its model sets flash attention, and a model marked `moe: true` gets `-b 2048 -ub 2048` unless it sets a batch. On a Strix Halo, flash attention off slowed decode and prefill, and the batch raised a mixture-of-experts model's prefill 25% ([findings](findings.md#two-engine-flags-changed-speed-the-others-measured-didnt-help)).
 
@@ -178,7 +178,7 @@ Any existing proxy would need a plugin of Lemonnetes's own to read Users and Ses
 The gateway serves HTTPS on port 13308, behind a `LoadBalancer` Service by default. What a client that trusts its certificate also trusts depends on the source:
 
 - **cert-manager installed:** an install's own CA, whose `nameConstraints` come from the same list as the certificate's names and addresses, so it vouches only for those, subdomains included.
-- **No cert-manager:** a self-signed certificate for 825 days, the longest Apple's platforms accept, so trusting it trusts only it ([renewing it](playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)).
+- **No cert-manager:** a CA the chart makes signs one certificate for 825 days, the longest Apple's platforms accept, and its key is discarded, so trusting the CA trusts only that certificate ([renewing it](playbooks/lemonade-on-kubernetes.md#give-each-person-a-key)). Apps trust a CA rather than the certificate itself, since on Windows, Python apps that verify through the system's store, such as pip and GAIA, take a CA file only if it holds a CA. **Stated risk:** the CA has no name constraints, which Helm can't add, so its key, held only while Helm renders the chart, would sign any name.
 - **`tls.existingSecret`:** the operator's certificate and CA, unconstrained.
 
 Clients must still check that the certificate names the address they connect to ([which names](playbooks/lemonade-on-kubernetes.md#good-to-know)). In a namespace `l8s connect` set up, a MutatingAdmissionPolicy points each new container's TLS variables, such as `SSL_CERT_FILE`, at the gateway's CA and Mozilla's public CAs. Its pods then trust the CA for every name, which widens trust only with `tls.existingSecret`.
@@ -206,10 +206,10 @@ With one label's engines on several hosts, a key stays on its last engine, for u
 
 ### The routes
 
-The gateway serves chat completions, the model list and each model in it, the Responses API, Anthropic's Messages API, `/v1/embeddings`, `/v1/rerank`, `/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/images/generations`, and its own `/mcp`, and nothing else of Lemonade's. Each `/v1` route but `/v1/messages` also answers under `/api/v1`, as Lemonade's does. A model the key's label may not use gets 404 `model_not_found`, as one that doesn't exist does.
+The gateway serves chat completions, the model list and each model in it, the Responses API, Anthropic's Messages API, `/v1/embeddings`, `/v1/rerank`, `/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/images/generations`, and its own `/mcp`, and nothing else of Lemonade's. Each `/v1` route but `/v1/messages` also answers under `/api/v1`, as Lemonade's does. A model the key's label may not use gets 403 `no_deployment_for_label`, as one that doesn't exist does; `/v1/models/{id}` answers 404 `model_not_found` for both.
 
 - **Bodies** are at most 16 MiB. For speech to text, the gateway rebuilds the form from the fields it allows.
-- **Answers** that aren't streamed are read whole, up to 8 MiB (else `engine_answer_truncated`). The gateway drops from them, and from each streamed event, what tells how much of the prompt the cache served: `prompt_tokens_details`, `input_tokens_details`, `cache_read_input_tokens`, `timings`, and `prompt_progress`.
+- **Answers** that aren't streamed are read whole, up to 8 MiB (else `engine_answer_truncated`). The gateway drops from them, and from each streamed event, what tells how much of the prompt the cache served: `prompt_tokens_details`, `input_tokens_details`, `cache_read_input_tokens`, `cache_creation_input_tokens`, `timings`, `prompt_progress`, and `x_lemonade_context`.
 - **Unreadable answers,** such as one naming a field twice, aren't passed on: an answer ends as `engine_answer_unreadable`, and a stream is cut.
 - **`/v1/messages`** serves Claude Code, which takes no OpenAI format from a gateway. Lemonade converts it to chat completions, and drops what it doesn't convert, such as `cache_control` or an image inside a tool result, listing most of it in the answer's `warnings`.
 
@@ -217,7 +217,7 @@ The gateway serves chat completions, the model list and each model in it, the Re
 
 Lemonade hands fields to the engine, so on every route the gateway refuses the operator's top-level fields (`ctx_size`, `n_ctx`, `lora`, and any ending in `_args`) and the cache and slot controls (`cache_prompt` other than `true`, `n_cache_reuse`, and `id_slot`). The same rules, and the bounds below, apply inside `extra_params`, which llama-server merges into a Responses or Messages request; a copy nested anywhere else does nothing ([findings](findings.md#llama-server-took-steering-fields-only-at-a-requests-top-level-or-in-the-responses-apis-extra_params)). Other fields pass, since an allowlist would have to track every engine's fields; a new steering field passes until the list names it.
 
-- **Passed on purpose:** `cache_salt`, which only narrows vLLM's sharing within the label, and `n_discard`, whose out-of-bounds write (CVE-2026-21869) is fixed in llama.cpp b8908; the pinned Lemonade runs b12973.
+- **Passed on purpose:** `cache_salt`, which only narrows vLLM's sharing within the label, and `n_discard`, whose out-of-bounds write (CVE-2026-21869) is fixed in llama.cpp b8908; the pinned Lemonade's builds are b12973 and later.
 - **Responses API:** references to stored responses and items are refused, and `store` is forced off.
 - **Shapes an engine logs:** a message, tool, tool choice, or response format of a shape llama-server, or Lemonade's Messages converter, would log as it refused it gets `invalid_body`. Media from anywhere but inline gets `unsupported_input`, since llama-server would fetch it and log its address.
 - **Chat template arguments:** `chat_template_kwargs` takes only `enable_thinking`, at the top level, since other keys change the prompt the engine renders. Anything else gets `template_argument`.
@@ -238,7 +238,7 @@ Once the gateway knows a request's Session, the answer, refusals included, carri
 - **Per engine:** `engineParallel` running (4 by default, 2 from `l8s install` on the CPU) and 32 of each class waiting, each up to 300 s (`gateway.slotWaitSeconds`), else 503 `engine_busy`, with `Retry-After`.
 - **Timeouts:** 120 s waiting for an engine to be ready (`gateway.holdSeconds`), then 503 `not_ready`; 600 s to an unstreamed answer's headers (`gateway.headersTimeoutSeconds`); and 60 s of a stream's silence, or of a client reading none (`gateway.idleTimeoutSeconds`), then the connection is cut.
 
-An `engine_busy` message names only the key's label's engine, so it reveals no other. A slot frees when its answer ends, while the gateway holds up to 256 KiB for a slow client. The gateway's pod requests 128 MiB, under a limit of 1 GiB, and peaked at 13.4 MiB in tests.
+An `engine_busy` message names only the key's label's engine, so it reveals no other. A slot frees when its answer ends, while the gateway holds up to 256 KiB for a slow client. The gateway's pod requests 128 MiB, under a limit of 1 GiB.
 
 Waiting requests are served by class, `interactive`, `completion`, `agent`, then `background`, and in the order they came within one. Each waits for its key's last engine, which has its prompt cached, or, without one, takes the first slot that frees on any engine that serves its model at its key's label. On an engine with 2 slots or more, the last two classes never hold every slot, and a request rises a class for each 30 s it waits, though never to hold that last slot. A key's class is set when it's issued (`l8s key create --class`, `interactive` by default), and a request may lower its own with an `l8s-class` header, as another gateway that sends everyone's requests with one key does; the answer's `l8s-class` says which it was served as. Caps per person and fairness within a class aren't built ([issue 30](https://github.com/lemonade-sdk/lemonnetes/issues/30)). The gateway doesn't cap output, but prompt and answer together stop at `ctxSize`. Claude Code's capped answers ([below](#claude-codes-settings)) hold a slot for about 117 s to 199 s (derived) at Qwen3-4B's speeds on a Strix Halo ([findings](findings.md#on-a-strix-halos-gpu-with-the-engine-alone-qwen3-4b-decodes-at-7019-toks-and-qwen3-30b-a3b-at-8000-toks-after-a-2k-token-prompt-after-a-16k-token-prompt-the-first-token-takes-16157-s-and-19974-s)). A client with no cap can hold one until its answer reaches `ctxSize`.
 
@@ -253,7 +253,7 @@ The gateway refuses a key's new requests, and withholds answers not yet streamed
 
 Deleting an engine's ModelDeployment or Model, as an upgrade does, refuses new requests to it at once, and lets its open answers finish, unstreamed ones included, within the gateway's timeouts. An answer already streaming runs to its end, bounded by `max_tokens`; [live cuts](https://github.com/lemonade-sdk/lemonnetes/issues/31) would end it.
 
-Once a watch of the API server has failed for 60 seconds, control refuses everything, within 80 seconds of the API server going silent, so a brief stall isn't an outage.
+Once a watch of the API server has failed for 60 seconds, control refuses everything, within 75 seconds of the API server going silent, so a brief stall isn't an outage.
 
 ### Audit
 
@@ -263,6 +263,7 @@ The gateway writes one content-free JSON line per decision to stdout, in OpenTel
 - **Tool calls:** a `tools/call`'s decision, and its refusal when its key already runs 2 calls, name the call by its JSON-RPC id (`jsonrpc.request.id`, left out past 64 characters, and quoted when a string reads as JSON, so `"7"` and `7` stay two calls), which [MCP 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/basic) keeps unique in a session, and its MCP session by the SHA-256 of the session's ID (`mcp.session.id`), never the ID, which lets the key's holder use the session. The names are OpenTelemetry's [MCP conventions](https://github.com/open-telemetry/semantic-conventions-genai/blob/56cac97c800e7b669d0328098cf036583083690d/docs/mcp/registry/spans/mcp.server.md).
 - **Delivered or withheld:** a completed request's line says whether its answer was `delivered` or `withheld` (`l8s.answer`). A streamed answer goes out as it comes, so one whose key closed before its end is refused but delivered.
 - **Failures** end `request_failed`, with the error's kind (`error.type`) when the engine names one, never its message.
+- **Moves:** a request taken off an engine that failed before it answered writes `request_requeued`, naming that engine, then another `granted` for the one it goes to.
 - **Request IDs:** every answer carries a random ID in `x-request-id`, and on `/v1/messages` in `request-id` and a refusal's `request_id` too. Each line of its request carries it as `trace_id`.
 
 A log collector ships the lines off the host, and must rejoin lines containerd splits at 16 KiB; without one, they last only until the gateway's pod is replaced, as every upgrade to a new version does, or its container restarts twice, and within that for the kubelet's rotation, 5 files of 10 MiB by default. Root on the host controls the writer, so tamper evidence belongs to the collector.
@@ -291,7 +292,7 @@ The code runner is Lemonnetes's own MCP server, since no open-source one ran eac
 
 ### The docs fetcher
 
-The docs fetcher fetches pages from the hosts in `tools.docsFetch.hosts`, for public sessions only; with no hosts, there's none. It's the MCP project's mcp-server-fetch 2026.11.27, unchanged, and checks every request against the list, redirects and robots.txt included, refuses private addresses, and reads at most 5 MiB of a body.
+The docs fetcher fetches pages from the hosts in `tools.docsFetch.hosts`, for public sessions only; with no hosts, there's none. It's the MCP project's mcp-server-fetch, unchanged, and checks every request against the list, redirects and robots.txt included, refuses private addresses, and reads at most 5 MiB of a body.
 
 The network enforces the list too. The fetcher reaches only DNS and an egress proxy, Envoy 1.40.2, which tunnels only to port 443 of a listed host, for at most 60 seconds. The proxy reaches only DNS, and port 443 outside the private and other special ranges and `egress.extraExcludedCIDRs`, so a listed name resolving into the cluster or the LAN is refused. Only agentgateway reaches the fetcher, and only the fetcher reaches the proxy.
 
@@ -307,7 +308,7 @@ An agent calls a model in a loop and acts with tools. Each person gets a Coder w
 
 ### Coder hosts the agents
 
-Coder 2.40.2, from its own chart, hosts any agent with no Lemonnetes code: a Terraform template, a namespace with its admission and network policies, and Coder's chart values (measured on 2.40.0: [findings](findings.md#coder-hosted-claude-code-in-a-restricted-container-with-no-lemonnetes-code-and-the-shared-prompt-cache-cut-a-repeated-calls-first-token-from-10150-s-to-0041-s)). coderd's ServiceAccount creates Deployments, pods, and PVCs only in the workspace namespace. Its footprint beside the engines isn't measured. Coder's core is AGPL-3.0 and needs PostgreSQL, so Lemonnetes's chart doesn't bundle it. Of the alternatives, JupyterHub's pods don't meet restricted Pod Security as shipped, code-server serves one person per install, agent-sandbox leaves the way in to the platform, and PrimusClaw puts the caller's model key in every sandbox. Coder's free tier caps "Active Coder Agents" at 5, which by Coder's docs, not yet confirmed in writing, counts its own agent product, not workspace agents.
+Coder 2.40.4, from its own chart, hosts any agent with no Lemonnetes code: a Terraform template, a namespace with its admission and network policies, and Coder's chart values (measured on 2.40.0: [findings](findings.md#coder-hosted-claude-code-in-a-restricted-container-with-no-lemonnetes-code-and-the-shared-prompt-cache-cut-a-repeated-calls-first-token-from-10150-s-to-0041-s)). coderd's ServiceAccount creates Deployments, pods, and PVCs only in the workspace namespace. Its footprint beside the engines isn't measured. Coder's core is AGPL-3.0 and needs PostgreSQL, so Lemonnetes's chart doesn't bundle it. Of the alternatives, JupyterHub's pods don't meet restricted Pod Security as shipped, code-server serves one person per install, agent-sandbox leaves the way in to the platform, and PrimusClaw puts the caller's model key in every sandbox. Coder's free tier caps "Active Coder Agents" at 5, which by Coder's docs, not yet confirmed in writing, counts its own agent product, not workspace agents.
 
 ### The hardened workspace pod
 
