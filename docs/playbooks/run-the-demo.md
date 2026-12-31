@@ -1,6 +1,6 @@
 # Run the demo
 
-This demo shows one team's private AI on its own hosts. A person reads Kubernetes's documentation through a chat in Open WebUI, Claude Code fixes an issue in this repository from a Coder workspace, and a dashboard shows the hosts' GPUs and the gateway's traffic. Every request goes through the gateway, with the person's own key, to Lemonade on the hosts' GPUs, never to a cloud model.
+This demo shows one team's private AI on its own hosts. A person reads Kubernetes's documentation through a chat in Open WebUI, Codex fixes an issue in this repository from a Coder workspace, and a dashboard shows the hosts' GPUs and the gateway's traffic. Every request goes through the gateway, with the person's own key, to Lemonade on the hosts' GPUs, never to a cloud model.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/demo.dark.svg">
@@ -26,7 +26,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
    engineParallel: 2
    ```
 
-   Each host's engine takes about 27.3 GiB of GPU memory, with [two slots](agents-with-coder.md#on-a-gpu). To issue keys as a cluster admin outside `l8s:operators`, act as a member:
+   The chart counts each host's engine at 28,967 MiB of GPU memory, with [two slots](agents-with-coder.md#on-a-gpu). To issue keys as a cluster admin outside `l8s:operators`, act as a member:
 
    ```bash
    export L8S_AS=$USER L8S_AS_GROUPS=l8s:operators
@@ -69,14 +69,14 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
    ```
 
    The chat shows its call, `l8s_docs-fetch_fetch`, then streams an answer from the page.
-3. **Claude Code at work:** in the workspace's **Terminal**, not its **Claude Code** button ([why](agents-with-coder.md#open-codex-or-claude-code)), run:
+3. **Codex at work:** in the workspace's **Terminal**, run:
 
    ```bash
    cd lemonnetes
-   claude
+   codex
    ```
 
-   Trust the folder, and paste [the task](#the-coding-task). Claude Code checks the refusal rule through `code-runner_run`, makes the change and its tests, runs the chart's checks, and commits ([findings](../findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)).
+   Paste [the task](#the-coding-task), and approve each command and tool call it asks about. Claude Code, which `claude` starts, finished the task in 3 of 3 runs ([findings](../findings.md#at-the-demos-two-slots-of-131072-on-a-strix-halos-gpu-claude-code-finished-the-demos-task-in-3-of-3-runs-and-never-compacted)).
 4. **What the agent can't do:**
    - **Reach past the gateway,** as `demo.sh`'s last check prints:
 
@@ -90,7 +90,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
      curl -s -m 5 -o /dev/null -w '%{http_code}\n' https://github.com
      ```
 
-   - **Reach the network from the sandbox:** ask Claude Code to run this with `code-runner_run`, and it fails:
+   - **Reach the network from the sandbox:** ask the agent to run this with `code-runner_run`, and it fails:
 
      ```python
      import urllib.request
@@ -129,7 +129,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
      {"error":{"code":-32602,"message":"internet_tool_public_only: that tool reaches the internet, so it serves only keys without tags: call it with a key that has none"},"id":1,"jsonrpc":"2.0"}
      ```
 
-5. **The hosts' load:** on the dashboard, Claude Code's host rises in **GPU busy**, **GPU memory used**, the engine graphs, and the agents' amber lines of **Time to first token**. Set the View to **People's work** or **Agents' work** for Open WebUI's or the workspace's CPU and memory ([What each graph shows](dashboards.md#what-each-graph-shows)).
+5. **The hosts' load:** on the dashboard, the agent's host rises in **GPU busy**, **GPU memory used**, the engine graphs, and the agents' amber lines of **Time to first token**. Set the View to **People's work** or **Agents' work** for Open WebUI's or the workspace's CPU and memory ([What each graph shows](dashboards.md#what-each-graph-shows)).
 6. **The change, reviewed,** as in [Work on a repository](agents-with-coder.md#work-on-a-repository) step 4:
 
    ```bash
@@ -141,7 +141,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
 
 ### The coding task
 
-Paste this into Claude Code. It's [issue 67](https://github.com/lemonade-sdk/lemonnetes/issues/67), for the gateway's pod only.
+Paste this into Codex. It's [issue 67](https://github.com/lemonade-sdk/lemonnetes/issues/67), for the gateway's pod only.
 
 ```text
 Add pod annotations and labels for the gateway's pod in this repository's Helm chart. The workspace has no internet, so here is the task in full.
@@ -173,7 +173,7 @@ l8s status
 deploy/coder/demo.sh --distribution k3s --release lemonade
 ```
 
-Steps 3 to 7 are the same. Ask Open WebUI's question first: with one engine, a chat may wait while Claude Code takes a turn.
+Steps 3 to 7 are the same. Ask Open WebUI's question first: with one engine, a chat may wait while the agent takes a turn.
 
 ## On the CPU
 

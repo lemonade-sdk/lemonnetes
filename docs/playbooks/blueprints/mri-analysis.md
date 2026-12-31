@@ -1,6 +1,6 @@
 # MRI analysis
 
-[MRI analysis](https://github.com/amd-enterprise-ai/solution-blueprints/tree/e2126f78c665c4fe9715a153b92ff795023e2c76/solution-blueprints/mri-analysis) drafts a report on an MRI scan, which you can then ask about in a chat. You upload one slice, as DICOM, NIfTI, PNG, or JPEG, and the app measures it, then has a vision model write the report; its README says it's for research and education, not for diagnosis or treatment. Checked with its chart 0.4.1 and image 0.4.1, from the commit [Run AMD's solution blueprints](README.md) names. Before real patient data, read [Patient data](README.md#patient-data).
+[MRI analysis](https://github.com/amd-enterprise-ai/solution-blueprints/tree/e2126f78c665c4fe9715a153b92ff795023e2c76/solution-blueprints/mri-analysis) drafts a report on an MRI scan, which you can then ask about in a chat. You upload one slice, as DICOM, NIfTI, PNG, or JPEG, and the app measures it, then has a vision model write the report; its README says it's for research and education, not for diagnosis or treatment. Checked with its chart 0.4.1 and image 0.4.1. Before real patient data, read [Patient data](README.md#patient-data).
 
 ## What it needs
 

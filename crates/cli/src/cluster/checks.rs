@@ -583,7 +583,7 @@ pub fn skew(nodes: &[Node], leases: &[Lease]) -> Vec<Problem> {
             (ahead.abs() > SKEW_SECONDS).then(|| {
                 let way = if ahead > 0 { "ahead of" } else { "behind" };
                 Problem::new(format!(
-                    "Host {}'s clock runs about {} s {way} the API server's. Keys expire and certificates start by them, and logs compare them: sync every host to the same time server (docs/playbooks/several-hosts.md, \"Set up the hosts\")",
+                    "Host {}'s clock runs about {} s {way} the API server's. Keys expire and certificates start by them, and logs compare them: sync every host to the same time server (docs/playbooks/several-hosts.md, \"Before you start\")",
                     lease.name_any(),
                     ahead.abs()
                 ))
@@ -1052,6 +1052,12 @@ mod tests {
             found[0]
                 .text
                 .starts_with("Host host-2's clock runs about 90 s ahead of the API server's."),
+            "{found:?}"
+        );
+        assert!(
+            found[0]
+                .text
+                .ends_with("(docs/playbooks/several-hosts.md, \"Before you start\")"),
             "{found:?}"
         );
     }

@@ -465,7 +465,7 @@ enum ModelsCommand {
         #[command(flatten)]
         chart: ChartArgs,
     },
-    /// Declare models from the catalog, and download them; Lemonade stops meanwhile. Where the
+    /// Declare models from the catalog, and download them, as l8s install --values does. Where the
     /// install declares engines, each also gets an engine for --label.
     Add {
         #[command(flatten)]
@@ -834,6 +834,7 @@ impl ModelsCommand {
                 );
             }
             ModelsCommand::Add { names, label, .. } => {
+                settings.client(false).await?;
                 let (plan, note) = models::add_plan(settings, &names, &label)?;
                 if let Some(note) = note {
                     eprintln!("l8s: {note}");

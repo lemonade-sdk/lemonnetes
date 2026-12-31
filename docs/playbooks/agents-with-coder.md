@@ -131,7 +131,7 @@ Open either in the browser or from a terminal. The parts below say what the work
 
 The workspace's `permissions` parameter picks the mode:
 
-- **`ask`:** Codex can't run with the approval policy `never`, and asks before each `/mcp` tool call, so `codex exec` can't make one. Claude Code asks first, before every Git command too, with no "don't ask again".
+- **`ask`:** Codex can't run with the approval policy `never`, and asks before each `/mcp` tool call, so `codex exec` can't make one; for that, switch with `coder restart demo --parameter permissions=agentic --yes`, which restarts the workspace in that mode. Claude Code asks first, before every Git command too, with no "don't ask again".
 - **`agentic`:** Codex's button runs every command unasked. Claude Code runs edits, Git, Helm, Python, pytest, typos, and `/mcp` tools unasked, and refuses the rest. Git and Python run any program, so the pod, not the list, is the boundary.
 
 **Codex** takes the gateway, its key, and these from `/etc/codex/requirements.toml`, which no `config.toml` overrides ([requirements](https://developers.openai.com/codex/enterprise/managed-configuration)): no web search, OpenTelemetry export, feedback uploads, update checks, login shell, or hooks; and no MCP server but the gateway's `/mcp`, which it calls with `L8S_KEY`. The image's [codex.toml](../../deploy/coder/claude-code/codex.toml) gives Codex's commands only an allowlist of variables, so not the key, but a `config.toml` in the home folder, or in a repository's `.codex` once trusted, can change it and the model.

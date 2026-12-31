@@ -153,24 +153,10 @@ Apps use a person's key through the gateway, or [without it](lemonade-on-kuberne
 kubectl -n lemonade port-forward svc/lemonade-lemonade 13305
 ```
 
-| Route or command | Through the gateway | On Lemonade's Service |
-| --- | --- | --- |
-| `/v1/chat/completions` and Anthropic's `/v1/messages` | Yes | Yes |
-| `/v1/responses` | Yes, without stored responses | Yes |
-| `/v1/models` and `/v1/models/{id}` | The models an engine serves for the key's tags | Yes |
-| `/v1/health` | Status, Lemonade's version, and the key's models as loaded, each with its window and parallel requests, as GAIA reads them | Yes, every model loaded |
-| Lemonade's `/api/v1` prefix | As an alias of each `/v1` route here, except `/v1/messages` | Yes |
-| `/v1/completions` | No | Yes |
-| `/v1/embeddings` and `/v1/rerank` | With a `llamacpp` model labeled `embeddings` or `reranking` | Yes |
-| `/v1/audio/transcriptions`, `/v1/audio/speech`, and `/v1/images/generations` | With a `whispercpp`, `kokoro`, or `sd-cpp` model, uploads only | Yes |
-| Ollama's `/api/chat` and others | No | From an app that sends the key |
-| Lemonade's `/mcp` | No; the gateway's `/mcp` serves [shared tools](shared-tools.md) | Yes |
-| `lemonade load` and unload | No: the gateway loads each engine | Yes; backend arguments need the `admin-api-key` |
-| `lemonade pull`, update, and delete | No | No: [declare models](#declare-models) instead |
-| Lemonade's router, `collection.router` models | No: the gateway picks the engine by the key's label | No |
-| Cloud offload and telemetry | No | No: the pod removes them, since data would leave the host |
-| Lemonade's web app | No: use [Open WebUI](connect-apps.md#open-webui) | Not tried |
-| Realtime transcription, image edits, and video | No | Not tried |
+- **Through the gateway and on the Service:** `/v1/chat/completions` and Anthropic's `/v1/messages`; `/v1/responses`, without stored responses through the gateway; and `/v1/models` and `/v1/models/{id}`, where the gateway lists the models an engine serves for the key's tags; and `/v1/health`, where the gateway answers its status, Lemonade's version, and the key's models as loaded, each with the window and parallel requests a request gets, as GAIA reads them, and the Service every model loaded. The gateway also serves Lemonade's `/api/v1` prefix, as an alias of each `/v1` route here but `/v1/messages`; `/v1/embeddings` and `/v1/rerank` with a `llamacpp` model labeled `embeddings` or `reranking`; and `/v1/audio/transcriptions`, `/v1/audio/speech`, and `/v1/images/generations` with a `whispercpp`, `kokoro`, or `sd-cpp` model, uploads only.
+- **On the Service only:** `/v1/completions`; Ollama's `/api/chat` and others, from an app that sends the key; Lemonade's `/mcp`, where the gateway's `/mcp` serves [shared tools](shared-tools.md) instead; and `lemonade load` and unload, since the gateway loads each engine. Backend arguments need the `admin-api-key`.
+- **Neither:** `lemonade pull`, update, and delete, so [declare models](#declare-models); Lemonade's router and `collection.router` models, since the gateway picks the engine by the key's label; and cloud offload and telemetry, which the pod removes, since data would leave the host.
+- **Not tried:** Lemonade's web app, so use [Open WebUI](connect-apps.md#open-webui); and realtime transcription, image edits, and video, which the gateway doesn't serve.
 
 To configure Lemonade, set values: `backend`, the llama.cpp build (`auto`, `vulkan`, `rocm`, `cuda`, or `cpu`); `settings`, by their `config.json` names, such as `llamacpp.vulkan_args`; and a model's own `recipeOptions`, such as `llamacpp_args`.
 
@@ -178,7 +164,7 @@ To configure Lemonade, set values: `backend`, the llama.cpp build (`auto`, `vulk
 
 - **Fixed:** the chart refuses `settings.offline`, `settings.telemetry`, and `settings.port`; use `service.port`. Each new pod starts from the chart's settings, and every model's `auto_update` is off.
 - **Flags it adds:** `llamacpp` and `llamacpp-hrx` models run with `--cache-ram 0` ([why](../design.md#llamacpps-host-memory-cache-off)), and their engines with `-fa on`, unless the model sets flash attention ([findings](../findings.md#two-engine-flags-changed-speed-the-others-measured-didnt-help)). An `embeddings` or `reranking` engine gets `-b` and `-ub` of its `ctxSize`, since llama-server can't split one input across batches. A `moe: true` model gets `-b 2048 -ub 2048`. A model that sets either keeps its own.
-- **Flags it refuses:** the host-memory prompt cache, a shared KV cache, and saved slots, in any model's arguments and in `settings.llamacpp`'s or `settings.hrx`'s, and slots in a model an engine serves. Those settings, which Lemonade adds to every model's arguments, also can't set a batch, slots, or flash attention: set them in the model's own. A flag spelled two ways, such as `--ubatch_size` and `--ubatch-size`, is refused too.
+- **Flags it refuses:** the host-memory prompt cache, cache reuse, a shared KV cache, and saved slots, in any model's arguments and in `settings.llamacpp`'s or `settings.hrx`'s, and slots in a model an engine serves. Those settings, which Lemonade adds to every model's arguments, also can't set a batch, slots, or flash attention: set them in the model's own. A flag spelled two ways, such as `--ubatch_size` and `--ubatch-size`, is refused too.
 - **No eviction yet:** the chart refuses `auto_evict` and the other eviction settings, since eviction would unload engines the gateway counts as loaded.
 
 ## Thinking and sampling

@@ -367,13 +367,25 @@ else
 fi
 alice_id=$("$coder" users show alice -o json | jq -b -e -r .id)
 # A key works only at the gateway in the namespace that issued it, so a run for another namespace issues another,
-# as does a run after the key closed or expired.
+# as does a run after the key closed or expired, or one whose key an earlier demo issued at the interactive class.
 live_key "l8s-key-$alice_id"
+if [ -n "$session" ] && [ "$issuer" = "$namespace" ]; then
+  spec=$(kubectl -n "$issuer" get sessions.l8s.lemonade-server.ai "$old" --ignore-not-found -o json) || exit 2
+  # A Session gone since live_key read it is no live key; otherwise, only a key as an earlier demo issued it: alice's,
+  # with no tags, at the default interactive class.
+  if [ -z "$spec" ]; then
+    session=
+  elif jq -b -e '(.spec.class // "interactive") == "interactive" and (.spec.label // []) == [] and
+    any(.metadata.ownerReferences[]?; .kind == "User" and .name == "alice")' <<< "$spec" > /dev/null; then
+    "$l8s" -n "$issuer" key close --as l8s-demo --as-group l8s:operators "$old"
+    session=
+  fi
+fi
 if [ "$issuer" != "$namespace" ] && [ -n "$session" ]; then
   "$l8s" -n "$issuer" key close --as l8s-demo --as-group l8s:operators "$old"
 fi
 if [ "$issuer" != "$namespace" ] || [ -z "$session" ]; then
-  "$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user alice --expires 7d --secret "agents/l8s-key-$alice_id"
+  "$l8s" -n "$namespace" key create --as l8s-demo --as-group l8s:operators --user alice --class agent --expires 7d --secret "agents/l8s-key-$alice_id"
 fi
 # Coder's terraform init downloads the providers from GitHub and doesn't retry a download; a push that fails changes nothing.
 for attempt in 1 2 3; do

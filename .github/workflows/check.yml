@@ -667,8 +667,13 @@ jobs:
           fi
           # Each link on its own, since a line can hold several.
           escaped=${version//./\\.}
+          # The upgrade playbook names the release it upgrades from; installs, downloads, and clones still take Chart.yaml's.
+          released=()
+          while read -r tag; do
+            released+=(-e "^docs/playbooks/upgrade\\.md:[0-9]+:${tag//./\\.}\$")
+          done < <(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/v||')
           if grep -noE -e 'charts/lemonnetes --version [^ ]+' -e 'lemonade-sdk/lemonnetes/releases/download/[^/]+/' -e 'git clone( --branch [^ ]+)?' -e '[0-9]+\.[0-9]+\.[0-9]+-alpha(\.[0-9]+)?' \
-            README.md docs/playbooks/*.md docs/playbooks/*/*.md | grep -vE -e "--version $escaped\$" -e "/download/v$escaped/\$" -e "--branch v$escaped\$" -e ":$escaped\$"; then
+            README.md docs/playbooks/*.md docs/playbooks/*/*.md | grep -vE -e "--version $escaped\$" -e "/download/v$escaped/\$" -e "--branch v$escaped\$" -e ":$escaped\$" "${released[@]}"; then
             echo "::error::The README and the playbooks must install the released chart and CLI, clone the release's tag, and name the release, all of version $version, the version in Chart.yaml"
             exit 1
           fi
@@ -688,7 +693,12 @@ jobs:
           # A playbook that names another release would turn the upgrade's test off silently, so it fails. Its title
           # names the release without its alpha, as v0.1.0 for v0.1.0-alpha.2.
           if ! grep -qx "# Upgrade from v${latest%%-*}" docs/playbooks/upgrade.md; then
-            echo "::error file=docs/playbooks/upgrade.md,line=1::The upgrade playbook's title doesn't name v${latest%%-*}, the latest release: upgrade from it, or remove the playbook"
+            echo "::error file=docs/playbooks/upgrade.md,line=1::The upgrade playbook's title doesn't name v${latest%%-*}, the latest release: upgrade from it, or remove the playbook, as RELEASING.md's Publish section says the first pull request after a release does"
+            exit 1
+          fi
+          # upgrade-windows installs the latest release first, so the playbook must upgrade from that one.
+          if ! grep -qF "Bring a v$latest install up to this release." docs/playbooks/upgrade.md; then
+            echo "::error file=docs/playbooks/upgrade.md,line=3::The upgrade playbook doesn't upgrade from v$latest, the latest release, which upgrade-windows installs first: upgrade from it, as RELEASING.md's Publish section says the first pull request after a release does"
             exit 1
           fi
           echo "upgrade-from=$latest" >> "$GITHUB_OUTPUT"
@@ -943,7 +953,7 @@ jobs:
 
       - name: The demo again, with the agents' own image, Codex and Claude Code each answering, while alice's key closes, which gives her workspace a new key
         if: matrix.shard == 'apps'
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: |
           source .github/scripts/annotate-failures.sh "demo again"
           secret=$(grep -m1 '^secret/l8s-key-' < <(kubectl -n agents get secrets -o name))
@@ -957,6 +967,17 @@ jobs:
           kubectl -n lemonade patch sessions.l8s.lemonade-server.ai "$old" --type=json -p '[{"op": "remove", "path": "/metadata/finalizers"}]'
           echo "alice's workspace key was $old, closing, and is now $new."
           [ "$new" != "$old" ]
+          # An agent's key, so people's requests go first.
+          [ "$(kubectl -n lemonade get sessions.l8s.lemonade-server.ai "$new" -o jsonpath='{.spec.class}')" = agent ]
+          # A live key at the interactive class, as a demo before agents' keys issued, gives way to an agent's.
+          L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators l8s -n lemonade key close "$new"
+          L8S_AS=ci-operator L8S_AS_GROUPS=l8s:operators l8s -n lemonade key create --user alice --expires 1h --secret "agents/${secret#secret/}"
+          interactive=$(key_id)
+          bash deploy/coder/demo.sh --distribution k3s --gateway-image l8s-gateway:ci --release lemonade
+          replaced=$(key_id)
+          echo "alice's interactive workspace key $interactive is now $replaced."
+          [ "$replaced" != "$interactive" ]
+          [ "$(kubectl -n lemonade get sessions.l8s.lemonade-server.ai "$replaced" -o jsonpath='{.spec.class}')" = agent ]
 
       - name: The Connect apps playbook's Open WebUI as written, an answer through its API, and what its pod reaches
         if: matrix.shard == 'apps'
@@ -1209,13 +1230,24 @@ jobs:
           # no gateway image, which this repository's chart, unlike a released one, doesn't pin, and its Jobs run.
           helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reset-then-reuse-values --set gateway.image=l8s-gateway:ci -f "$RUNNER_TEMP/slim.yaml"
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
+          # The model's file on the volume, which the reinstall finds rather than downloads again. Lemonade serves only declared
+          # models, so the reinstall declares it.
+          file=$(sed -n 's/^ *\([^ :]*\.gguf\): .*/\1/p' tests/e2e/models.yaml | head -n 1)
+          kept() {
+            # shellcheck disable=SC2016 # the pod's own shell expands $HOME and $0
+            kubectl -n lemonade exec deploy/lemonade -c lemonade -- \
+              sh -c 'find "$HOME/.cache/huggingface/hub" -path "*/snapshots/*" -name "$0" -exec stat -c "%i %n" {} +' "$file"
+          }
+          before=$(kept)
+          [ -n "$before" ] || { echo "::error::$file isn't on the models' volume before the uninstall"; exit 1; }
           helm -n lemonade uninstall lemonade --cascade foreground
           # The Deployment stays until its pods are gone; Helm's own --wait sometimes returns before then (helm/helm#32261).
           kubectl -n lemonade wait --for=delete deploy/lemonade --timeout=5m
           kubectl -n lemonade get pvc lemonade-models
-          helm install lemonade deploy/chart/lemonnetes --namespace lemonade --set devices=null --set backend=cpu --set gateway.enabled=false -f "$RUNNER_TEMP/slim.yaml"
+          helm install lemonade deploy/chart/lemonnetes --namespace lemonade --set devices=null --set backend=cpu --set gateway.enabled=false --set gateway.image=l8s-gateway:ci -f tests/e2e/models.yaml -f "$RUNNER_TEMP/slim.yaml"
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
           kubectl -n lemonade exec deploy/lemonade -- lemonade list --downloaded | grep -w "$MODEL"
+          [ "$(kept)" = "$before" ] || { echo "::error::the reinstall downloaded $file again, where the volume kept it"; exit 1; }
 
       - &dns-leaks
         name: No cluster-internal name left the cluster, by CoreDNS's query log
@@ -1243,7 +1275,7 @@ jobs:
       - name: The host before the install, which l8s uninstall leaves it as again
         run: bash .github/scripts/host-state.sh > "$RUNNER_TEMP/host-before.txt"
 
-      - name: The Quickstart's install and hello as written, with this pull request's CLI and packaged chart, through L8S_CHART, in place of the release's, and the CPU in place of the GPU
+      - name: The Quickstart's install and hello as written, with this pull request's CLI and packaged chart, from an OCI registry as the release's is, and the CPU in place of the GPU
         timeout-minutes: 40
         run: |
           source .github/scripts/annotate-failures.sh "The Quickstart's install and hello"
@@ -1267,11 +1299,23 @@ jobs:
           docker load -i "$RUNNER_TEMP/build/lemonade.tar"
           docker save l8s-gateway:ci l8s-lemonade:ci -o images.tar
           bash .github/scripts/package-ci-chart.sh -d "$RUNNER_TEMP"
+          # The chart from a registry, as a released CLI pulls its own from ghcr.io, where Helm prints its pull before the
+          # release l8s reads. The registry serves TLS with a certificate of its own, which this job's later steps trust too.
+          registry=$RUNNER_TEMP/registry && mkdir -p "$registry"
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$registry/tls.key" -out "$registry/tls.crt" \
+            -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost,IP:127.0.0.1
+          cat /etc/ssl/certs/ca-certificates.crt "$registry/tls.crt" > "$registry/ca-bundle.pem"
+          export SSL_CERT_FILE=$registry/ca-bundle.pem
+          echo "SSL_CERT_FILE=$SSL_CERT_FILE" >> "$GITHUB_ENV"
+          docker run -d --name chart-registry -p 127.0.0.1:5000:5000 -v "$registry:/certs:ro" -e REGISTRY_HTTP_TLS_CERTIFICATE=/certs/tls.crt \
+            -e REGISTRY_HTTP_TLS_KEY=/certs/tls.key "$(grep -om1 'docker.io/library/registry:[^ ]*' .github/pins/Dockerfile)"
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors -o /dev/null https://localhost:5000/v2/
+          helm push "$RUNNER_TEMP/lemonnetes-$version.tgz" oci://localhost:5000/charts
           {
             echo 'source .github/scripts/annotate-failures.sh "The Quickstart install, as written"'
             grep -vxF "$download" "$script" | sed "s#^$install\$#& --cpu --image-archive images.tar#"
           } > "$script.ci"
-          if ! L8S_CHART=$RUNNER_TEMP/lemonnetes-$version.tgz bash -euo pipefail "$script.ci" | tee "$RUNNER_TEMP/try-it.log"; then
+          if ! L8S_CHART=oci://localhost:5000/charts/lemonnetes L8S_CHART_VERSION=$version bash -euo pipefail "$script.ci" | tee "$RUNNER_TEMP/try-it.log"; then
             tail -n 40 "$RUNNER_TEMP/try-it.log" | bash .github/scripts/redact-credentials.sh
             exit 1
           fi
@@ -1660,9 +1704,12 @@ jobs:
         env:
           UBUNTU_WSL_URL: https://cloud-images.ubuntu.com/wsl/releases/24.04/20240423/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz
           UBUNTU_WSL_SHA256: 8251e27ffff381a4af5f41dcb94d867de3e0d9774a9241908ab34555d99315ea
+          MEMORY: ${{ startsWith(matrix.shard, 'apps') && '10GB' || '12GB' }}
         run: |
           source .github/scripts/annotate-failures.sh "K3s in a WSL2 distro"
-          pwsh -NoProfile -NonInteractive -File .github/scripts/start-wsl-k3s.ps1
+          # Lemonade's pod asks for 10,273 MiB with the engine the download tests add, so those shards' VM takes 12 GB. The
+          # apps' shards take the Quickstart's 10 GB: at 12, the dashboards shard's VM stopped as its engines loaded.
+          pwsh -NoProfile -NonInteractive -File .github/scripts/start-wsl-k3s.ps1 -Memory "$MEMORY"
 
       - *download-build
 
@@ -2044,6 +2091,21 @@ jobs:
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/lemonade.tar"
           # The install starts a stopped Rancher Desktop, as after a person installs it; the images stay loaded.
           rdctl shutdown
+          timeout 60 bash -c 'while rdctl list-settings > /dev/null 2>&1; do sleep 2; done'
+          # A shell opened before Rancher Desktop's install, without rdctl on PATH, and a Rancher Desktop first opened at its
+          # own defaults: l8s install refuses each, saying what to do.
+          if PATH=$(tr ':' '\n' <<< "$PATH" | grep -v 'Rancher Desktop' | paste -sd: -) "$RUNNER_TEMP/build/l8s.exe" install 2> rd-path.log; then
+            echo "::error::l8s install ran without rdctl on PATH"; exit 1
+          fi
+          grep -qF 'open a new PowerShell' rd-path.log || { cat rd-path.log; exit 1; }
+          rd_settings="$(cygpath "$LOCALAPPDATA")/rancher-desktop/settings.json"
+          cp "$rd_settings" "$RUNNER_TEMP/rd-settings.json"
+          jq '.containerEngine.name = "moby" | .kubernetes.version = "1.36.0"' "$RUNNER_TEMP/rd-settings.json" > "$rd_settings"
+          if "$RUNNER_TEMP/build/l8s.exe" install 2> rd-defaults.log; then
+            echo "::error::l8s install changed Rancher Desktop's engine and Kubernetes without asking"; exit 1
+          fi
+          cp "$RUNNER_TEMP/rd-settings.json" "$rd_settings"
+          grep -qF 'run rdctl start --kubernetes.version=1.37.1 --container-engine.name=containerd' rd-defaults.log || { cat rd-defaults.log; exit 1; }
           # The CLI where the download leaves it, in the folder the install puts on PATH, and the chart with the gateway's and the slim Lemonade images
           # pinned, as the release packages it.
           folder="$(cygpath "$LOCALAPPDATA")/Programs/l8s"
@@ -2267,29 +2329,48 @@ jobs:
           tr -d '\r' < docs/playbooks/upgrade.md > "$doc"
           # The playbook's own lines, each checked here, so a change to them fails this job until it's updated.
           block() { awk -v section="$1" -v fence="$2" '/^## /{on = $0 == section} on && /^```$/{code = 0} on && code{print} on && $0 == fence{code = 1}' "$doc"; }
-          [ "$(block '## Rename the models' '```bash')" = 'helm -n lemonade get values lemonade' ]
-          [ "$(block '## Rename the models' '```yaml')" = 'models: [Qwen3-4B-Instruct-2507-GGUF]' ]
-          download="curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s.exe https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-windows-amd64.exe"
           # shellcheck disable=SC2016 # PowerShell's $env: variables.
-          made='New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\l8s" | Out-Null'
-          # shellcheck disable=SC2016 # PowerShell's $env: variables.
-          move='Move-Item "$env:APPDATA\l8s\*" "$env:LOCALAPPDATA\l8s" -Force'
-          delete='kubectl delete sessions.l8s.lemonade-server.ai,tools.l8s.lemonade-server.ai -A --all'
-          upgrade='.\l8s.exe install --values upgrade.yaml --allow-removal'
-          rekey='.\l8s.exe key create --user alice'
-          unset='Remove-Item Env:L8S_KEY -ErrorAction SilentlyContinue'
-          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$made"$'\n'"$move"$'\n'"$delete"$'\n'"$upgrade"$'\n'"$rekey"$'\n'"$unset" ] ||
-            { echo "::error::Upgrade in place no longer runs '$download', '$made', '$move', '$delete', '$upgrade', '$rekey', then '$unset' in PowerShell; update this job with it"; exit 1; }
-          # The base release's CLI, checked against its SHA256SUMS, in the folder the README downloaded it to.
+          download='curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$env:LOCALAPPDATA\Programs\l8s\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v'"$version"'/l8s-windows-amd64.exe'
+          upgrade='l8s install'
+          load='l8s env | Invoke-Expression'
+          [ "$(block '## Upgrade in place' '```powershell')" = "$download"$'\n'"$upgrade"$'\n'"$load" ] ||
+            { echo "::error::Upgrade in place no longer runs '$download', '$upgrade', then '$load' in PowerShell; update this job with it"; exit 1; }
+          # The base release's CLI, checked against its SHA256SUMS, in the folder the Quickstart puts it in, on PATH.
           work=$RUNNER_TEMP/upgrade && mkdir -p "$work"
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
           curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/SHA256SUMS" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/SHA256SUMS"
-          (cd "$work" && grep -qx 'l8s-windows-amd64.exe: OK' < <(sha256sum -c SHA256SUMS --ignore-missing) && mv l8s-windows-amd64.exe l8s.exe)
-          block '## Rename the models' '```yaml' > "$work/upgrade.yaml"
+          # v0.1.0-alpha.1's CLI can't read Helm's release after an oci:// chart's pull lines, so its install takes the release's chart file.
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/lemonnetes-$BASE.tgz" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/lemonnetes-$BASE.tgz"
+          bin="$(cygpath "$LOCALAPPDATA")/Programs/l8s"
+          (cd "$work" && [ "$(sha256sum -c SHA256SUMS --ignore-missing | grep -cxE "(l8s-windows-amd64\.exe|lemonnetes-${BASE//./\\.}\.tgz): OK")" = 2 ] &&
+            mkdir -p "$bin" base && mv l8s-windows-amd64.exe "$bin/l8s.exe" && mv "lemonnetes-$BASE.tgz" base/)
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/gateway.tar"
           nerdctl --namespace k8s.io load < "$RUNNER_TEMP/build/lemonade.tar"
           bash .github/scripts/package-ci-chart.sh -d "$work"
           build=$(cygpath -w "$RUNNER_TEMP/build/l8s.exe")
+          # Python's truststore, as GAIA and pip use on Windows, which takes a CA file only if it holds a CA.
+          echo 'truststore==0.10.5 --hash=sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c' > "$work/truststore.txt"
+          cat > "$work/truststore-check.py" <<'EOF'
+          import os
+          import ssl
+          import sys
+          import urllib.request
+
+          import truststore
+
+          context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+          context.load_verify_locations(cafile=os.environ["L8S_CA"])
+          request = urllib.request.Request(
+              os.environ["OPENAI_BASE_URL"] + "/models", headers={"Authorization": "Bearer " + os.environ["OPENAI_API_KEY"]}
+          )
+          try:
+              with urllib.request.urlopen(request, context=context, timeout=30) as answer:
+                  print(f"truststore reached the gateway: {answer.status}")
+          except OSError as error:
+              print(f"truststore didn't reach the gateway: {error}")
+              # 3 for a certificate it refused, so other failures prove nothing about the certificate.
+              sys.exit(3 if isinstance(getattr(error, "reason", error), ssl.SSLCertVerificationError) else 1)
+          EOF
           {
             cat <<'EOF'
           $ErrorActionPreference = 'Stop'
@@ -2299,27 +2380,35 @@ jobs:
             Write-Output "::error title=Upgrade step failed::$message"
             exit 1
           }
-          $env:Path = "$env:SystemRoot\System32;$env:Path"
+          $env:Path = "$env:SystemRoot\System32;$env:Path;$env:LOCALAPPDATA\Programs\l8s"
           if ($PSVersionTable.PSVersion.Major -ne 5) { Write-Output 'Not Windows PowerShell 5.1'; exit 1 }
           EOF
-            # The base release's README install, with its model's old name, and a key issued before the upgrade.
-            # PowerShell's $env: variables, which bash must leave as they are.
-            # shellcheck disable=SC2016
+            # The base release's README install, and a key it saves before the upgrade, which the upgrade keeps. Then the
+            # playbook's lines, with the build job's CLI in place of the download, and the gateway's certificate checked: the
+            # base's is its own CA, and the upgrade's is a leaf its separate CA signs.
+            # shellcheck disable=SC2016 # PowerShell's $ variables.
             printf '%s\n' \
-              '.\l8s.exe install --model Qwen3-4B-Instruct-2507' \
-              '.\l8s.exe user add alice' \
-              '$env:L8S_KEY = .\l8s.exe key create --user alice' \
-              "$(block '## Rename the models' '```bash')" \
+              "if ('$BASE' -eq '0.1.0-alpha.1') { l8s install --chart 'base\\lemonnetes-$BASE.tgz' } else { l8s install }" \
+              'l8s user add alice' \
+              'l8s key create --user alice' \
+              'python -m pip install --quiet --require-hashes -r truststore.txt' \
+              'l8s env | Invoke-Expression' \
+              '$before = kubectl -n lemonade get secret lemonade-gateway-tls -o json | ConvertFrom-Json' \
+              '$ownCA = -not $before.data."ca.crt" -or $before.data."ca.crt" -eq $before.data."tls.crt"' \
+              'python truststore-check.py; $code = $LASTEXITCODE; $LASTEXITCODE = 0' \
+              'if (($ownCA -and $code -ne 3) -or (-not $ownCA -and $code -ne 0)) { throw "truststore exited $code on the base release, where its own CA should be refused (3) and a separate CA answered (0)" }' \
+              "Copy-Item '$build' \"\$env:LOCALAPPDATA\\Programs\\l8s\\l8s.exe\"" \
+              '$config = "$env:LOCALAPPDATA\l8s\config.json"' \
+              '(Get-Content $config) | Where-Object { $_ -notmatch "^\s*`"chart(Version)?`":" } | Set-Content $config' \
+              '$plan = l8s install --dry-run | Out-String' \
+              'if ($plan -notmatch "oci://ghcr.io/lemonade-sdk/charts/lemonnetes") { throw "l8s still installs the chart file it kept, after the playbook removed it from config.json" }' \
               "\$env:L8S_CHART = 'lemonnetes-$version.tgz'" \
-              "Copy-Item '$build' l8s.exe" \
-              "$made" \
-              "$move" \
-              "$delete" \
               "$upgrade" \
-              "$rekey" \
-              "$unset" \
-              '.\l8s.exe key list' \
-              '.\l8s.exe env | Invoke-Expression' \
+              "$load" \
+              '$after = kubectl -n lemonade get secret lemonade-gateway-tls -o json | ConvertFrom-Json' \
+              'if (-not $after.data."ca.crt" -or $after.data."ca.crt" -eq $after.data."tls.crt" -or ($ownCA -and $after.data."tls.crt" -eq $before.data."tls.crt")) { throw "the upgrade kept a certificate that is its own CA, or made one" }' \
+              'python truststore-check.py' \
+              'l8s key list' \
               "Set-Content hello.json '{\"model\": \"Qwen3-4B-Instruct-2507-GGUF\", \"messages\": [{\"role\": \"user\", \"content\": \"Hello\"}]}'" \
               "curl.exe --ssl-revoke-best-effort --fail-with-body --cacert \$env:L8S_CA \"\$env:OPENAI_BASE_URL/chat/completions\" --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' -H \"Content-Type: application/json\" --data-binary \"@hello.json\"" |
               while IFS= read -r line; do
@@ -2338,7 +2427,7 @@ jobs:
             echo "::error title=Upgrade step failed::Windows PowerShell exited with $status"
             exit "$status"
           fi
-          grep -q 'l8s: upgraded lemonade with the values given.' "$RUNNER_TEMP/upgrade.log"
+          [ "$(grep -c '^l8s: installed\.' "$RUNNER_TEMP/upgrade.log")" = 2 ]
           grep -q '"object": *"chat.completion"' "$RUNNER_TEMP/upgrade.log"
 
       - *rancher-desktop-cluster-state
@@ -3500,11 +3589,12 @@ jobs:
           # 5. bob's legal key reaches no model, then the legal engine's.
           source "$dir/bob/1.sh" > bob-before.txt
           [ ! -s bob-before.txt ]
+          models=$(grep -F 'l8s chat --user bob --list' "$dir/bob/1.sh")
+          eval "$models" 2>&1 >/dev/null | grep -qF 'l8s: this key reaches no model yet'
           cp "$dir/bob/1.yaml" engines.yaml
           source "$dir/bob/2.sh" | tee status.txt
           grep -qE '^lemonade-chat-.* public ' status.txt
           grep -qE '^lemonade-legal-.* legal ' status.txt
-          models=$(grep -F 'l8s chat --user bob --list' "$dir/bob/1.sh")
           [ "$(eval "$models")" = Qwen3-0.6B-GGUF ]
 
           # 6. The list holds alice's two keys and bob's one, and once bob is removed, bob's key is refused.

@@ -5,7 +5,7 @@ Give people a chat page that calls your models through the gateway. AMD's [llm-c
 - **Open WebUI** is for one person, or a group that may [share a key](../connect-apps.md#open-webui) and its tags. Install it as [Connect apps](../connect-apps.md#open-webui) says; for bob's own tags, install a second one with his key, in its own namespace.
 - **LibreChat** is for several people, each at their own tags. Each person enters their own key, which LibreChat keeps encrypted, so the audit logs each chat under the person who sent it. You reach it at an HTTPS address, through an Envoy in its namespace.
 
-Checked with Open WebUI 0.13.5, from its chart 18.5.0, and LibreChat 0.8.9, from its chart 3.2.4, on kind, on the CPU.
+Checked with LibreChat 0.8.9, from its chart 3.2.4, on kind, on the CPU.
 
 ## What LibreChat needs
 
