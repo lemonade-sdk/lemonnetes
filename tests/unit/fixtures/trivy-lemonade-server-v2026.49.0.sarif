@@ -1,0 +1,399 @@
+{
+ "version": "2.1.0",
+ "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
+ "runs": [
+  {
+   "tool": {
+    "driver": {
+     "fullName": "Trivy Vulnerability Scanner",
+     "informationUri": "https://github.com/aquasecurity/trivy",
+     "name": "Trivy",
+     "rules": [
+      {
+       "id": "CVE-2026-136270",
+       "name": "OsPackageVulnerability",
+       "shortDescription": {
+        "text": "glibc: Privilege escalation in AT_SECURE programs using OUTPUT_CHARSET environment variable"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "helpUri": "https://avd.aquasec.com/nvd/cve-2026-136270",
+       "properties": {
+        "precision": "very-high",
+        "security-severity": "8.0",
+        "tags": [
+         "vulnerability",
+         "security",
+         "HIGH"
+        ]
+       }
+      },
+      {
+       "id": "CVE-2026-100026",
+       "name": "OsPackageVulnerability",
+       "shortDescription": {
+        "text": "kernel: kernel: Denial of Service via stack buffer overflow in Netfilter"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "helpUri": "https://avd.aquasec.com/nvd/cve-2026-100026",
+       "properties": {
+        "precision": "very-high",
+        "security-severity": "9.5",
+        "tags": [
+         "vulnerability",
+         "security",
+         "CRITICAL"
+        ]
+       }
+      },
+      {
+       "id": "CVE-2026-138814",
+       "name": "OsPackageVulnerability",
+       "shortDescription": {
+        "text": "kernel: kernel: mutual authentication bypass in NVMe via unverified controller response"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "helpUri": "https://avd.aquasec.com/nvd/cve-2026-138814",
+       "properties": {
+        "precision": "very-high",
+        "security-severity": "9.5",
+        "tags": [
+         "vulnerability",
+         "security",
+         "CRITICAL"
+        ]
+       }
+      },
+      {
+       "id": "CVE-2026-138816",
+       "name": "OsPackageVulnerability",
+       "shortDescription": {
+        "text": "kernel: kernel: Memory corruption in nvme-rdma via improper remote key invalidation"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "helpUri": "https://avd.aquasec.com/nvd/cve-2026-138816",
+       "properties": {
+        "precision": "very-high",
+        "security-severity": "9.5",
+        "tags": [
+         "vulnerability",
+         "security",
+         "CRITICAL"
+        ]
+       }
+      },
+      {
+       "id": "CVE-2026-150246",
+       "name": "OsPackageVulnerability",
+       "shortDescription": {
+        "text": "shadow-utils: shadow-utils: LPE via AccountsService and shadow-utils - Prefix symlink race to root"
+       },
+       "defaultConfiguration": {
+        "level": "error"
+       },
+       "helpUri": "https://avd.aquasec.com/nvd/cve-2026-150246",
+       "properties": {
+        "precision": "very-high",
+        "security-severity": "8.0",
+        "tags": [
+         "vulnerability",
+         "security",
+         "HIGH"
+        ]
+       }
+      }
+     ],
+     "version": "0.76.2"
+    }
+   },
+   "results": [
+    {
+     "ruleId": "CVE-2026-100026",
+     "ruleIndex": 1,
+     "level": "error",
+     "message": {
+      "text": "Package: linux-libc-dev\nInstalled Version: 6.8.0-151.151\nVulnerability CVE-2026-100026\nSeverity: CRITICAL\nFixed Version: 6.8.0-163.163\nLink: [CVE-2026-100026](https://avd.aquasec.com/nvd/cve-2026-100026)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "lemonade-sdk/lemonade-server",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "lemonade-sdk/lemonade-server: linux-libc-dev@6.8.0-151.151"
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "CVE-2026-138814",
+     "ruleIndex": 2,
+     "level": "error",
+     "message": {
+      "text": "Package: linux-libc-dev\nInstalled Version: 6.8.0-151.151\nVulnerability CVE-2026-138814\nSeverity: CRITICAL\nFixed Version: 6.8.0-163.163\nLink: [CVE-2026-138814](https://avd.aquasec.com/nvd/cve-2026-138814)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "lemonade-sdk/lemonade-server",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "lemonade-sdk/lemonade-server: linux-libc-dev@6.8.0-151.151"
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "CVE-2026-138816",
+     "ruleIndex": 3,
+     "level": "error",
+     "message": {
+      "text": "Package: linux-libc-dev\nInstalled Version: 6.8.0-151.151\nVulnerability CVE-2026-138816\nSeverity: CRITICAL\nFixed Version: 6.8.0-163.163\nLink: [CVE-2026-138816](https://avd.aquasec.com/nvd/cve-2026-138816)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "lemonade-sdk/lemonade-server",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "lemonade-sdk/lemonade-server: linux-libc-dev@6.8.0-151.151"
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "CVE-2026-136270",
+     "ruleIndex": 0,
+     "level": "error",
+     "message": {
+      "text": "Package: libc-bin\nInstalled Version: 2.39-0ubuntu8.12\nVulnerability CVE-2026-136270\nSeverity: HIGH\nFixed Version: 2.39-0ubuntu8.13\nLink: [CVE-2026-136270](https://avd.aquasec.com/nvd/cve-2026-136270)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "lemonade-sdk/lemonade-server",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "lemonade-sdk/lemonade-server: libc-bin@2.39-0ubuntu8.12"
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "CVE-2026-136270",
+     "ruleIndex": 0,
+     "level": "error",
+     "message": {
+      "text": "Package: libc-dev-bin\nInstalled Version: 2.39-0ubuntu8.12\nVulnerability CVE-2026-136270\nSeverity: HIGH\nFixed Version: 2.39-0ubuntu8.13\nLink: [CVE-2026-136270](https://avd.aquasec.com/nvd/cve-2026-136270)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "lemonade-sdk/lemonade-server",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "lemonade-sdk/lemonade-server: libc-dev-bin@2.39-0ubuntu8.12"
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "CVE-2026-136270",
+     "ruleIndex": 0,
+     "level": "error",
+     "message": {
+      "text": "Package: libc-devtools\nInstalled Version: 2.39-0ubuntu8.12\nVulnerability CVE-2026-136270\nSeverity: HIGH\nFixed Version: 2.39-0ubuntu8.13\nLink: [CVE-2026-136270](https://avd.aquasec.com/nvd/cve-2026-136270)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "lemonade-sdk/lemonade-server",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "lemonade-sdk/lemonade-server: libc-devtools@2.39-0ubuntu8.12"
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "CVE-2026-136270",
+     "ruleIndex": 0,
+     "level": "error",
+     "message": {
+      "text": "Package: libc6\nInstalled Version: 2.39-0ubuntu8.12\nVulnerability CVE-2026-136270\nSeverity: HIGH\nFixed Version: 2.39-0ubuntu8.13\nLink: [CVE-2026-136270](https://avd.aquasec.com/nvd/cve-2026-136270)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "lemonade-sdk/lemonade-server",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "lemonade-sdk/lemonade-server: libc6@2.39-0ubuntu8.12"
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "CVE-2026-136270",
+     "ruleIndex": 0,
+     "level": "error",
+     "message": {
+      "text": "Package: libc6-dev\nInstalled Version: 2.39-0ubuntu8.12\nVulnerability CVE-2026-136270\nSeverity: HIGH\nFixed Version: 2.39-0ubuntu8.13\nLink: [CVE-2026-136270](https://avd.aquasec.com/nvd/cve-2026-136270)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "lemonade-sdk/lemonade-server",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "lemonade-sdk/lemonade-server: libc6-dev@2.39-0ubuntu8.12"
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "CVE-2026-150246",
+     "ruleIndex": 4,
+     "level": "error",
+     "message": {
+      "text": "Package: login\nInstalled Version: 1:4.13+dfsg1-4ubuntu3.2\nVulnerability CVE-2026-150246\nSeverity: HIGH\nFixed Version: 1:4.13+dfsg1-4ubuntu3.4\nLink: [CVE-2026-150246](https://avd.aquasec.com/nvd/cve-2026-150246)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "lemonade-sdk/lemonade-server",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "lemonade-sdk/lemonade-server: login@1:4.13+dfsg1-4ubuntu3.2"
+       }
+      }
+     ]
+    },
+    {
+     "ruleId": "CVE-2026-150246",
+     "ruleIndex": 4,
+     "level": "error",
+     "message": {
+      "text": "Package: passwd\nInstalled Version: 1:4.13+dfsg1-4ubuntu3.2\nVulnerability CVE-2026-150246\nSeverity: HIGH\nFixed Version: 1:4.13+dfsg1-4ubuntu3.4\nLink: [CVE-2026-150246](https://avd.aquasec.com/nvd/cve-2026-150246)"
+     },
+     "locations": [
+      {
+       "physicalLocation": {
+        "artifactLocation": {
+         "uri": "lemonade-sdk/lemonade-server",
+         "uriBaseId": "ROOTPATH"
+        },
+        "region": {
+         "startLine": 1,
+         "startColumn": 1,
+         "endLine": 1,
+         "endColumn": 1
+        }
+       },
+       "message": {
+        "text": "lemonade-sdk/lemonade-server: passwd@1:4.13+dfsg1-4ubuntu3.2"
+       }
+      }
+     ]
+    }
+   ],
+   "columnKind": "utf16CodeUnits",
+   "properties": {
+    "imageID": "sha256:8323c33528738259ddbda646e88c346ac163e2fd8c816f587ee3bbc17f3994b0",
+    "imageName": "ghcr.io/lemonade-sdk/lemonade-server:v2026.49.0@sha256:cf0fae58107144eb1a1746ce7f53b814b2b76af5b6c4b48f2d507de028d4869e",
+    "repoDigests": [
+     "ghcr.io/lemonade-sdk/lemonade-server@sha256:cf0fae58107144eb1a1746ce7f53b814b2b76af5b6c4b48f2d507de028d4869e"
+    ],
+    "repoTags": []
+   }
+  }
+ ]
+}

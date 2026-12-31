@@ -68,12 +68,14 @@ def call(path, body=None):
     request = urllib.request.Request(api + path, json.dumps(body).encode() if body else None, {"Content-Type": "application/json"})
     return json.load(urllib.request.urlopen(request))["data"]
 team = next(g for g in call(f"/gallery/?user_id={user}") if g["id"] == 1)["config"]["components"]["teams"][0]
+for agent in team["config"]["participants"]:
+    agent["config"]["model_client"]["config"].update(temperature=0, seed=42)
 session = call("/sessions/", {"user_id": user, "name": "calculator"})["id"]
 run = call("/runs/", {"session_id": session, "user_id": user})["run_id"]
 messages = []
 async def main():
     async with websockets.connect(f"ws://127.0.0.1:8081/api/ws/runs/{run}") as ws:
-        await ws.send(json.dumps({"type": "start", "task": "What is 1234 * 5678? Use the calculator.", "team_config": team}))
+        await ws.send(json.dumps({"type": "start", "task": "Use the calculator with a=1234, b=5678, and operator *, then say the result.", "team_config": team}))
         async for raw in ws:
             messages.append(json.loads(raw))
             if messages[-1]["type"] in ("result", "completion", "error"):
@@ -94,12 +96,14 @@ def call(path, body=None):
     request = urllib.request.Request(api + path, json.dumps(body).encode() if body else None, {"Content-Type": "application/json"})
     return json.load(urllib.request.urlopen(request))["data"]
 team = next(g for g in call(f"/gallery/?user_id={user}") if g["id"] == 1)["config"]["components"]["teams"][0]
+for agent in team["config"]["participants"]:
+    agent["config"]["model_client"]["config"].update(temperature=0, seed=42)
 session = call("/sessions/", {"user_id": user, "name": "calculator"})["id"]
 run = call("/runs/", {"session_id": session, "user_id": user})["run_id"]
 messages = []
 async def main():
     async with websockets.connect(f"ws://127.0.0.1:8081/api/ws/runs/{run}") as ws:
-        await ws.send(json.dumps({"type": "start", "task": "What is 1234 * 5678? Use the calculator.", "team_config": team}))
+        await ws.send(json.dumps({"type": "start", "task": "Use the calculator with a=1234, b=5678, and operator *, then say the result.", "team_config": team}))
         async for raw in ws:
             messages.append(json.loads(raw))
             if messages[-1]["type"] in ("result", "completion", "error"):
@@ -111,7 +115,7 @@ $team = $script | kubectl -n $ns exec -i deployment/aimsb-autogenstudio-ag -c ai
 $team.messages | Where-Object type -eq "message" | ForEach-Object { $_.data | Select-Object source, type, content }
 ```
 
-**What you should see:** the answer, 7,006,652, in 3 to 5 seconds with Qwen3-4B-Instruct-2507 on kind on the CPU. In 10 runs, its first call named the operator `multiply` 6 times and `乘` 4 times, which the calculator refuses, then `*`.
+**What you should see:** the calculator's call with `*`, and the answer, 7,006,652, in 3 to 5 seconds with Qwen3-4B-Instruct-2507 on kind on the CPU. The task names the operator, which the calculator takes only as `+`, `-`, `*`, or `/`, and the agent's model answers at temperature 0 with a seed, so each run asks the same.
 
 ## How it's wired
 
