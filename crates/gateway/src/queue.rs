@@ -119,16 +119,24 @@ impl State {
             .count()
     }
 
-    /// Lets `new` serve every request waiting for one of `had` too, but those that stay: an engine
-    /// serves one model at one label, so requests that share one share them all.
+    /// Lets `new` serve every request waiting for one of `had` too, one that stays once its own engine
+    /// fails: an engine serves one model at one label, so requests that share one share them all.
     fn offer(&mut self, had: &[String], new: &[String]) {
         for waiter in self.waiters.values_mut() {
-            if waiter.stays || !waiter.engines.iter().any(|e| had.contains(e)) {
+            if !waiter.engines.iter().any(|e| had.contains(e)) {
                 continue;
             }
             for engine in new {
                 if !waiter.engines.contains(engine) && waiter.failed.as_ref() != Some(engine) {
-                    waiter.engines.push(engine.clone());
+                    // One that stays is served by them only once its own engine fails.
+                    let to = if waiter.stays {
+                        &mut waiter.others
+                    } else {
+                        &mut waiter.engines
+                    };
+                    if !to.contains(engine) {
+                        to.push(engine.clone());
+                    }
                 }
             }
         }
@@ -363,10 +371,15 @@ impl Ticket {
     /// doesn't take it from one served before it.
     pub fn serve(&self, engines: &[&str]) {
         let mut state = self.queue.0.lock();
-        let Some(waiter) = state.waiters.get(&self.turn.number) else {
+        let Some(waiter) = state.waiters.get_mut(&self.turn.number) else {
             return;
         };
         if waiter.stays && waiter.engines.iter().all(|e| engines.contains(&e.as_str())) {
+            waiter.others = engines
+                .iter()
+                .filter(|e| !waiter.engines.iter().any(|own| own == *e) && waiter.failed.as_deref() != Some(**e))
+                .map(|e| (*e).to_owned())
+                .collect();
             return;
         }
         let had = waiter.engines.clone();
