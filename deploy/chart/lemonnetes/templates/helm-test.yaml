@@ -6,7 +6,8 @@ Lemonade's own Service answers its liveness, and its models only with its key. *
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $labels := .labels | default list }}
 {{- $replicaChat := and .replica (has "/v1/chat/completions" (.replica.routes | default list)) }}
-{{- if or $replicaChat (and (has .recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) (eq (len (without $labels "embeddings" "embedding" "reranking")) (len $labels))) }}
+{{- /* A replica serves the routes it names, whatever its recipe; Lemonade serves chat for these recipes' chat models. */}}
+{{- if or $replicaChat (and (not .replica) (has .recipe (list "llamacpp" "llamacpp-hrx" "vllm" "flm")) (eq (len (without $labels "embeddings" "embedding" "reranking")) (len $labels))) }}
 {{- $chat = append $chat .name }}
 {{- end }}
 {{- end }}

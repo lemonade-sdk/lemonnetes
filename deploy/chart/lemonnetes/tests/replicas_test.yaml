@@ -95,6 +95,30 @@ tests:
             name: CHAT_MODELS
             value: Qwen3-0.6B-Replica
 
+  - it: asks helm test's chat only of a replica whose routes serve chat, whatever its recipe
+    template: helm-test.yaml
+    documentSelector:
+      path: kind
+      value: Pod
+    set:
+      models:
+        - *replica
+        - <<: *replica
+          name: Qwen3-Embedding-Replica
+          recipe: vllm
+          replica:
+            image: example.com/vllm@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            args: [--port, "$(L8S_PORT)"]
+            slots: 1
+            routes: [/v1/embeddings]
+            memoryMiB: 1024
+    asserts:
+      - equal:
+          path: spec.containers[0].env[1]
+          value:
+            name: CHAT_MODELS
+            value: Qwen3-0.6B-Replica
+
   - it: runs each engine as a Deployment of one pod, replaced whole, with the restricted pod's settings and its devices
     template: replicas.yaml
     documentSelector:
