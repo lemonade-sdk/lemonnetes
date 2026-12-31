@@ -56,7 +56,7 @@ model's ctxSize on a device, or else 16,384, which holds an agent's first reques
 slots take at most 9 GiB of KV cache for most catalog models; on the CPU, where that cache takes host
 memory, 4,096. With hostKinds, l8s.lemonades sets it on each host, from the host's kind. */}}
 {{- define "l8s.engines" -}}
-{{- $onCPU := or (eq .Values.backend "cpu") (empty (include "l8s.devices" . | fromJson)) }}
+{{- $onCPU := or (eq .Values.backend "cpu") (and (empty (include "l8s.devices" . | fromJson)) (not (include "l8s.gpuClass" .))) }}
 {{- $models := dict }}
 {{- range include "l8s.models" . | fromJsonArray }}
 {{- $_ := set $models .name . }}
@@ -183,7 +183,8 @@ seccompProfile:
 {{- end }}
 
 {{- /* The devices with a count, as JSON, which Lemonade's pod and the download Job's both request;
-one amd.com/gpu unless devices is set, so a map of your own replaces it rather than joining it. */}}
+one amd.com/gpu unless devices is set, so a map of your own replaces it rather than joining it. With
+gpuSharing, none: the pods claim the GPU from its DeviceClass instead. */}}
 {{- define "l8s.devices" -}}
 {{- $devices := dict }}
 {{- range $name, $count := ternary .Values.devices (dict "amd.com/gpu" 1) (hasKey .Values "devices") }}
@@ -191,11 +192,77 @@ one amd.com/gpu unless devices is set, so a map of your own replaces it rather t
 {{- $_ := set $devices $name $count }}
 {{- end }}
 {{- end }}
+{{- with include "l8s.gpuClass" . }}
+{{- if and (hasKey $.Values "devices") $devices }}
+{{- fail (printf "gpuSharing claims the GPU from DeviceClass %s, and devices requests %s from a device plugin too, which would hand the same GPU out twice: set devices to null" . (toJson $devices)) }}
+{{- end }}
+{{- if $.Values.hostKinds }}
+{{- fail "gpuSharing serves one host for now; with hostKinds, give each kind its devices instead" }}
+{{- end }}
+{{- $class := . }}
+{{- range $names := $.Values.resources | default dict }}
+{{- range $name, $quantity := $names | default dict }}
+{{- if not (or (has $name (list "cpu" "memory" "ephemeral-storage")) (hasPrefix "hugepages-" $name) (regexMatch "^[-+]?(0+([.]0*)?|[.]0+)([eE][-+]?[0-9]+|[A-Za-z]*)$" (toString $quantity))) }}
+{{- fail (printf "gpuSharing claims the GPU from DeviceClass %s, and resources requests %s from a device plugin too, which would hand the same GPU out twice: remove it from resources" $class $name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if and (not $.Values.gateway.enabled) $.Values.models }}
+{{- fail "gpuSharing sizes the claim from the engines, which the chart sets only with the gateway; without it, Lemonade loads models as it's asked, so turn the gateway on" }}
+{{- end }}
+{{- if hasKey ($.Values.gpuSharing.requests | default dict) "memory" }}
+{{- fail "gpuSharing.requests sets memory, which the chart counts from the engines" }}
+{{- end }}
+{{- if eq $.Values.backend "cpu" }}
+{{- fail (printf "gpuSharing claims a GPU from DeviceClass %s, but backend is cpu, whose engines use none" .) }}
+{{- end }}
+{{- $devices = dict }}
+{{- end }}
 {{- toJson $devices }}
 {{- end }}
 
+{{- /* The start check that refuses a GPU amdgpu doesn't isolate: one process at a time, with its local memory cleared between them. */}}
+{{- define "l8s.isolationCheck" -}}
+drm=/sys/class/drm
+for card in "$drm"/card*; do
+  driver=$(readlink "$card/device/driver" 2>/dev/null) || continue
+  [ "${driver##*/}" = amdgpu ] || continue
+  if [ ! -e "$card/device/enforce_isolation" ] || [ ! -e "$card/device/run_cleaner_shader" ]; then
+    echo "l8s: $card's amdgpu offers no enforce_isolation, or no cleaner shader, so engines of different labels here could read each other's GPU local memory: update the kernel and the GPU's firmware, or serve one label's engines on this host"
+    exit 1
+  fi
+  values=$(cat "$card/device/enforce_isolation") || values=
+  if [ -z "$values" ] || printf '%s\n' $values | grep -qvx 1; then
+    echo "l8s: amdgpu's enforce_isolation isn't 1 on every partition of every GPU on the host, so engines of different labels here could read each other's GPU local memory. On the host, set it now:"
+    echo "  for d in /sys/class/drm/card*/device; do [ -e \"\$d/run_cleaner_shader\" ] && [ -e \"\$d/enforce_isolation\" ] || continue; v=\$(sed s/[0-3]/1/g \"\$d/enforce_isolation\"); echo \"\$v\" | sudo tee \"\$d/enforce_isolation\"; done"
+    echo "and from each boot, as l8s join, and l8s install on a host it sets up, do:"
+    echo "  echo 'ACTION==\"add|bind\", SUBSYSTEM==\"pci\", DRIVER==\"amdgpu\", TEST==\"enforce_isolation\", TEST==\"run_cleaner_shader\", PROGRAM==\"/usr/bin/sed s/[0-3]/1/g /sys%p/enforce_isolation\", ATTR{enforce_isolation}=\"%c\"' | sudo tee /etc/udev/rules.d/90-gpu-isolation.rules"
+    exit 1
+  fi
+done
+{{- end }}
+
+{{- /* The DeviceClass the GPU is claimed from, with gpuSharing; empty otherwise. */}}
+{{- define "l8s.gpuClass" -}}
+{{- (.Values.gpuSharing).deviceClassName | default "" }}
+{{- end }}
+
+{{- /* The ResourceClaimTemplate's spec for a share of the GPU of the given MiB, as YAML. */}}
+{{- define "l8s.gpuClaimSpec" -}}
+{{- $root := index . 0 }}
+spec:
+  devices:
+    requests:
+      - name: gpu
+        exactly:
+          deviceClassName: {{ include "l8s.gpuClass" $root }}
+          capacity:
+            requests:
+              {{- toYaml (merge (dict "memory" (printf "%dMi" (int64 (index . 1)))) ($root.Values.gpuSharing.requests | default dict)) | nindent 14 }}
+{{- end }}
+
 {{- define "l8s.deviceGroups" -}}
-{{- if include "l8s.devices" . | fromJson }}
+{{- if or (include "l8s.devices" . | fromJson) (include "l8s.gpuClass" .) }}
 {{- with required "Set deviceGroups to the host groups that may open the devices, such as --set \"deviceGroups={$(getent group render | cut -d: -f3)}\", or --set-json 'deviceGroups=[]' if they need none" .Values.deviceGroups }}
 supplementalGroups:
   {{- toYaml . | nindent 2 }}
@@ -214,7 +281,7 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- $_ := set . "node" $node }}
 {{- $_ := set . "service" (printf "%s-lemonade" $.Release.Name) }}
 {{- end }}
-{{- $lemonades = append $lemonades (dict "name" .Release.Name "node" $node "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "backend" .Values.backend "gpuMemoryMiB" (.Values.gpuMemoryMiB | default 0) "engines" $engines) }}
+{{- $lemonades = append $lemonades (dict "name" .Release.Name "node" $node "host" "" "service" (printf "%s-lemonade" .Release.Name) "config" (printf "%s-defaults" .Release.Name) "devices" (include "l8s.devices" . | fromJson) "claim" (include "l8s.gpuClass" .) "backend" .Values.backend "gpuMemoryMiB" (.Values.gpuMemoryMiB | default 0) "engines" $engines) }}
 {{- else }}
 {{- include "l8s.zotOnServer" . }}
 {{- /* Helm installs crds/ only on a first install, and an older definition would drop spec.nodeName and spec.hostKind, which control reads. */}}
@@ -373,7 +440,7 @@ amdgpu to run one process at a time and clear that memory between them, whatever
 {{- $_ := set $labels ($label | uniq | sortAlpha | join ",") true }}
 {{- end }}
 {{- /* A pod given no device, by devices or resources, can't reach a GPU, so its engines need none of amdgpu's isolation. */}}
-{{- $_ := set $lemonade "isolated" (and (or (not (empty $lemonade.devices)) $resourceDevice) (gt (len $labels) 1)) }}
+{{- $_ := set $lemonade "isolated" (and (or (not (empty $lemonade.devices)) $resourceDevice $lemonade.claim) (gt (len $labels) 1)) }}
 {{- /* The name carries the requirement, so engines that change it restart the pod, which checks it, before any registers. */}}
 {{- if $lemonade.isolated }}
 {{- $_ := set $lemonade "config" (printf "%s-isolated" $lemonade.config) }}
@@ -970,6 +1037,9 @@ lookup reads it; a renderer that doesn't read the cluster, such as Argo CD, find
 {{- end }}
 {{- $builds = $builds | uniq | sortAlpha }}
 {{- $picks := list (printf "image=%s" .Values.image) (printf "backend=%s" .Values.backend) (printf "devices=%s" (include "l8s.devices" .)) }}
+{{- with include "l8s.gpuClass" . }}
+{{- $picks = append $picks (printf "gpuSharing=%s" .) }}
+{{- end }}
 {{- range $name, $value := $settings }}
 {{- if kindIs "map" $value }}
 {{- range $option, $setting := $value }}
@@ -1166,7 +1236,7 @@ Otherwise empty. */}}
 {{- $files := dict }}
 {{- range $engine := $lemonade.engines }}
 {{- with get $models $engine.model }}
-{{- if not (or (eq $lemonade.backend "cpu") (empty $lemonade.devices) (eq .recipe "kokoro") (eq (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString) "cpu")) }}
+{{- if not (or (eq $lemonade.backend "cpu") (and (empty $lemonade.devices) (not $lemonade.claim)) (eq .recipe "kokoro") (eq (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString) "cpu")) }}
 {{- $memory = add $memory $root.Values.engineMemoryMiB }}
 {{- else }}
 {{- $gpu := ternary (printf "give engine %s a GPU kind's hostKind, so kind %s's hosts don't serve it" $engine.name $lemonade.kind) "serve this one on a GPU" (and (not (empty $lemonade.kind)) (or (eq $lemonade.backend "cpu") (empty $lemonade.devices))) }}

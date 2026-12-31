@@ -56,7 +56,7 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 
 - **Replica engines,** once the proof of concept runs on a Strix Halo: each engine a server in its own pod, with no Lemonade, starting with Plasm ([#150](https://github.com/lemonade-sdk/lemonnetes/pull/150)).
 - **Engines as their own pods,** scaled to zero by KEDA, when a host's engines don't fit its GPU's memory, or labels mustn't trust each other's engines ([#32](https://github.com/lemonade-sdk/lemonnetes/issues/32)).
-- **GPU memory that Kubernetes counts,** when Kubernetes places an engine, or a host spills ([#32](https://github.com/lemonade-sdk/lemonnetes/issues/32)).
+- **GPU memory that Kubernetes counts on every host,** past `gpuSharing`'s prototype on one host, once AMD's DRA driver releases it: per host kind, and for replica engines once Plasm runs on a Strix Halo ([#32](https://github.com/lemonade-sdk/lemonnetes/issues/32)).
 - **Serving the engines that fit,** when a user asks for it: control grants a host's memory to its engines in a fixed order until the Node is full, and marks the rest `MemoryPastNode`.
 - **A prompt cache per Session,** when an engine takes a per-request cache key. Waits on upstream ([#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
 - **Lemonade's router within a label,** when a team asks.

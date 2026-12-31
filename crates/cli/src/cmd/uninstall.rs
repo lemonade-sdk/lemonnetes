@@ -18,6 +18,7 @@ use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::{ConfigMap, Namespace, Node, PersistentVolumeClaim, Pod, Secret, ServiceAccount};
 use k8s_openapi::api::networking::v1::NetworkPolicy;
 use k8s_openapi::api::rbac::v1::{Role, RoleBinding};
+use k8s_openapi::api::resource::v1::ResourceClaimTemplate;
 use k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition;
 use kube::api::{ApiResource, DeleteParams, DynamicObject, GroupVersionKind, ListParams, Patch, PatchParams};
 use kube::{Api, Client, Resource};
@@ -628,7 +629,7 @@ pub async fn delete_service_lb_label(client: Client) -> Result<(), String> {
 }
 
 /// Deletes `release`'s leftovers in `namespace`, each if it's there: the hook Jobs and the objects
-/// they use; zot's volume; the policy that admits Prometheus, which you or l8s made beside the
+/// they use, the download's GPU claim template with them; zot's volume; the policy that admits Prometheus, which you or l8s made beside the
 /// release; with `models`, the models' volume; and once no Helm release is left in `namespace`,
 /// `SHARED_SECRETS`.
 pub async fn delete_leftovers(client: Client, namespace: &str, release: &str, models: bool) -> Result<(), String> {
@@ -643,6 +644,7 @@ pub async fn delete_leftovers(client: Client, namespace: &str, release: &str, mo
     delete_labeled::<ServiceAccount>(&client, namespace, &hooks).await?;
     delete_labeled::<Role>(&client, namespace, &hooks).await?;
     delete_labeled::<RoleBinding>(&client, namespace, &hooks).await?;
+    delete_labeled::<ResourceClaimTemplate>(&client, namespace, &hooks).await?;
     // Helm's --wait can return while the release's pods still end, as the hook Jobs' do once deleted, and a volume
     // stays while a pod uses it.
     let pods = Api::<Pod>::namespaced(client.clone(), namespace);
@@ -987,7 +989,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
-    async fn helm_test_s_kept_pod_and_network_policy_go_with_the_leftovers() {
+    async fn helm_test_s_kept_pod_and_network_policy_and_the_download_s_claim_template_go_with_the_leftovers() {
         let client = test_cluster().await;
         let name = format!("l8s-uninstall-test-kept-{}", std::process::id());
         let namespaces: Api<Namespace> = Api::all(client.clone());
@@ -1035,14 +1037,35 @@ mod tests {
             )
             .await
             .unwrap();
+        // As a download that installs GPU builds leaves it with gpuSharing, a hook Helm keeps.
+        Api::<ResourceClaimTemplate>::namespaced(client.clone(), &name)
+            .create(
+                &kube::api::PostParams::default(),
+                &serde_json::from_value(json!({
+                    "metadata": {"name": "lemonade-download-gpu", "labels": {
+                        "app.kubernetes.io/name": "l8s",
+                        "app.kubernetes.io/instance": "lemonade",
+                        "app.kubernetes.io/component": "download"
+                    }},
+                    "spec": {"spec": {"devices": {"requests": [{"name": "gpu", "exactly": {"deviceClassName": "gpu.example.com"}}]}}}
+                }))
+                .unwrap(),
+            )
+            .await
+            .unwrap();
         let deleted = delete_leftovers(client.clone(), &name, "lemonade", false).await;
         let policy = Api::<NetworkPolicy>::namespaced(client.clone(), &name)
             .get_opt("lemonade-test")
             .await
             .unwrap();
+        let template = Api::<ResourceClaimTemplate>::namespaced(client.clone(), &name)
+            .get_opt("lemonade-download-gpu")
+            .await
+            .unwrap();
         namespaces.delete(&name, &DeleteParams::default()).await.unwrap();
         deleted.unwrap();
         assert!(policy.is_none(), "{policy:?}");
+        assert!(template.is_none(), "{template:?}");
     }
 
     #[tokio::test(flavor = "current_thread")]
