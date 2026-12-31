@@ -884,9 +884,17 @@ tests:
               fi
               [ -e /var/lib/lemonade/builds/4d57eb5f30a89a7e/l8s-installed ] ||
                 { echo "l8s: this revision's engine builds, key 4d57eb5f30a89a7e, aren't on the models' volume; l8s logs download says why"; exit 1; }
-              cpus=$(awk '$1 != "max" { print int($1 / $2) }' /sys/fs/cgroup/cpu.max 2>/dev/null)
-              [ -n "$cpus" ] || cpus=$(nproc)
-              export LLAMA_ARG_THREADS=$(( $cpus / 1 > 1 ? $cpus / 1 : 1 ))
+              engines=0
+              if [ -e /etc/lemonade/engines.txt ]; then
+                while read -r _ _ _ model; do
+                  ! grep -qE '"recipe": "llamacpp(-hrx)?"' "/etc/lemonade/$model" || engines=$((engines + 1))
+                done < /etc/lemonade/engines.txt
+              fi
+              if [ "$engines" -gt 0 ]; then
+                cpus=$(awk '$1 != "max" { print int($1 / $2) }' /sys/fs/cgroup/cpu.max 2>/dev/null)
+                [ -n "$cpus" ] || cpus=$(nproc)
+                export LLAMA_ARG_THREADS=$(( cpus / engines > 1 ? cpus / engines : 1 ))
+              fi
               exec lemond --host 0.0.0.0 --no-broadcast
         template: deployment.yaml
       - contains:

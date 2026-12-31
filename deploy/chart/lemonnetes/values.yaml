@@ -347,7 +347,8 @@ huggingFace:
 
 # CPU and memory for Lemonade's pod and the download Job, which requests 250m and 512Mi of what this leaves unset;
 # with a memory limit, also set settings.ctx_size. On the CPU, its llama.cpp engines split its CPU limit, or else its
-# CPUs, so engines answering at once don't each take every CPU.
+# CPUs, so engines answering at once don't each take every CPU. The split is set when Lemonade starts: an engine added
+# later shares it until Lemonade's pod next restarts, which still gives no engine more than the pod's CPUs.
 resources: {}
 
 # Where Lemonade's pod and the download Job run; on K3s's local-path storage, set them at install.

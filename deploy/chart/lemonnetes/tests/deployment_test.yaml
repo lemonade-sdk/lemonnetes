@@ -430,7 +430,7 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '(?m)^ulimit -c 0\n(.*\n)*exec lemond '
 
-  - it: on the CPU, splits the pod's own CPUs among its llama.cpp engines, so engines answering at once don't each take them all
+  - it: on the CPU, splits the pod's own CPUs among the llama.cpp engines it has at its start, so engines answering at once don't each take them all
     template: deployment.yaml
     set:
       node: node-a
@@ -443,7 +443,59 @@ tests:
     asserts:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '(?m)^cpus=.*/sys/fs/cgroup/cpu\.max.*\n(.*\n)*export LLAMA_ARG_THREADS=\$\(\( *\$cpus / 2 *> *1 *\? *\$cpus / 2 *: *1 *\)\)\n(.*\n)*exec lemond '
+          pattern: '(?m)^  while read -r _ _ _ model; do\n.*"recipe": "llamacpp\(-hrx\)\?".*engines=\$\(\(engines \+ 1\)\)\n(.*\n)* *cpus=.*/sys/fs/cgroup/cpu\.max.*\n(.*\n)* *export LLAMA_ARG_THREADS=\$\(\( cpus / engines > 1 \? cpus / engines : 1 \)\)\n(.*\n)*exec lemond '
+
+  - it: keeps Lemonade's pod template the same for one CPU engine, so adding one restarts nothing
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: {}
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: []}
+      gateway.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command[2]
+          value: &cpuStart |
+            set -eu
+            ulimit -c 0
+            scope=/proc/sys/kernel/yama/ptrace_scope
+            if [ ! -e "$scope" ]; then
+              echo "l8s: the host's kernel has no Yama, so nothing stops one engine from reading another's memory through ptrace"
+            elif [ "$(cat "$scope")" = 0 ]; then
+              echo "l8s: set kernel.yama.ptrace_scope to 1 or more on the host, with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it; at 0, one engine can read another's memory through ptrace"
+              exit 1
+            fi
+            [ -e /var/lib/lemonade/builds/4d57eb5f30a89a7e/l8s-installed ] ||
+              { echo "l8s: this revision's engine builds, key 4d57eb5f30a89a7e, aren't on the models' volume; l8s logs download says why"; exit 1; }
+            engines=0
+            if [ -e /etc/lemonade/engines.txt ]; then
+              while read -r _ _ _ model; do
+                ! grep -qE '"recipe": "llamacpp(-hrx)?"' "/etc/lemonade/$model" || engines=$((engines + 1))
+              done < /etc/lemonade/engines.txt
+            fi
+            if [ "$engines" -gt 0 ]; then
+              cpus=$(awk '$1 != "max" { print int($1 / $2) }' /sys/fs/cgroup/cpu.max 2>/dev/null)
+              [ -n "$cpus" ] || cpus=$(nproc)
+              export LLAMA_ARG_THREADS=$(( cpus / engines > 1 ? cpus / engines : 1 ))
+            fi
+            exec lemond --host 0.0.0.0 --no-broadcast
+
+  - it: keeps Lemonade's pod template the same for two CPU engines
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: {}
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: []}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance]}
+      gateway.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].command[2]
+          value: *cpuStart
 
   - it: leaves llama.cpp engines on a device their own threads
     template: deployment.yaml

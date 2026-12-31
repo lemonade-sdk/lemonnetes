@@ -288,24 +288,23 @@ spec:
               until [ -e /var/lib/lemonade/builds/{{ . }}/l8s-installed ]; do sleep 2; done
               {{- end }}
               {{- end }}
-              {{- $recipes := dict }}
-              {{- range include "l8s.models" $ | fromJsonArray }}
-              {{- $_ := set $recipes .name .recipe }}
-              {{- end }}
-              {{- $llamaEngines := 0 }}
-              {{- range $lemonade.engines }}
-              {{- if has (get $recipes .model) (list "llamacpp" "llamacpp-hrx") }}
-              {{- $llamaEngines = add1 $llamaEngines }}
-              {{- end }}
-              {{- end }}
-              {{- if and $llamaEngines (or (eq (toString $lemonade.backend) "cpu") (empty $lemonade.devices)) }}
+              {{- if or (eq (toString $lemonade.backend) "cpu") (empty $lemonade.devices) }}
               {{- /* Each llama-server otherwise takes every CPU, so engines answering at once thrash; llama.cpp reads its
               threads, and its batch threads with them, from LLAMA_ARG_THREADS, unless a model's own arguments set them. The
-              split is the pod's own, from its CPU quota or else its CPUs, so the engines' definitions are the same however
-              the chart is rendered. */}}
-              cpus=$(awk '$1 != "max" { print int($1 / $2) }' /sys/fs/cgroup/cpu.max 2>/dev/null)
-              [ -n "$cpus" ] || cpus=$(nproc)
-              export LLAMA_ARG_THREADS=$(( $cpus / {{ $llamaEngines }} > 1 ? $cpus / {{ $llamaEngines }} : 1 ))
+              split is the pod's own, from its CPU quota or else its CPUs, over the llama.cpp engines it has at its start, so
+              the template is the same for any engines, and adding one restarts nothing; an engine added later shares the
+              split from the start until the pod next restarts, which still gives no engine more than the pod's CPUs. */}}
+              engines=0
+              if [ -e /etc/lemonade/engines.txt ]; then
+                while read -r _ _ _ model; do
+                  ! grep -qE '"recipe": "llamacpp(-hrx)?"' "/etc/lemonade/$model" || engines=$((engines + 1))
+                done < /etc/lemonade/engines.txt
+              fi
+              if [ "$engines" -gt 0 ]; then
+                cpus=$(awk '$1 != "max" { print int($1 / $2) }' /sys/fs/cgroup/cpu.max 2>/dev/null)
+                [ -n "$cpus" ] || cpus=$(nproc)
+                export LLAMA_ARG_THREADS=$(( cpus / engines > 1 ? cpus / engines : 1 ))
+              fi
               {{- end }}
               exec lemond --host 0.0.0.0 --no-broadcast
           env:
