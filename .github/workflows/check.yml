@@ -1922,7 +1922,7 @@ jobs:
         timeout-minutes: 5
         run: |
           source .github/scripts/annotate-failures.sh "Download Rancher Desktop"
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o rancher-desktop.msi \
+          curl --ssl-revoke-best-effort -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o rancher-desktop.msi \
             https://github.com/rancher-sandbox/rancher-desktop/releases/download/v1.25.0/Rancher.Desktop.Setup.1.25.0.msi
           echo "4d75ded96424bcf0429fa310cbf61fb057fbd7860f6376eecbc20ed2623372a393f5fb242efd6767ccb4b0091b096ee77e62c07097011864cc4be30014275ff0  rancher-desktop.msi" |
             sha512sum -c -
@@ -2142,7 +2142,7 @@ jobs:
           Set-Content no-gateway.yaml 'gateway: {enabled: false}'
           helm -n lemonade upgrade lemonade "lemonnetes-$env:CHART_VERSION.tgz" --reset-then-reuse-values -f no-gateway.yaml --wait --timeout 10m
           . "$env:RUNNER_TEMP\no-gateway\1.ps1"
-          $models = curl.exe -sSf --retry 30 --retry-delay 1 --retry-all-errors --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
+          $models = curl.exe --ssl-revoke-best-effort -sSf --retry 30 --retry-delay 1 --retry-all-errors --variable '%OPENAI_API_KEY' --expand-header 'Authorization: Bearer {{OPENAI_API_KEY}}' "$env:OPENAI_BASE_URL/models"
           $ids = (($models -join "`n") | ConvertFrom-Json).data.id
           Write-Output "Lemonade lists these models, without the gateway: $ids"
           if ($ids -notcontains 'Qwen3-4B-Instruct-2507-GGUF') { throw "Lemonade doesn't list Qwen3-4B-Instruct-2507-GGUF through the port-forward" }
@@ -2262,10 +2262,10 @@ jobs:
             { echo "::error::Upgrade in place no longer runs '$download', '$upgrade', then '$load' in PowerShell; update this job with it"; exit 1; }
           # The base release's CLI, checked against its SHA256SUMS, in the folder the Quickstart puts it in, on PATH.
           work=$RUNNER_TEMP/upgrade && mkdir -p "$work"
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/SHA256SUMS" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/SHA256SUMS"
+          curl --ssl-revoke-best-effort -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/l8s-windows-amd64.exe" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/l8s-windows-amd64.exe"
+          curl --ssl-revoke-best-effort -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/SHA256SUMS" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/SHA256SUMS"
           # v0.1.0-alpha.1's CLI can't read Helm's release after an oci:// chart's pull lines, so its install takes the release's chart file.
-          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/lemonnetes-$BASE.tgz" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/lemonnetes-$BASE.tgz"
+          curl --ssl-revoke-best-effort -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --speed-limit 1024 --speed-time 20 -o "$work/lemonnetes-$BASE.tgz" "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$BASE/lemonnetes-$BASE.tgz"
           bin="$(cygpath "$LOCALAPPDATA")/Programs/l8s"
           (cd "$work" && [ "$(sha256sum -c SHA256SUMS --ignore-missing | grep -cxE "(l8s-windows-amd64\.exe|lemonnetes-${BASE//./\\.}\.tgz): OK")" = 2 ] &&
             mkdir -p "$bin" base && mv l8s-windows-amd64.exe "$bin/l8s.exe" && mv "lemonnetes-$BASE.tgz" base/)
