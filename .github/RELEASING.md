@@ -4,7 +4,7 @@ For the admins who publish Lemonnetes: after a one-time setup, you release from 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../docs/assets/release.dark.svg">
-  <img alt="1, prepare: a pull request for the pins Dependabot can't update, then the release pull request, with the version and its changes. 2, merge: the run drafts a pre-release, unless Trivy finds a fixable HIGH or CRITICAL vulnerability, cargo-deny denies something in the crates, or a sources.txt is behind. 3, publish: edit and publish the draft, approve the release environment; the run rebuilds every file from the tag, compares it byte for byte with the draft's, then pushes to ghcr.io and attests. 4: merge the manifests pull request, from the manifests-v&lt;version&gt; branch the run pushes." src="../docs/assets/release.light.svg" width="720">
+  <img alt="1, prepare: a pull request for the pins Dependabot can't update, then the release pull request, with the version and its changes. 2, merge: the run drafts a pre-release, unless Trivy finds a fixable HIGH or CRITICAL vulnerability, cargo-deny denies something in the crates, or a sources.txt is behind. 3, publish: edit and publish the draft, approve the release environment; the run rebuilds every file from the tag, compares it byte for byte with the draft's, then pushes to ghcr.io and attests. 4: merge a pull request that moves the upgrade playbook to this release, then the manifests pull request, from the manifests-v&lt;version&gt; branch the run pushes." src="../docs/assets/release.light.svg" width="720">
 </picture>
 
 ## One-time settings
