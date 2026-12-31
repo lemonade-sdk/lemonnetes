@@ -10,6 +10,7 @@
 {{- end }}
 {{- $files := include "l8s.files" (dict "root" . "engines" $engines "only" nil "backend" .Values.backend) | fromJson }}
 {{- $builds := include "l8s.builds" . | fromJson }}
+{{- $trusts := and .Values.models (include "l8s.trustsCAs" .) }}
 {{- /* With hostKinds, the Job runs beside the registry, with no devices, and installs each host's builds but ROCm's;
 on one host, it installs the builds under their key beside a serving Lemonade, holding its devices, while Lemonade is
 stopped, only for builds that Lemonade picks by the devices it sees. */}}
@@ -74,6 +75,9 @@ data:
   {{- with dig "data" "ca.crt" "" (lookup "v1" "Secret" .Release.Namespace "l8s-registry-tls" | default dict) }}
   {{- $_ := set $files "registry-ca.crt" (b64dec .) }}
   {{- end }}
+  {{- end }}
+  {{- with .Values.trustedCAs }}
+  {{- $_ := set $files "trusted-cas.crt" . }}
   {{- end }}
   {{- omit $files "defaults.json" "import.json" | toYaml | nindent 2 }}
 ---
@@ -169,13 +173,18 @@ spec:
       {{- . | nindent 6 }}
       {{- end }}
       {{- if .Values.models }}
-      {{- if .Values.hostKinds }}
+      {{- $image := include "l8s.lemonadeImage" (list . (include "l8s.engines" . | fromJsonArray)) }}
+      {{- if or .Values.hostKinds $trusts }}
       initContainers:
-      {{- else }}
+      {{- end }}
+      {{- if $trusts }}
+        {{- include "l8s.caBundleContainer" (list . $image) | nindent 8 }}
+      {{- end }}
+      {{- if not .Values.hostKinds }}
       containers:
       {{- end }}
         - name: download
-          image: {{ include "l8s.lemonadeImage" (list . (include "l8s.engines" . | fromJsonArray)) }}
+          image: {{ $image }}
           command:
             - sh
             - -c
@@ -205,6 +214,11 @@ spec:
                 { lemonade backends install "$recipe:$backend" 2>&1 || echo $? > /tmp/l8s-install-failed; } | stdbuf -oL tr '\r' '\n' | tee /tmp/l8s-install.log
                 if [ -e /tmp/l8s-install-failed ]; then
                   reason=$(grep -v '^[[:space:]]*$' /tmp/l8s-install.log | tail -n 1)
+                  {{- /* curl's code 60: a certificate no CA here signs, as when a network re-signs HTTPS. */}}
+                  case $reason in
+                    *"CURL code: 60"* | *certificate*)
+                      reason="$reason. HTTPS here is re-signed by a certificate {{ if $trusts }}that neither the image's CAs nor trustedCAs hold{{ else }}this cluster doesn't trust{{ end }}, as a corporate TLS inspection does: pass its root certificate with l8s install --trust-ca FILE, or set trustedCAs" ;;
+                  esac
                   echo "l8s: Lemonade didn't install $recipe's build ${backend:-for any of this pod's devices}${reason:+: $reason}"
                   exit 1
                 fi
@@ -328,6 +342,9 @@ spec:
             - name: HF_TOKEN_PATH
               value: /etc/l8s-huggingface/token
             {{- end }}
+            {{- if $trusts }}
+            {{- include "l8s.caBundleEnv" . | nindent 12 }}
+            {{- end }}
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           resources:
@@ -350,6 +367,9 @@ spec:
             - name: registry-ca
               mountPath: /etc/l8s-registry
               readOnly: true
+            {{- end }}
+            {{- if $trusts }}
+            {{- include "l8s.caBundleMount" . | nindent 12 }}
             {{- end }}
       {{- end }}
       {{- if .Values.hostKinds }}
@@ -398,5 +418,8 @@ spec:
         {{- if .Values.hostKinds }}
         - name: push-tmp
           emptyDir: {}
+        {{- end }}
+        {{- if $trusts }}
+        {{- include "l8s.caBundleVolumes" . | nindent 8 }}
         {{- end }}
 {{- end }}

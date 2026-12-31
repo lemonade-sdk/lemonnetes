@@ -157,6 +157,19 @@ sudo systemctl restart k3s
 kubectl -n kube-system rollout restart deploy/coredns
 ```
 
+### The download Job fails with "SSL peer certificate or SSH remote key was not OK (CURL code: 60)"
+
+The network re-signs HTTPS with a CA of its own, as a corporate TLS inspection such as Zscaler's or Netskope's does, with no proxy set. The host trusts that CA, so Helm and image pulls work, but the download and ROCm build Jobs trust only the public CAs in Lemonade's image, so their downloads from GitHub and Hugging Face fail. On a Mac, `l8s install` passes the CAs added to the System and login keychains, and `--dry-run` says how many; the network's may not be among them.
+
+**Fix:** get the network's root certificate in PEM from whoever runs it, or from Keychain Access, then pass it, and run the install again:
+
+```bash
+security find-certificate -a -p -c "<the CA's name>" /Library/Keychains/System.keychain > network-ca.pem   # on a Mac
+l8s install --trust-ca network-ca.pem
+```
+
+With Helm alone, set `trustedCAs` to the PEM, or `trustedCAsConfigMap` to a ConfigMap in the release's namespace that holds it under `ca.crt`.
+
 ### A computer on a VPN or Wi-Fi gets no replies from a host, SSH included
 
 Its address falls in a pod, Service, or Docker network on the host, which routes the replies there, as `ip route` shows. **Fix:** move Docker's networks as [Keep Docker's networks off clients' addresses](several-hosts.md#keep-dockers-networks-off-clients-addresses) says.

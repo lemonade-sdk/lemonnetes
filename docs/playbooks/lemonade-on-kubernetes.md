@@ -38,6 +38,8 @@ What uses it:
 - **On Windows,** set it in Rancher Desktop first, in **Preferences**, **WSL**, **Proxy**, an [experimental setting](https://docs.rancherdesktop.io/ui/preferences/wsl/proxy/).
 - **Credentials in the URL,** as in `http://alice:s3cret@proxy.example.lan:3128`, stay out of the chart's values: `l8s install` puts the URL in the Secret `l8s-proxy`, and sets `proxy.existingSecret` to it. With Helm, make that Secret yourself, with the URL under `url`, and set `proxy.existingSecret` to it and `proxy.https` to the URL without credentials. Anyone who may read Secrets in the namespace can read them.
 
+**A network that inspects TLS,** with a proxy or without one, re-signs HTTPS with a CA of its own, which the host trusts but the download and ROCm build Jobs don't, so their downloads fail with curl's code 60. On a Mac, `l8s install` passes the CAs added to the System and login keychains, where a managed Mac's device management puts them; `--dry-run` says how many. Elsewhere, pass the network's root certificate in PEM with `l8s install --trust-ca FILE`; `--trust-ca none` passes none. A `--values` file of yours overrides either. With Helm alone, set `trustedCAs` to the PEM, or `trustedCAsConfigMap` to a ConfigMap with it under `ca.crt`. The Jobs trust it besides the public CAs; Lemonade's pod, which never reaches the internet, doesn't.
+
 ## Verify a release
 
 Check that a release's files came from Lemonnetes's own Release workflow before you install them. You need the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`, or cosign without a GitHub account, as below. The commands work in bash and PowerShell.

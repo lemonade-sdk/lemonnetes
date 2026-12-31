@@ -259,7 +259,116 @@ tests:
       # Lemonade's own reason ends l8s's line, the one l8s install shows, as when an engine build's download fails.
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
-          pattern: '\| stdbuf -oL tr ''\\r'' ''\\n'' \| tee /tmp/l8s-install\.log\n *if \[ -e /tmp/l8s-install-failed \]; then\n *reason=\$\(grep -v ''\^\[\[:space:\]\]\*\$'' /tmp/l8s-install\.log \| tail -n 1\)\n *echo "l8s: Lemonade didn''t install \$recipe''s build \$\{backend:-for any of this pod''s devices\}\$\{reason:\+: \$reason\}"\n *exit 1\n'
+          pattern: '\| stdbuf -oL tr ''\\r'' ''\\n'' \| tee /tmp/l8s-install\.log\n *if \[ -e /tmp/l8s-install-failed \]; then\n *reason=\$\(grep -v ''\^\[\[:space:\]\]\*\$'' /tmp/l8s-install\.log \| tail -n 1\)\n(.*\n){4} *echo "l8s: Lemonade didn''t install \$recipe''s build \$\{backend:-for any of this pod''s devices\}\$\{reason:\+: \$reason\}"\n *exit 1\n'
+
+  # As a corporate TLS inspection makes every download fail, with curl's code 60, l8s's line says what to do.
+  - it: says, when an engine build's download fails a certificate check, how to trust a network's own CA
+    template: download.yaml
+    documentIndex: 2
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '\n *case \$reason in\n *\*"CURL code: 60"\* \| \*certificate\*\)\n *reason="\$reason\. HTTPS here is re-signed by a certificate this cluster doesn''t trust, as a corporate TLS inspection does: pass its root certificate with l8s install --trust-ca FILE, or set trustedCAs" ;;\n *esac\n'
+
+  - it: with trustedCAs, trusts them besides its image's CAs, through a bundle a first container writes in place of the image's, which Lemonade's libcurl reads
+    set:
+      trustedCAs: |
+        -----BEGIN CERTIFICATE-----
+        Q0E=
+        -----END CERTIFICATE-----
+    template: download.yaml
+    asserts:
+      - equal:
+          path: data["trusted-cas.crt"]
+          value: |
+            -----BEGIN CERTIFICATE-----
+            Q0E=
+            -----END CERTIFICATE-----
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: ca-bundle
+        documentIndex: 2
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: l8s-lemonade:test
+        documentIndex: 2
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: '\n\{ cat /etc/ssl/certs/ca-certificates\.crt; echo; cat /etc/l8s-trusted-cas/ca\.crt; \} > /l8s-ca-bundle/ca-certificates\.crt\n$'
+        documentIndex: 2
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext.readOnlyRootFilesystem
+          value: true
+        documentIndex: 2
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: download
+        documentIndex: 2
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: ca-bundle, mountPath: /etc/ssl/certs/ca-certificates.crt, subPath: ca-certificates.crt, readOnly: true}
+        documentIndex: 2
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SSL_CERT_FILE, value: /etc/ssl/certs/ca-certificates.crt}
+        documentIndex: 2
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: CURL_CA_BUNDLE, value: /etc/ssl/certs/ca-certificates.crt}
+        documentIndex: 2
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: REQUESTS_CA_BUNDLE, value: /etc/ssl/certs/ca-certificates.crt}
+        documentIndex: 2
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: trusted-cas, configMap: {name: lemonade-download, items: [{key: trusted-cas.crt, path: ca.crt}]}}
+        documentIndex: 2
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: ca-bundle, emptyDir: {}}
+        documentIndex: 2
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: 'reason="\$reason\. HTTPS here is re-signed by a certificate that neither the image''s CAs nor trustedCAs hold, '
+        documentIndex: 2
+
+  - it: with trustedCAsConfigMap, trusts that ConfigMap's ca.crt, and its own ConfigMap holds none
+    set:
+      trustedCAsConfigMap: corp-ca
+    template: download.yaml
+    asserts:
+      - notExists:
+          path: data["trusted-cas.crt"]
+        documentIndex: 0
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: trusted-cas, configMap: {name: corp-ca, items: [{key: ca.crt, path: ca.crt}]}}
+        documentIndex: 2
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: 'echo "l8s: ConfigMap corp-ca''s ca\.crt holds no certificate in PEM"; exit 1; \}'
+        documentIndex: 2
+
+  - it: without trustedCAs, runs its image's own bundle, with no container before it
+    template: download.yaml
+    documentIndex: 2
+    asserts:
+      - notExists:
+          path: spec.template.spec.initContainers
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SSL_CERT_FILE, value: /etc/ssl/certs/ca-certificates.crt}
+
+  - it: refuses trustedCAs beside trustedCAsConfigMap
+    template: download.yaml
+    set:
+      trustedCAs: "-----BEGIN CERTIFICATE-----"
+      trustedCAsConfigMap: corp-ca
+    asserts:
+      - failedTemplate:
+          errorPattern: "set trustedCAs or trustedCAsConfigMap, not both: put every CA the Jobs trust in one"
 
   - it: logs each percent of a model's import as a line, at once, and fails on the import's failure
     template: download.yaml

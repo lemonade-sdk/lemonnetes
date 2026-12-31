@@ -230,6 +230,34 @@ fn install_passes_the_shell_s_proxy_to_k3s_and_the_chart() {
 }
 
 #[test]
+fn install_passes_trust_ca_s_certificates_to_the_chart_without_printing_them() {
+    let dir = scratch("install-trust-ca");
+    let pem = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/gateway.pem");
+    let plan = install(&dir, &["--no-k3s", "--trust-ca", pem.to_str().unwrap()], None);
+    assert!(!plan.contains("BEGIN CERTIFICATE"), "{plan}");
+    let (path, shown) = plan
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("  [write] ")?
+                .split_once(": ")
+                .filter(|(path, _)| path.ends_with("/trusted-cas.lemonade.lemonade.json"))
+        })
+        .unwrap_or_else(|| panic!("no values for the CAs: {plan}"));
+    assert!(shown.starts_with(r#"{"trustedCAs":"1 CA certificate in PEM"}, from --trust-ca "#), "{shown}");
+    assert!(
+        plan.lines().any(|line| line.starts_with("  [helm]  ")
+            && line.contains("/helm upgrade --install ")
+            && line.contains(&format!(" -f {path} "))),
+        "{plan}"
+    );
+    let plan = install(&dir, &["--no-k3s", "--trust-ca", "none"], None);
+    assert!(plan.contains(r#"{"trustedCAs":""}, as --trust-ca none asks"#), "{plan}");
+    // On Linux, without the flag, l8s can't tell the host's CAs from its distribution's, so it sets none.
+    assert!(!install(&dir, &["--no-k3s"], None).contains("trustedCAs"));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn join_passes_the_shell_s_proxy_to_k3s_reaching_the_server_directly() {
     if !joins_here() {
         return;

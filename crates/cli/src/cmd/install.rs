@@ -25,6 +25,7 @@ use crate::host::k3s::{
 use crate::host::proxy::Proxy;
 use crate::host::rancher_desktop::{RANCHER_DESKTOP_CONTEXT, RancherDesktopHere, rancher_desktop_steps};
 use crate::host::registry::{CA_CERT, REGISTRIES, REGISTRY_CA, REGISTRY_PORT, read_root, registries_steps};
+use crate::host::roots::TrustedCas;
 use crate::plan::{DevicePlugin, Input, Kube, Plan, Run, Step};
 
 /// Where `--image-archive` puts the gateway's image, for K3s to import as it starts.
@@ -100,6 +101,9 @@ pub struct Host {
     pub registries: Option<String>,
     /// The proxy this host reaches the internet through, if any.
     pub proxy: Option<Proxy>,
+    /// The CAs the chart's Jobs trust besides the image's: `--trust-ca`'s, else, on a Mac running Rancher
+    /// Desktop, those added to its keychains, if any.
+    pub trusted_cas: Option<TrustedCas>,
     /// The K3s already here.
     pub k3s: K3sHere,
     /// Rancher Desktop here, where l8s starts it.
@@ -126,6 +130,8 @@ pub struct Options {
     pub several_hosts: SeveralHosts,
     /// The days the K3s server keeps its API server's audit log; none keeps the last install's.
     pub audit_days: Option<u32>,
+    /// `--trust-ca`: a file of CA certificates the chart's Jobs trust, or `none`.
+    pub trust_ca: Option<PathBuf>,
 }
 
 /// Whether `l8s install` runs as several hosts, and whether it asks before switching an install that
@@ -151,7 +157,7 @@ impl SeveralHosts {
 
 impl Options {
     /// Whether this `l8s install` asks for nothing but what hosts need: no models, devices, CPU,
-    /// images, or audit log days, which only a full install sets.
+    /// images, audit log days, or CAs to trust, which only a full install sets.
     fn serves_hosts_alone(&self) -> bool {
         self.models.is_empty()
             && !self.cpu
@@ -159,6 +165,7 @@ impl Options {
             && self.lemonade_image.is_none()
             && self.image_archive.is_none()
             && self.audit_days.is_none()
+            && self.trust_ca.is_none()
     }
 
     /// Installs Lemonnetes, or upgrades its release with `values` alone, or with `dry_run`, prints how.
@@ -421,6 +428,7 @@ impl Host {
         {
             eprintln!("l8s: {note}");
         }
+        let home = std::env::home_dir();
         Ok(Self {
             os,
             arch: std::env::consts::ARCH,
@@ -438,6 +446,13 @@ impl Host {
             address,
             registries,
             proxy: Proxy::from_env(),
+            // Rancher Desktop's virtual machine shares the Mac's network, and trusts its keychains' CAs, but its
+            // containers don't; a cluster elsewhere may reach the internet another way.
+            trusted_cas: match &options.trust_ca {
+                Some(path) => Some(TrustedCas::of_flag(path)?),
+                None if os == Os::MacOs && !options.no_k3s => TrustedCas::of_keychains(home.as_deref()),
+                None => None,
+            },
             k3s: if os == Os::Linux {
                 K3sHere::this()
             } else {
@@ -636,11 +651,20 @@ pub fn plan(
         steps.push(proxy.chart_values(path.clone()));
         (path, proxy)
     });
+    // The CAs the cluster's Jobs trust besides the image's, for a network that re-signs HTTPS; one file for each
+    // release, as for the CPU's slots.
+    let trusted_cas = host.trusted_cas.as_ref().map(|trusted| {
+        let name = format!("trusted-cas.{}.{}.json", settings.namespace, settings.release);
+        let path = settings.dirs.cache.join(name);
+        steps.push(trusted.chart_values(path.clone()));
+        path
+    });
     steps.extend(chart_steps(
         &installed,
         chart,
         options,
         proxy.as_ref().map(|(path, proxy)| (path.as_path(), *proxy)),
+        trusted_cas.as_deref(),
         (!cpu).then(|| host.render_gid.filter(|_| k3s).into_iter().collect()),
         host.gpu_memory_mib.filter(|_| k3s && !cpu),
     ));
@@ -783,12 +807,14 @@ fn refuse_what_doesnt_apply(host: &Host, options: &Options, recorded: Option<K3s
 /// chart, on the cluster `installed` reaches; empty groups keep the release's own, and on the GPU,
 /// the release's `devices` and `backend` stay, such as a GPU named by product, else the chart's.
 /// `gpu_memory_mib` is the GPU memory the chart checks the engines against; `proxy`, the proxy and
-/// its values file, which Helm reads first.
+/// its values file, and `trusted_cas`, the values file of the CAs the Jobs trust, which Helm reads
+/// before `options.values`, so a file given there wins.
 fn chart_steps(
     installed: &Settings,
     chart: String,
     options: &Options,
     proxy: Option<(&Path, &Proxy)>,
+    trusted_cas: Option<&Path>,
     device_groups: Option<Vec<u32>>,
     gpu_memory_mib: Option<u64>,
 ) -> Vec<Step> {
@@ -864,6 +890,7 @@ fn chart_steps(
         cpu.iter()
             .map(PathBuf::as_path)
             .chain(proxy.map(|(values, _)| values))
+            .chain(trusted_cas)
             .chain(options.values.iter().map(PathBuf::as_path))
             .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
     );
@@ -990,6 +1017,7 @@ pub fn upgrade(options: &Options, settings: &Settings, version: Option<&str>) ->
         || options.gateway_image.is_some()
         || options.lemonade_image.is_some()
         || options.image_archive.is_some()
+        || options.trust_ca.is_some()
     {
         return Err(format!(
             "release {} exists, so l8s install {flag} {does}; give its other settings in a values file, or run l8s install without {flag}",
@@ -1579,6 +1607,7 @@ mod tests {
             gpu_isolation_rule: GpuRule::Absent,
             kernel_before: Some(KERNEL_DEFAULTS.to_owned()),
             proxy: None,
+            trusted_cas: None,
             gpu_memory_mib: Some(64_042),
             address: Some("192.0.2.10".to_owned()),
             registries: None,
@@ -3054,6 +3083,47 @@ mod tests {
             planned.contains(" -f /home/alice/.cache/l8s/cpu-values.lemonade.lemonade.json -f /home/alice/tools.yaml -f /home/alice/docs-fetch.yaml"),
             "{planned}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_cas_a_host_trusts_reach_the_jobs_before_values_files_and_only_their_count_is_shown() {
+        let options = Options {
+            values: vec![PathBuf::from("/home/alice/tools.yaml")],
+            ..Options::default()
+        };
+        let pem = include_str!("../../tests/fixtures/gateway.pem");
+        let mac = Host {
+            os: Os::MacOs,
+            arch: "aarch64",
+            trusted_cas: Some(TrustedCas {
+                pem: pem.to_owned(),
+                count: 1,
+                source: "the CAs added to this Mac's System and login keychains".to_owned(),
+            }),
+            ..linux()
+        };
+        let settings = alice(released());
+        let steps = plan(&mac, &options, &settings, None).unwrap().0;
+        let values = settings.dirs.cache.join("trusted-cas.lemonade.lemonade.json");
+        let Some(Step::Private { text, shown, .. }) = steps
+            .0
+            .iter()
+            .find(|step| matches!(step, Step::Private { path, .. } if *path == values))
+        else {
+            panic!("no values file for the CAs: {steps}")
+        };
+        assert_eq!(serde_json::from_str::<Value>(text).unwrap()["trustedCAs"], pem);
+        assert!(shown.contains("1 CA certificate in PEM") && !shown.contains("BEGIN"), "{shown}");
+        let planned = steps.to_string();
+        assert!(!planned.contains("BEGIN CERTIFICATE"), "{planned}");
+        assert!(
+            planned.contains(" -f /home/alice/.cache/l8s/trusted-cas.lemonade.lemonade.json -f /home/alice/tools.yaml"),
+            "{planned}"
+        );
+        // Without any, the plan sets nothing, so the release keeps the CAs it had.
+        let planned = plan(&linux(), &options, &settings, None).unwrap().0.to_string();
+        assert!(!planned.contains("trusted-cas"), "{planned}");
     }
 
     #[test]

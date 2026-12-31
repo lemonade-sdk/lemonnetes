@@ -174,6 +174,12 @@ enum Command {
         /// else 14].
         #[arg(long, value_name = "DAYS", value_parser = clap::value_parser!(u32).range(1..=3650))]
         audit_days: Option<u32>,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "CA certificates, in PEM, that the download and ROCm build Jobs trust besides the public CAs, where a network re-signs HTTPS with its own, as a corporate TLS inspection does; --trust-ca none trusts no more [default on a Mac: the CAs added to its System and login keychains]"
+        )]
+        trust_ca: Option<PathBuf>,
     },
     /// Uninstall Lemonnetes; on Linux, also the K3s l8s set up, with its models, Users, and keys.
     ///
@@ -700,6 +706,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             host,
             allow_removal,
             audit_days,
+            trust_ca,
             ..
         } => {
             let started = std::time::Instant::now();
@@ -717,6 +724,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 gpu_isolation: host.gpu_isolation(),
                 allow_removal,
                 audit_days,
+                trust_ca,
             }
             .run(&settings, dry_run)
             .await;

@@ -3,6 +3,7 @@ where it sees such a GPU, so this Job installs a family's on a host of that fami
 while that host's Lemonade is stopped, then packs and pushes them like the download Job. */}}
 {{- if .Values.hostKinds }}
 {{- $images := include "l8s.images" . | fromJson }}
+{{- $trusts := include "l8s.trustsCAs" . }}
 {{- /* An upgrade runs these Jobs before it applies their credential, and zot's htpasswd and access for it. */}}
 {{- if and .Release.IsUpgrade (include "l8s.rocmBuilds" . | fromJsonArray) (not (lookup "v1" "Secret" .Release.Namespace "l8s-registry-rocm-push")) }}
 {{- fail "this release predates the ROCm build Jobs' own registry credential, and an upgrade runs those Jobs before it creates the credential and gives zot its user: uninstall it, which keeps its models' volume and zot's images, then install, as docs/playbooks/several-hosts.md's section Upgrade says" }}
@@ -59,9 +60,13 @@ spec:
       {{- with include "l8s.placement" (list . $lemonade.node) }}
       {{- . | nindent 6 }}
       {{- end }}
+      {{- $image := include "l8s.lemonadeImage" (list . (include "l8s.engines" . | fromJsonArray)) }}
       initContainers:
+        {{- if $trusts }}
+        {{- include "l8s.caBundleContainer" (list . $image) | nindent 8 }}
+        {{- end }}
         - name: build
-          image: {{ include "l8s.lemonadeImage" (list . (include "l8s.engines" . | fromJsonArray)) }}
+          image: {{ $image }}
           command:
             - sh
             - -c
@@ -99,6 +104,9 @@ spec:
             - name: LEMONADE_DEFAULTS_PATH
               value: /etc/lemonade/download.json
             {{- include "l8s.proxyEnv" . | nindent 12 }}
+            {{- if $trusts }}
+            {{- include "l8s.caBundleEnv" . | nindent 12 }}
+            {{- end }}
           securityContext:
             {{- include "l8s.containerSecurityContext" . | nindent 12 }}
           resources:
@@ -113,6 +121,9 @@ spec:
             - name: registry-ca
               mountPath: /etc/l8s-registry
               readOnly: true
+            {{- if $trusts }}
+            {{- include "l8s.caBundleMount" . | nindent 12 }}
+            {{- end }}
       containers:
         {{- include "l8s.pushContainer" (list . "l8s-rocm-push" $paths) | nindent 8 }}
       volumes:
@@ -142,6 +153,9 @@ spec:
             items:
               - key: password
                 path: password
+        {{- if $trusts }}
+        {{- include "l8s.caBundleVolumes" . | nindent 8 }}
+        {{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

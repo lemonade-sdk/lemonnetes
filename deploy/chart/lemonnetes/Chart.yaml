@@ -34,5 +34,7 @@ annotations:
       description: "demo.sh issues the workspace's key at the agent class, so people's requests go first"
     - kind: fixed
       description: "Clearer refusals for --expires without a unit, kernel.yama.ptrace_scope, and a host's clock"
+    - kind: added
+      description: "trustedCAs and trustedCAsConfigMap: CAs the download and ROCm build Jobs trust besides their image's, for a network that inspects TLS. l8s install passes those added to a Mac's keychains, or --trust-ca's"
     - kind: changed
       description: "Known issue: Lemonade's server can't load a vLLM model offline when its config.json names no quant_method (lemonade-sdk/lemonade#4034), which lemonade-sdk/lemonade#4035 fixes"

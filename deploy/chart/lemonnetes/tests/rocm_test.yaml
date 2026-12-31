@@ -107,6 +107,34 @@ tests:
           path: spec.template.spec.containers[0].env
           content: {name: HTTPS_PROXY, value: "http://10.1.2.3:3128"}
 
+  - it: with trustedCAs, fetches its build trusting them, from a bundle a container writes first, and pushes as before
+    template: build.yaml
+    documentIndex: 0
+    set:
+      trustedCAs: |
+        -----BEGIN CERTIFICATE-----
+        Q0E=
+        -----END CERTIFICATE-----
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: ca-bundle
+      - equal:
+          path: spec.template.spec.initContainers[1].name
+          value: build
+      - contains:
+          path: spec.template.spec.initContainers[1].volumeMounts
+          content: {name: ca-bundle, mountPath: /etc/ssl/certs/ca-certificates.crt, subPath: ca-certificates.crt, readOnly: true}
+      - contains:
+          path: spec.template.spec.initContainers[1].env
+          content: {name: SSL_CERT_FILE, value: /etc/ssl/certs/ca-certificates.crt}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: trusted-cas, configMap: {name: lemonade-download, items: [{key: trusted-cas.crt, path: ca.crt}]}}
+      - notContains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content: {name: ca-bundle, mountPath: /etc/ssl/certs/ca-certificates.crt, subPath: ca-certificates.crt, readOnly: true}
+
   - it: builds only on amd64 nodes, as Lemonade's image runs
     template: build.yaml
     documentIndex: 0

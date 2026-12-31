@@ -690,6 +690,13 @@
         }
       }
     },
+    "trustedCAs": {
+      "type": "string"
+    },
+    "trustedCAsConfigMap": {
+      "type": "string",
+      "pattern": "^([a-z0-9]([-a-z0-9.]*[a-z0-9])?)?$"
+    },
     "tls": {
       "type": "object",
       "additionalProperties": false,

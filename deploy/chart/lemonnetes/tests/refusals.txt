@@ -178,3 +178,4 @@ at '/resources/limits/cpu': 'anyOf' failed	{"resources": {"limits": {"cpu": "-.5
 at '/storage/size'	{"storage": {"size": "-1Gi"}}
 at '/storage/size'	{"storage": {"size": "1e1.5"}}
 at '/resources/requests/memory': 'anyOf' failed	{"resources": {"requests": {"memory": "-0.1"}}}
+set trustedCAs or trustedCAsConfigMap, not both	{"models": [{"name": "Qwen3-0.6B", "recipe": "llamacpp", "weightsMiB": 365, "kvCacheKiBPerToken": 112, "computeKiBPerToken": 57, "kvCacheMiBPerSlot": 0, "checkpoints": {"main": {"checkpoint": "unsloth/Qwen3-0.6B-GGUF:Q4_0", "files": {"Qwen3-0.6B-Q4_0.gguf": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}], "trustedCAs": "-----BEGIN CERTIFICATE-----", "trustedCAsConfigMap": "corp-ca"}

@@ -568,6 +568,77 @@ but not to their own Lemonade, the registry, or any Service. */}}
       protocol: TCP
 {{- end }}
 
+{{- /* Whether the download and ROCm build Jobs trust CAs beyond their image's, from trustedCAs or trustedCAsConfigMap. */}}
+{{- define "l8s.trustsCAs" -}}
+{{- if and .Values.trustedCAs .Values.trustedCAsConfigMap }}
+{{- fail "set trustedCAs or trustedCAsConfigMap, not both: put every CA the Jobs trust in one" }}
+{{- end }}
+{{- if or .Values.trustedCAs .Values.trustedCAsConfigMap }}true{{ end }}
+{{- end }}
+
+{{- /* With trustedCAs, a container that runs first in a download or ROCm build Job's pod, on the Job's image (index . 1):
+it writes the image's own bundle of public CAs, then trustedCAs, to the ca-bundle volume, which the Job's container then
+mounts in place of that bundle, /etc/ssl/certs/ca-certificates.crt. Lemonade fetches through libcurl, which takes the
+CA file its build names, that path on Debian, and reads neither SSL_CERT_FILE nor CURL_CA_BUNDLE, so only a bundle at
+that path reaches it; the variables the Job's container also gets are for curl and other clients. The image's root is
+read-only, so its bundle can't change in place, and a ConfigMap of a whole bundle would pin the public CAs of the
+chart's render, not those of the image that runs. */}}
+{{- define "l8s.caBundleContainer" -}}
+{{- $root := index . 0 }}
+- name: ca-bundle
+  image: {{ index . 1 }}
+  command:
+    - sh
+    - -c
+    - |
+      set -eu
+      grep -q 'BEGIN CERTIFICATE' /etc/l8s-trusted-cas/ca.crt ||
+        { echo "l8s: {{ if $root.Values.trustedCAsConfigMap }}ConfigMap {{ $root.Values.trustedCAsConfigMap }}'s ca.crt{{ else }}trustedCAs{{ end }} holds no certificate in PEM"; exit 1; }
+      { cat /etc/ssl/certs/ca-certificates.crt; echo; cat /etc/l8s-trusted-cas/ca.crt; } > /l8s-ca-bundle/ca-certificates.crt
+  resources:
+    requests:
+      cpu: 10m
+      memory: 16Mi
+    limits:
+      memory: 64Mi
+  securityContext:
+    {{- include "l8s.containerSecurityContext" $root | nindent 4 }}
+  volumeMounts:
+    - name: trusted-cas
+      mountPath: /etc/l8s-trusted-cas
+      readOnly: true
+    - name: ca-bundle
+      mountPath: /l8s-ca-bundle
+{{- end }}
+
+{{- /* The Job's container's variables naming the bundle, for clients other than libcurl's built-in path. */}}
+{{- define "l8s.caBundleEnv" -}}
+{{- range list "SSL_CERT_FILE" "CURL_CA_BUNDLE" "REQUESTS_CA_BUNDLE" }}
+- name: {{ . }}
+  value: /etc/ssl/certs/ca-certificates.crt
+{{- end }}
+{{- end }}
+
+{{- /* The bundle ca-bundle wrote, in place of the image's. */}}
+{{- define "l8s.caBundleMount" -}}
+- name: ca-bundle
+  mountPath: /etc/ssl/certs/ca-certificates.crt
+  subPath: ca-certificates.crt
+  readOnly: true
+{{- end }}
+
+{{- /* trustedCAs, from the download Job's ConfigMap, or trustedCAsConfigMap's ca.crt; and the bundle's emptyDir. */}}
+{{- define "l8s.caBundleVolumes" -}}
+- name: trusted-cas
+  configMap:
+    name: {{ .Values.trustedCAsConfigMap | default (printf "%s-download" .Release.Name) }}
+    items:
+      - key: {{ ternary "ca.crt" "trusted-cas.crt" (not (empty .Values.trustedCAsConfigMap)) }}
+        path: ca.crt
+- name: ca-bundle
+  emptyDir: {}
+{{- end }}
+
 {{- /* Whether an install downloads before Helm makes the release's resources, so Helm 4's --wait sees the engines serve: on
 one host, with Helm 4, whose server-side apply takes over the volume the volume Job makes first. Helm 3 creates each
 resource, and fails on one a hook made; with hostKinds, the download pushes to the registry the install makes. */}}

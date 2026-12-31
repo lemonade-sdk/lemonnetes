@@ -293,6 +293,14 @@ proxy:
   # IP address needs none.
   cidrs: []
 
+# CA certificates, in PEM, that the download and ROCm build Jobs trust besides the public CAs in
+# their image, where a network re-signs HTTPS with its own CA, as a corporate TLS inspection does,
+# whose Jobs otherwise fail with curl's code 60. l8s install sets it on a Mac from the CAs added to
+# its keychains, and elsewhere from --trust-ca.
+trustedCAs: ""
+# Or a ConfigMap in the release's namespace whose key ca.crt holds them, in place of trustedCAs.
+trustedCAsConfigMap: ""
+
 # Cluster DNS's Service address, which a new code-runner sandbox must fail to reach before it takes a
 # program. Empty: read at install from kube-system's Service labeled k8s-app: kube-dns; set it where
 # Helm can't read the cluster, as with helm template or a namespace admin.
