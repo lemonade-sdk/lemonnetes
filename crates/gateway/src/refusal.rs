@@ -20,6 +20,8 @@ pub struct Refusal {
     pub message: String,
     /// The request's field the refusal names, as `OpenAI`'s errors carry it.
     pub param: Option<String>,
+    /// What to do about it, apart from the reason, so the message stays short.
+    pub hint: Option<&'static str>,
     /// Whether the audit trail holds this refusal's line already, as control writes one for each
     /// decision it refuses, or needs none, as for an engine that failed a request that ends as
     /// failed.
@@ -33,7 +35,16 @@ impl Refusal {
             code,
             message: message.into(),
             param: None,
+            hint: None,
             audited: false,
+        }
+    }
+
+    #[must_use]
+    pub fn hint(self, hint: &'static str) -> Self {
+        Self {
+            hint: Some(hint),
+            ..self
         }
     }
 
@@ -66,16 +77,18 @@ impl Refusal {
         Self::new(
             StatusCode::UNAUTHORIZED,
             "invalid_api_key",
-            "send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key>",
+            "the request has no open, unexpired key",
         )
+        .hint("send one as Authorization: Bearer <key> or x-api-key: <key>")
     }
 
     pub fn not_ready() -> Self {
         Self::new(
             StatusCode::SERVICE_UNAVAILABLE,
             "not_ready",
-            "the model's engine for this key isn't ready; try again shortly",
+            "the model's engine for this key isn't ready",
         )
+        .hint("try again shortly")
     }
 
     fn decided(reply: &ErrorReply) -> Self {
@@ -102,35 +115,45 @@ impl Refusal {
             );
         }
         match reply.code {
-            ErrorCode::Denied => Self::new(
-                StatusCode::FORBIDDEN,
-                reason.unwrap_or("denied"),
-                match reply.denial {
-                    Some(Denial::NoDeploymentForLabel { .. }) => {
-                        "no engine serves that model at this key's tags: use a model that /v1/models lists, or ask an operator to declare an engine for these tags, as https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key shows"
-                    }
-                    Some(Denial::LabelExceedsClearance { .. }) => {
-                        "this key's tags are beyond its person's clearance: ask an operator for a key within that clearance"
-                    }
+            ErrorCode::Denied => {
+                let (message, hint) = match &reply.denial {
+                    Some(Denial::NoDeploymentForLabel { model }) => (
+                        format!("no engine serves {model} at this key's tags"),
+                        "use a model that /v1/models lists, or ask an operator to declare an engine for these tags, as https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key shows",
+                    ),
+                    Some(Denial::LabelExceedsClearance { .. }) => (
+                        "this key's tags are beyond its person's clearance".to_owned(),
+                        "ask an operator for a key within that clearance",
+                    ),
                     Some(
                         Denial::UnknownDeployment
                         | Denial::DeploymentServesOtherLabel
                         | Denial::DeploymentServesOtherModel { .. }
                         | Denial::RequestCut
                         | Denial::NodeNotTrusted { .. },
-                    ) => {
-                        "the model's engine was removed, replaced, or retagged, or its host stopped being trusted for these tags, during this request: send it again"
-                    }
-                    Some(Denial::UnknownTool) => "no tool of that name serves this key: call one that tools/list lists",
-                    Some(Denial::ToolServesOtherLabel) => {
-                        "that tool isn't approved for every tag of this key: call one that tools/list lists, or ask an operator to approve it for these tags, as https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/shared-tools.md#turn-tools-on shows"
-                    }
-                    Some(Denial::InternetToolPublicOnly) => {
-                        "that tool reaches the internet, so it serves only keys without tags: call it with a key that has none"
-                    }
-                    _ => "this key may not use that model: use a model that /v1/models lists",
-                },
-            ),
+                    ) => (
+                        "the model's engine was removed, replaced, or retagged, or its host stopped being trusted for these tags, during this request".to_owned(),
+                        "send it again",
+                    ),
+                    Some(Denial::UnknownTool) => (
+                        "no tool of that name serves this key".to_owned(),
+                        "call one that tools/list lists",
+                    ),
+                    Some(Denial::ToolServesOtherLabel) => (
+                        "that tool isn't approved for every tag of this key".to_owned(),
+                        "call one that tools/list lists, or ask an operator to approve it for these tags, as https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/shared-tools.md#turn-tools-on shows",
+                    ),
+                    Some(Denial::InternetToolPublicOnly) => (
+                        "that tool reaches the internet, so it serves only keys without tags".to_owned(),
+                        "call it with a key that has none",
+                    ),
+                    _ => (
+                        "this key may not use that model".to_owned(),
+                        "use a model that /v1/models lists",
+                    ),
+                };
+                Self::new(StatusCode::FORBIDDEN, reason.unwrap_or("denied"), message).hint(hint)
+            }
             ErrorCode::NotReady => Self {
                 code: reason.unwrap_or("not_ready"),
                 ..Self::not_ready()
@@ -138,13 +161,15 @@ impl Refusal {
             ErrorCode::Unavailable => Self::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "unavailable",
-                "the gateway can't decide right now; try again shortly",
-            ),
+                "the gateway can't decide right now",
+            )
+            .hint("try again shortly"),
             ErrorCode::InvalidApiKey | ErrorCode::BadCall => Self::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 reason.unwrap_or("internal_error"),
-                "the gateway lost track of this request: send it again, and if it recurs, report it with l8s logs gateway",
-            ),
+                "the gateway lost track of this request",
+            )
+            .hint("send it again, and if it recurs, report it with l8s logs gateway"),
         }
     }
 }

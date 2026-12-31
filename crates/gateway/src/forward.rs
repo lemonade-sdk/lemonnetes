@@ -212,8 +212,6 @@ impl Gateway {
                 break (response, held_slot);
             }
             let refusal = unreachable("engine_unreachable", "the model's engine didn't answer", &engine);
-            // Once it's passed over, so the next request doesn't take the engine that failed.
-            drop(held_slot);
             // Nothing reached the client, so another engine may answer in its place, once.
             let Some((body, held)) = kept.take() else {
                 return Err(refusal);
@@ -222,14 +220,16 @@ impl Gateway {
                 .control
                 .ready_now(&key, &model, Some(caller.route))
                 .unwrap_or_default();
-            let moved = Moved {
-                turn,
-                from: engine.deployment,
-            };
-            opened.candidates.retain(|c| c.deployment != moved.from);
+            opened.candidates.retain(|c| c.deployment != engine.deployment);
             if opened.candidates.is_empty() || self.control.requeue_request(&key, guard.request).is_err() {
                 return Err(refusal);
             }
+            // A replica's slot is its exchange's, which gave it back as the replica failed.
+            let moved = Moved {
+                turn,
+                from: engine.deployment,
+                slot: held_slot,
+            };
             Dispatched {
                 guard,
                 engine,
@@ -242,7 +242,7 @@ impl Gateway {
                     body.len() + names_held,
                     &mut opened,
                     guard,
-                    Some(&moved),
+                    Some(moved),
                 )
                 .await?;
             self.remember(opened.session.clone(), engine.deployment.clone());
@@ -263,8 +263,9 @@ impl Gateway {
             return Err(Refusal::new(
                 StatusCode::BAD_GATEWAY,
                 "engine_misconfigured",
-                "the model's engine refused the gateway; an operator needs to check it",
+                "the model's engine refused the gateway",
             )
+            .hint("an operator needs to check it")
             .audited());
         }
         let succeeded = parts.status.is_success();

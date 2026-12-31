@@ -444,3 +444,31 @@ async fn a_request_kept_on_its_cache_engine_goes_to_another_once_that_engine_fai
         "an engine no other can stand for still serves"
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_request_doesnt_stay_on_a_cache_engine_that_failed_before_it_joined() {
+    let queue = queue(1, 0, 8);
+    let lost = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    let busy = join(&queue, Interactive, &["b"]).try_slot().unwrap();
+    queue.failed("a");
+    let mut cached = queue.join(Interactive, on(&["a", "b"]), None, true, None).unwrap();
+    drop(lost);
+    assert!(cached.try_slot().is_none(), "it stayed on the engine that failed");
+    drop(busy);
+    assert_eq!(cached.try_slot().map(|s| s.engine().to_owned()).as_deref(), Some("b"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_kept_on_its_cache_engine_goes_to_one_that_got_ready_since_once_its_own_fails() {
+    let queue = queue(1, 0, 8);
+    let lost = join(&queue, Interactive, &["a"]).try_slot().unwrap();
+    let mut cached = queue.join(Interactive, on(&["a"]), None, true, None).unwrap();
+    cached.serve(&["a", "b"]);
+    assert!(
+        cached.try_slot().is_none(),
+        "it stays for its cache while that engine stands"
+    );
+    queue.failed("a");
+    drop(lost);
+    assert_eq!(cached.try_slot().map(|s| s.engine().to_owned()).as_deref(), Some("b"));
+}

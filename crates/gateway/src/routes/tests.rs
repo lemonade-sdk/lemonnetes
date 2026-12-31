@@ -289,7 +289,7 @@ async fn a_refusal_says_to_retry_in_1_second_when_busy_in_5_when_not_ready_and_e
     let gateway = world.gateway(config());
     let queued = (0..ENGINE_WAITING).map(|_| post(CHAT_PATH, KEY, CHAT)).collect();
     let _held = busy(&gateway, &engine, queued).await;
-    let full = "every engine serving Qwen3-0.6B at this key's label is full: each has all its slots running and 32 more waiting; try again shortly";
+    let full = "every engine serving Qwen3-0.6B at this key's label is full: each has all its slots running and 32 more waiting";
     let missing = r#"{"messages": []}"#;
     for (gateway, path, key, body, status, after) in [
         (&unready, CHAT_PATH, KEY, CHAT, 503, Some("5")),
@@ -380,6 +380,26 @@ async fn the_messages_api_refuses_in_anthropics_shape_with_the_code_in_its_messa
     assert_eq!(refusal["error"]["code"], "invalid_api_key", "{refusal}");
     assert!(refusal.get("request_id").is_none(), "{refusal}");
     assert_eq!(anthropics, None);
+    // The reason is the message, short; what to do is the hint beside it, in either shape.
+    assert_eq!(
+        refusal["error"]["message"], "the request has no open, unexpired key",
+        "{refusal}"
+    );
+    assert_eq!(
+        refusal["error"]["hint"], "send one as Authorization: Bearer <key> or x-api-key: <key>",
+        "{refusal}"
+    );
+    let (_, refusal, _, _) = call(MESSAGES, KEY, other).await;
+    assert_eq!(
+        refusal["error"]["message"], "no_deployment_for_label: no engine serves Other at this key's tags",
+        "{refusal}"
+    );
+    assert!(
+        refusal["error"]["hint"]
+            .as_str()
+            .is_some_and(|h| h.contains("/v1/models")),
+        "{refusal}"
+    );
 }
 
 /// The request ID each answer carries in `x-request-id`, which must be a W3C trace-id.
