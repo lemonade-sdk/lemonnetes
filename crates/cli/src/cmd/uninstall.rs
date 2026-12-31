@@ -28,6 +28,7 @@ use crate::cluster::helm::helm;
 use crate::cmd::install::{GATEWAY_ARCHIVE, Os};
 use crate::cmd::join::{K3S_PORTS, K3S_RANGES, TOKEN_FILE};
 use crate::config::Settings;
+use crate::console::Stage;
 use crate::host::gpu::{AmdGpu, GpuIsolation, GpuRule};
 use crate::host::k3s::{
     K3S_ADMISSION, K3S_AUDIT_POLICY, K3S_CURL_HOME, KERNEL_BEFORE, KUBELET_SYSCTLS_FILE, NO_PANIC_REBOOT,
@@ -224,7 +225,9 @@ impl ThisHost {
 /// install or join wrote for it, and the kernel's settings as they were.
 pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Result<Plan, String> {
     let mut steps = if here.has_release(options.keep_k3s) {
-        release_steps(here, options, settings)
+        let mut release = vec![Step::Stage(Stage::new("Removing Lemonnetes", "Removed Lemonnetes"))];
+        release.extend(release_steps(here, options, settings));
+        release
     } else {
         Vec::new()
     };
@@ -248,6 +251,7 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Result<Pl
         K3s::Agent { .. } => (K3S_AGENT_UNINSTALL, true),
     };
     if present {
+        steps.push(Step::Stage(Stage::new("Removing K3s", "Removed K3s")));
         steps.push(Step::Run(Run::root([script])));
     }
     // What K3s's uninstall leaves, or all l8s wrote for K3s where it never started or is gone: an
@@ -264,6 +268,10 @@ pub fn plan(here: &ThisHost, options: Options, settings: &Settings) -> Result<Pl
         files.extend([REGISTRIES, REGISTRY_CA]);
     }
     steps.extend([
+        Step::Stage(Stage::new(
+            "Removing what l8s set up on this computer",
+            "Removed what l8s set up on this computer",
+        )),
         Step::Run(Run::root(files)),
         Step::Run(Run::root(["rm", "-rf", K3S_CURL_HOME])),
     ]);
@@ -1527,7 +1535,11 @@ mod tests {
         assert!(
             matches!(
                 steps.as_slice(),
-                [Step::Helm(_), Step::Kube(Kube::Leftovers { models: false, .. })]
+                [
+                    Step::Stage(_),
+                    Step::Helm(_),
+                    Step::Kube(Kube::Leftovers { models: false, .. })
+                ]
             ),
             "{steps:?}"
         );

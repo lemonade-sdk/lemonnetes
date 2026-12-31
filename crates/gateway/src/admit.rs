@@ -161,6 +161,8 @@ pub(crate) struct Moved {
     pub(crate) turn: Turn,
     /// The engine, which it doesn't go back to.
     pub(crate) from: String,
+    /// Its slot there, held until the request joins again, so none that joined later goes first.
+    pub(crate) slot: Slot,
 }
 
 enum Placed {
@@ -330,11 +332,12 @@ impl Gateway {
             StatusCode::SERVICE_UNAVAILABLE,
             "engine_busy",
             format!(
-                "the engine serving {model} at this key's label stayed full: this request waited {} s for one of its {} slots; try again shortly",
+                "the engine serving {model} at this key's label stayed full: this request waited {} s for one of its {} slots",
                 self.config.slot_wait.as_secs(),
                 self.config.engine_parallel
             ),
         )
+        .hint("try again shortly")
     }
 
     /// An upgrade may replace the engine, or it may go unready, while the request waits: it then
@@ -347,14 +350,19 @@ impl Gateway {
         bytes: usize,
         opened: &mut RequestOpened,
         guard: Opened,
-        moved: Option<&Moved>,
+        moved: Option<Moved>,
     ) -> Result<Dispatched, Refusal> {
         let key = &guard.key.clone();
-        let busy = |message: String| Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "engine_busy", message);
+        let busy = |message: String| {
+            Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "engine_busy", message).hint("try again shortly")
+        };
         let until = Instant::now() + self.config.slot_wait;
         let mut room = None;
-        let mut turn = moved.map(|m| m.turn);
-        let from = moved.map(|m| m.from.as_str());
+        let (mut turn, from, mut left) = match moved {
+            Some(Moved { turn, from, slot }) => (Some(turn), Some(from), Some(slot)),
+            None => (None, None, None),
+        };
+        let from = from.as_deref();
         loop {
             // One slot wait in all, however many engines the request waits for.
             if Instant::now() >= until {
@@ -366,12 +374,13 @@ impl Gateway {
                 Placed::Nowhere => return Err(guard.refuse(Refusal::not_ready())),
                 Placed::Busy => {
                     return Err(guard.refuse(busy(format!(
-                        "every engine serving {model} at this key's label is full: each runs {} requests and has {ENGINE_WAITING} more waiting; try again shortly",
+                        "every engine serving {model} at this key's label is full: each runs {} requests and has {ENGINE_WAITING} more waiting",
                         self.config.engine_parallel
                     ))));
                 }
                 Placed::Admitted(ticket) => ticket,
             };
+            drop(left.take());
             let joined = ticket.turn();
             turn = Some(joined);
             let home = ticket.home().to_owned();
@@ -382,9 +391,9 @@ impl Gateway {
                 if room.is_none() {
                     room = self.waiting_room(caller.tags, bytes);
                     if room.is_none() {
-                        return Err(guard.refuse(busy(
-                            "too many requests are queued for this label's engines; try again shortly".to_owned(),
-                        )));
+                        return Err(
+                            guard.refuse(busy("too many requests are queued for this label's engines".to_owned()))
+                        );
                     }
                 }
                 self.slot(key, model, &mut ticket, until, changes, from).await

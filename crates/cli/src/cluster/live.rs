@@ -163,6 +163,22 @@ pub fn wait(waited: Duration) -> String {
     }
 }
 
+/// A request's time, finer than a wait: `<1ms`, `612ms`, `2.34s`, then as `wait` reads 10 s or more.
+pub fn timing(took: Duration) -> String {
+    if took < Duration::from_millis(1) {
+        return "<1ms".to_owned();
+    }
+    if took < Duration::from_secs(1) {
+        return format!("{}ms", took.as_millis());
+    }
+    let hundredths = (took.as_millis() + 5) / 10;
+    if hundredths < 1000 {
+        return format!("{}.{:02}s", hundredths / 100, hundredths % 100);
+    }
+    // Past 9.995 s, hundredths round to 10 s, which wait reads in whole seconds.
+    wait(took.max(Duration::from_secs(10)))
+}
+
 /// What `LEMONADE_SCRIPT` printed: its cards' memory, and Lemonade's engines, or why Lemonade's
 /// API didn't answer.
 pub fn parse_lemonade(text: &str) -> Result<Lemonade, String> {
@@ -714,5 +730,18 @@ health {"all_models_loaded": []}
         assert_eq!(wait(Duration::from_millis(41_400)), "41s");
         assert_eq!(wait(Duration::from_millis(291_600)), "4m52s");
         assert_eq!(wait(Duration::from_secs(7300)), "2h01m");
+    }
+
+    #[test]
+    fn a_request_s_time_reads_in_milliseconds_then_hundredths_of_a_second() {
+        assert_eq!(timing(Duration::from_micros(400)), "<1ms");
+        assert_eq!(timing(Duration::from_millis(1)), "1ms");
+        assert_eq!(timing(Duration::from_micros(612_900)), "612ms");
+        assert_eq!(timing(Duration::from_millis(999)), "999ms");
+        assert_eq!(timing(Duration::from_millis(1_000)), "1.00s");
+        assert_eq!(timing(Duration::from_millis(2_344)), "2.34s");
+        assert_eq!(timing(Duration::from_millis(9_994)), "9.99s");
+        assert_eq!(timing(Duration::from_millis(9_996)), "10s");
+        assert_eq!(timing(Duration::from_millis(41_400)), "41s");
     }
 }
