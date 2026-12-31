@@ -203,15 +203,15 @@ impl Gateway {
                 return Err(refusal);
             };
             opened.candidates = self.control.ready_now(&key, &model).unwrap_or_default();
-            let moved = Moved {
-                turn,
-                from: engine.deployment,
-            };
-            opened.candidates.retain(|c| c.deployment != moved.from);
+            opened.candidates.retain(|c| c.deployment != engine.deployment);
             if opened.candidates.is_empty() || self.control.requeue_request(&key, guard.request).is_err() {
                 return Err(refusal);
             }
-            drop(slot);
+            let moved = Moved {
+                turn,
+                from: engine.deployment,
+                slot,
+            };
             Dispatched {
                 guard,
                 engine,
@@ -224,7 +224,7 @@ impl Gateway {
                     body.len() + names_held,
                     &mut opened,
                     guard,
-                    Some(&moved),
+                    Some(moved),
                 )
                 .await?;
             self.remember(opened.session.clone(), engine.deployment.clone());

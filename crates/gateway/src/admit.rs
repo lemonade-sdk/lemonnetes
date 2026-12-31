@@ -161,6 +161,8 @@ pub(crate) struct Moved {
     pub(crate) turn: Turn,
     /// The engine, which it doesn't go back to.
     pub(crate) from: String,
+    /// Its slot there, held until the request joins again, so none that joined later goes first.
+    pub(crate) slot: Slot,
 }
 
 enum Placed {
@@ -348,7 +350,7 @@ impl Gateway {
         bytes: usize,
         opened: &mut RequestOpened,
         guard: Opened,
-        moved: Option<&Moved>,
+        moved: Option<Moved>,
     ) -> Result<Dispatched, Refusal> {
         let key = &guard.key.clone();
         let busy = |message: String| {
@@ -356,8 +358,11 @@ impl Gateway {
         };
         let until = Instant::now() + self.config.slot_wait;
         let mut room = None;
-        let mut turn = moved.map(|m| m.turn);
-        let from = moved.map(|m| m.from.as_str());
+        let (mut turn, from, mut left) = match moved {
+            Some(Moved { turn, from, slot }) => (Some(turn), Some(from), Some(slot)),
+            None => (None, None, None),
+        };
+        let from = from.as_deref();
         loop {
             // One slot wait in all, however many engines the request waits for.
             if Instant::now() >= until {
@@ -375,6 +380,7 @@ impl Gateway {
                 }
                 Placed::Admitted(ticket) => ticket,
             };
+            drop(left.take());
             let joined = ticket.turn();
             turn = Some(joined);
             let home = ticket.home().to_owned();
