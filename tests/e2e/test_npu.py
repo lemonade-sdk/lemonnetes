@@ -11,8 +11,6 @@ NPU = "devic.es/npu"
 @pytest.fixture(scope="module")
 def npu_model(pytestconfig: pytest.Config) -> str:
     name = pytestconfig.getoption("--npu-model")
-    if name is None:
-        pytest.skip("run with --npu-model, an flm model the install declares")
     nodes = json.loads(kubectl("get", "nodes", "-o", "json"))["items"]
     if not any(int(node["status"].get("allocatable", {}).get(NPU, "0")) for node in nodes):
         pytest.skip(f"no Node offers {NPU}")
