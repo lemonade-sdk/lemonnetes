@@ -153,6 +153,7 @@ gas:
     enabled: true
     hosts: [node-a]
     tpmResource: devic.es/tpmrm
+    tpmGroups: [105]
     keyHandle: "0x81010021"
     interval: 10
     burst: 3

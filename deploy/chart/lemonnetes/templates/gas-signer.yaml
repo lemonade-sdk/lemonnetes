@@ -87,6 +87,9 @@ spec:
         runAsUser: 64015
         runAsGroup: 64015
         fsGroup: 64015
+        {{- with $signer.tpmGroups }}
+        supplementalGroups: {{ toJson . }}
+        {{- end }}
         seccompProfile:
           type: RuntimeDefault
       containers:

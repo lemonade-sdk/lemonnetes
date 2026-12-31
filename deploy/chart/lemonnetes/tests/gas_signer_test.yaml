@@ -122,3 +122,17 @@ tests:
         documentSelector: {path: metadata.name, value: lemonade-gas-signer-host-2}
       - notExists: {path: spec.template.spec.tolerations}
         documentSelector: {path: metadata.name, value: lemonade-gas-signer-host-1}
+
+  - it: gives the signer, which isn't root, the host groups that own /dev/tpmrm0, as the tss group owns it
+    template: gas-signer.yaml
+    documentSelector: {path: kind, value: Deployment, matchMany: true}
+    set:
+      gas.signer.tpmGroups: [105]
+    asserts:
+      - equal: {path: spec.template.spec.securityContext.supplementalGroups, value: [105]}
+
+  - it: adds no group where /dev/tpmrm0 is open to all
+    template: gas-signer.yaml
+    documentSelector: {path: kind, value: Deployment, matchMany: true}
+    asserts:
+      - notExists: {path: spec.template.spec.securityContext.supplementalGroups}

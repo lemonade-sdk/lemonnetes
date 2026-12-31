@@ -317,6 +317,9 @@ gas:
     image: ""
     # The device plugin's resource for /dev/tpmrm0, never /dev/tpm0.
     tpmResource: devic.es/tpmrm
+    # The host groups that own /dev/tpmrm0, by ID, such as the tss group's, for the signer, which isn't root; []
+    # where /dev/tpmrm0 is open to all.
+    tpmGroups: []
     keyHandle: "0x81010021"
     # A session pod's signatures: a burst, then one per interval in seconds, near GAS's checkpoint cadence.
     interval: 10
