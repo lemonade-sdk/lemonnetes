@@ -54,6 +54,10 @@ annotations:
       description: "l8s watch's compact screen pads no row for a class it doesn't have, so a refusal's reason stays whole"
     - kind: fixed
       description: "l8s models add says a model was already downloaded when the volume holds its files, and its note on the default engines is one line, in full with -v"
+    - kind: fixed
+      description: "Two CPU engines answering at once no longer slow each other: each gets its share of the CPUs"
+    - kind: security
+      description: "agentgateway v1.9.0, with Wolfi's fixed glibc"
     - kind: changed
       description: "The Quickstart's legal engine runs Qwen3-4B-Instruct-2507-GGUF, and its public engine Qwen3-0.6B-GGUF, the same two models with the same memory"
     - kind: changed
