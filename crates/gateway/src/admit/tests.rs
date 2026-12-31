@@ -1031,7 +1031,7 @@ async fn a_replica_s_replacement_takes_no_more_requests_at_once_than_its_own_slo
 }
 
 #[tokio::test]
-async fn a_replica_that_never_answers_gives_its_slot_back_at_the_headers_timeout() {
+async fn a_replica_past_the_headers_timeout_keeps_its_slot_until_it_answers() {
     let (mut world, engine) = World::alice();
     as_replica(&mut world, &engine, 1, &[PATH]);
     let gateway = world.gateway(Config {
@@ -1039,15 +1039,44 @@ async fn a_replica_that_never_answers_gives_its_slot_back_at_the_headers_timeout
         ..config()
     });
     let first = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
-    let stalled = engine.take().await;
+    let late = engine.take().await;
     assert_eq!(first.await.unwrap().unwrap().status(), StatusCode::GATEWAY_TIMEOUT);
-    // Its engine holds the connection open, answering nothing, while the next request comes.
+    // A replica can't cancel an answer it isn't streaming, so it goes on, and the next request waits.
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    waits_at(&gateway, "engine-finance").await;
+    // Its answer comes in more than one piece, read to its end with no one to take it.
+    let mut late = late;
+    let head = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+        ANSWER.len()
+    );
+    late.socket.write_all(head.as_bytes()).await.unwrap();
+    for piece in ANSWER.as_bytes().chunks(8) {
+        late.socket.write_all(piece).await.unwrap();
+        late.socket.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    ok(second, engine.take().await).await;
+}
+
+#[tokio::test]
+async fn a_replica_that_goes_before_answering_gives_its_slot_back() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(Config {
+        headers_timeout: Duration::from_millis(200),
+        ..config()
+    });
+    let first = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let gone = engine.take().await;
+    assert_eq!(first.await.unwrap().unwrap().status(), StatusCode::GATEWAY_TIMEOUT);
+    // As when its pod restarts: the connection closes, and the slot goes back.
+    drop(gone);
     let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
     let sent = tokio::time::timeout(Duration::from_secs(5), engine.take())
         .await
-        .expect("the stalled request's slot went back");
+        .expect("the gone replica's slot went back");
     ok(second, sent).await;
-    drop(stalled);
 }
 
 #[tokio::test]

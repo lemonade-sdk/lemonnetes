@@ -354,14 +354,31 @@ impl Gateway {
             return Ok((response.map(BodyExt::boxed), Some(slot)));
         }
         let (told, answer) = tokio::sync::oneshot::channel();
-        // A replica that stalls gives its slot back as the request's own timeouts end it.
         let (headers, idle) = (self.config.headers_timeout, self.config.idle_timeout);
         tokio::spawn(async move {
             let _slot = slot;
-            let (parts, mut incoming) = match tokio::time::timeout(headers, asked).await {
-                Ok(Ok(response)) => response.into_parts(),
-                Ok(Err(error)) => return drop(told.send(Err(Some(error)))),
-                Err(_) => return drop(told.send(Err(None))),
+            let mut told = Some(told);
+            let mut asked = std::pin::pin!(asked);
+            // Past the headers timeout its client gets the timeout, but a replica can't cancel an
+            // answer it isn't streaming, so the slot stays taken until it answers or its connection
+            // closes, as when its liveness probe restarts it.
+            let response = match tokio::time::timeout(headers, &mut asked).await {
+                Ok(response) => response,
+                Err(_) => {
+                    if let Some(told) = told.take() {
+                        drop(told.send(Err(None)));
+                    }
+                    asked.await
+                }
+            };
+            let (parts, mut incoming) = match response {
+                Ok(response) => response.into_parts(),
+                Err(error) => {
+                    if let Some(told) = told.take() {
+                        drop(told.send(Err(Some(error))));
+                    }
+                    return;
+                }
             };
             // A replica cancels a stream whose connection closes, but goes on with an answer it isn't streaming.
             let streamed = parts
@@ -371,7 +388,11 @@ impl Gateway {
                 .is_some_and(|kind| kind.to_ascii_lowercase().starts_with("text/event-stream"));
             let (frames, mut read) = tokio::sync::mpsc::channel(1);
             let body = http_body_util::StreamBody::new(futures::stream::poll_fn(move |cx| read.poll_recv(cx)));
-            drop(told.send(Ok(Response::from_parts(parts, body.boxed()))));
+            // With no one to take it, the answer's reader goes at once, so it's read to its end unread.
+            match told {
+                Some(told) => drop(told.send(Ok(Response::from_parts(parts, body.boxed())))),
+                None => drop(body),
+            }
             // While its client reads, the client's own idle timeout cuts a silent answer, so it ends
             // as cut, not whole; once no one reads, this task's ends it.
             let mut silent = tokio::time::Instant::now() + idle;
