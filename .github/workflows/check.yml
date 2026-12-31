@@ -2319,8 +2319,12 @@ jobs:
               '$ownCA = -not $before.data."ca.crt" -or $before.data."ca.crt" -eq $before.data."tls.crt"' \
               'python truststore-check.py; $code = $LASTEXITCODE; $LASTEXITCODE = 0' \
               'if (($ownCA -and $code -ne 3) -or (-not $ownCA -and $code -ne 0)) { throw "truststore exited $code on the base release, where its own CA should be refused (3) and a separate CA answered (0)" }' \
-              "\$env:L8S_CHART = 'lemonnetes-$version.tgz'" \
               "Copy-Item '$build' \"\$env:LOCALAPPDATA\\Programs\\l8s\\l8s.exe\"" \
+              '$config = "$env:LOCALAPPDATA\l8s\config.json"' \
+              '(Get-Content $config) | Where-Object { $_ -notmatch "^\s*`"chart(Version)?`":" } | Set-Content $config' \
+              '$plan = l8s install --dry-run | Out-String' \
+              'if ($plan -notmatch "oci://ghcr.io/lemonade-sdk/charts/lemonnetes") { throw "l8s still installs the chart file it kept, after the playbook removed it from config.json" }' \
+              "\$env:L8S_CHART = 'lemonnetes-$version.tgz'" \
               "$upgrade" \
               "$load" \
               '$after = kubectl -n lemonade get secret lemonade-gateway-tls -o json | ConvertFrom-Json' \
