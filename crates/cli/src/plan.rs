@@ -731,11 +731,6 @@ pub enum Step {
     /// The `helm upgrade` of an existing release with values files, which the removal check reruns
     /// as a dry run.
     HelmUpgrade(Run),
-    /// Stops unless the file at `path`, which the next step reads, has SHA-256 `sha256`.
-    Check {
-        path: PathBuf,
-        sha256: &'static str,
-    },
     Write {
         path: PathBuf,
         file: Box<File>,
@@ -821,8 +816,7 @@ impl Step {
             Step::Kernel | Step::JoinFirewall | Step::GpuIsolationLeft => "sudo",
             Step::Run(_) => "you",
             Step::Helm(_) | Step::HelmUpgrade(_) | Step::Kube(Kube::DevicePlugin(_)) => "helm",
-            Step::Check { .. }
-            | Step::RancherDesktop
+            Step::RancherDesktop
             | Step::Removes(_)
             | Step::NoLemonadeHere(_)
             | Step::Fits(_)
@@ -849,7 +843,6 @@ impl fmt::Display for Step {
                 Some((limit, _)) => write!(f, "{run}, stopped after {}", spoken(limit)),
                 None => write!(f, "{run}"),
             },
-            Step::Check { path, sha256 } => write!(f, "sha256 {} == {sha256}", path.display()),
             Step::Save { path, input } => match input {
                 Input::Bytes { shown, .. } => write!(f, "{}: {shown}", path.display()),
                 Input::File(from) => write!(f, "{}: {}'s bytes", path.display(), from.display()),
@@ -1038,7 +1031,6 @@ impl Plan {
                     waiting.done(&format!("{} returned", command.join(" ")));
                 }
                 Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) => run.run(None)?,
-                Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),
                 Step::Write { path, file } => file.write(path)?,
                 Step::Save { path, input } => save(path, input)?,
                 Step::RegistryCa(dir) => crate::host::registry::make_ca(dir)?,
@@ -3026,41 +3018,6 @@ mod tests {
         cat.run(None).unwrap();
         assert_eq!(fs::read_to_string(&out).unwrap(), "echo k3s\n");
         assert_eq!(fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o600);
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_check_stops_the_plan_before_a_step_reads_a_file_with_another_sha256() {
-        let dir = scratch("check");
-        let chart = dir.join("amd-gpu.tgz");
-        fs::write(&chart, "echo k3s\n").unwrap();
-        let read = dir.join("read");
-        let settings = crate::test_support::settings(crate::config::Flags::default(), &dir, &dir);
-        let plan = |sha256| {
-            Plan(vec![
-                Step::Check {
-                    path: chart.clone(),
-                    sha256,
-                },
-                Step::Run(Run::new([
-                    "cp".to_owned(),
-                    chart.display().to_string(),
-                    read.display().to_string(),
-                ])),
-            ])
-        };
-        let refused = plan("0000000000000000000000000000000000000000000000000000000000000000")
-            .run(&settings)
-            .await
-            .unwrap_err();
-        assert!(refused.contains("not the pinned"), "{refused}");
-        assert!(!read.exists());
-        plan("a573c7e7cc74098d02593499cb6aa84f226f9382000f3a4fa5aa56b01f2bba97")
-            .run(&settings)
-            .await
-            .unwrap();
-        assert_eq!(fs::read_to_string(&read).unwrap(), "echo k3s\n");
         fs::remove_dir_all(&dir).unwrap();
     }
 

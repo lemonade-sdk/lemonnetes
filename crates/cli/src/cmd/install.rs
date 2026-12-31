@@ -756,8 +756,8 @@ fn before_k3s(host: &Host, options: &Options, settings: &Settings, registry: &st
 }
 
 /// AMD's GPU device plugin, its chart and image at their pins, in kube-system on the cluster
-/// `installed` reaches; with `no_k3s`, on a cluster l8s didn't make, only where none runs.
-pub fn device_plugin_steps(installed: &Settings, no_k3s: bool) -> Vec<Step> {
+/// `installed` reaches, only where none runs.
+pub fn device_plugin_steps(installed: &Settings) -> Vec<Step> {
     let archive = installed
         .dirs
         .cache
@@ -789,25 +789,15 @@ pub fn device_plugin_steps(installed: &Settings, no_k3s: bool) -> Vec<Step> {
         ],
         "kube-system",
     );
-    // A cluster l8s didn't make may run its own plugin, which a second would contend with, so l8s
-    // decides before it fetches anything.
-    if no_k3s {
-        return vec![Step::Kube(Kube::DevicePlugin(Box::new(DevicePlugin {
-            kind: DevicePluginKind::Gpu,
-            fetch,
-            archive,
-            sha256: DEVICE_PLUGIN_CHART_SHA256,
-            install,
-        })))];
-    }
-    vec![
-        Step::Run(fetch),
-        Step::Check {
-            path: archive,
-            sha256: DEVICE_PLUGIN_CHART_SHA256,
-        },
-        Step::Helm(install),
-    ]
+    // A plugin already offering the GPU, as on a cluster l8s didn't make, would contend with a second,
+    // and a release of its name l8s didn't make is someone's, so l8s decides before it fetches anything.
+    vec![Step::Kube(Kube::DevicePlugin(Box::new(DevicePlugin {
+        kind: DevicePluginKind::Gpu,
+        fetch,
+        archive,
+        sha256: DEVICE_PLUGIN_CHART_SHA256,
+        install,
+    })))]
 }
 
 /// squat/generic-device-plugin's chart at its pin, offering each NPU as `NPU_RESOURCE`, in
@@ -943,7 +933,7 @@ fn chart_steps(
             .chain(npu_device_plugin_steps(installed))
             .collect(),
         (Some(_), _) => std::iter::once(Step::Stage(Stage::install("the GPU's device plugin")))
-            .chain(device_plugin_steps(installed, options.no_k3s))
+            .chain(device_plugin_steps(installed))
             .collect(),
     };
     fitted.extend(proxy.and_then(|(_, proxy)| proxy.secret(&installed.namespace)));
@@ -2609,8 +2599,7 @@ mod tests {
         });
         let dir = std::env::temp_dir().join(format!("l8s-plugin-fetch-{}", std::process::id()));
         let installed = alice(local_chart());
-        let Some(Step::Kube(Kube::DevicePlugin(plugin))) = device_plugin_steps(&installed, true).into_iter().next()
-        else {
+        let Some(Step::Kube(Kube::DevicePlugin(plugin))) = device_plugin_steps(&installed).into_iter().next() else {
             panic!("no device plugin step")
         };
         // The plan's own download, to here, from the server above.
@@ -3732,7 +3721,6 @@ mod tests {
         // Where a plugin already runs, l8s neither downloads nor checks the chart of its own.
         let fetches = planned.0.iter().any(|step| match step {
             Step::Run(run) => run.argv.iter().any(|a| a.contains("k8s-device-plugin")),
-            Step::Check { path, .. } => path.display().to_string().contains("amd-gpu-"),
             _ => false,
         });
         assert!(!fetches, "{planned}");
@@ -4202,6 +4190,26 @@ mod tests {
         assert_eq!(
             DevicePluginKind::Npu.runs(std::slice::from_ref(&gpu), &[], Ok(&[])),
             Ok(None)
+        );
+    }
+
+    #[test]
+    fn a_gpu_install_on_l8s_s_own_k3s_installs_amd_s_plugin_only_where_none_runs_too() {
+        let host = Host {
+            gpus: halo(),
+            ..linux()
+        };
+        let Plan(steps) = plan(&host, &Options::default(), &alice(local_chart()), None).unwrap().0;
+        let plugin = steps.iter().find_map(|step| match step {
+            Step::Kube(Kube::DevicePlugin(plugin)) => Some(plugin),
+            _ => None,
+        });
+        assert_eq!(plugin.map(|p| p.kind), Some(DevicePluginKind::Gpu));
+        assert!(
+            !steps
+                .iter()
+                .any(|step| matches!(step, Step::Helm(run) if run.to_string().contains("upgrade --install amd-gpu"))),
+            "AMD's plugin is installed outside the guarded step"
         );
     }
 
