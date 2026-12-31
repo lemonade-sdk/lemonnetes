@@ -184,7 +184,10 @@ impl Run {
             None => None,
         };
         let spinning = waiting.filter(|w| w.spins() && self.log.is_none());
-        if spinning.is_some() {
+        // Off a stage line, a command not run as root passes its output through l8s, which shows it
+        // and writes it to the log too.
+        let teeing = !self.root && self.log.is_none() && !crate::console::staged();
+        if spinning.is_some() || teeing {
             if self.stdout.is_none() {
                 command.stdout(Stdio::piped());
             }
@@ -198,9 +201,9 @@ impl Run {
                 _ => format!("{program}: {e}"),
             })
             .and_then(|mut child| {
-                if let Some(waiting) = spinning {
-                    passing.extend(child.stdout.take().map(|out| pass_on(out, waiting, true)));
-                    passing.extend(child.stderr.take().map(|err| pass_on(err, waiting, false)));
+                if spinning.is_some() || teeing {
+                    passing.extend(child.stdout.take().map(|out| pass_on(out, spinning, true, teeing)));
+                    passing.extend(child.stderr.take().map(|err| pass_on(err, spinning, false, teeing)));
                 }
                 if let (Some(bytes), Some(mut stdin)) = (&checked, child.stdin.take()) {
                     stdin.write_all(bytes).map_err(|e| format!("{program}: {e}"))?;
@@ -272,13 +275,22 @@ impl Run {
     }
 }
 
-/// A thread passing on each line `from` gives through `waiting`; `stdout` when `from` is the
-/// command's standard output.
-fn pass_on(from: impl Read + Send + 'static, waiting: &Waiting, stdout: bool) -> JoinHandle<()> {
-    let waiting = waiting.clone();
+/// A thread passing on each line `from` gives through `waiting`, if any, else to standard error,
+/// and with `logged`, to the log too; `stdout` when `from` is the command's standard output.
+fn pass_on(from: impl Read + Send + 'static, waiting: Option<&Waiting>, stdout: bool, logged: bool) -> JoinHandle<()> {
+    let waiting = waiting.cloned();
     std::thread::spawn(move || {
         for line in BufReader::new(from).split(b'\n').map_while(Result::ok) {
-            waiting.pass_on(String::from_utf8_lossy(&line).trim_end_matches('\r'), stdout);
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end_matches('\r');
+            if logged {
+                crate::console::log_only(line);
+            }
+            match &waiting {
+                Some(waiting) => waiting.pass_on(line, stdout),
+                // Straight to standard error, as the command's own would go.
+                None => drop(writeln!(std::io::stderr(), "{line}")),
+            }
         }
     })
 }

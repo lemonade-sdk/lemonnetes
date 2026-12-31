@@ -250,10 +250,21 @@ impl Log {
             }
         }
         let time = Timestamp::now().strftime("%Y%m%dT%H%M%SZ");
-        let path = std::path::absolute(dir.join(format!("{command}-{time}.log")))
-            .map_err(|e| format!("{}: {e}", dir.display()))?;
-        let file = opening.open(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        Ok(Self { path, file })
+        // Another run of the command in the same second takes the next free name.
+        for run in 0..100 {
+            let name = if run == 0 {
+                format!("{command}-{time}.log")
+            } else {
+                format!("{command}-{time}-{run}.log")
+            };
+            let path = std::path::absolute(dir.join(name)).map_err(|e| format!("{}: {e}", dir.display()))?;
+            match opening.open(&path) {
+                Ok(file) => return Ok(Self { path, file }),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(format!("{}: {e}", path.display())),
+            }
+        }
+        Err(format!("{}: 100 logs of {command} began at {time}", dir.display()))
     }
 
     pub fn path(&self) -> &Path {
@@ -370,6 +381,21 @@ pub fn detail(line: &str) {
     if !console.staged() {
         eprintln!("{line}");
     }
+}
+
+/// Writes `line` to the log alone, as what l8s shows another way, such as a wait's reason.
+pub fn log_only(line: &str) {
+    if let Some(log) = lock(&CONSOLE).log() {
+        log.line(line);
+    }
+}
+
+/// Points this process's console at `log`, as a test's own.
+#[cfg(test)]
+pub fn log_to(log: Option<Log>, verbose: bool) {
+    let mut console = lock(&CONSOLE);
+    console.log = log;
+    console.verbose = verbose;
 }
 
 /// A handle on the log, for a command's output while a stage line shows.
@@ -578,6 +604,41 @@ mod tests {
         assert!(cleared.trim_matches(['\r', ' ']).is_empty(), "{cleared:?}");
         stages.resume();
         assert!(text(stages).ends_with(&format!("{} Installing K3s   0s", GLYPHS.spinner[1])));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn with_verbose_the_log_keeps_a_command_s_output_and_a_wait_s_reasons_too() {
+        let dir = std::env::temp_dir().join(format!("l8s-console-verbose-{}", std::process::id()));
+        let log = Log::create(&dir, "test").unwrap();
+        let path = log.path().to_path_buf();
+        log_to(Some(log), true);
+        let ran = crate::plan::Run::new(["sh", "-c", "echo to-stdout; echo to-stderr >&2"]).run(None);
+        let waiting = crate::progress::Waiting::start("waiting for the test");
+        waiting.update("the test still runs");
+        waiting.done("the test ended");
+        log_to(None, false);
+        let logged = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        ran.unwrap();
+        for said in [
+            "to-stdout",
+            "to-stderr",
+            "waiting for the test: the test still runs",
+            "the test ended, after ",
+        ] {
+            assert!(logged.contains(said), "{said} not in {logged}");
+        }
+    }
+
+    #[test]
+    fn two_runs_of_a_command_in_one_second_each_get_a_log() {
+        let dir = std::env::temp_dir().join(format!("l8s-console-twice-{}", std::process::id()));
+        let logs: Vec<Log> = (0..3).map(|_| Log::create(&dir, "install").unwrap()).collect();
+        let paths: std::collections::BTreeSet<_> = logs.iter().map(Log::path).collect();
+        let count = paths.len();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(count, 3);
     }
 
     #[cfg(unix)]
