@@ -85,6 +85,28 @@ def test_the_stand_in_sends_only_a_sha256_digest(tmp_path: pathlib.Path) -> None
         tpm2_sign.read_digest(tmp_path / "m")
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"[]",
+        b'"digest"',
+        b'{"digest": 1}',
+        b'{"digest": null}',
+        b'{"digest": "zz"}',
+        b'{"digest": "00"}',
+        b"\xff",
+        b"{}",
+    ],
+)
+def test_the_signer_refuses_any_malformed_request_as_a_bad_request(body: bytes) -> None:
+    with pytest.raises(ValueError):
+        signer.requested_digest(body)
+
+
+def test_the_signer_reads_a_digest_in_hex() -> None:
+    assert signer.requested_digest(b'{"digest": "' + b"ab" * 32 + b'"}') == bytes.fromhex("ab" * 32)
+
+
 def test_the_stand_in_writes_only_a_p256_signature() -> None:
     assert tpm2_sign.signature_of({"signature": "ab" * 64}) == b"\xab" * 64
     with pytest.raises(ValueError, match="not an ECDSA P-256 signature"):

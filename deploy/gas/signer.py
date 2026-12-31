@@ -124,6 +124,18 @@ def review(token: str) -> dict:
         return json.load(answer).get("status", {})
 
 
+def requested_digest(body: bytes) -> bytes:
+    """The SHA-256 digest a request's JSON body names in hex, as {"digest": "..."}; anything else is refused."""
+    match json.loads(body):
+        case {"digest": str(hexed)}:
+            digest = bytes.fromhex(hexed)
+        case _:
+            raise ValueError('send {"digest": "<a SHA-256 digest in hex>"}')
+    if len(digest) != 32:
+        raise ValueError("not a SHA-256 digest")
+    return digest
+
+
 def checked(signature: bytes) -> bytes:
     """`signature`, if it's an ECDSA P-256 signature as tpm2_sign writes one: r and s, 64 bytes, or ASN.1 DER, a
     SEQUENCE of at most 72 bytes; GAS takes either."""
@@ -223,10 +235,8 @@ def handler(args: argparse.Namespace, limit: Limit) -> type[BaseHTTPRequestHandl
                 )
                 return self.answer(403, json.dumps({"error": str(e)}).encode())
             try:
-                digest = bytes.fromhex(json.loads(body)["digest"])
-                if len(digest) != 32:
-                    raise ValueError("not a SHA-256 digest")
-            except (ValueError, KeyError) as e:
+                digest = requested_digest(body)
+            except ValueError as e:
                 print(
                     json.dumps(
                         {
