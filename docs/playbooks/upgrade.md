@@ -13,14 +13,14 @@ Start once a release newer than v0.1.0-alpha.1 is published, as the downloads be
 
 ```bash
 arch=$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-linux-$arch
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.2/l8s-linux-$arch
 sudo install l8s /usr/local/bin/
 l8s install
 eval "$(l8s env)"
 ```
 
 ```powershell
-curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$env:LOCALAPPDATA\Programs\l8s\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-windows-amd64.exe
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$env:LOCALAPPDATA\Programs\l8s\l8s.exe" https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.2/l8s-windows-amd64.exe
 l8s install
 l8s env | Invoke-Expression
 ```

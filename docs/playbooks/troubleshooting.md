@@ -92,7 +92,7 @@ The first release's chart made that revision, which leaves Lemonade stopped unti
 With several hosts, Helm 3, or the first release's chart, an install's download runs only after Helm stops waiting. On K3s's and kind's default storage, a volume binds when a pod first uses it. **Fix:** install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
 
 ```bash
-helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values
+helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.2 --reset-then-reuse-values
 ```
 
 ### `helm install` or `helm upgrade` stops with "chart requires kubeVersion"
