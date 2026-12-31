@@ -45,7 +45,10 @@ pub fn new_key() -> Result<String, Refused> {
 /// Issues a key to the `User` `user` at `label`, its requests served as `class`, working for
 /// `lasts` from now, in whole seconds, with `annotations` on its `Session`; with `dry_run`, the
 /// API server checks the `Session` but keeps nothing.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the APIs it reads and writes, and each of the Session's fields"
+)]
 pub async fn issue(
     users: &Api<User>,
     sessions: &Api<Session>,
