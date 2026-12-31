@@ -234,7 +234,7 @@ It prints `Removed User bob, and closed all of bob's keys.`, and deletes bob's s
 
 ## Good to know
 
-- **Reboots and updates:** on Linux, Lemonnetes starts again with the computer; on Windows, once Rancher Desktop starts. A port-forward doesn't. To update, put a newer release's `l8s` on your PATH, and run `l8s install` again: a newer CLI installs its own release's chart.
+- **Reboots and updates:** on Linux, Lemonnetes starts again with the computer; on Windows, once Rancher Desktop starts. A port-forward doesn't. To update, follow the [upgrade playbook](upgrade.md).
 - **From other computers:** apps must use an address the gateway's certificate names, such as the host's own, or a name you add to `tls.dnsNames` ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key)).
 - **Open WebUI's volume** holds its accounts and chats, so back it up. Models download again.
 - **Coming from Lemonade:** [How it compares](../compare.md). **From Kubernetes:** [Run it on other distributions](other-distributions.md), and [design.md](../design.md).

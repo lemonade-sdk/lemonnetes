@@ -76,11 +76,11 @@ It doesn't run Trivy or cargo-deny again: they passed these same bytes at the dr
 - `docker pull ghcr.io/lemonade-sdk/l8s-gateway:<version>`, `docker pull ghcr.io/lemonade-sdk/l8s-docs-fetch:<version>`, and `docker pull ghcr.io/lemonade-sdk/l8s-lemonade:<version>` work;
 - [Verify a release](../docs/playbooks/lemonade-on-kubernetes.md#verify-a-release) succeeds, its `gh attestation verify` and its `cosign verify-attestation` alike.
 
+**Then move the upgrade playbook to this release.** Checks and upgrade-windows now upgrade from it, so every pull request fails, the manifests pull request below included, until one rewrites [upgrade.md](../docs/playbooks/upgrade.md) to upgrade from it, starting `Bring a v<version> install up to this release.` Merge that one first.
+
 The run then pushes a branch, `manifests-v<version>`, with the formula in `Formula` and the Scoop manifest in `bucket`, each pinning the release's files by SHA-256. Its summary links the pull request to open. Open it, and merge it once its checks pass. To run that job again, delete the branch first: it never pushes over one.
 
 **Check:** `brew install lemonade-sdk/lemonnetes/l8s`, after `brew tap lemonade-sdk/lemonnetes https://github.com/lemonade-sdk/lemonnetes`, installs the new version.
-
-**Then move the upgrade playbook to this release.** Checks and upgrade-windows now upgrade from it, so every pull request fails until the next one rewrites [upgrade.md](../docs/playbooks/upgrade.md) to upgrade from it, starting `Bring a v<version> install up to this release.` Make that the first pull request after publishing.
 
 ## When something goes wrong
 
