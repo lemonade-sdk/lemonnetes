@@ -2992,14 +2992,14 @@ mod tests {
     #[test]
     fn l8s_s_own_k3s_is_refused_a_version_back_or_more_than_one_minor_on() {
         let check = |version| K3sHere::Server(Some(k3s_release(version))).check(Some(K3sOrigin::Created));
-        for version in ["v1.37.2+k3s1", "v1.36.4+k3s1", "v1.37.1+k3s2"] {
+        for version in ["v1.37.4+k3s1", "v1.36.4+k3s1", "v1.37.1+k3s2"] {
             check(version).unwrap();
         }
         K3sHere::Server(None).check(Some(K3sOrigin::Created)).unwrap();
         for (version, refused) in [
             (
-                "v1.37.2+k3s2",
-                "K3s v1.37.2+k3s2 runs here, newer than this l8s's v1.37.2+k3s1",
+                "v1.37.4+k3s2",
+                "K3s v1.37.4+k3s2 runs here, newer than this l8s's v1.37.4+k3s1",
             ),
             ("v1.38.0+k3s1", "K3s v1.38.0+k3s1 runs here, newer"),
             ("v1.35.5+k3s1", "more than one minor version at once"),

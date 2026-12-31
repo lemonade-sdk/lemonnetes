@@ -91,9 +91,9 @@ case "$flavor" in
     minikube start --driver=docker --network=minikube --cni=calico --kubernetes-version=v1.37.0 --cpus=max --memory=max --wait=all
     ;;
   rke2)
-    bash "$(dirname "$0")/fetch.sh" "https://raw.githubusercontent.com/rancher/rke2/v1.37.2+rke2r1/install.sh" \
+    bash "$(dirname "$0")/fetch.sh" "https://raw.githubusercontent.com/rancher/rke2/v1.37.4+rke2r1/install.sh" \
       42983c86d1da64a92061d83afb57630cedd69241989f1b0673f3db6c3d92ee6b "$RUNNER_TEMP/rke2-install.sh"
-    sudo CURL_HOME="$(cd "$(dirname "$0")/../curl" && pwd)" INSTALL_RKE2_VERSION=v1.37.2+rke2r1 sh "$RUNNER_TEMP/rke2-install.sh"
+    sudo CURL_HOME="$(cd "$(dirname "$0")/../curl" && pwd)" INSTALL_RKE2_VERSION=v1.37.4+rke2r1 sh "$RUNNER_TEMP/rke2-install.sh"
     # RKE2's control plane requests 2,176 MiB of memory by default, which leaves a 16 GB runner no room to grow Lemonade's.
     sudo install -d -m 755 /etc/rancher/rke2
     printf '%s\n' control-plane-resource-requests: '  - kube-apiserver-memory=256Mi' '  - etcd-memory=128Mi' \
@@ -109,13 +109,13 @@ case "$flavor" in
     echo "deb [signed-by=/etc/apt/keyrings/kubernetes.asc] https://pkgs.k8s.io/core:/stable:/v1.37/deb/ /" |
       sudo tee /etc/apt/sources.list.d/kubernetes.list >/dev/null
     sudo apt-get -o Acquire::Retries=5 update
-    sudo apt-get -o Acquire::Retries=5 install -y kubelet=1.37.2-1.1 kubeadm=1.37.2-1.1
+    sudo apt-get -o Acquire::Retries=5 install -y kubelet=1.37.4-1.1 kubeadm=1.37.4-1.1
     # The runner's containerd comes from Docker's package, whose config disables the CRI plugin.
     containerd config default | sed 's/SystemdCgroup = false/SystemdCgroup = true/' | sudo tee /etc/containerd/config.toml >/dev/null
     sudo systemctl restart containerd
     sudo swapoff -a
     sudo sysctl -w net.ipv4.ip_forward=1
-    sudo kubeadm init --kubernetes-version=v1.37.2 --pod-network-cidr=10.244.0.0/16
+    sudo kubeadm init --kubernetes-version=v1.37.4 --pod-network-cidr=10.244.0.0/16
     (umask 077 && sudo cat /etc/kubernetes/admin.conf | tee "$kubeconfig" >/dev/null)
     kubectl taint nodes --all node-role.kubernetes.io/control-plane-
     bash "$(dirname "$0")/fetch.sh" https://helm.cilium.io/cilium-1.20.5.tgz \
@@ -172,9 +172,9 @@ esac
 # k0s, RKE2, and kubeadm ship no default storage class; Rancher's local-path provisioner is the one K3s bundles.
 if [ "$flavor" = k0s ] || [ "$flavor" = rke2 ] || [ "$flavor" = kubeadm ]; then
   manifest=$RUNNER_TEMP/local-path-storage.yaml
-  bash "$(dirname "$0")/fetch.sh" https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.37/deploy/local-path-storage.yaml \
-    9781b39c24f3f651bd6d6e41b561e04e4904bbdb6d4f8c7a6009df3a702dcd65 "$manifest"
-  sed -i -e 's#image: docker.io/rancher/local-path-provisioner:v0.0.37$#&@sha256:e757967a5ec338f6a9b371c5a9688bedaa8c3578ea3dd4db329ea0084be0a86f#' \
+  bash "$(dirname "$0")/fetch.sh" https://raw.githubusercontent.com/rancher/local-path-provisioner/v0.0.39/deploy/local-path-storage.yaml \
+    6e588dc255fea9799e13e5d34336fbd84fe1d9a9700acf61c6dd6138cc754103 "$manifest"
+  sed -i -e 's#image: docker.io/rancher/local-path-provisioner:v0.0.39$#&@sha256:1032cd465cdc5be1a30ac0516d19faa853effcb8affba6b5a3d9c71779dc54a7#' \
     -e "s#image: docker.io/library/busybox\$#image: $(pin docker.io/library/busybox:)#" "$manifest"
   kubectl apply -f "$manifest"
   kubectl patch storageclass local-path -p '{"metadata":{"annotations":{"storageclass.kubernetes.io/is-default-class":"true"}}}'

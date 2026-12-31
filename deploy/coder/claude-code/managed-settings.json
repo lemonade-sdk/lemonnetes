@@ -27,6 +27,7 @@
     "LD_AUDIT": "",
     "LD_LIBRARY_PATH": "",
     "BUN_OPTIONS": "",
+    "BUN_INSPECT_PRELOAD": "",
     "NODE_OPTIONS": ""
   },
   "permissions": {

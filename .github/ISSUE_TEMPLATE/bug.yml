@@ -18,7 +18,7 @@ body:
     attributes:
       label: Your setup
       description: The output of `l8s --version` and `l8s status`, or the chart's version from `helm -n lemonade list` if you installed it with Helm; the Kubernetes distribution; the OS; and the device and backend.
-      placeholder: K3s v1.37.2+k3s1, Ubuntu 24.04, Ryzen AI Max+ 395 on Vulkan
+      placeholder: K3s v1.37.4+k3s1, Ubuntu 24.04, Ryzen AI Max+ 395 on Vulkan
   - type: textarea
     id: logs
     attributes:

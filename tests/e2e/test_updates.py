@@ -120,14 +120,6 @@ def on_its_builds() -> None:
     )
 
 
-def downloaded(name: str) -> bool:
-    """Lemonade's `downloaded` for declared model `name`, by its ID `user.<name>` rather than the name `lemonade list`
-    shows, which drops `user.` unless another model has the name."""
-    status, model = lemonade_api(f"/v1/models/user.{name}")
-    assert status == 200, model
-    return model["downloaded"]
-
-
 def on_the_volume(program: str, *args: str) -> None:
     """Runs a Python `program`, with `args` as its `sys.argv[1:]`, in a pod that can write the models' volume, where
     Lemonade's pod mounts it."""
@@ -272,7 +264,8 @@ def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollba
         assert f"l8s: user.{declared[0]['name']} differs from its pins" in log, log
         pod = lemonade_pod()
         assert pod["metadata"]["uid"] == before, "the failed download restarted Lemonade"
-        assert downloaded(declared[0]["name"])
+        # Lemonade marks the model downloaded again once the registrar checks the files the Job put back.
+        until_registered_as(declared[0]["name"], declared[0]["checkpoints"]["main"]["checkpoint"], seconds=60)
         assert kubectl(*served) == inodes, "the failed download didn't put back the served files"
         load.whole(started, ended)
     finally:
@@ -285,7 +278,7 @@ def test_a_wrong_pin_fails_the_upgrade_lemonade_keeps_serving_and_a_plain_rollba
     previous = helm("get", "values", "lemonade", "--revision", str(revision), "-o", "json")
     assert values() == json.loads(previous.stdout)
     on_its_builds()
-    assert downloaded(declared[0]["name"])
+    until_registered_as(declared[0]["name"], declared[0]["checkpoints"]["main"]["checkpoint"], seconds=60)
     assert lemonade_pod()["metadata"]["uid"] == before
 
 
