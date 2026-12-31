@@ -8,12 +8,25 @@ use hyper::header::{AUTHORIZATION, CONTENT_TYPE, HOST};
 use hyper::{Method, Request, Uri};
 use hyper_util::rt::TokioIo;
 use rustls_pki_types::ServerName;
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::cmd::status::{app_url, gateway_certificates, saved_key, tls_config};
 use crate::config::Settings;
 
 const NO_MODEL: &str = "this key reaches no model yet: l8s status says which engines serve which tags";
+
+/// The gateway's refusal, as every route but `/v1/messages` answers one.
+#[derive(Deserialize)]
+struct Refusal {
+    error: Refused,
+}
+
+#[derive(Deserialize)]
+struct Refused {
+    message: String,
+    code: Option<String>,
+}
 
 /// The gateway at its URL, with the certificate to trust and a key.
 struct Gateway {
@@ -75,11 +88,29 @@ impl Gateway {
             return Ok(answer);
         }
         let status = answer.status();
-        let said = answer.into_body().collect().await.map_err(|e| e.to_string())?;
-        Err(format!(
-            "the gateway answered {status}: {}",
-            String::from_utf8_lossy(&said.to_bytes()).trim()
-        ))
+        let said = answer
+            .into_body()
+            .collect()
+            .await
+            .map_err(|e| e.to_string())?
+            .to_bytes();
+        Err(match serde_json::from_slice::<Refusal>(&said) {
+            Ok(Refusal {
+                error: Refused {
+                    message,
+                    code: Some(code),
+                },
+            }) => {
+                format!("the gateway refused it: {message} ({code})")
+            }
+            Ok(Refusal {
+                error: Refused { message, code: None },
+            }) => format!("the gateway refused it: {message}"),
+            Err(_) => format!(
+                "the gateway answered {status}: {}",
+                String::from_utf8_lossy(&said).trim()
+            ),
+        })
     }
 
     /// The models the key reaches, as the gateway lists them, within 10 s.
@@ -163,7 +194,11 @@ pub async fn chat(
         None => gateway.models().await?.into_iter().next().ok_or(NO_MODEL)?,
     };
     let body = json!({"model": model, "stream": true, "messages": [{"role": "user", "content": text}]});
-    let mut answer = gateway.send("/chat/completions", Some(&body)).await?.into_body();
+    let mut answer = gateway
+        .send("/chat/completions", Some(&body))
+        .await
+        .map_err(|e| format!("{}'s request for {model}: {e}", user.unwrap_or("the key")))?
+        .into_body();
     let mut events = Events::default();
     while let Some(frame) = answer.frame().await {
         let frame = frame.map_err(|e| e.to_string())?;
@@ -250,6 +285,68 @@ mod tests {
             refused.starts_with("listing the models the key reaches: no answer in 10 s"),
             "{refused}"
         );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_refusal_reads_as_its_message_and_code_on_one_line() {
+        let made = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
+        let tls = rustls::ServerConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![made.cert.der().clone()],
+                rustls_pki_types::PrivateKeyDer::Pkcs8(made.signing_key.serialize_der().into()),
+            )
+            .unwrap();
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
+        // The gateway's own bodies, from its route tests, for a model no engine serves at the key's
+        // tags, and for a closed key.
+        for (status, body, said) in [
+            (
+                "403 Forbidden",
+                include_str!("../../tests/fixtures/gateway-refusal-no-engine.json"),
+                "the gateway refused it: no engine serves that model at this key's tags: use a model that /v1/models lists, or ask an operator to declare an engine for these tags, as https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key shows (no_deployment_for_label)",
+            ),
+            (
+                "401 Unauthorized",
+                include_str!("../../tests/fixtures/gateway-refusal-closed-key.json"),
+                "the gateway refused it: send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key> (invalid_api_key)",
+            ),
+        ] {
+            let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                .await
+                .unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let acceptor = acceptor.clone();
+            let answer = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                body.trim_end().len(),
+                body.trim_end()
+            );
+            let server = tokio::spawn(async move {
+                let (tcp, _) = listener.accept().await.unwrap();
+                let mut stream = acceptor.accept(tcp).await.unwrap();
+                let mut asked = Vec::new();
+                let mut buffer = [0; 1024];
+                while !asked.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let read = tokio::io::AsyncReadExt::read(&mut stream, &mut buffer).await.unwrap();
+                    asked.extend_from_slice(buffer.get(..read).unwrap_or_default());
+                }
+                tokio::io::AsyncWriteExt::write_all(&mut stream, answer.as_bytes())
+                    .await
+                    .unwrap();
+                tokio::io::AsyncWriteExt::shutdown(&mut stream).await.unwrap();
+            });
+            let gateway = Gateway {
+                url: format!("https://127.0.0.1:{port}/v1").parse().unwrap(),
+                ca: made.cert.pem().into_bytes(),
+                key: "l8s-example".to_owned(),
+            };
+            let refused = gateway.send("/models", None).await.unwrap_err();
+            server.await.unwrap();
+            assert_eq!(refused, said);
+        }
     }
 
     #[tokio::test(flavor = "current_thread")]
