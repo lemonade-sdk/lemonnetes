@@ -348,7 +348,7 @@ fn lemonade_bytes(text: &str) -> Option<u64> {
 
 /// What Lemonade's CLI says in `log`, the download Job's, whose lines, or segments after a
 /// carriage return, alternate with Lemonade's server's own log: the model it pulls or the backend
-/// it installs, how far along, and the file; or else its last line, such as a failure.
+/// it installs, how far along, and the file; or else the chart's last own line, such as a failure.
 pub fn pull(log: &str) -> Option<String> {
     let mut doing: Option<String> = None;
     let mut total: Option<String> = None;
@@ -423,7 +423,9 @@ pub fn pull(log: &str) -> Option<String> {
             });
         } else if let Some(name) = segment.strip_prefix("Backend installed successfully: ") {
             last = Some(format!("installed backend {name}"));
-        } else {
+        } else if segment.starts_with("l8s: ") {
+            // The chart's own lines, such as why a model didn't import; Lemonade's other lines stay
+            // in the log, as its own words about registrations read as more than they do.
             last = Some(segment.to_owned());
         }
     }
@@ -737,5 +739,11 @@ mod tests {
         // A tail that starts past the pull's first file, which it fetched, can't say every file was there.
         let cut = "Progress: 100% (1.0/1.0 MB)\n[2/2] mmproj.gguf (already downloaded)\nModel pulled successfully: user.Qwen3-VL-GGUF\n";
         assert_eq!(pull(cut), said("downloaded Qwen3-VL-GGUF"));
+        // Lemonade's own lines, such as the removal of an engine's old registration, which deletes no
+        // file another model uses, stay in the log: the stage line says only what l8s says.
+        let removed =
+            format!("{there}Model deleted successfully: user.lemonade-qwen3-4b-instruct-2507-gguf-ccfe24-0a1b2c3d\n");
+        assert_eq!(pull(&removed), said("Qwen3-0.6B-GGUF was already downloaded"));
+        assert_eq!(pull("Model deleted successfully: user.lemonade-qwen-0a1b2c3d\n"), None);
     }
 }
