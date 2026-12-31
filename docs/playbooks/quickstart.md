@@ -235,7 +235,7 @@ l8s user remove bob
 It prints `Removed User bob, and closed all of bob's keys.`, and deletes bob's saved key. An app still holding one of bob's keys gets the gateway's refusal:
 
 ```text
-{"error":{"code":"invalid_api_key","message":"send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key>","param":null,"type":"invalid_request_error"}}
+{"error":{"code":"invalid_api_key","hint":"send one as Authorization: Bearer <key> or x-api-key: <key>","message":"the request has no open, unexpired key","param":null,"type":"invalid_request_error"}}
 ```
 
 ## Good to know

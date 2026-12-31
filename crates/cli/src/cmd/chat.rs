@@ -26,6 +26,7 @@ struct Refusal {
 struct Refused {
     message: String,
     code: Option<String>,
+    hint: Option<String>,
 }
 
 /// The gateway at its URL, with the certificate to trust and a key.
@@ -33,6 +34,8 @@ struct Gateway {
     url: Uri,
     ca: Vec<u8>,
     key: String,
+    /// Whose key it is, as a refusal names it: `alice's`, or `the key's`.
+    whose: String,
 }
 
 impl Gateway {
@@ -48,7 +51,8 @@ impl Gateway {
         if forwarded {
             eprintln!("l8s: asking the gateway at {url}, which l8s forward serves");
         }
-        Ok(Self { url, ca, key })
+        let whose = user.map_or_else(|| "the key's".to_owned(), |user| format!("{user}'s"));
+        Ok(Self { url, ca, key, whose })
     }
 
     /// Sends `body`, or a GET without one, to `path` under the gateway's URL, and returns its
@@ -94,18 +98,18 @@ impl Gateway {
             .await
             .map_err(|e| e.to_string())?
             .to_bytes();
+        // The reason on its line, and what to do, with the code to look up, on the next.
         Err(match serde_json::from_slice::<Refusal>(&said) {
-            Ok(Refusal {
-                error: Refused {
-                    message,
-                    code: Some(code),
-                },
-            }) => {
-                format!("the gateway refused it: {message} ({code})")
+            Ok(Refusal { error }) => {
+                let code = error.code.map_or_default(|code| format!(" ({code})"));
+                match error.hint {
+                    Some(hint) => format!(
+                        "{} request was refused: {}\n  hint: {hint}{code}",
+                        self.whose, error.message
+                    ),
+                    None => format!("{} request was refused: {}{code}", self.whose, error.message),
+                }
             }
-            Ok(Refusal {
-                error: Refused { message, code: None },
-            }) => format!("the gateway refused it: {message}"),
             Err(_) => format!(
                 "the gateway answered {status}: {}",
                 String::from_utf8_lossy(&said).trim()
@@ -194,11 +198,7 @@ pub async fn chat(
         None => gateway.models().await?.into_iter().next().ok_or(NO_MODEL)?,
     };
     let body = json!({"model": model, "stream": true, "messages": [{"role": "user", "content": text}]});
-    let mut answer = gateway
-        .send("/chat/completions", Some(&body))
-        .await
-        .map_err(|e| format!("{}'s request for {model}: {e}", user.unwrap_or("the key")))?
-        .into_body();
+    let mut answer = gateway.send("/chat/completions", Some(&body)).await?.into_body();
     let mut events = Events::default();
     while let Some(frame) = answer.frame().await {
         let frame = frame.map_err(|e| e.to_string())?;
@@ -236,6 +236,7 @@ mod tests {
             url: format!("https://127.0.0.1:{port}/v1").parse().unwrap(),
             ca: include_bytes!("../../tests/fixtures/gateway.pem").to_vec(),
             key: "l8s-example".to_owned(),
+            whose: "alice's".to_owned(),
         };
         let asked = tokio::time::timeout(std::time::Duration::from_secs(30), gateway.send("/models", None)).await;
         silent.abort();
@@ -275,6 +276,7 @@ mod tests {
             url: format!("https://127.0.0.1:{port}/v1").parse().unwrap(),
             ca: made.cert.pem().into_bytes(),
             key: "l8s-example".to_owned(),
+            whose: "alice's".to_owned(),
         };
         let listed = tokio::time::timeout(std::time::Duration::from_secs(60), gateway.models()).await;
         silent.abort();
@@ -288,7 +290,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn a_refusal_reads_as_its_message_and_code_on_one_line() {
+    async fn a_refusal_reads_as_its_reason_then_its_hint_and_code() {
         let made = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).unwrap();
         let tls = rustls::ServerConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
             .with_safe_default_protocol_versions()
@@ -306,12 +308,12 @@ mod tests {
             (
                 "403 Forbidden",
                 include_str!("../../tests/fixtures/gateway-refusal-no-engine.json"),
-                "the gateway refused it: no engine serves that model at this key's tags: use a model that /v1/models lists, or ask an operator to declare an engine for these tags, as https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key shows (no_deployment_for_label)",
+                "alice's request was refused: no engine serves Qwen3-0.6B-GGUF at this key's tags\n  hint: use a model that /v1/models lists, or ask an operator to declare an engine for these tags, as https://github.com/lemonade-sdk/lemonnetes/blob/main/docs/playbooks/lemonade-on-kubernetes.md#give-each-person-a-key shows (no_deployment_for_label)",
             ),
             (
                 "401 Unauthorized",
                 include_str!("../../tests/fixtures/gateway-refusal-closed-key.json"),
-                "the gateway refused it: send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key> (invalid_api_key)",
+                "alice's request was refused: the request has no open, unexpired key\n  hint: send one as Authorization: Bearer <key> or x-api-key: <key> (invalid_api_key)",
             ),
         ] {
             let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
@@ -342,6 +344,7 @@ mod tests {
                 url: format!("https://127.0.0.1:{port}/v1").parse().unwrap(),
                 ca: made.cert.pem().into_bytes(),
                 key: "l8s-example".to_owned(),
+                whose: "alice's".to_owned(),
             };
             let refused = gateway.send("/models", None).await.unwrap_err();
             server.await.unwrap();
@@ -359,6 +362,7 @@ mod tests {
             url: format!("https://[::1]:{port}/v1").parse().unwrap(),
             ca: include_bytes!("../../tests/fixtures/gateway.pem").to_vec(),
             key: "l8s-example".to_owned(),
+            whose: "alice's".to_owned(),
         };
         // The gateway's half: take the connection, then close it, which fails the TLS handshake.
         let accepted = tokio::spawn(async move { listener.accept().await.is_ok() });

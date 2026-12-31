@@ -111,8 +111,9 @@ impl Gateway {
             Refusal::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 "user_bodies_busy",
-                "too many of your requests are still uploading, across all your keys; try again shortly",
+                "too many of your requests are still uploading, across all your keys",
             )
+            .hint("try again shortly")
         };
         let reading = tokio::time::timeout_at(deadline, reads.acquire_owned())
             .await
@@ -137,8 +138,9 @@ impl Gateway {
             Refusal::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "gateway_busy",
-                "the gateway is reading too many requests; try again shortly",
+                "the gateway is reading too many requests",
             )
+            .hint("try again shortly")
         })?;
         let accept = request.headers().get(ACCEPT).cloned();
         let content_type = request.headers().get(CONTENT_TYPE).cloned();

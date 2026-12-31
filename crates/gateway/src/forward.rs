@@ -125,8 +125,9 @@ impl Gateway {
             Refusal::new(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "gateway_busy",
-                "the gateway is holding too much for other requests; try again shortly",
+                "the gateway is holding too much for other requests",
             )
+            .hint("try again shortly")
         };
         let more = |permit: &tokio::sync::OwnedSemaphorePermit, bytes: usize| {
             let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
@@ -211,8 +212,9 @@ impl Gateway {
             return Err(Refusal::new(
                 StatusCode::BAD_GATEWAY,
                 "engine_misconfigured",
-                "the model's engine refused the gateway; an operator needs to check it",
+                "the model's engine refused the gateway",
             )
+            .hint("an operator needs to check it")
             .audited());
         }
         let succeeded = parts.status.is_success();

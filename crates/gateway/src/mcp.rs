@@ -118,11 +118,8 @@ fn invalid(message: &str) -> Refusal {
 pub fn check(body: &[u8]) -> Result<Message, (Refusal, Value)> {
     fields::within_depth(body).map_err(|refusal| (refusal, Value::Null))?;
     if body.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'[') {
-        let refusal = Refusal::new(
-            StatusCode::BAD_REQUEST,
-            "batch_not_served",
-            "send one JSON-RPC message per request: MCP takes no batches",
-        );
+        let refusal = Refusal::new(StatusCode::BAD_REQUEST, "batch_not_served", "MCP takes no batches")
+            .hint("send one JSON-RPC message per request");
         return Err((refusal, Value::Null));
     }
     let message: Envelope = serde_json::from_slice(body).map_err(|_| {
@@ -188,7 +185,12 @@ fn refused(status: StatusCode, refusal: &Refusal, id: &Value) -> Response<crate:
         _ => -32603,
     };
     let message = format!("{}: {}", refusal.code, refusal.message);
-    let error = json!({"code": code, "message": message});
+    let mut error = json!({"code": code, "message": message});
+    if let Some(hint) = refusal.hint
+        && let Some(error) = error.as_object_mut()
+    {
+        error.insert("data".to_owned(), json!({"hint": hint}));
+    }
     // MCP's error for a message whose id isn't known has none; its ids are strings or numbers.
     let body = if id.is_null() {
         json!({"jsonrpc": "2.0", "error": error})
@@ -263,14 +265,16 @@ impl Tools {
             Some(_) => Err(Refusal::new(
                 StatusCode::FORBIDDEN,
                 "session_of_another_key",
-                "this MCP session was begun with another key; begin one of your own",
-            )),
+                "this MCP session was begun with another key",
+            )
+            .hint("begin one of your own")),
             // MCP's 404 tells a client to begin a new session.
             None => Err(Refusal::new(
                 StatusCode::NOT_FOUND,
                 "session_not_found",
-                "the gateway doesn't know this MCP session; begin a new one",
-            )),
+                "the gateway doesn't know this MCP session",
+            )
+            .hint("begin a new one")),
         }
     }
 
@@ -280,8 +284,9 @@ impl Tools {
             return Err(Refusal::new(
                 StatusCode::FORBIDDEN,
                 "origin_not_allowed",
-                "the gateway serves no MCP client in a browser: send no Origin header",
-            ));
+                "the gateway serves no MCP client in a browser",
+            )
+            .hint("send no Origin header"));
         }
         let Some(id) = headers.get(SESSION) else {
             return Ok(None);
@@ -406,11 +411,8 @@ impl Gateway {
         // Without a session, agentgateway has no route: no tool yet. With one, MCP's 404 tells
         // the client its session ended, so it begins a new one.
         if parts.status == StatusCode::NOT_FOUND && session.is_none() {
-            let refusal = Refusal::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "no_tools",
-                "no tool is served yet; try again shortly",
-            );
+            let refusal = Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "no_tools", "no tool is served yet")
+                .hint("try again shortly");
             return refused(refusal.status, &refusal, &id);
         }
         match (&session, parts.headers.get(SESSION).and_then(|v| v.to_str().ok())) {
