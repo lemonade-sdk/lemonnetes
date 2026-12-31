@@ -178,8 +178,9 @@ fn within_request_rules(route: Route, checked: &[(String, &RawValue)]) -> Result
         return Err(Refusal::new(
             StatusCode::BAD_REQUEST,
             "unsupported_input",
-            "grammar isn't served: llama-server would print one it can't parse to its log; send a JSON schema in response_format for structured output",
-        ));
+            "grammar isn't served: llama-server would print one it can't parse to its log",
+        )
+        .hint("send a JSON schema in response_format for structured output"));
     }
     // The tools and system blocks are read into lists, so their count bounds what that takes.
     let raw = |name: &str| checked.iter().find(|(k, _)| k == name).map(|(_, v)| v.get());
@@ -241,8 +242,9 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
         return Err(Refusal::new(
             StatusCode::BAD_REQUEST,
             "template_argument",
-            "chat_template_kwargs goes only at the top level, and takes only enable_thinking, true or false: the operator sets a model's other chat template arguments with --chat-template-kwargs in its llamacpp_args",
+            "chat_template_kwargs goes only at the top level, and takes only enable_thinking, true or false",
         )
+        .hint("the operator sets a model's other chat template arguments with --chat-template-kwargs in its llamacpp_args")
         .param("chat_template_kwargs"));
     }
     if let Some(served) = route.served()

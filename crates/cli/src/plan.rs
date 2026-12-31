@@ -125,6 +125,20 @@ impl Run {
     /// Runs the command; while `waiting` spins, the command's output passes on through it, and
     /// its log's last line, if it has a log, says why it still waits.
     pub fn run(&self, waiting: Option<&Waiting>) -> Result<(), String> {
+        // A root command runs on the terminal as it is, with the stage line cleared, so sudo asks
+        // for its password there itself; the log holds only how it ended.
+        if self.root && crate::console::staged() {
+            let ran = crate::console::paused(|| self.execute(waiting));
+            let ended = ran
+                .as_ref()
+                .map_or_else(|e| format!("failed: {e}"), |()| "succeeded".to_owned());
+            crate::console::detail(&format!("l8s: {self} {ended}"));
+            return ran;
+        }
+        self.execute(waiting)
+    }
+
+    fn execute(&self, waiting: Option<&Waiting>) -> Result<(), String> {
         let command_line = self.command();
         let (program, args) = match (self.root, command_line.split_first()) {
             (true, _) => ("sudo", command_line.as_slice()),
@@ -134,6 +148,13 @@ impl Run {
         let mut command = Command::new(program);
         // l8s's own standard output holds only what it prints for you to keep, such as a join token.
         command.args(args).stdout(std::io::stderr());
+        // While a stage line shows, the output of a command not run as root goes to the log.
+        if !self.root
+            && crate::console::staged()
+            && let (Some(out), Some(err)) = (crate::console::log_handle(), crate::console::log_handle())
+        {
+            command.stdout(out).stderr(err);
+        }
         let checked = match (&self.stdin, self.stdin_sha256) {
             (Some(Input::File(path)), Some(sha256)) => Some(checked_read(path, sha256)?),
             (Some(Input::File(path)), None) => {
@@ -163,7 +184,10 @@ impl Run {
             None => None,
         };
         let spinning = waiting.filter(|w| w.spins() && self.log.is_none());
-        if spinning.is_some() {
+        // Off a stage line, a command not run as root passes its output through l8s, which shows it
+        // and writes it to the log too.
+        let teeing = !self.root && self.log.is_none() && !crate::console::staged();
+        if spinning.is_some() || teeing {
             if self.stdout.is_none() {
                 command.stdout(Stdio::piped());
             }
@@ -177,9 +201,9 @@ impl Run {
                 _ => format!("{program}: {e}"),
             })
             .and_then(|mut child| {
-                if let Some(waiting) = spinning {
-                    passing.extend(child.stdout.take().map(|out| pass_on(out, waiting, true)));
-                    passing.extend(child.stderr.take().map(|err| pass_on(err, waiting, false)));
+                if spinning.is_some() || teeing {
+                    passing.extend(child.stdout.take().map(|out| pass_on(out, spinning, true, teeing)));
+                    passing.extend(child.stderr.take().map(|err| pass_on(err, spinning, false, teeing)));
                 }
                 if let (Some(bytes), Some(mut stdin)) = (&checked, child.stdin.take()) {
                     stdin.write_all(bytes).map_err(|e| format!("{program}: {e}"))?;
@@ -251,13 +275,22 @@ impl Run {
     }
 }
 
-/// A thread passing on each line `from` gives through `waiting`; `stdout` when `from` is the
-/// command's standard output.
-fn pass_on(from: impl Read + Send + 'static, waiting: &Waiting, stdout: bool) -> JoinHandle<()> {
-    let waiting = waiting.clone();
+/// A thread passing on each line `from` gives through `waiting`, if any, else to standard error,
+/// and with `logged`, to the log too; `stdout` when `from` is the command's standard output.
+fn pass_on(from: impl Read + Send + 'static, waiting: Option<&Waiting>, stdout: bool, logged: bool) -> JoinHandle<()> {
+    let waiting = waiting.cloned();
     std::thread::spawn(move || {
         for line in BufReader::new(from).split(b'\n').map_while(Result::ok) {
-            waiting.pass_on(String::from_utf8_lossy(&line).trim_end_matches('\r'), stdout);
+            let line = String::from_utf8_lossy(&line);
+            let line = line.trim_end_matches('\r');
+            if logged {
+                crate::console::log_only(line);
+            }
+            match &waiting {
+                Some(waiting) => waiting.pass_on(line, stdout),
+                // Straight to standard error, as the command's own would go.
+                None => drop(writeln!(std::io::stderr(), "{line}")),
+            }
         }
     })
 }
@@ -658,6 +691,9 @@ pub enum Step {
     /// unless the release's own values set `engineParallel`, which Helm then keeps.
     CpuSlots(PathBuf),
     Kube(Kube),
+    /// Begins a stage of the plan, which the terminal shows as one line; the plan doesn't print
+    /// it.
+    Stage(crate::console::Stage),
     /// Stops unless Rancher Desktop already runs, or will start, at the settings l8s starts it with.
     RancherDesktop,
     /// Makes the registry's CA in the directory, unless it's there; its key stays there, off the
@@ -708,6 +744,12 @@ impl Step {
         }
     }
 
+    /// The line the log, or the terminal with `--verbose`, gives this step as it runs, which, as
+    /// the plan's own, holds no secret: a file's contents show as what they're for.
+    pub fn logged(&self) -> String {
+        format!("l8s: [{}] {self}", self.tag())
+    }
+
     fn tag(&self) -> &'static str {
         match self {
             Step::Run(run) if run.root => "sudo",
@@ -728,6 +770,7 @@ impl Step {
             | Step::Private { .. }
             | Step::CpuSlots(_) => "write",
             Step::Kube(_) => "kube",
+            Step::Stage(_) => "stage",
         }
     }
 }
@@ -735,6 +778,7 @@ impl Step {
 impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Step::Stage(stage) => write!(f, "{}", stage.doing),
             Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) => match run.deadline {
                 Some((limit, _)) => write!(f, "{run}, stopped after {}", spoken(limit)),
                 None => write!(f, "{run}"),
@@ -842,7 +886,7 @@ impl fmt::Display for Plan {
                 helm.display()
             )?;
         }
-        for step in &self.0 {
+        for step in self.0.iter().filter(|step| !matches!(step, Step::Stage(_))) {
             if let Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) = step
                 && let (Some(Input::File(path)), Some(sha256)) = (&run.stdin, run.stdin_sha256)
             {
@@ -883,8 +927,16 @@ impl Plan {
             fetch_helm(helm)?;
         }
         let mut client: Option<Client> = None;
+        // Steps before the plan's first stage show as part of it.
+        if let Some(Step::Stage(first)) = self.0.iter().find(|step| matches!(step, Step::Stage(_))) {
+            crate::console::begin(first.clone());
+        }
         for step in &self.0 {
-            eprintln!("l8s: [{}] {step}", step.tag());
+            if let Step::Stage(stage) = step {
+                crate::console::begin(stage.clone());
+                continue;
+            }
+            crate::console::detail(&step.logged());
             match step {
                 Step::Helm(run) | Step::HelmUpgrade(run) if step.upgrades(&settings.release) => {
                     // An upgrade with --rollback-on-failure, whose rollback Helm may not finish, goes
@@ -940,7 +992,7 @@ impl Plan {
                 Step::RancherDesktop => {
                     check_rancher_desktop(rancher_desktop_settings("rdctl")?.as_ref())?;
                 }
-                Step::Removes(_) => {}
+                Step::Removes(_) | Step::Stage(_) => {}
                 Step::Fits(fits) => {
                     if client.is_none() {
                         client = Some(settings.client(false).await?);
@@ -971,6 +1023,7 @@ impl Plan {
                 }
             }
         }
+        crate::console::finish();
         Ok(())
     }
 }
@@ -1141,9 +1194,9 @@ async fn device_plugin(client: Client, plugin: &DevicePlugin) -> Result<(), Stri
         .map(|list| list.items)
         .map_err(|e| unread("Helm's releases in kube-system", e));
     if let Some(found) = device_plugin_runs(&nodes, &daemon_sets, revisions.as_deref())? {
-        eprintln!(
+        crate::console::note(&format!(
             "l8s: {found} already runs AMD's GPU device plugin, so l8s installs none of its own and leaves that one as it is"
-        );
+        ));
         return Ok(());
     }
     plugin.fetch.run(None)?;
@@ -1757,9 +1810,9 @@ async fn apply_definitions(client: Client, path: &Path, chart: &Path, namespace:
                     ));
                 }
                 Some(_) => {
-                    eprintln!(
+                    crate::console::note(&format!(
                         "l8s: Helm release {release} owns CustomResourceDefinition {name}, so l8s leaves it to that release"
-                    );
+                    ));
                     continue;
                 }
             }
@@ -1767,8 +1820,8 @@ async fn apply_definitions(client: Client, path: &Path, chart: &Path, namespace:
         match api.patch(&name, &apply, &Patch::Apply(&definition)).await {
             Ok(_) => {}
             Err(kube::Error::Api(status)) if status.is_forbidden() => {
-                eprintln!(
-                    "l8s: you may not apply custom resource definitions, so the cluster's stay as a cluster admin applied them, as other-distributions.md says"
+                crate::console::note(
+                    "l8s: you may not apply custom resource definitions, so the cluster's stay as a cluster admin applied them, as other-distributions.md says",
                 );
                 return Ok(());
             }
@@ -1862,9 +1915,9 @@ async fn delete_changed_tools(client: Client, namespace: &str, manifests: &[Valu
     };
     for (name, why) in changed_tools(manifests, &live) {
         match tools.delete(&name, &DeleteParams::default()).await {
-            Ok(_) => eprintln!(
+            Ok(_) => crate::console::note(&format!(
                 "l8s: deleting Tool {name}, whose {why}, which a Tool never does in place; {then} creates it again"
-            ),
+            )),
             Err(kube::Error::Api(status)) if status.is_not_found() => {}
             Err(kube::Error::Api(status)) if status.is_forbidden() => {
                 return Err(format!(

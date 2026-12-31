@@ -467,6 +467,7 @@ async fn an_answer_begins_at_its_first_closed_event_or_once_its_json_is_whole() 
     let event = "data: {}\n\n";
     let lost = r#"{"error": {"type": "backend_error"}}"#;
     let refused = r#"{"error": {"type": "invalid_request_error"}}"#;
+    let (lost_event, refused_event) = (format!("data: {lost}\n\n"), format!("data: {refused}\n\n"));
     for (media, status, pieces, breaks, passes) in [
         ("text/event-stream", 200, &["data: {}\n"][..], true, false),
         ("text/event-stream", 200, &["data: {}\r\n"], true, false),
@@ -480,11 +481,14 @@ async fn an_answer_begins_at_its_first_closed_event_or_once_its_json_is_whole() 
         ("Application/JSON; charset=utf-8", 200, &["{"], true, false),
         ("application/json", 500, &[lost], false, false),
         ("application/json", 400, &[refused], false, true),
+        ("text/event-stream", 500, &[lost_event.as_str()], false, false),
+        ("text/event-stream", 400, &[refused_event.as_str()], false, true),
+        ("text/event-stream", 500, &[], false, true),
         ("audio/wav", 200, &["RIFF"], true, true),
     ] {
         let mut frames: Vec<_> = pieces
             .iter()
-            .map(|p| Ok(Frame::data(Bytes::from_static(p.as_bytes()))))
+            .map(|p| Ok(Frame::data(Bytes::copy_from_slice(p.as_bytes()))))
             .collect();
         if breaks {
             frames.push(Err("reset"));
