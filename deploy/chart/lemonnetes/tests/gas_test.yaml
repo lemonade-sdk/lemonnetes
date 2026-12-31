@@ -143,6 +143,13 @@ tests:
           path: 'spec.template.spec.initContainers[?(@.name == "sandbox")].startupProbe.exec.command'
           value: [test, -S, /run/gas/sandbox/helper.sock]
 
+  - it: holds the session pod unready until DefenseClaw listens, so a first tool call doesn't find GAS's guard unavailable
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - equal:
+          path: 'spec.template.spec.containers[?(@.name == "policy")].readinessProbe.exec.command'
+          value: [/bin/bash, -c, ": <>/dev/tcp/127.0.0.1/18970"]
+
   - it: gives each GAS socket a group of its own, holding its server and its one client, as GAS's installer does
     asserts:
       - contains:

@@ -456,6 +456,12 @@ spec:
             - {name: DC_PORT, value: "18970"}
             - {name: DC_GUARDRAIL_PORT, value: "18971"}
             - {name: CREDENTIALS_DIRECTORY, value: /etc/gas/policy}
+          # Until DefenseClaw listens, GAS's admission guard refuses every tool call as unavailable. It listens on
+          # 127.0.0.1 alone, which the kubelet's own TCP check can't reach.
+          readinessProbe:
+            exec:
+              command: [/bin/bash, -c, ": <>/dev/tcp/127.0.0.1/18970"]
+            periodSeconds: 1
           securityContext:
             runAsUser: 64012
             runAsGroup: 64012
