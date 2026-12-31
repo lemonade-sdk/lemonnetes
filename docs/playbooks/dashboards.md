@@ -167,7 +167,7 @@ The dashboard's ConfigMap, `<release>-dashboard`, goes in `metrics.namespace` to
 
 ## Remove it
 
-First turn off the monitor, alerts, and dashboard, and close the gateway's metrics to the namespace. Save these values as `metrics-off.yaml`, then remove the stack. Delete the Prometheus while its operator still runs, since only the operator removes the Prometheus's finalizer, and without it Prometheus's StatefulSet and Secrets stay:
+First turn off the monitor, alerts, and dashboard, and close the gateway's metrics to the namespace. Save these values as `metrics-off.yaml`, then remove the stack. Delete the stack's Prometheus while its operator still runs, since only the operator removes the Prometheus's finalizer, and without it Prometheus's StatefulSet and Secrets stay:
 
 ```yaml
 metrics:
@@ -178,7 +178,7 @@ metrics:
 
 ```bash
 l8s install --no-k3s --values metrics-off.yaml
-kubectl -n monitoring delete prometheus --all --wait
+kubectl -n monitoring delete prometheus kube-prometheus-stack-prometheus --wait
 helm -n monitoring uninstall perses kube-prometheus-stack
 ```
 
