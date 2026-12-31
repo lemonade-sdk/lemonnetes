@@ -159,6 +159,26 @@ tests:
           value:
             example.com/npu: 1
 
+  - it: requests a device devices gives again at its count, where resources' requests had it at 0, as --npu leaves the GPU
+    template: deployment.yaml
+    set:
+      devices:
+        amd.com/gpu: 1
+        devic.es/npu: 0
+      resources:
+        requests: {amd.com/gpu: 0, cpu: 500m}
+        limits: {amd.com/gpu: 0}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits["amd.com/gpu"]
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests["amd.com/gpu"]
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: 500m
+
   - it: runs on the CPU when every device's count is 0, with no groups needed
     template: deployment.yaml
     set:

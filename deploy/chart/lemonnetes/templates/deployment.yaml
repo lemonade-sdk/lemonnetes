@@ -45,6 +45,12 @@ for the NPU, so they count below in host memory. */}}
 {{- end }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $lemonade.devices }}
 {{- $requests := deepCopy ((.Values.resources).requests | default dict) }}
+{{- /* A device's request is its limit, as Kubernetes requires, where resources' requests name it too. */}}
+{{- range $name, $count := $lemonade.devices }}
+{{- if hasKey $requests $name }}
+{{- $_ := set $requests $name $count }}
+{{- end }}
+{{- end }}
 {{- /* On one host, the builds the download Job installed for this revision's values, by their key. */}}
 {{- $builds := ternary (include "l8s.builds" . | fromJson) dict (and (not $lemonade.host) (not (empty .Values.models))) }}
 {{- /* With the gateway, a memory request keeps Lemonade from being the first pod a node short of
