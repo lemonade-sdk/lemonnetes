@@ -938,7 +938,7 @@ impl Plan {
                     write_private(path, text.to_string().as_bytes())?;
                 }
                 Step::RancherDesktop => {
-                    check_rancher_desktop(rancher_desktop_settings()?.as_ref())?;
+                    check_rancher_desktop(rancher_desktop_settings("rdctl")?.as_ref())?;
                 }
                 Step::Removes(_) => {}
                 Step::Fits(fits) => {

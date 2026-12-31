@@ -71,8 +71,10 @@ impl Class {
         }
     }
 
-    // Taken by reference, as serde calls it.
-    #[expect(clippy::trivially_copy_pass_by_ref)]
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's skip_serializing_if passes a reference"
+    )]
     fn is_default(&self) -> bool {
         *self == Self::default()
     }

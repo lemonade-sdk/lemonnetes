@@ -87,17 +87,23 @@ spec:
     name: {{ .Release.Name }}-gateway-ca
     kind: Issuer
 {{- else }}
-{{- /* A self-signed certificate, kept until its names change or it nears its end. */}}
+{{- /* A certificate signed by a CA of its own, kept until its names change or it nears its end. The CA's key signs
+       this one certificate, then goes: no Secret holds it, so nothing signs another with it. */}}
 {{- $names := dict "dnsNames" $dnsNames "ipAddresses" $ipAddresses | toJson | sha256sum }}
 {{- $existing := lookup "v1" "Secret" .Release.Namespace (printf "%s-gateway-tls" .Release.Name) }}
 {{- $now := now | unixEpoch | atoi }}
 {{- $renewAfter := dig "metadata" "annotations" "l8s.lemonade-server.ai/renew-after" "0" $existing | atoi }}
 {{- $data := dict }}
-{{- if and (eq (dig "metadata" "annotations" "l8s.lemonade-server.ai/names" "" $existing) $names) (lt $now $renewAfter) }}
+{{- /* A certificate that's its own CA, or without one, is replaced: Windows apps that verify through the system's
+       store take a CA file only if it holds a CA. */}}
+{{- $keptCA := dig "data" "ca.crt" "" $existing }}
+{{- $signed := and $keptCA (ne $keptCA (dig "data" "tls.crt" "" $existing)) }}
+{{- if and $signed (eq (dig "metadata" "annotations" "l8s.lemonade-server.ai/names" "" $existing) $names) (lt $now $renewAfter) }}
 {{- $data = $existing.data }}
 {{- else }}
-{{- $certificate := genSelfSignedCertWithKey $service $ipAddresses $dnsNames 825 (genPrivateKey "ecdsa") }}
-{{- $data = dict "tls.crt" ($certificate.Cert | b64enc) "tls.key" ($certificate.Key | b64enc) }}
+{{- $ca := genCAWithKey (printf "%s CA" $service) 825 (genPrivateKey "ecdsa") }}
+{{- $certificate := genSignedCertWithKey $service $ipAddresses $dnsNames 825 $ca (genPrivateKey "ecdsa") }}
+{{- $data = dict "tls.crt" ($certificate.Cert | b64enc) "tls.key" ($certificate.Key | b64enc) "ca.crt" ($ca.Cert | b64enc) }}
 {{- $renewAfter = add $now (mul 795 86400) }}
 {{- end }}
 apiVersion: v1
@@ -107,7 +113,7 @@ metadata:
   labels:
     {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
   annotations:
-    # Apps trust this certificate itself, so an uninstall keeps it for the next install.
+    # Apps trust its CA, so an uninstall keeps it for the next install.
     helm.sh/resource-policy: keep
     l8s.lemonade-server.ai/names: {{ $names }}
     l8s.lemonade-server.ai/renew-after: {{ $renewAfter | quote }}
@@ -115,8 +121,8 @@ type: kubernetes.io/tls
 data:
   tls.crt: {{ index $data "tls.crt" }}
   tls.key: {{ index $data "tls.key" }}
-  # What apps trust: the certificate itself, since no CA signs it.
-  ca.crt: {{ index $data "tls.crt" }}
+  # What apps trust: the CA that signed it.
+  ca.crt: {{ index $data "ca.crt" }}
 {{- end }}
 {{- end }}
 {{- end }}

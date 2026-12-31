@@ -169,7 +169,7 @@ async fn a_session_stays_on_its_engine_while_it_has_room_and_admission_takes_onl
     let load = |requests: [usize; 2]| -> Vec<Ticket> {
         let joined = ENGINES.into_iter().zip(requests).flat_map(|(on, n)| {
             let queue = &gateway.queue;
-            (0..n).map(move |_| queue.join(Class::default(), vec![on.to_owned()], None, false))
+            (0..n).map(move |_| queue.join(Class::default(), vec![on.to_owned()], None, false, None))
         });
         joined.map(Option::unwrap).collect()
     };
@@ -191,7 +191,8 @@ async fn a_session_stays_on_its_engine_while_it_has_room_and_admission_takes_onl
     }
 
     let _loaded = load([full - 1, full - 1]);
-    let admit = |session: &str, candidates: &[Candidate]| gateway.admit(session, Class::default(), candidates, None);
+    let admit =
+        |session: &str, candidates: &[Candidate]| gateway.admit(session, Class::default(), candidates, None, None);
     let mut tickets = Vec::new();
     let on: Vec<String> = (0..3)
         .map(|i| match admit(&format!("session-{i}"), &candidates) {
@@ -490,7 +491,7 @@ fn a_padded_request_waiting_for_a_slot_goes_to_its_engines_replacement_charged_o
             assert_eq!(room(), share - charge, "{label}: room in its label's share");
             let replacement = replacement_full.then(|| {
                 let engines = vec!["engine-finance-2".to_owned()];
-                let ticket = gateway.queue.join(Class::default(), engines, None, false);
+                let ticket = gateway.queue.join(Class::default(), engines, None, false, None);
                 ticket.unwrap().try_slot().unwrap()
             });
             // Meanwhile the model's thinking turns optional, with sampling for each mode.
@@ -556,7 +557,7 @@ async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_g
         tags: "finance",
         class: Class::default(),
     };
-    let dispatched = gateway.dispatched(&key, &model, &caller, 1, &mut opened, guard);
+    let dispatched = gateway.dispatched(&model, &caller, 1, &mut opened, guard, None);
     let dispatched = tokio::time::timeout(Duration::from_secs(5), dispatched)
         .await
         .expect("the request waited on the replaced engine's slot")
@@ -576,7 +577,7 @@ async fn a_request_given_another_engines_slot_as_its_own_goes_keeps_it() {
     let join = |on: &[&str]| {
         let engines = on.iter().map(|e| (*e).to_owned()).collect();
         let queue = &gateway.queue;
-        queue.join(Class::default(), engines, None, false).unwrap()
+        queue.join(Class::default(), engines, None, false, None).unwrap()
     };
     let _first = join(&ENGINES[..1]).try_slot().unwrap();
     let second = join(&ENGINES[1..]).try_slot().unwrap();
@@ -589,7 +590,7 @@ async fn a_request_given_another_engines_slot_as_its_own_goes_keeps_it() {
     let until = Instant::now() + SLOT_WAIT;
     let changes = gateway.control.updates();
     let waited = gateway
-        .slot(&KeyHash::of(KEY), &model, &mut ticket, until, changes)
+        .slot(&KeyHash::of(KEY), &model, &mut ticket, until, changes, None)
         .await;
     let Waited::Slot(slot) = waited else {
         panic!("it lost its slot");
@@ -738,7 +739,10 @@ async fn sessions_racing_for_their_cache_engines_last_place_both_get_one() {
         // Every slot taken, and all but one of the cached engine's places, so it's chosen first.
         let join = |engine: &str| {
             let engines = vec![engine.to_owned()];
-            gateway.queue.join(Class::default(), engines, None, false).unwrap()
+            gateway
+                .queue
+                .join(Class::default(), engines, None, false, None)
+                .unwrap()
         };
         let _loaded: Vec<Ticket> = (0..PARALLEL + ENGINE_WAITING - 1)
             .map(|_| join(ENGINES[0]))
@@ -751,7 +755,7 @@ async fn sessions_racing_for_their_cache_engines_last_place_both_get_one() {
                     let (gateway, candidates, start) = (&gateway, &candidates, &start);
                     scope.spawn(move || {
                         start.wait();
-                        let placed = gateway.admit(session, Class::default(), candidates, None);
+                        let placed = gateway.admit(session, Class::default(), candidates, None, None);
                         matches!(placed, Placed::Admitted(_))
                     })
                 })
@@ -777,18 +781,28 @@ async fn an_engines_replacement_goes_to_the_first_served_though_a_later_one_hear
     let on_old = || vec![ENGINES[0].to_owned()];
     let _running = gateway
         .queue
-        .join(Class::Interactive, on_old(), None, false)
+        .join(Class::Interactive, on_old(), None, false, None)
         .unwrap()
         .try_slot()
         .unwrap();
     // A person's request, and an agent's that came after.
-    let mut person = gateway.queue.join(Class::Interactive, on_old(), None, false).unwrap();
-    let mut agent = gateway.queue.join(Class::Agent, on_old(), None, false).unwrap();
+    let mut person = gateway
+        .queue
+        .join(Class::Interactive, on_old(), None, false, None)
+        .unwrap();
+    let mut agent = gateway.queue.join(Class::Agent, on_old(), None, false, None).unwrap();
     upgrade(&mut world, &engine);
     let model = Name::new("Qwen3-0.6B").unwrap();
     let until = Instant::now() + SLOT_WAIT;
     let heard = gateway
-        .slot(&KeyHash::of(KEY), &model, &mut agent, until, world.control.updates())
+        .slot(
+            &KeyHash::of(KEY),
+            &model,
+            &mut agent,
+            until,
+            world.control.updates(),
+            None,
+        )
         .await;
     assert!(
         matches!(heard, Waited::Gone),
@@ -811,19 +825,26 @@ async fn a_key_that_no_longer_holds_takes_its_engine_from_no_one_else_waiting() 
     let on = || vec![ENGINES[0].to_owned()];
     let running = gateway
         .queue
-        .join(Class::Interactive, on(), None, false)
+        .join(Class::Interactive, on(), None, false, None)
         .unwrap()
         .try_slot()
         .unwrap();
-    let mut closed = gateway.queue.join(Class::Interactive, on(), None, false).unwrap();
-    let mut other = gateway.queue.join(Class::Interactive, on(), None, false).unwrap();
+    let mut closed = gateway.queue.join(Class::Interactive, on(), None, false, None).unwrap();
+    let mut other = gateway.queue.join(Class::Interactive, on(), None, false, None).unwrap();
     world
         .sessions
         .apply_watcher_event(&watcher::Event::Delete(objects(0).1));
     let model = Name::new("Qwen3-0.6B").unwrap();
     let until = Instant::now() + SLOT_WAIT;
     let heard = gateway
-        .slot(&KeyHash::of(KEY), &model, &mut closed, until, world.control.updates())
+        .slot(
+            &KeyHash::of(KEY),
+            &model,
+            &mut closed,
+            until,
+            world.control.updates(),
+            None,
+        )
         .await;
     assert!(matches!(heard, Waited::Gone), "its key no longer holds");
     // Refused as it reads its engines again, it leaves the queue.

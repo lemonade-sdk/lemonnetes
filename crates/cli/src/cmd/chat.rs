@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 use crate::cmd::status::{app_url, gateway_certificates, saved_key, tls_config};
 use crate::config::Settings;
 
+const NO_MODEL: &str = "this key reaches no model yet: l8s status says which engines serve which tags";
+
 /// The gateway at its URL, with the certificate to trust and a key.
 struct Gateway {
     url: Uri,
@@ -146,7 +148,11 @@ pub async fn chat(
 ) -> Result<(), String> {
     let gateway = Gateway::of(settings, user).await?;
     if list {
-        for model in gateway.models().await? {
+        let models = gateway.models().await?;
+        if models.is_empty() {
+            eprintln!("l8s: {NO_MODEL}");
+        }
+        for model in models {
             outln!("{model}");
         }
         return Ok(());
@@ -154,12 +160,7 @@ pub async fn chat(
     let text = text.ok_or("say what to ask, such as l8s chat \"Hello\"")?;
     let model = match model {
         Some(model) => model,
-        None => gateway
-            .models()
-            .await?
-            .into_iter()
-            .next()
-            .ok_or("this key reaches no model yet: l8s status says which engines serve which tags")?,
+        None => gateway.models().await?.into_iter().next().ok_or(NO_MODEL)?,
     };
     let body = json!({"model": model, "stream": true, "messages": [{"role": "user", "content": text}]});
     let mut answer = gateway.send("/chat/completions", Some(&body)).await?.into_body();

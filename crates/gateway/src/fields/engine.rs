@@ -118,12 +118,13 @@ impl<'de> serde::de::DeserializeSeed<'de> for Read {
     }
 }
 
-/// A request that waited may have found its engine after `body_for` built the body. A reasoning
+/// A request that waited may have found its engine after `body_for` built the body, and one that
+/// moved has a body this gave for another engine. A reasoning
 /// effort that picks the mode also sets `enable_thinking`, as llama-server turns thinking off for
 /// an effort but never on.
 pub fn for_engine(route: Route, body: &[u8], engine_model: &str, switch: Option<&ThinkingSwitch>) -> Option<Vec<u8>> {
-    // `body_for` adds `store` to a Responses body that may already hold the most fields.
-    let Ok(TopLevel(Ok(fields))) = serde_json::from_slice::<TopLevel<'_, { MAX_FIELDS + 1 }>>(body) else {
+    // The gateway adds fields of its own to a body that may already hold the most.
+    let Ok(TopLevel(Ok(fields))) = serde_json::from_slice::<TopLevel<'_, { MAX_FIELDS * 2 }>>(body) else {
         return None;
     };
     let raw = |name: &str| fields.iter().find(|(key, _)| key == name).map(|(_, value)| value.get());

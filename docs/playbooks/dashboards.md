@@ -21,28 +21,28 @@ You'll install two charts, then turn on the monitor and dashboard. Work in a clo
 2. Download both charts, and check each by its SHA-256:
 
    ```bash
-   curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o kube-prometheus-stack-94.4.0.tgz https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-94.4.0/kube-prometheus-stack-94.4.0.tgz
-   curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o perses-0.24.1.tgz https://github.com/perses/helm-charts/releases/download/perses-0.24.1/perses-0.24.1.tgz
-   echo "f8f4ee31db0aa4501dee9464fcf945aadd3ce2f7b8b2cedbf07cfa36eff5f764  kube-prometheus-stack-94.4.0.tgz" | sha256sum -c -
-   echo "f27e211a620a29e587be7b246a565abe22cb7a24812538be7dd6577453db858b  perses-0.24.1.tgz" | sha256sum -c -
+   curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o kube-prometheus-stack-96.14.0.tgz https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-96.14.0/kube-prometheus-stack-96.14.0.tgz
+   curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o perses-0.24.2.tgz https://github.com/perses/helm-charts/releases/download/perses-0.24.2/perses-0.24.2.tgz
+   echo "a4258567bac8d942393e5db257e5d48b30e8d966514e8fc330de3ccc546d2f03  kube-prometheus-stack-96.14.0.tgz" | sha256sum -c -
+   echo "d0176f562a5c1427f208f52dcbef0301befe02d391914376b1efb16facd87301  perses-0.24.2.tgz" | sha256sum -c -
    ```
 
 3. Once both print `OK`, install them:
 
    ```bash
-   helm install kube-prometheus-stack kube-prometheus-stack-94.4.0.tgz --namespace monitoring --create-namespace -f deploy/monitoring/kube-prometheus-stack.yaml
-   helm install perses perses-0.24.1.tgz --namespace monitoring -f deploy/monitoring/perses.yaml
+   helm install kube-prometheus-stack kube-prometheus-stack-96.14.0.tgz --namespace monitoring --create-namespace -f deploy/monitoring/kube-prometheus-stack.yaml
+   helm install perses perses-0.24.2.tgz --namespace monitoring -f deploy/monitoring/perses.yaml
    ```
 
 In PowerShell, this block does steps 2 and 3:
 
 ```powershell
-curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o kube-prometheus-stack-94.4.0.tgz https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-94.4.0/kube-prometheus-stack-94.4.0.tgz
-curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o perses-0.24.1.tgz https://github.com/perses/helm-charts/releases/download/perses-0.24.1/perses-0.24.1.tgz
-if ((Get-FileHash kube-prometheus-stack-94.4.0.tgz).Hash -ne "f8f4ee31db0aa4501dee9464fcf945aadd3ce2f7b8b2cedbf07cfa36eff5f764") { throw "kube-prometheus-stack-94.4.0.tgz doesn't match its SHA-256" }
-if ((Get-FileHash perses-0.24.1.tgz).Hash -ne "f27e211a620a29e587be7b246a565abe22cb7a24812538be7dd6577453db858b") { throw "perses-0.24.1.tgz doesn't match its SHA-256" }
-helm install kube-prometheus-stack kube-prometheus-stack-94.4.0.tgz --namespace monitoring --create-namespace -f deploy/monitoring/kube-prometheus-stack.yaml
-helm install perses perses-0.24.1.tgz --namespace monitoring -f deploy/monitoring/perses.yaml
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o kube-prometheus-stack-96.14.0.tgz https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-96.14.0/kube-prometheus-stack-96.14.0.tgz
+curl.exe -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o perses-0.24.2.tgz https://github.com/perses/helm-charts/releases/download/perses-0.24.2/perses-0.24.2.tgz
+if ((Get-FileHash kube-prometheus-stack-96.14.0.tgz).Hash -ne "a4258567bac8d942393e5db257e5d48b30e8d966514e8fc330de3ccc546d2f03") { throw "kube-prometheus-stack-96.14.0.tgz doesn't match its SHA-256" }
+if ((Get-FileHash perses-0.24.2.tgz).Hash -ne "d0176f562a5c1427f208f52dcbef0301befe02d391914376b1efb16facd87301") { throw "perses-0.24.2.tgz doesn't match its SHA-256" }
+helm install kube-prometheus-stack kube-prometheus-stack-96.14.0.tgz --namespace monitoring --create-namespace -f deploy/monitoring/kube-prometheus-stack.yaml
+helm install perses perses-0.24.2.tgz --namespace monitoring -f deploy/monitoring/perses.yaml
 ```
 
 Then let Prometheus read the gateway's metrics, and add the dashboard, with these values from [lemonnetes.yaml](../../deploy/monitoring/lemonnetes.yaml). The same line runs in either shell:
@@ -142,7 +142,7 @@ Each alert fires when:
 - **`L8sLemonadeUnreachable`:** the gateway hasn't reached an engine Service's Lemonade for 5 minutes, longer than a download's restart.
 - **`L8sGatewayBusy`:** the gateway has refused requests as `gateway_busy` in every 5 minutes for 10 minutes: its 128 MiB body budget stays full, from slow bodies or queues behind full engines. See **Request bodies held**.
 - **`L8sGatewayDown`:** the release's gateway hasn't answered Prometheus for 5 minutes, so no request reaches an engine, and the other alerts, which read the gateway's metrics, can't fire.
-- **`L8sRequestsFailing`:** more than 5% of requests, at more than one every 20 seconds, have been answered with a 5xx for 10 minutes, a 503 refusal such as `not_ready` included. **Requests by tags and outcome** and [Troubleshooting](troubleshooting.md#errors-from-the-gateway) name the codes.
+- **`L8sRequestsFailing`:** more than 5% of requests, at more than one every 20 seconds, have been answered with a 5xx for 10 minutes, a 503 refusal such as `not_ready` included. **Requests by outcome** and [Troubleshooting](troubleshooting.md#errors-from-the-gateway) name the codes.
 
 ### What the metrics name
 

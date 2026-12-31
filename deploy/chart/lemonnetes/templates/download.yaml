@@ -234,6 +234,32 @@ spec:
               ls /var/lib/lemonade/builds 2>/dev/null | grep -vxF -e {{ $builds.key }} {{- with $builds.running }} -e {{ . }}{{ end }} -e "$finished" |
                 while read -r old; do rm -rf "/var/lib/lemonade/builds/$old"; done
               {{- end }}
+              {{- /* Hugging Face answers 429, or 503, when it limits a download's rate, and Lemonade reports that without its
+              Retry-After, so an import tries again after 10, 20, 40, and 80 s, at most 150 s across the run, then
+              returns 3. Lemonade redraws its progress after a carriage return, which reaches the pod's log only at the
+              line's end, so each percent becomes a line, which l8s install shows at once. */}}
+              rate_waited=0
+              imported() {
+                log=$(mktemp)
+                for delay in 10 20 40 80 ""; do
+                  rm -f "$log.failed"
+                  { lemonade import "$1" 2>&1 || touch "$log.failed"; } | stdbuf -oL tr '\r' '\n' | tee "$log"
+                  if [ ! -e "$log.failed" ]; then
+                    rm -f "$log"
+                    return 0
+                  fi
+                  rm -f "$log.failed"
+                  if ! grep -Eq 'Hugging Face API returned status (429|503)' "$log"; then
+                    rm -f "$log"
+                    return 1
+                  fi
+                  rm -f "$log"
+                  [ -n "$delay" ] && [ $((rate_waited + delay)) -le 150 ] || return 3
+                  echo "l8s: Hugging Face is limiting this download's rate; trying again in $delay s"
+                  sleep "$delay"
+                  rate_waited=$((rate_waited + delay))
+                done
+              }
               {{- /* Only this Job can delete from the volume. It deletes what its last success found undeclared, if still
               undeclared, a revision late, since Lemonade unloads an undeclared engine only once its answers end. */}}
               declared=$(cat /etc/lemonade/model-*.json /etc/lemonade/engine-*.json 2>/dev/null | sed -n 's/.*"model_name": "\(.*\)".*/\1/p')
@@ -295,9 +321,12 @@ spec:
                     exit($had->{recipe} eq $want->{recipe} && $json->encode($had->{checkpoints}) eq $json->encode($want->{checkpoints}) ? 0 : 1)' ||
                     lemonade delete "$id"
                 fi
-                {{- /* Lemonade redraws its progress after a carriage return, which reaches the pod's log only at the line's end, so each percent becomes a line, which l8s install shows at once. */}}
-                { lemonade import "$model" 2>&1 || echo $? > /tmp/l8s-import-failed; } | stdbuf -oL tr '\r' '\n'
-                if [ -e /tmp/l8s-import-failed ]; then
+                imported=0
+                imported "$model" || imported=$?
+                if [ "$imported" = 3 ]; then
+                  echo "l8s: Hugging Face kept limiting the download's rate through $rate_waited s of tries. Try again in a few minutes; with a Hugging Face token, in huggingFace.existingSecret, its limit is higher."
+                  exit 1
+                elif [ "$imported" != 0 ]; then
                   echo "l8s: $id didn't import, for the reason Lemonade gives above. Check its entry in models (see Declare models in the playbook)."
                   exit 1
                 fi

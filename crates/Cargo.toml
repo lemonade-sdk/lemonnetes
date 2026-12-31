@@ -16,6 +16,7 @@ pedantic = { level = "warn", priority = -1 }
 missing_errors_doc = "allow" # docs never re-narrate a signature
 missing_panics_doc = "allow" # docs never re-narrate a signature
 must_use_candidate = "allow" # would scatter #[must_use] over most functions
+allow_attributes_without_reason = "warn"
 
 [profile.dev]
 debug = "line-tables-only"
