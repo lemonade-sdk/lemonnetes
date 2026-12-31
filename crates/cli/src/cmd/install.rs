@@ -472,90 +472,127 @@ impl Host {
     }
 }
 
-/// What runs AMD's GPU device plugin, by `amd_device_plugin`, where l8s leaves it as it is, or none,
-/// where l8s installs its own; `revisions`, those of Helm's release `amd-gpu` in kube-system, or why
-/// l8s couldn't list them. Refuses that release when l8s didn't install it, or when l8s can't read
-/// it and finds no plugin otherwise.
-pub fn device_plugin_runs(
-    nodes: &[Node],
-    daemon_sets: &[DaemonSet],
-    revisions: Result<&[Secret], &String>,
-) -> Result<Option<String>, String> {
-    let revisions = match revisions {
-        Ok(revisions) => revisions,
-        // Without its release, a plugin found is someone's, and none found could be l8s's own.
-        Err(e) => {
-            return amd_device_plugin(nodes, daemon_sets, false).map(Some).ok_or(e.clone());
-        }
-    };
-    // Helm keeps an uninstalled release's history for helm install --replace, so only the newest
-    // revision says whose the release is now.
-    let own = revisions
-        .iter()
-        .filter_map(|secret| secret.metadata.labels.as_ref())
-        .max_by_key(|labels| labels.get("version").and_then(|v| v.parse::<u64>().ok()))
-        .and_then(|labels| labels.get(INSTALLED_BY))
-        .is_some_and(|by| by == "l8s");
-    if let Some(found) = amd_device_plugin(nodes, daemon_sets, own) {
-        return Ok(Some(found));
-    }
-    if !own && !revisions.is_empty() {
-        return Err(format!(
-            "kube-system already has a Helm release named {DEVICE_PLUGIN_RELEASE}, which l8s didn't install, and l8s's device plugin would upgrade it: if it's AMD's device plugin, wait until a Node offers amd.com/gpu, else rename or remove that release, and run l8s install again"
-        ));
-    }
-    Ok(None)
+/// A device plugin l8s installs in kube-system: AMD's for the GPU, or squat/generic-device-plugin for the NPU.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DevicePluginKind {
+    Gpu,
+    Npu,
 }
 
-/// What already runs AMD's GPU device plugin on a cluster, other than the release l8s installs,
-/// `amd-gpu` in kube-system, when `own` says that release is l8s's: as `DaemonSet namespace/name`,
-/// one running its image, as its own manifest, a Helm release of its chart, and the AMD GPU
-/// Operator make; else, with no release of l8s's, as `Node name`, a `Node` with an allocatable
-/// `amd.com/gpu` resource; its capacity keeps one after its plugin is gone.
-pub fn amd_device_plugin(nodes: &[Node], daemon_sets: &[DaemonSet], own: bool) -> Option<String> {
-    let annotation = |daemon_set: &DaemonSet, key: &str| {
-        daemon_set
-            .metadata
-            .annotations
-            .as_ref()
-            .and_then(|annotations| annotations.get(key).cloned())
-    };
-    daemon_sets
-        .iter()
-        .filter(|daemon_set| {
-            !(own
-                && annotation(daemon_set, "meta.helm.sh/release-name").as_deref() == Some(DEVICE_PLUGIN_RELEASE)
-                && annotation(daemon_set, "meta.helm.sh/release-namespace").as_deref() == Some("kube-system"))
-        })
-        .find(|daemon_set| {
+impl DevicePluginKind {
+    /// Its Helm release in kube-system, which l8s labels `INSTALLED_BY`.
+    pub fn release(self) -> &'static str {
+        match self {
+            Self::Gpu => DEVICE_PLUGIN_RELEASE,
+            Self::Npu => NPU_PLUGIN_RELEASE,
+        }
+    }
+
+    pub fn named(self) -> &'static str {
+        match self {
+            Self::Gpu => "AMD's GPU device plugin",
+            Self::Npu => "a device plugin offering the NPU",
+        }
+    }
+
+    /// The resource a Node it runs on offers.
+    pub fn resource(self) -> &'static str {
+        match self {
+            Self::Gpu => "amd.com/gpu",
+            Self::Npu => NPU_RESOURCE,
+        }
+    }
+
+    /// What runs this plugin, by `found`, where l8s leaves it as it is, or none, where l8s installs its own;
+    /// `revisions`, those of its Helm release in kube-system, or why l8s couldn't list them. Refuses that
+    /// release when l8s didn't install it, or when l8s can't read it and finds no plugin otherwise.
+    pub fn runs(
+        self,
+        nodes: &[Node],
+        daemon_sets: &[DaemonSet],
+        revisions: Result<&[Secret], &String>,
+    ) -> Result<Option<String>, String> {
+        let revisions = match revisions {
+            Ok(revisions) => revisions,
+            // Without its release, a plugin found is someone's, and none found could be l8s's own.
+            Err(e) => {
+                return self.found(nodes, daemon_sets, false).map(Some).ok_or(e.clone());
+            }
+        };
+        // Helm keeps an uninstalled release's history for helm install --replace, so only the newest
+        // revision says whose the release is now.
+        let own = revisions
+            .iter()
+            .filter_map(|secret| secret.metadata.labels.as_ref())
+            .max_by_key(|labels| labels.get("version").and_then(|v| v.parse::<u64>().ok()))
+            .and_then(|labels| labels.get(INSTALLED_BY))
+            .is_some_and(|by| by == "l8s");
+        if let Some(found) = self.found(nodes, daemon_sets, own) {
+            return Ok(Some(found));
+        }
+        if !own && !revisions.is_empty() {
+            return Err(format!(
+                "kube-system already has a Helm release named {}, which l8s didn't install, and l8s's device plugin would upgrade it: if it's {}, wait until a Node offers {}, else rename or remove that release, and run l8s install again",
+                self.release(),
+                self.named(),
+                self.resource()
+            ));
+        }
+        Ok(None)
+    }
+
+    /// What already runs this plugin on a cluster, other than the release l8s installs in kube-system,
+    /// when `own` says that release is l8s's: for AMD's, as `DaemonSet namespace/name`, one running its
+    /// image, as its own manifest, a Helm release of its chart, and the AMD GPU Operator make; else, with
+    /// no release of l8s's, as `Node name`, a `Node` with an allocatable count of its resource; its
+    /// capacity keeps one after its plugin is gone.
+    pub fn found(self, nodes: &[Node], daemon_sets: &[DaemonSet], own: bool) -> Option<String> {
+        let annotation = |daemon_set: &DaemonSet, key: &str| {
             daemon_set
-                .spec
-                .template
-                .spec
-                .iter()
-                .flat_map(|pod| &pod.containers)
-                .filter_map(|container| container.image.as_deref())
-                .any(|image| image.contains("rocm/k8s-device-plugin"))
-        })
-        .map(|daemon_set| {
-            format!(
-                "DaemonSet {}/{}",
-                daemon_set.metadata.namespace.as_deref().unwrap_or_default(),
-                daemon_set.metadata.name.as_deref().unwrap_or_default()
-            )
-        })
-        .or_else(|| {
-            nodes
-                .iter()
-                .filter(|_| !own)
-                .find(|node| {
-                    node.status
-                        .iter()
-                        .flat_map(|status| status.allocatable.iter().flatten())
-                        .any(|(resource, quantity)| resource.starts_with("amd.com/gpu") && quantity.0 != "0")
-                })
-                .map(|node| format!("Node {}", node.metadata.name.as_deref().unwrap_or_default()))
-        })
+                .metadata
+                .annotations
+                .as_ref()
+                .and_then(|annotations| annotations.get(key).cloned())
+        };
+        // squat's image offers any device, so only a Node's NPU says one offers the NPU.
+        daemon_sets
+            .iter()
+            .filter(|_| self == Self::Gpu)
+            .filter(|daemon_set| {
+                !(own
+                    && annotation(daemon_set, "meta.helm.sh/release-name").as_deref() == Some(self.release())
+                    && annotation(daemon_set, "meta.helm.sh/release-namespace").as_deref() == Some("kube-system"))
+            })
+            .find(|daemon_set| {
+                daemon_set
+                    .spec
+                    .template
+                    .spec
+                    .iter()
+                    .flat_map(|pod| &pod.containers)
+                    .filter_map(|container| container.image.as_deref())
+                    .any(|image| image.contains("rocm/k8s-device-plugin"))
+            })
+            .map(|daemon_set| {
+                format!(
+                    "DaemonSet {}/{}",
+                    daemon_set.metadata.namespace.as_deref().unwrap_or_default(),
+                    daemon_set.metadata.name.as_deref().unwrap_or_default()
+                )
+            })
+            .or_else(|| {
+                nodes
+                    .iter()
+                    .filter(|_| !own)
+                    .find(|node| {
+                        node.status
+                            .iter()
+                            .flat_map(|status| status.allocatable.iter().flatten())
+                            .any(|(resource, quantity)| resource.starts_with(self.resource()) && quantity.0 != "0")
+                    })
+                    .map(|node| format!("Node {}", node.metadata.name.as_deref().unwrap_or_default()))
+            })
+    }
 }
 
 /// The install's steps, and the settings they install for, which reach the cluster through
@@ -756,6 +793,7 @@ pub fn device_plugin_steps(installed: &Settings, no_k3s: bool) -> Vec<Step> {
     // decides before it fetches anything.
     if no_k3s {
         return vec![Step::Kube(Kube::DevicePlugin(Box::new(DevicePlugin {
+            kind: DevicePluginKind::Gpu,
             fetch,
             archive,
             sha256: DEVICE_PLUGIN_CHART_SHA256,
@@ -793,12 +831,8 @@ pub fn npu_device_plugin_steps(installed: &Settings) -> Vec<Step> {
                 ),
             ]),
     );
+    let archive_shown = archive.display().to_string();
     vec![
-        Step::Run(fetch),
-        Step::Check {
-            path: archive.clone(),
-            sha256: NPU_PLUGIN_CHART_SHA256,
-        },
         Step::Private {
             path: values.clone(),
             shown: format!(
@@ -806,20 +840,27 @@ pub fn npu_device_plugin_steps(installed: &Settings) -> Vec<Step> {
             ),
             text: NPU_PLUGIN_VALUES.to_owned(),
         },
-        Step::Helm(helm(
-            installed,
-            [
-                "upgrade".to_owned(),
-                "--install".to_owned(),
-                NPU_PLUGIN_RELEASE.to_owned(),
-                archive.display().to_string(),
-                "-f".to_owned(),
-                values.display().to_string(),
-                "--labels".to_owned(),
-                format!("{INSTALLED_BY}=l8s"),
-            ],
-            "kube-system",
-        )),
+        // An NPU plugin an operator installed stays, and a release of its name l8s didn't make is refused.
+        Step::Kube(Kube::DevicePlugin(Box::new(DevicePlugin {
+            kind: DevicePluginKind::Npu,
+            fetch,
+            archive,
+            sha256: NPU_PLUGIN_CHART_SHA256,
+            install: helm(
+                installed,
+                [
+                    "upgrade".to_owned(),
+                    "--install".to_owned(),
+                    NPU_PLUGIN_RELEASE.to_owned(),
+                    archive_shown,
+                    "-f".to_owned(),
+                    values.display().to_string(),
+                    "--labels".to_owned(),
+                    format!("{INSTALLED_BY}=l8s"),
+                ],
+                "kube-system",
+            ),
+        }))),
     ]
 }
 
@@ -4099,12 +4140,12 @@ mod tests {
         .unwrap();
         let forbidden = "secrets is forbidden".to_owned();
         assert_eq!(
-            device_plugin_runs(&[], std::slice::from_ref(&rocm), Err(&forbidden)),
+            DevicePluginKind::Gpu.runs(&[], std::slice::from_ref(&rocm), Err(&forbidden)),
             Ok(Some("DaemonSet gpu-operator/amdgpu-device-plugin-daemonset".to_owned()))
         );
         // With no plugin found, a release l8s can't read could be one it would upgrade over.
-        assert_eq!(device_plugin_runs(&[], &[], Err(&forbidden)), Err(forbidden));
-        assert_eq!(device_plugin_runs(&[], &[], Ok(&[])), Ok(None));
+        assert_eq!(DevicePluginKind::Gpu.runs(&[], &[], Err(&forbidden)), Err(forbidden));
+        assert_eq!(DevicePluginKind::Gpu.runs(&[], &[], Ok(&[])), Ok(None));
     }
 
     #[test]
@@ -4123,11 +4164,59 @@ mod tests {
         };
         let replaced = [revision(2, "deployed", false), revision(1, "uninstalled", true)];
         assert!(
-            device_plugin_runs(&[], &[], Ok(&replaced)).is_err(),
+            DevicePluginKind::Gpu.runs(&[], &[], Ok(&replaced)).is_err(),
             "l8s would upgrade over an operator's amd-gpu"
         );
         let upgraded = [revision(9, "deployed", true), revision(10, "failed", true)];
-        assert_eq!(device_plugin_runs(&[], &[], Ok(&upgraded)), Ok(None));
+        assert_eq!(DevicePluginKind::Gpu.runs(&[], &[], Ok(&upgraded)), Ok(None));
+    }
+
+    #[test]
+    fn an_npu_plugin_release_l8s_didn_t_install_is_refused_and_another_offering_the_npu_kept() {
+        let release = |ours: bool| -> Secret {
+            let mut labels = json!({"name": NPU_PLUGIN_RELEASE, "owner": "helm", "status": "deployed", "version": "1"});
+            if ours {
+                labels[INSTALLED_BY] = json!("l8s");
+            }
+            serde_json::from_value(json!({"metadata": {"namespace": "kube-system",
+                "name": "sh.helm.release.v1.npu-device-plugin.v1", "labels": labels}}))
+            .unwrap()
+        };
+        let refused = DevicePluginKind::Npu.runs(&[], &[], Ok(&[release(false)])).unwrap_err();
+        assert!(
+            refused.contains("npu-device-plugin, which l8s didn't install"),
+            "{refused}"
+        );
+        assert_eq!(DevicePluginKind::Npu.runs(&[], &[], Ok(&[release(true)])), Ok(None));
+        let offering: Node = serde_json::from_value(json!({"metadata": {"name": "host-1"},
+            "status": {"allocatable": {"devic.es/npu": "1"}}}))
+        .unwrap();
+        assert_eq!(
+            DevicePluginKind::Npu.runs(std::slice::from_ref(&offering), &[], Ok(&[])),
+            Ok(Some("Node host-1".to_owned()))
+        );
+        // A GPU's resource is no NPU's.
+        let gpu: Node = serde_json::from_value(json!({"metadata": {"name": "host-2"},
+            "status": {"allocatable": {"amd.com/gpu": "1"}}}))
+        .unwrap();
+        assert_eq!(
+            DevicePluginKind::Npu.runs(std::slice::from_ref(&gpu), &[], Ok(&[])),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn npu_installs_its_plugin_only_where_none_runs_on_l8s_s_own_k3s_too() {
+        let options = Options {
+            device: Device::Npu,
+            ..Options::default()
+        };
+        let Plan(steps) = plan(&linux(), &options, &alice(local_chart()), None).unwrap().0;
+        let plugin = steps.iter().find_map(|step| match step {
+            Step::Kube(Kube::DevicePlugin(plugin)) => Some(plugin),
+            _ => None,
+        });
+        assert_eq!(plugin.map(|p| p.kind), Some(DevicePluginKind::Npu));
     }
 
     #[test]
@@ -4168,19 +4257,19 @@ mod tests {
         let cpu = node("cpu", json!({"cpu": "16"}));
         let gpu = node("gpu", json!({"amd.com/gpu-pro-w7900": "1"}));
         assert_eq!(
-            amd_device_plugin(std::slice::from_ref(&cpu), std::slice::from_ref(&other), false),
+            DevicePluginKind::Gpu.found(std::slice::from_ref(&cpu), std::slice::from_ref(&other), false),
             None
         );
         assert_eq!(
-            amd_device_plugin(std::slice::from_ref(&cpu), &[other.clone(), rocm.clone()], false),
+            DevicePluginKind::Gpu.found(std::slice::from_ref(&cpu), &[other.clone(), rocm.clone()], false),
             Some("DaemonSet kube-system/amdgpu-device-plugin-daemonset".to_owned())
         );
         assert_eq!(
-            amd_device_plugin(&[cpu.clone(), gpu.clone()], std::slice::from_ref(&other), false),
+            DevicePluginKind::Gpu.found(&[cpu.clone(), gpu.clone()], std::slice::from_ref(&other), false),
             Some("Node gpu".to_owned())
         );
         assert_eq!(
-            amd_device_plugin(
+            DevicePluginKind::Gpu.found(
                 &[node("gone", json!({"amd.com/gpu": "0"}))],
                 std::slice::from_ref(&other),
                 false
@@ -4193,19 +4282,22 @@ mod tests {
             "status": {"capacity": {"amd.com/gpu": "1"}, "allocatable": {"amd.com/gpu": "0"}}
         }))
         .unwrap();
-        assert_eq!(amd_device_plugin(&[stale], std::slice::from_ref(&other), false), None);
+        assert_eq!(
+            DevicePluginKind::Gpu.found(&[stale], std::slice::from_ref(&other), false),
+            None
+        );
         // l8s's own release, labeled so, is upgraded: neither its DaemonSet nor the GPU it offers counts.
         assert_eq!(
-            amd_device_plugin(std::slice::from_ref(&gpu), std::slice::from_ref(&ours), true),
+            DevicePluginKind::Gpu.found(std::slice::from_ref(&gpu), std::slice::from_ref(&ours), true),
             None
         );
         assert_eq!(
-            amd_device_plugin(std::slice::from_ref(&gpu), &[ours.clone(), rocm], true),
+            DevicePluginKind::Gpu.found(std::slice::from_ref(&gpu), &[ours.clone(), rocm], true),
             Some("DaemonSet kube-system/amdgpu-device-plugin-daemonset".to_owned())
         );
         // A release named amd-gpu that l8s didn't label is someone else's.
         assert_eq!(
-            amd_device_plugin(std::slice::from_ref(&gpu), std::slice::from_ref(&ours), false),
+            DevicePluginKind::Gpu.found(std::slice::from_ref(&gpu), std::slice::from_ref(&ours), false),
             Some("DaemonSet kube-system/amd-gpu-device-plugin-daemonset".to_owned())
         );
     }

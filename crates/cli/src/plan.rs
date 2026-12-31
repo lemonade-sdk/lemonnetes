@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::cluster::fits::{Fits, may_run_on};
 use crate::cluster::helm::{HELM_VERSION, check_release, fetch_helm, helm_output, pinned};
-use crate::cmd::install::{CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, Removals, device_plugin_runs};
+use crate::cmd::install::{CPU_ENGINE_PARALLEL, DevicePluginKind, Removals};
 use crate::cmd::node::Admission;
 use crate::cmd::status::{self, condition};
 use crate::cmd::uninstall::{
@@ -561,27 +561,35 @@ pub enum Kube {
     ServiceLb,
 }
 
-/// AMD's GPU device plugin's chart, fetched to `archive`, checked against `sha256`, and installed.
+/// A device plugin's chart, fetched to `archive`, checked against `sha256`, and installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DevicePlugin {
+    pub kind: DevicePluginKind,
     pub fetch: Run,
     pub archive: PathBuf,
     pub sha256: &'static str,
     pub install: Run,
 }
 
+impl fmt::Display for DevicePlugin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "unless a device plugin already offers {}: {}, then sha256 {} == {}, then {}",
+            self.kind.resource(),
+            self.fetch,
+            self.archive.display(),
+            self.sha256,
+            self.install
+        )
+    }
+}
+
 impl fmt::Display for Kube {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Kube::WaitNode => write!(f, "wait for a Node to be Ready, for at most {}", spoken(NODE_TIMEOUT)),
-            Kube::DevicePlugin(plugin) => write!(
-                f,
-                "unless a DaemonSet already runs ROCm's device plugin or a Node offers amd.com/gpu: {}, then sha256 {} == {}, then {}",
-                plugin.fetch,
-                plugin.archive.display(),
-                plugin.sha256,
-                plugin.install
-            ),
+            Kube::DevicePlugin(plugin) => write!(f, "{plugin}"),
             Kube::ProxySecret { namespace, name, .. } => write!(
                 f,
                 "apply Secret {namespace}/{name}, holding the proxy's URL with its password, for the download and build Jobs"
@@ -1229,13 +1237,15 @@ async fn apply_namespace(client: Client, name: &str) -> Result<(), String> {
     }
 }
 
-/// Runs `install` unless the cluster already runs AMD's GPU device plugin; refuses to upgrade a
-/// release of its name that l8s didn't install.
+/// Runs `install` unless the cluster already runs the plugin; refuses to upgrade a release of its
+/// name that l8s didn't install.
 async fn device_plugin(client: Client, plugin: &DevicePlugin) -> Result<(), String> {
+    let kind = plugin.kind;
     // What l8s can't read could be a plugin running, so it stops rather than install a second.
     let unread = |what: &str, e: kube::Error| {
         format!(
-            "l8s can't tell whether AMD's GPU device plugin already runs, as listing {what} failed, so it installs none: {e}"
+            "l8s can't tell whether {} already runs, as listing {what} failed, so it installs none: {e}",
+            kind.named()
         )
     };
     let nodes = Api::<Node>::all(client.clone())
@@ -1250,13 +1260,14 @@ async fn device_plugin(client: Client, plugin: &DevicePlugin) -> Result<(), Stri
         .items;
     // Helm labels the Secret that records each revision with its upgrade's labels.
     let revisions = Api::<Secret>::namespaced(client, "kube-system")
-        .list(&ListParams::default().labels(&format!("owner=helm,name={DEVICE_PLUGIN_RELEASE}")))
+        .list(&ListParams::default().labels(&format!("owner=helm,name={}", kind.release())))
         .await
         .map(|list| list.items)
         .map_err(|e| unread("Helm's releases in kube-system", e));
-    if let Some(found) = device_plugin_runs(&nodes, &daemon_sets, revisions.as_deref())? {
+    if let Some(found) = kind.runs(&nodes, &daemon_sets, revisions.as_deref())? {
         crate::console::note(&format!(
-            "l8s: {found} already runs AMD's GPU device plugin, so l8s installs none of its own and leaves that one as it is"
+            "l8s: {found} already runs {}, so l8s installs none of its own and leaves that one as it is",
+            kind.named()
         ));
         return Ok(());
     }
