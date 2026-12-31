@@ -1,6 +1,6 @@
 # AI report generator
 
-[AI report generator](https://github.com/amd-enterprise-ai/solution-blueprints/tree/e2126f78c665c4fe9715a153b92ff795023e2c76/solution-blueprints/ai-report-generator) writes a technical report, with citations, for anyone who writes up a technical subject. You name a topic and the report's structure; the app plans the sections, finds sources for each, writes each section from them, and then the introduction and conclusion. Checked with its chart 0.3.0 and image 0.3.0, from the commit [Run AMD's solution blueprints](README.md) names.
+[AI report generator](https://github.com/amd-enterprise-ai/solution-blueprints/tree/e2126f78c665c4fe9715a153b92ff795023e2c76/solution-blueprints/ai-report-generator) writes a technical report, with citations, for anyone who writes up a technical subject. You name a topic and the report's structure; the app plans the sections, finds sources for each, writes each section from them, and then the introduction and conclusion. Checked with its chart 0.3.0 and image 0.3.0.
 
 ## What it needs
 

@@ -46,7 +46,14 @@ pub fn tag(text: &str) -> Result<String, String> {
 pub fn lifetime(text: &str) -> Result<SignedDuration, String> {
     let duration = text
         .parse::<Span>()
-        .and_then(|span| span.to_duration(SpanRelativeTo::days_are_24_hours()))
+        .map_err(|e| {
+            if text.trim().bytes().all(|b| b.is_ascii_digit()) {
+                format!("{text}: give a number and a unit, such as 8h or 30d")
+            } else {
+                format!("{text}: {e}")
+            }
+        })?
+        .to_duration(SpanRelativeTo::days_are_24_hours())
         .map_err(|e| format!("{text}: {e}"))?;
     if duration <= CLOCK_SKEW_MARGIN {
         return Err(format!(
@@ -682,6 +689,21 @@ mod tests {
         for bad in ["", "d", "0d", "-1d", "30", "5m", "1 month"] {
             assert!(lifetime(bad).is_err(), "{bad}");
         }
+        assert_eq!(
+            lifetime("30").unwrap_err(),
+            "30: give a number and a unit, such as 8h or 30d"
+        );
+        // A malformed unit gets jiff's own reason, as a month, which has no fixed length, does.
+        let malformed = lifetime("30fortnights").unwrap_err();
+        assert!(
+            !malformed.contains("give a number and a unit") && malformed.starts_with("30fortnights: "),
+            "{malformed}"
+        );
+        let month = lifetime("1 month").unwrap_err();
+        assert!(
+            !month.contains("give a number and a unit") && month.starts_with("1 month: "),
+            "{month}"
+        );
     }
 
     #[test]

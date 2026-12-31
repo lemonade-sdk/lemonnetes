@@ -12,28 +12,28 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 - **`flm` on the NPU,** when a team brings an NPU host. No pod gets `/dev/accel` yet ([#77](https://github.com/lemonade-sdk/lemonnetes/issues/77)).
 - **Several CPU architectures,** when a team brings arm64 and x86-64 hosts ([#78](https://github.com/lemonade-sdk/lemonnetes/issues/78)).
 - **ModelScope,** when a team's model is only there ([#79](https://github.com/lemonade-sdk/lemonnetes/issues/79)).
-- **Registry reads over mutual TLS,** when a team serves private models. Hosts pull from zot with their K3s client certificates, since reads need no credential ([#34](https://github.com/lemonade-sdk/lemonnetes/issues/34)).
-- **More for several hosts,** when hosts join without an operator, or a workstation joins: owner labels, with the owner's consent; a tag label checked against the owner's clearance; conformance; a Lemonade key per trust group; workloads kept off workstations; noticing a lost host, and saying why a label has no engine; an encrypted datastore with off-host snapshots; and the registry's egress capped ([#34](https://github.com/lemonade-sdk/lemonnetes/issues/34)).
+- **More for several hosts,** when hosts join without an operator, or a workstation joins: owner labels, with the owner's consent; a tag label checked against the owner's clearance; conformance; a Lemonade key per trust group; workloads kept off workstations; noticing a lost host, and saying why a label has no engine; an encrypted datastore with off-host snapshots; registry reads over mutual TLS, with hosts' K3s client certificates; and the registry's egress capped ([#34](https://github.com/lemonade-sdk/lemonnetes/issues/34)).
 - **Several kinds of hosts,** when a host has GPUs of two families: discrete GPUs, GPUs told apart by family, routing by measured speed, and NPU nodes once a DRA driver supports them. Waits on upstream ([#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
 - **Models larger than one host,** when a team needs one: split by layers over llama.cpp's RPC back end, on a private network, since it has [no authentication](https://github.com/ggml-org/llama.cpp/tree/master/tools/rpc).
 
 ## Tools and agents
 
-- **Tools at a label,** when a team asks: per-label tool servers, starting with document search; approvals, with the Tool's `approval` field; agents' keys; and credentials in a Secret only their tool server mounts, plus a short-lived token per call naming the person and the Session ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53)).
+- **Tools at a label,** when a team asks: per-label tool servers, starting with document search; approvals; agents' keys; and credentials in a Secret only their tool server mounts, plus a short-lived token per call naming the person and the Session ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53)).
 - **Tools with side effects,** with the first tool that has side effects, or when a team asks: web search for public sessions; idempotency keys; labels in MCP's `_meta`; and links in the docs fetcher's pages.
 - **The docs fetcher behind a proxy,** when a team behind one needs it.
 - **The code runner's sandboxes in VMs,** with agents in microVMs, or code from untrusted sources.
 - **Agents in Firecracker microVMs, governed by [GAS](docs/playbooks/agents-with-gas.md),** after its proof of concept: GAS governs the agents and records what they do, joined to the gateway's audit by each call's request ID; Lemonnetes deploys, sizes, and schedules their microVMs and tools beside engines, with no network device or key in the VM ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53)).
 - **A key-holding sidecar for agents,** keeping the key out of the workspace's container as the blueprints' Envoy key sidecar does, when a review requires it.
-- **Self-service agents,** when per-workspace keys burden the operator: an agent controller issuing agents' keys, whose requests wait behind people's ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53)).
+- **Self-service agents,** when per-workspace keys burden the operator: an agent controller issuing agents' keys ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53)).
 - **Wiping a workspace when its label changes,** when files a steered agent left behind turn up.
 - **Coder on the LAN over TLS,** when a team reaches Coder from several computers.
 - **Shared memory for agents,** when a team asks: notes an agent proposes and a person reviews, never memory agents write directly.
-- **Keys for agent hosts outside Lemonnetes,** when one, such as PrimusClaw, an agent-hosting platform, connects: one label, requests that wait behind people's, and no tools.
+- **Keys for agent hosts outside Lemonnetes,** when one, such as [PrimusClaw](https://github.com/AMD-AGI/PrimusClaw), an agent-hosting platform, connects: one label and no tools.
 
 ## The gateway
 
 - **Fair shares within a class,** when one person's requests delay another's first token past the chat target ([#30](https://github.com/lemonade-sdk/lemonnetes/issues/30)).
+- **Classes an operator defines,** when a team asks for finer ordering than the four classes: named classes with an order value each, as Kubernetes's PriorityClass has, beside the built-in four. Keys and requests still name a class, and a request may only lower its own.
 - **A per-engine output cap,** `max_tokens` clamped per engine, when a long answer delays a first token past the chat target.
 - **Live cuts,** when a revocation bound is below an answer's length: revocation ends open streams, and a lost engine's streams end visibly cut ([#31](https://github.com/lemonade-sdk/lemonnetes/issues/31)).
 - **Padding for streamed answers,** when a threat model includes LAN observers.
@@ -96,7 +96,7 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 - **Rights after their policy,** when the chart can grant them after the policy loads. At an install, Helm creates control's rights to patch pods before the admission policy that limits them to Lemonade's, so for seconds they reach every pod in the namespace.
 - **A DNS allowlist,** with cloud models, or when a review requires it ([#35](https://github.com/lemonade-sdk/lemonnetes/issues/35)).
 - **An outside security review,** before Lemonnetes is more than a prototype.
-- **SLSA Build Level 3,** after v0.1.0-alpha.1: the Release workflow's builds and attestations in a reusable workflow, which [GitHub says](https://docs.github.com/en/actions/concepts/security/artifact-attestations) gives Level 3's isolation. Verify a release's signer workflow changes with it.
+- **SLSA Build Level 3,** after the first numbered alpha: the Release workflow's builds and attestations in a reusable workflow, which [GitHub says](https://docs.github.com/en/actions/concepts/security/artifact-attestations) gives Level 3's isolation. Verify a release's signer workflow changes with it.
 - **Tests and internals,** for contributors: fewer copies and more tests ([#177](https://github.com/lemonade-sdk/lemonnetes/issues/177)).
 
 ## Docs
