@@ -336,15 +336,25 @@ fn release_values(settings: &Settings) -> Result<Option<Value>, String> {
 /// release's own values, at 0, in its devices, and each device in its resources' limits and
 /// requests at its count in `wanted`, else 0, since Helm merges a map it's given over the
 /// release's and Kubernetes holds a device's request equal to its limit.
-fn device_values(wanted: &Value, release: Option<&Value>) -> Value {
+/// The values that may give Lemonade devices: the release's, then each of the values files `files`.
+fn device_givers(settings: &Settings, files: &[PathBuf]) -> Result<Vec<Value>, String> {
+    let mut given: Vec<Value> = release_values(settings)?.into_iter().collect();
+    for file in files {
+        let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        given.push(serde_saphyr::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?);
+    }
+    Ok(given)
+}
+
+fn device_values(wanted: &Value, given_by: &[Value]) -> Value {
     let given = |path: &str| {
-        release
-            .and_then(|values| values.pointer(path))
-            .and_then(Value::as_object)
-            .into_iter()
+        given_by
+            .iter()
+            .filter_map(|values| values.pointer(path))
+            .filter_map(Value::as_object)
             .flat_map(serde_json::Map::keys)
             .cloned()
-            .collect::<Vec<_>>()
+            .collect::<std::collections::BTreeSet<_>>()
     };
     let mut devices = wanted.as_object().cloned().unwrap_or_default();
     for name in given("/devices") {
@@ -745,10 +755,12 @@ pub enum Step {
     /// unless the release's own values set `engineParallel`, which Helm then keeps.
     CpuSlots(PathBuf),
     /// Writes the values file at `path` that gives Lemonade `devices`, with each other device the
-    /// release's devices and resources give at 0, since Helm merges a map over the release's.
+    /// release's devices and resources give, or the values files `values` do, at 0, since Helm merges
+    /// a map over theirs.
     Devices {
         path: PathBuf,
         devices: Value,
+        values: Vec<PathBuf>,
     },
     Kube(Kube),
     /// Begins a stage of the plan, which the terminal shows as one line; the plan doesn't print
@@ -859,9 +871,9 @@ impl fmt::Display for Step {
                 "{}: {{\"engineParallel\":{CPU_ENGINE_PARALLEL}}}, unless the release's own values set engineParallel, which it keeps",
                 path.display()
             ),
-            Step::Devices { path, devices } => write!(
+            Step::Devices { path, devices, .. } => write!(
                 f,
-                "{}: devices {devices}, and 0 for each other device the release's devices and resources give",
+                "{}: devices {devices}, and 0 for each other device the release's devices and resources, or the values files', give",
                 path.display()
             ),
             Step::Kube(kube) => write!(f, "{kube}"),
@@ -1035,8 +1047,8 @@ impl Plan {
                 Step::Save { path, input } => save(path, input)?,
                 Step::RegistryCa(dir) => crate::host::registry::make_ca(dir)?,
                 Step::Private { path, text, .. } => write_private(path, text.as_bytes())?,
-                Step::Devices { path, devices } => {
-                    let text = device_values(devices, release_values(settings)?.as_ref());
+                Step::Devices { path, devices, values } => {
+                    let text = device_values(devices, &device_givers(settings, values)?);
                     write_private(path, text.to_string().as_bytes())?;
                 }
                 Step::CpuSlots(path) => {
@@ -2208,6 +2220,23 @@ mod tests {
     use crate::test_support::test_cluster;
 
     #[test]
+    fn devices_given_leave_out_every_other_device_a_values_file_brings_too() {
+        let wanted = json!({"amd.com/gpu": 0, "devic.es/npu": 0});
+        // l8s install --cpu --values gpu.yaml, on a release with no devices of its own.
+        let incoming = json!({
+            "devices": {"amd.com/gpu-pro-w7900": 1},
+            "resources": {"limits": {"amd.com/gpu": 1}, "requests": {"amd.com/gpu": 1, "cpu": "2"}}
+        });
+        assert_eq!(
+            device_values(&wanted, &[json!({}), incoming]),
+            json!({
+                "devices": {"amd.com/gpu": 0, "amd.com/gpu-pro-w7900": 0, "devic.es/npu": 0},
+                "resources": {"limits": {"amd.com/gpu": 0}, "requests": {"amd.com/gpu": 0}}
+            })
+        );
+    }
+
+    #[test]
     fn devices_given_leave_out_every_other_device_the_release_has() {
         let wanted = json!({"amd.com/gpu": 0, "devic.es/npu": 1});
         let release = json!({
@@ -2218,7 +2247,7 @@ mod tests {
             }
         });
         assert_eq!(
-            device_values(&wanted, Some(&release)),
+            device_values(&wanted, std::slice::from_ref(&release)),
             json!({
                 "devices": {"amd.com/gpu": 0, "amd.com/gpu-pro-w7900": 0, "devic.es/npu": 1},
                 "resources": {"limits": {"amd.com/gpu": 0}, "requests": {"example.com/gpu": 0}}
@@ -2227,12 +2256,12 @@ mod tests {
         // A device asked for takes its count in resources too, which Kubernetes holds equal to the limit devices set.
         let npu_zeroed = json!({"resources": {"requests": {"devic.es/npu": 0}}});
         assert_eq!(
-            device_values(&wanted, Some(&npu_zeroed)),
+            device_values(&wanted, &[npu_zeroed]),
             json!({"devices": wanted, "resources": {"requests": {"devic.es/npu": 1}}})
         );
-        assert_eq!(device_values(&wanted, None), json!({"devices": wanted}));
+        assert_eq!(device_values(&wanted, &[]), json!({"devices": wanted}));
         assert_eq!(
-            device_values(&wanted, Some(&json!({"devices": null}))),
+            device_values(&wanted, &[json!({"devices": null})]),
             json!({"devices": wanted})
         );
     }

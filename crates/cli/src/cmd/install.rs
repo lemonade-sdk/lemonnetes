@@ -994,6 +994,7 @@ fn chart_steps(
         steps.push(Step::Devices {
             path: path.clone(),
             devices,
+            values: options.values.clone(),
         });
         path
     });
