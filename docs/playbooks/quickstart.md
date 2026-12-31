@@ -1,6 +1,6 @@
 # Quickstart
 
-This walk-through takes one computer from nothing to a private AI service that two people, alice and bob, share. Each step shows what you should see, so you know it worked. Type the commands in a **terminal**: bash on Linux, which Ubuntu opens with Ctrl+Alt+T, or PowerShell on Windows, from the Start menu. Where a block has no PowerShell twin, the same command works in both.
+This walk-through takes one computer from nothing to a private AI service that two people, alice and bob, share. Each step shows what you should see, so you know it worked. Type the commands in a **terminal**: bash on Linux, which Ubuntu opens with Ctrl+Alt+T, zsh on a Mac, in the Terminal app, or PowerShell on Windows, from the Start menu. A bash block works in zsh too, and where one has no PowerShell twin, the same command works in PowerShell.
 
 A few words you'll meet: a **GPU**, the graphics chip, runs models fast, and without one they run more slowly on the **CPU**. **Kubernetes** starts programs, restarts them when they stop, and spreads them across computers; **K3s** is a small Kubernetes, and **Helm** installs software into it. `curl` downloads files, and `sudo` runs a command as the computer's administrator, asking for your password. If a step doesn't match what you see, or a word is new, ask in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
 
@@ -37,12 +37,45 @@ l8s install
 
 For Tab completion, add `l8s completions powershell | Out-String | Invoke-Expression` to your [PowerShell profile](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_profiles).
 
+### On a Mac
+
+You need a Mac with Apple silicon or an Intel chip, macOS 13 or later, and 16 GB of memory. Engines run on the CPU; on Apple silicon, only `llamacpp` models run, such as this walk-through's. Until the next release, whose CLI installs on a Mac, install from a clone. Its script installs what's missing, Xcode's command line tools, Homebrew, Rust, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/); gives Rancher Desktop's virtual machine enough memory; builds `l8s` onto your PATH; runs `l8s install`; and gives you a key and says hello:
+
+```bash
+git clone https://github.com/lemonade-sdk/lemonnetes
+cd lemonnetes
+bash .github/scripts/install-mac.sh
+```
+
+Run it again after a failure, and it skips what's done; it logs to `mac-report/install.log`. Add `--model Qwen3-0.6B-GGUF` for a smaller model, or `--dry-run` to stop before Rancher Desktop starts and see what `l8s install` would do.
+
+From the next release, Homebrew or a download installs the CLI instead. Install [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/) first, from `brew install --cask rancher` or its site; open it once, which puts its `rdctl` in `~/.rd/bin`, then open a new terminal, which finds it. Rancher Desktop's Kubernetes runs in a virtual machine, and the install asks it for 6,704 MiB. So with 16 GB, first give the virtual machine 10 GB: in Rancher Desktop's **Preferences**, **Virtual Machine**, or with `rdctl set --virtual-machine.memory-in-gb=10` while it runs. With too little, `l8s install` says so while it waits. Homebrew puts the CLI on your PATH, with its zsh completions, and `l8s install` starts Rancher Desktop's Kubernetes:
+
+```bash
+brew tap lemonade-sdk/lemonnetes https://github.com/lemonade-sdk/lemonnetes
+brew install lemonade-sdk/lemonnetes/l8s
+l8s install
+```
+
+Without Homebrew, download the CLI, `l8s-macos-arm64`, or `l8s-macos-amd64` on an Intel Mac, and put it on your PATH:
+
+```bash
+arch=$(uname -m | sed 's/x86_64/amd64/')
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-macos-$arch
+chmod +x l8s
+sudo install -d /usr/local/bin
+sudo install l8s /usr/local/bin/
+l8s install
+```
+
+The CLI isn't notarized yet, so if you download it in a browser instead, macOS refuses to open it, saying Apple could not verify it is free of malware; `sudo xattr -d com.apple.quarantine /usr/local/bin/l8s` lets it run. For Tab completion without Homebrew, add `autoload -Uz compinit && compinit` and `source <(l8s completions zsh)` to `~/.zshrc`.
+
 ### With a package manager
 
 A package manager can install `l8s` in place of the download, before `l8s install`:
 
 - **apt or dnf:** on Debian or Ubuntu, `curl -fsSLO --retry 5 --retry-all-errors --connect-timeout 20 https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-linux-amd64.deb && sudo apt install ./l8s-linux-amd64.deb`; on Fedora, `sudo dnf install https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-linux-amd64.rpm`. For an Arm computer, use the `arm64` files. Both install `l8s`'s completions for bash, zsh, and fish, and `man l8s`.
-- **Homebrew,** on a Mac or Linux: `brew tap lemonade-sdk/lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `brew install lemonade-sdk/lemonnetes/l8s`, with its completions and `man l8s`.
+- **Homebrew,** on Linux, or on a Mac from the next release: `brew tap lemonade-sdk/lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `brew install lemonade-sdk/lemonnetes/l8s`, with its completions and `man l8s`.
 - **Scoop,** on Windows: `scoop bucket add lemonnetes https://github.com/lemonade-sdk/lemonnetes`, then `scoop install lemonnetes/l8s`.
 
 Homebrew and Scoop update it with each release.
@@ -146,7 +179,7 @@ l8s chat --model Qwen3-0.6B-GGUF "Hello"
 
 Open WebUI is a chat app for the browser. It runs in the **cluster**, the computers Kubernetes manages, here just this one, in its own **namespace**, a named part of the cluster with its own rules: Open WebUI reaches the gateway, and nothing outside the cluster.
 
-Its steps use `kubectl` and Helm. On Linux, point them at your cluster, and put the Helm `l8s` fetched on your `PATH`:
+Its steps use `kubectl` and Helm. On Windows and a Mac, Rancher Desktop's need no setup, so skip the `export` lines here and below. On Linux, point them at your cluster, and put the Helm `l8s` fetched on your `PATH`:
 
 ```bash
 export KUBECONFIG=${XDG_CONFIG_HOME:-$HOME/.config}/l8s/kubeconfig
@@ -234,7 +267,7 @@ It prints `Removed User bob, and closed all of bob's keys.`, and deletes bob's s
 
 ## Good to know
 
-- **Reboots and updates:** on Linux, Lemonnetes starts again with the computer; on Windows, once Rancher Desktop starts. A port-forward doesn't. To update, follow the [upgrade playbook](upgrade.md).
+- **Reboots and updates:** on Linux, Lemonnetes starts again with the computer; on Windows and a Mac, once Rancher Desktop starts. A port-forward doesn't. To update, follow the [upgrade playbook](upgrade.md).
 - **From other computers:** apps must use an address the gateway's certificate names, such as the host's own, or a name you add to `tls.dnsNames` ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key)).
 - **Open WebUI's volume** holds its accounts and chats, so back it up. Models download again.
 - **Coming from Lemonade:** [How it compares](../compare.md). **From Kubernetes:** [Run it on other distributions](other-distributions.md), and [design.md](../design.md).

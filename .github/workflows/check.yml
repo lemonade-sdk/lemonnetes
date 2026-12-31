@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      e2e-macos:
+        description: Also run the end-to-end on a Mac, on a self-hosted runner labeled macOS and ARM64
+        type: boolean
+        default: false
   # The nightly run: the full suite on every distribution, which pull requests run on K3s and Windows only.
   workflow_call:
     inputs:
@@ -255,8 +260,9 @@ jobs:
 
       - name: Checks needs every other job, so a job that fails fails the required check
         run: |
-          # Each job deliberately left out goes in this list, with a comment saying why. None is, for now.
-          excluded='[]'
+          # Each job deliberately left out goes in this list, with a comment saying why.
+          # e2e-macos: it runs only when a dispatch asks for it, on a Mac of our own, which a pull request can't reach.
+          excluded='["e2e-macos"]'
           missing=$(docker run --rm -i "$(grep -om1 'docker.io/mikefarah/yq:[^ ]*' .github/pins/Dockerfile)" \
             "(((.jobs | keys) - .jobs.checks.needs) - [\"checks\"]) - $excluded | .[]" < .github/workflows/check.yml)
           [ -z "$missing" ] ||
@@ -389,7 +395,7 @@ jobs:
   cli-macos:
     name: CLI tests on macOS
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: crates
@@ -402,6 +408,191 @@ jobs:
         run: |
           rustup toolchain install
           bash ../.github/scripts/cargo-test.sh -p cli --locked --no-fail-fast
+
+      # GitHub's hosted macOS runners on Apple silicon can't run a virtual machine inside their own, so Rancher Desktop's
+      # Kubernetes can't start here: e2e-macos installs for real, on a Mac of our own, and this checks the plan.
+      - name: l8s install on a fresh Mac plans to start Rancher Desktop's pinned Kubernetes on containerd with rdctl, without root, and --no-k3s leaves it alone
+        run: |
+          source ../.github/scripts/annotate-failures.sh "l8s install's plan on a Mac"
+          cargo build -p cli --locked
+          rd=cli/src/host/rancher_desktop.rs
+          kubernetes=$(sed -n 's/^pub const RANCHER_DESKTOP_KUBERNETES: &str = "\(.*\)";$/\1/p' "$rd")
+          engine=$(sed -n 's/^pub const RANCHER_DESKTOP_ENGINE: &str = "\(.*\)";$/\1/p' "$rd")
+          [ -n "$kubernetes" ] && [ -n "$engine" ] || { echo "::error::$rd no longer pins Rancher Desktop's Kubernetes and engine as this step reads them"; exit 1; }
+          # A home of its own, with no config.json, as on a Mac that never ran l8s, and the chart from this clone.
+          home=$(mktemp -d)
+          plan() {
+            env -u KUBECONFIG -u L8S_KUBECONFIG HOME="$home" target/debug/l8s --dry-run install --chart ../deploy/chart/lemonnetes "$@"
+          }
+          plan | tee "$RUNNER_TEMP/plan"
+          grep -qF " rdctl start " "$RUNNER_TEMP/plan" ||
+            { echo "::error::l8s install's plan on a Mac doesn't start Rancher Desktop with rdctl start"; exit 1; }
+          if ! grep -qF -- "--kubernetes.version=$kubernetes" "$RUNNER_TEMP/plan" || ! grep -qF -- "--container-engine.name=$engine" "$RUNNER_TEMP/plan"; then
+            echo "::error::l8s install's plan on a Mac doesn't pin Kubernetes $kubernetes on $engine"; exit 1
+          fi
+          [ "$(sed -n '/^Steps that need root/,/^$/p' "$RUNNER_TEMP/plan" | sed -n 2p)" = "  none" ] ||
+            { echo "::error::l8s install's plan on a Mac runs a step as root"; exit 1; }
+          plan --no-k3s --cpu | tee "$RUNNER_TEMP/plan-no-k3s"
+          if grep -qF rdctl "$RUNNER_TEMP/plan-no-k3s"; then
+            echo "::error::l8s install --no-k3s on a Mac starts Rancher Desktop"; exit 1
+          fi
+
+      - name: The CLI as a release builds it, with the release's version, in a release's files where the Mac steps download them
+        run: |
+          source ../.github/scripts/annotate-failures.sh "The CLI as a release builds it"
+          version=$(sed -n 's/^version: //p' ../deploy/chart/lemonnetes/Chart.yaml)
+          L8S_VERSION=$version cargo build -p cli --locked
+          [ "$(target/debug/l8s --version)" = "l8s $version" ]
+          release=$RUNNER_TEMP/release
+          mkdir "$release"
+          cp target/debug/l8s "$release/l8s-macos-arm64"
+          # The manifests pin every platform's file, and this Mac downloads only its own, so the others stand in.
+          for file in l8s-macos-amd64 l8s-linux-arm64 l8s-linux-amd64 l8s-windows-amd64.exe l8s-windows-arm64.exe; do
+            echo "$file stands in" > "$release/$file"
+          done
+          (cd "$release" && shasum -a 256 l8s-* > SHA256SUMS)
+
+      # Each runs the Quickstart's block as written, with l8s install's plan in place of the install, which needs
+      # Rancher Desktop's Kubernetes, in a home of its own as on a Mac that never ran l8s.
+      - name: The Quickstart's Mac download, with this pull request's CLI in place of the release's, puts l8s on PATH, and its install starts Rancher Desktop
+        working-directory: .
+        run: |
+          source .github/scripts/annotate-failures.sh "The Quickstart's Mac download"
+          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
+          download="curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o l8s https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/l8s-macos-\$arch"
+          plan="env -u KUBECONFIG -u L8S_KUBECONFIG HOME=$(mktemp -d) l8s --dry-run install"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$RUNNER_TEMP/mac-download" --language bash --containing 'l8s-macos-' --count 1 \
+            --drop "$download" --replace 'l8s install' "$plan"
+          # The download's file, as curl leaves it, not executable.
+          dir=$(mktemp -d)
+          install -m 644 "$RUNNER_TEMP/release/l8s-macos-arm64" "$dir/l8s"
+          (cd "$dir" && bash -e "$RUNNER_TEMP/mac-download/1.sh") | tee "$RUNNER_TEMP/mac-download.log"
+          [ "$(command -v l8s)" = /usr/local/bin/l8s ] || { echo "::error::The Quickstart's Mac download leaves $(command -v l8s) first on PATH, not /usr/local/bin/l8s"; exit 1; }
+          [ "$(l8s --version)" = "l8s $version" ]
+          if ! grep -qF " rdctl start " "$RUNNER_TEMP/mac-download.log" || ! grep -qF '"context":"rancher-desktop"' "$RUNNER_TEMP/mac-download.log"; then
+            echo "::error::l8s install, after the Quickstart's Mac download, doesn't start Rancher Desktop with rdctl start for its rancher-desktop context"; exit 1
+          fi
+          # Homebrew's l8s, next, from a PATH without this one.
+          sudo rm /usr/local/bin/l8s
+
+      - name: The Quickstart's Homebrew steps install, from a tap of the formula the release's pull request writes, this pull request's CLI with its completions and manual page, and the formula passes brew test, brew audit --strict, and brew style
+        working-directory: .
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_ANALYTICS: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          source .github/scripts/annotate-failures.sh "The Quickstart's Homebrew steps"
+          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
+          release=$RUNNER_TEMP/release
+          # A tap of its own, a git repository as this one is once the release's pull request merges, which downloads this
+          # run's files where the release's URLs would be.
+          tap=$RUNNER_TEMP/tap
+          python3 -I .github/scripts/package-manifests.py --release "$release" --version "$version" --out "$tap" --url "file://$release"
+          git -C "$tap" init -q
+          git -C "$tap" add Formula
+          git -C "$tap" -c user.name=ci -c user.email=ci@example.com commit -qm formula
+          plan="env -u KUBECONFIG -u L8S_KUBECONFIG HOME=$(mktemp -d) l8s --dry-run install"
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$RUNNER_TEMP/mac-brew" --language bash --containing 'brew tap ' --count 1 \
+            --replace 'brew tap lemonade-sdk/lemonnetes https://github.com/lemonade-sdk/lemonnetes' "brew tap lemonade-sdk/lemonnetes $tap" --replace 'l8s install' "$plan"
+          bash -e "$RUNNER_TEMP/mac-brew/1.sh" | tee "$RUNNER_TEMP/mac-brew.log"
+          prefix=$(brew --prefix)
+          [ "$(command -v l8s)" = "$prefix/bin/l8s" ] || { echo "::error::The Quickstart's Homebrew steps leave $(command -v l8s) first on PATH, not $prefix/bin/l8s"; exit 1; }
+          [ "$(l8s --version)" = "l8s $version" ]
+          grep -qF " rdctl start " "$RUNNER_TEMP/mac-brew.log" ||
+            { echo "::error::l8s install, after the Quickstart's Homebrew steps, doesn't start Rancher Desktop with rdctl start"; exit 1; }
+          ls "$prefix/etc/bash_completion.d/l8s" "$prefix/share/zsh/site-functions/_l8s" \
+            "$prefix/share/fish/vendor_completions.d/l8s.fish" "$prefix/share/man/man1/l8s.1"
+          brew test lemonade-sdk/lemonnetes/l8s
+          # brew audit and brew style read the formula as the release's pull request writes it, with the release's URLs,
+          # which a pull request's files aren't at yet, so the audit stays offline. They read a stable release's, as of
+          # 0.1.0 for 0.1.0-alpha.1, since audit refuses a stable URL that names alpha, beta, or rc, which a prerelease's
+          # tag does. The formula keeps its explicit version, which Homebrew needs for a prerelease, whose tag it reads
+          # without the suffix, and before 6.0.14, which read 64 from arm64, so audit's check that it's redundant is skipped.
+          python3 -I .github/scripts/package-manifests.py --release "$release" --version "${version%%-*}" --out "$(brew --repository lemonade-sdk/lemonnetes)"
+          brew audit --strict --except=version lemonade-sdk/lemonnetes/l8s
+          brew style lemonade-sdk/lemonnetes/l8s
+
+  # The Quickstart's Mac install from a clone, on each kind of Mac GitHub hosts, up to Rancher Desktop's start: their
+  # runners can't start its virtual machine, so e2e-macos runs the rest, on a Mac of our own. A hosted runner has Xcode's
+  # command line tools, Homebrew, and rustup already, so the script's installs of those go untested here.
+  install-mac:
+    name: The Quickstart's Mac install from a clone, up to starting Rancher Desktop, on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    env:
+      CARGO_INCREMENTAL: 0
+      SAVE_CACHE: ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name) }}
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - *checkout
+
+      - id: install-mac-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *cargo-paths
+          key: install-mac-${{ matrix.runner }}-${{ hashFiles('crates/rust-toolchain.toml', 'crates/Cargo.lock') }}
+          restore-keys: ${{ github.event_name == 'pull_request' && format('install-mac-{0}-', matrix.runner) || '' }}
+
+      - name: The Quickstart's clone block, with this checkout for the clone and --dry-run, builds l8s onto Homebrew's PATH, installs Rancher Desktop, finds its rdctl, and plans to start its Kubernetes, without starting it
+        run: |
+          source .github/scripts/annotate-failures.sh "The Quickstart's Mac install from a clone"
+          version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$RUNNER_TEMP/mac-clone" --language bash --containing 'install-mac.sh' --count 1 \
+            --drop 'git clone https://github.com/lemonade-sdk/lemonnetes' --drop 'cd lemonnetes' --replace 'install-mac.sh' 'install-mac.sh --dry-run'
+          log=$RUNNER_TEMP/mac-clone.log
+          bash -e "$RUNNER_TEMP/mac-clone/1.sh" | tee "$log"
+          l8s="$(brew --prefix)/bin/l8s"
+          [ "$("$l8s" --version)" = "l8s $version" ] ||
+            { echo "::error::install-mac.sh leaves $l8s at $("$l8s" --version), not the release's version, $version, whose chart it installs"; exit 1; }
+          grep -qE '^rdctl: /.*/rdctl$' "$log" || { echo "::error::install-mac.sh doesn't find Rancher Desktop's rdctl"; exit 1; }
+          if ! grep -qE '^ +\[you\] +rdctl start ' "$log" || ! grep -qF '"context":"rancher-desktop"' "$log"; then
+            echo "::error::l8s install's plan, after install-mac.sh, doesn't start Rancher Desktop with rdctl start for its rancher-desktop context"; exit 1
+          fi
+          grep -qF 'The dry run stops here.' "$log" || { echo "::error::install-mac.sh --dry-run doesn't stop where it says"; exit 1; }
+          if pgrep -f 'Rancher Desktop' > /dev/null; then
+            echo "::error::install-mac.sh --dry-run started Rancher Desktop"; exit 1
+          fi
+          [ -s mac-report/install.log ] || { echo "::error::install-mac.sh wrote no mac-report/install.log"; exit 1; }
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: env.SAVE_CACHE == 'true' && steps.install-mac-cache.outputs.cache-hit != 'true'
+        with:
+          path: *cargo-paths
+          key: ${{ steps.install-mac-cache.outputs.cache-primary-key }}
+
+  # GitHub's hosted macOS runners can't start Rancher Desktop's virtual machine, so the end to end on a Mac runs on one of
+  # our own, when a dispatch asks for it. It needs only Xcode's command line tools, whose install opens a window: the
+  # Quickstart's script installs the rest, as install-mac runs the Quickstart's block of it.
+  e2e-macos:
+    name: The Quickstart on a Mac, end to end, in Rancher Desktop on a Mac of our own
+    if: github.event_name == 'workflow_dispatch' && inputs.e2e-macos
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 150
+    steps:
+      - *checkout
+
+      - name: The Quickstart's script installs Homebrew, Rust, l8s, and Rancher Desktop as needed, sizes its virtual machine, installs Lemonnetes, gives this Mac's account a key, and says hello
+        timeout-minutes: 75
+        run: bash .github/scripts/install-mac.sh --model "$MODEL"
+
+      - name: Install Lemonnetes again with the l8s it built, give alice a key, ask through l8s chat and the OpenAI API, and uninstall it
+        timeout-minutes: 60
+        run: bash .github/scripts/mac-e2e.sh --l8s "$GITHUB_WORKSPACE/crates/target/release/l8s" --model "$MODEL"
+
+      - name: The end to end's report and logs, which hold no key
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-macos-report
+          path: mac-report/
+          retention-days: 14
 
   coder-template:
     name: The Coder workspace template
@@ -668,12 +859,14 @@ jobs:
           # Each link on its own, since a line can hold several.
           escaped=${version//./\\.}
           # The upgrade playbook names the release it upgrades from; installs, downloads, and clones still take Chart.yaml's.
+          # The Quickstart's Mac clone takes main, whose l8s installs Chart.yaml's chart, until a release's l8s installs on a Mac.
           released=()
           while read -r tag; do
             released+=(-e "^docs/playbooks/upgrade\\.md:[0-9]+:${tag//./\\.}\$")
           done < <(bash .github/scripts/retry.sh git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's|.*refs/tags/v||')
           if grep -noE -e 'charts/lemonnetes --version [^ ]+' -e 'lemonade-sdk/lemonnetes/releases/download/[^/]+/' -e 'git clone( --branch [^ ]+)?' -e '[0-9]+\.[0-9]+\.[0-9]+-alpha(\.[0-9]+)?' \
-            README.md docs/playbooks/*.md docs/playbooks/*/*.md | grep -vE -e "--version $escaped\$" -e "/download/v$escaped/\$" -e "--branch v$escaped\$" -e ":$escaped\$" "${released[@]}"; then
+            README.md docs/playbooks/*.md docs/playbooks/*/*.md | grep -vE -e "--version $escaped\$" -e "/download/v$escaped/\$" -e "--branch v$escaped\$" -e ":$escaped\$" "${released[@]}" \
+            -e '^docs/playbooks/quickstart\.md:[0-9]+:git clone$'; then
             echo "::error::The README and the playbooks must install the released chart and CLI, clone the release's tag, and name the release, all of version $version, the version in Chart.yaml"
             exit 1
           fi
@@ -1281,7 +1474,7 @@ jobs:
           source .github/scripts/annotate-failures.sh "The Quickstart's install and hello"
           script=$RUNNER_TEMP/try-it.sh
           # Helm's pinned download, the CLI and its install, and the hello.
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$RUNNER_TEMP/try-it" --language bash --containing 'curl -fsSL' --count 1
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$RUNNER_TEMP/try-it" --language bash --containing 'l8s-linux-' --count 1
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$RUNNER_TEMP/try-it-hello" --language bash --containing 'l8s chat ' --count 1
           cat "$RUNNER_TEMP/try-it/1.sh" > "$script"
           version=$(sed -n 's/^version: //p' deploy/chart/lemonnetes/Chart.yaml)
@@ -3439,7 +3632,7 @@ jobs:
           install="l8s install --chart $GITHUB_WORKSPACE/deploy/chart/lemonnetes --cpu --no-k3s --gateway-image l8s-gateway:dev --lemonade-image l8s-lemonade:dev "
           # l8s status exits 1 until every part is ready, as the walk-through says.
           status="timeout 900 bash -c 'until l8s status; do sleep 10; done'"
-          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/try-it" --language bash --containing 'curl -fsSL' --count 1 --drop "$download" \
+          python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/try-it" --language bash --containing 'l8s-linux-' --count 1 --drop "$download" \
             --replace 'l8s install' "${install}--model Qwen3-0.6B-GGUF"
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 2. Say hello" "$dir/try-it-hello" --language bash --containing 'l8s chat ' --count 1
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/quickstart.md "## 1. Install" "$dir/install" --language bash --containing 'l8s status' --count 1 --replace 'l8s status' "$status"
@@ -4101,7 +4294,7 @@ jobs:
   checks:
     name: Checks
     if: always()
-    needs: [lint, catalog, rust, cli-windows, cli-macos, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, engine-pins, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants-plan, mutants]
+    needs: [lint, catalog, rust, cli-windows, cli-macos, install-mac, helm3, coder-template, comment-slop, release-version, e2e-cpu, readme, build, scan-images, engine-pins, prune-build-cache, e2e-windows, readme-windows, upgrade-windows, e2e-flavors, e2e-hosts, e2e-arm64, e2e-grow, e2e-join, install-over-k3s, run-the-demo, argo-cd, first-hour, fuzz-build, fuzz, blueprints, blueprints-nightly, blueprint-images, claude-code, mutants-plan, mutants]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

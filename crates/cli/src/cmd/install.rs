@@ -1,5 +1,5 @@
 //! `l8s install`: K3s, AMD's GPU device plugin, and the chart on Linux; Rancher Desktop and the
-//! chart on Windows.
+//! chart on Windows and macOS.
 
 use std::fmt::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -51,6 +51,7 @@ const DEVICE_PLUGIN_IMAGE_TAG: &str =
 pub enum Os {
     Linux,
     Windows,
+    MacOs,
     Other,
 }
 
@@ -60,9 +61,16 @@ impl Os {
             Os::Linux
         } else if cfg!(windows) {
             Os::Windows
+        } else if cfg!(target_os = "macos") {
+            Os::MacOs
         } else {
             Os::Other
         }
+    }
+
+    /// Where `l8s install` starts Rancher Desktop's Kubernetes, in place of K3s.
+    pub const fn rancher_desktop(self) -> bool {
+        matches!(self, Os::Windows | Os::MacOs)
     }
 }
 
@@ -545,7 +553,7 @@ pub fn plan(
         named,
     } = chosen;
     let k3s = !options.no_k3s && host.os == Os::Linux;
-    let rancher_desktop = !options.no_k3s && host.os == Os::Windows;
+    let rancher_desktop = !options.no_k3s && host.os.rancher_desktop();
     refuse_what_doesnt_apply(host, options, settings.file.k3s)?;
     let cpu = options.cpu || rancher_desktop;
     let mut steps = Vec::new();
@@ -599,7 +607,7 @@ pub fn plan(
         steps.push(Step::Kube(Kube::EnableLb));
     } else {
         if rancher_desktop {
-            steps.extend(rancher_desktop_steps(settings));
+            steps.extend(rancher_desktop_steps(settings, host.os));
             file.context = Some(RANCHER_DESKTOP_CONTEXT.to_owned());
         }
         steps.push(Step::Write {
@@ -725,17 +733,19 @@ pub fn device_plugin_steps(installed: &Settings, no_k3s: bool) -> Vec<Step> {
     ]
 }
 
-/// Refuses `options` this host can't install: K3s or Rancher Desktop off Linux and Windows, Rancher
-/// Desktop off x86-64, K3s off x86-64 but on the CPU, since Lemonade's GPU builds are x86-64 only;
-/// settings for a K3s l8s doesn't install here; and a K3s here l8s can't set up again.
+/// Refuses `options` this host can't install: K3s or Rancher Desktop off Linux, Windows, and macOS;
+/// Rancher Desktop on Windows off x86-64, K3s off x86-64 but on the CPU, since Lemonade's GPU builds
+/// are x86-64 only, while a Mac, on the CPU, may be either; settings for a K3s l8s doesn't install
+/// here; and a K3s here l8s can't set up again.
 fn refuse_what_doesnt_apply(host: &Host, options: &Options, recorded: Option<K3sOrigin>) -> Result<(), String> {
     let k3s = !options.no_k3s && host.os == Os::Linux;
     if host.os == Os::Other && !options.no_k3s {
-        return Err("l8s installs K3s on Linux and Rancher Desktop on Windows; here, pass --no-k3s to install on the cluster your kubeconfig reaches".to_owned());
+        return Err("l8s installs K3s on Linux and Rancher Desktop on Windows and macOS; here, pass --no-k3s to install on the cluster your kubeconfig reaches".to_owned());
     }
-    if !options.no_k3s && host.arch != "x86_64" && !(host.os == Os::Linux && options.cpu) {
+    let mac = host.os == Os::MacOs && matches!(host.arch, "aarch64" | "x86_64");
+    if !options.no_k3s && host.arch != "x86_64" && !(host.os == Os::Linux && options.cpu) && !mac {
         return Err(format!(
-            "l8s installs Rancher Desktop only on an x86-64 host, and K3s on another, such as this {} one, only with --cpu, since Lemonade's GPU builds are x86-64 only; or pass --no-k3s to install on the cluster your kubeconfig reaches",
+            "l8s installs Rancher Desktop only on an x86-64 host or a Mac, and K3s on another, such as this {} one, only with --cpu, since Lemonade's GPU builds are x86-64 only; or pass --no-k3s to install on the cluster your kubeconfig reaches",
             host.arch
         ));
     }
@@ -1284,7 +1294,7 @@ mod tests {
         on_k3s_networks,
     };
     use crate::host::proxy::{K3S_PROXY_ENV, PROXY_SECRET, redacted, without_credentials};
-    use crate::host::rancher_desktop::{check_rancher_desktop, rancher_desktop_settings};
+    use crate::host::rancher_desktop::check_rancher_desktop;
     use crate::host::registry::registries_yaml;
     use crate::plan::{golden, quote};
     use crate::test_support::FORK;
@@ -1399,7 +1409,7 @@ mod tests {
     #[test]
     fn an_install_ends_with_the_quickstart_s_commands_for_a_key_and_a_hello() {
         let quickstart = include_str!("../../../../docs/playbooks/quickstart.md");
-        for os in [Os::Linux, Os::Windows] {
+        for os in [Os::Linux, Os::Windows, Os::MacOs] {
             let text = next_steps(os, Some("Qwen3-4B-Instruct-2507-GGUF"), true, "");
             let commands: Vec<&str> = text.lines().filter_map(|line| line.strip_prefix("  ")).collect();
             assert_eq!(commands.len(), 3, "{text}");
@@ -3484,6 +3494,35 @@ mod tests {
         golden("install-windows", &plan(&host, &options, &settings, None).unwrap().0);
     }
 
+    // A Mac's paths take Unix's separators, which Windows would join with its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_mac_starts_rancher_desktop_and_runs_on_the_cpu_on_either_chip() {
+        let options = Options {
+            models: vec!["Qwen3-4B-Instruct-2507-GGUF".to_owned()],
+            gateway_image: Some("l8s-gateway:dev".to_owned()),
+            lemonade_image: Some("l8s-lemonade:dev".to_owned()),
+            ..Options::default()
+        };
+        let settings = Settings {
+            helm: PathBuf::from("/Users/alice/.cache/l8s/helm-v4.3.3/helm"),
+            ..settings(local_chart(), "/Users/alice/.config/l8s", "/Users/alice/.cache/l8s")
+        };
+        for arch in ["aarch64", "x86_64"] {
+            let host = Host {
+                os: Os::MacOs,
+                arch,
+                render_gid: None,
+                gpu_memory_mib: None,
+                address: None,
+                ..linux()
+            };
+            let (planned, installed) = plan(&host, &options, &settings, None).unwrap();
+            assert_eq!(installed.context.as_deref(), Some(RANCHER_DESKTOP_CONTEXT));
+            golden("install-macos", &planned);
+        }
+    }
+
     #[test]
     fn the_steps_after_k3s_reach_the_cluster_through_its_kubeconfig() {
         let elsewhere = Flags {
@@ -3544,12 +3583,6 @@ mod tests {
     }
 
     #[test]
-    fn rancher_desktop_without_rdctl_on_path_says_to_open_a_new_powershell() {
-        let missing = rancher_desktop_settings("l8s-test-no-such-rdctl").unwrap_err();
-        assert!(missing.contains("open a new PowerShell"), "{missing}");
-    }
-
-    #[test]
     fn a_gpu_install_leaves_the_release_s_devices_and_backend_as_they_are() {
         // With devices: {amd.com/gpu-pro-w7900: 1} and backend: rocm kept by Helm, or an earlier
         // --cpu install's, a rerun without --cpu must set neither; a values file can.
@@ -3568,7 +3601,53 @@ mod tests {
     }
 
     #[test]
-    fn an_arm_host_installs_k3s_on_the_cpu_alone_and_rancher_desktop_not_at_all() {
+    fn an_arm_mac_installs_rancher_desktop_on_the_cpu_and_refuses_what_needs_k3s() {
+        let mac = Host {
+            os: Os::MacOs,
+            arch: "aarch64",
+            ..linux()
+        };
+        for cpu in [false, true] {
+            let options = Options {
+                cpu,
+                ..Options::default()
+            };
+            let planned = plan(&mac, &options, &alice(local_chart()), None).unwrap().0.to_string();
+            assert!(planned.contains(r#"--set-json 'backend="cpu"'"#), "{planned}");
+            assert!(planned.contains(" rdctl start "), "{planned}");
+        }
+        let other = Host {
+            arch: "riscv64",
+            ..mac.clone()
+        };
+        let refused = plan(&other, &Options::default(), &alice(local_chart()), None).unwrap_err();
+        assert!(refused.contains("x86-64 host or a Mac"), "{refused}");
+        let refusals = [
+            Options {
+                panic: Panic::Hang,
+                ..Options::default()
+            },
+            Options {
+                audit_days: Some(30),
+                ..Options::default()
+            },
+            Options {
+                gpu_isolation: GpuIsolation::Off,
+                ..Options::default()
+            },
+            Options {
+                image_archive: Some(PathBuf::from("gateway.tar")),
+                ..Options::default()
+            },
+        ];
+        for options in refusals {
+            let refused = plan(&mac, &options, &alice(local_chart()), None).unwrap_err();
+            assert!(refused.contains("the K3s l8s installs") || refused == NOT_HERE, "{refused}");
+        }
+    }
+
+    #[test]
+    fn an_arm_pc_installs_k3s_on_the_cpu_alone_and_rancher_desktop_not_at_all() {
         let on_cpu = Options {
             cpu: true,
             ..Options::default()
@@ -3649,11 +3728,13 @@ mod tests {
             r"-f '/home/alice/.cache/l8s\proxy-values.json'"
         );
         assert!(!elsewhere.contains("l8s-proxy.env"), "{elsewhere}");
-        let rancher_desktop = plan(&behind(Os::Windows), &Options::default(), &alice(local_chart()), None)
-            .unwrap()
-            .0
-            .to_string();
-        assert!(!rancher_desktop.contains("proxy-values"), "{rancher_desktop}");
+        for os in [Os::Windows, Os::MacOs] {
+            let rancher_desktop = plan(&behind(os), &Options::default(), &alice(local_chart()), None)
+                .unwrap()
+                .0
+                .to_string();
+            assert!(!rancher_desktop.contains("proxy-values"), "{rancher_desktop}");
+        }
     }
 
     #[test]
@@ -3664,11 +3745,17 @@ mod tests {
             ..Options::default()
         };
         assert!(plan(&linux(), &archive, &alice(local_chart()), None).is_err());
-        let mac = Host {
+        let other = Host {
             os: Os::Other,
             ..linux()
         };
-        assert!(plan(&mac, &Options::default(), &alice(local_chart()), None).is_err());
+        let refused = plan(&other, &Options::default(), &alice(local_chart()), None).unwrap_err();
+        assert!(refused.contains("Rancher Desktop on Windows and macOS"), "{refused}");
+        let no_k3s = Options {
+            no_k3s: true,
+            ..Options::default()
+        };
+        assert!(plan(&other, &no_k3s, &alice(local_chart()), None).is_ok());
     }
 
     #[cfg(unix)]

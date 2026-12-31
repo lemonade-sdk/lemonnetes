@@ -489,7 +489,7 @@ pub fn kept(here: &ThisHost, options: Options, settings: &Settings, sandbox: boo
             "K3s, as --keep-k3s asks, with the files l8s wrote for it, AMD's GPU device plugin, which helm -n kube-system uninstall amd-gpu removes, and the kernel's settings its kubelet needs; l8s uninstall without --keep-k3s removes them"
                 .to_owned(),
         );
-    } else if here.os == Os::Windows && settings.context.as_deref() == Some(RANCHER_DESKTOP_CONTEXT) {
+    } else if here.os.rancher_desktop() && settings.context.as_deref() == Some(RANCHER_DESKTOP_CONTEXT) {
         kept.push(
             "Rancher Desktop and its Kubernetes, which Reset Kubernetes, on its Troubleshooting page, removes"
                 .to_owned(),
@@ -1510,32 +1510,34 @@ mod tests {
     }
 
     #[test]
-    fn on_windows_it_removes_the_release_and_its_leftovers_and_keeps_rancher_desktop() {
-        let windows = ThisHost {
-            os: Os::Windows,
-            k3s: K3s::Elsewhere,
-            panic_unit: false,
-            gpu_isolation_rule: GpuRule::Absent,
-            gpus: Vec::new(),
-            registry_ca: false,
-            registries: false,
-            systemd: true,
-            gateway_archive: false,
-        };
-        let rancher = settings(None, Some(RANCHER_DESKTOP_CONTEXT));
-        let steps = plan(&windows, Options::default(), &rancher).0;
-        assert!(
-            matches!(
-                steps.as_slice(),
-                [Step::Helm(_), Step::Kube(Kube::Leftovers { models: false, .. })]
-            ),
-            "{steps:?}"
-        );
-        let said = kept(&windows, Options::default(), &rancher, false);
-        assert!(
-            said.contains("Rancher Desktop and its Kubernetes, which Reset Kubernetes"),
-            "{said}"
-        );
+    fn on_windows_and_a_mac_it_removes_the_release_and_its_leftovers_and_keeps_rancher_desktop() {
+        for os in [Os::Windows, Os::MacOs] {
+            let here = ThisHost {
+                os,
+                k3s: K3s::Elsewhere,
+                panic_unit: false,
+                gpu_isolation_rule: GpuRule::Absent,
+                gpus: Vec::new(),
+                registry_ca: false,
+                registries: false,
+                systemd: true,
+                gateway_archive: false,
+            };
+            let rancher = settings(None, Some(RANCHER_DESKTOP_CONTEXT));
+            let steps = plan(&here, Options::default(), &rancher).0;
+            assert!(
+                matches!(
+                    steps.as_slice(),
+                    [Step::Helm(_), Step::Kube(Kube::Leftovers { models: false, .. })]
+                ),
+                "{steps:?}"
+            );
+            let said = kept(&here, Options::default(), &rancher, false);
+            assert!(
+                said.contains("Rancher Desktop and its Kubernetes, which Reset Kubernetes"),
+                "{said}"
+            );
+        }
     }
 
     #[test]

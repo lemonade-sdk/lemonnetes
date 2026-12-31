@@ -74,7 +74,7 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 
 - **Windows hosts natively,** when native K3s nodes on Windows pass CI: `k3s.exe` nodes running Lemonade as a HostProcess pod, then the GPU and NPU on Windows 11 ([#82](https://github.com/lemonade-sdk/lemonnetes/issues/82)).
 - **K3s's CIS hardening on Windows,** with native K3s nodes. Rancher Desktop's K3s takes no flags from `l8s`.
-- **macOS,** when a team brings Macs: Lemonnetes in Rancher Desktop on a Mac, tested as on Windows.
+- **The GPU on a Mac,** when an engine can reach it: Metal, through Lemonade run natively beside Rancher Desktop, or Vulkan in a krunkit virtual machine. Today a Mac serves on the CPU.
 - **winget,** when the project can publish to winget-pkgs: `winget install` for `l8s`, from manifests each release writes.
 - **An apt and dnf repository,** when a team asks to update the CLI with its distribution's packages: `apt upgrade` and `dnf upgrade` for `l8s`, from a repository on GitHub Pages that a key in the `release` environment signs.
 - **More Windows Kubernetes distributions tested,** when a team asks: Docker Desktop, Podman Desktop, and minikube ([#83](https://github.com/lemonade-sdk/lemonnetes/issues/83)).

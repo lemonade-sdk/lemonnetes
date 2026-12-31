@@ -115,10 +115,10 @@ struct ChartArgs {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Install Lemonnetes, with K3s on Linux or Rancher Desktop's Kubernetes on Windows.
+    /// Install Lemonnetes, with K3s on Linux or Rancher Desktop's Kubernetes on Windows and macOS.
     ///
-    /// On Linux, installs K3s, AMD's GPU device plugin, and Lemonnetes; on Windows, Lemonnetes in
-    /// Rancher Desktop.
+    /// On Linux, installs K3s, AMD's GPU device plugin, and Lemonnetes; on Windows and macOS,
+    /// Lemonnetes in Rancher Desktop, on the CPU.
     #[command(
         after_help = "Examples:\n  l8s install                                  the default model, on the GPU\n  l8s install --cpu --model Qwen3-0.6B-GGUF    a small model, on the CPU\n  l8s install --model Qwen3-0.6B-GGUF --no-k3s on the cluster your kubeconfig reaches"
     )]

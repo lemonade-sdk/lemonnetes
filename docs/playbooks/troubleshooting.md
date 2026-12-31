@@ -116,6 +116,26 @@ Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`).
 
 The message names a log that says why, such as an expired join token, or port 6443 closed between the hosts. **Fix:** once the port opens, the host joins. For an expired token, run `l8s join` again and follow what it says, with a new token from the server.
 
+### On a Mac, `l8s install` says "rdctl isn't on PATH"
+
+Rancher Desktop puts `rdctl` in `~/.rd/bin` the first time it opens, and adds that to your shell's PATH, but only in terminals opened after that. **Fix:** open Rancher Desktop once, then a new terminal, and run `l8s install` again. If `rdctl` is still missing, add `export PATH="$HOME/.rd/bin:$PATH"` to `~/.zshrc`, or turn on **Automatic** in Rancher Desktop's **Preferences**, **Application**, **Environment**.
+
+### On a Mac, `l8s install` says "Rancher Desktop may be stuck starting"
+
+Rancher Desktop sometimes hangs starting its virtual machine, and `l8s install` stops waiting after 6 minutes. `rdctl`'s output is in `~/.cache/l8s/rdctl-start.log`. **Fix:** quit Rancher Desktop, or run `rdctl shutdown`, and run `l8s install` again.
+
+### `l8s install` says it "would change Rancher Desktop's settings"
+
+`l8s install` starts Rancher Desktop's Kubernetes at the version CI tests, with the containerd engine, and refuses where Rancher Desktop runs another of either, since changing its Kubernetes can remove what runs there. **Fix:** run the `rdctl start` command the message gives, or set both in Rancher Desktop's **Preferences**, and run `l8s install` again. To keep Rancher Desktop as it is, run `l8s install --no-k3s --cpu`, which installs on its Kubernetes unchanged.
+
+### On a Mac, `l8s install` says Lemonade's pod requests "more than the allocatable memory of any Node it may run on"
+
+Rancher Desktop's Kubernetes runs in a virtual machine, and Lemonade's pod asks it for 6,704 MiB, more than the virtual machine may have. **Fix:** give the virtual machine 10 GB, or more, in Rancher Desktop's **Preferences**, **Virtual Machine**, or with `rdctl set --virtual-machine.memory-in-gb=10`, which restarts it, and run `l8s install` again.
+
+### On a Mac, macOS won't open `l8s`: Apple "could not verify" it, or "the developer cannot be verified"
+
+The CLI isn't notarized yet, so macOS's Gatekeeper blocks a copy a browser downloaded; Homebrew's and curl's copies run. **Fix:** clear the browser's mark with `sudo xattr -d com.apple.quarantine /usr/local/bin/l8s`, at the path you put it, or get it with Homebrew or curl, as the [Quickstart](quickstart.md#on-a-mac) does.
+
 ### The download Job fails with "Couldn't resolve host name"
 
 Pods can't resolve names, even if the host can. Check from a pod:
