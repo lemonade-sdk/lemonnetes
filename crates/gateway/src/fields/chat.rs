@@ -219,8 +219,9 @@ pub(crate) fn not_inline() -> Refusal {
     Refusal::new(
         StatusCode::BAD_REQUEST,
         "unsupported_input",
-        "send images, audio, and video inline, as a data URL of an image's, audio's, or video's type, or base64: the engines reach no address, so media from a URL can't load",
+        "media from a URL can't load: the engines reach no address",
     )
+    .hint("send images, audio, and video inline, as a data URL of an image's, audio's, or video's type, or base64")
 }
 
 pub(crate) fn chat_tool_names(tools: Option<&str>) -> Vec<String> {

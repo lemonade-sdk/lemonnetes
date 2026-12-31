@@ -5,6 +5,29 @@ flavor=${1:?usage: cluster-state.sh k3s|kind|k0s|minikube|rke2|kubeadm|k3d|join|
 temp=${RUNNER_TEMP:-$(mktemp -d)}
 scripts=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
+# Every l8s log on this runner, whole, in the job's log: by default l8s shows only its stages, and a failure the
+# log's last 20 lines. On Windows, l8s keeps them in %LOCALAPPDATA%.
+dirs=("${XDG_STATE_HOME:-$HOME/.local/state}/l8s/logs")
+if [ -n "${LOCALAPPDATA:-}" ] && command -v cygpath > /dev/null; then dirs+=("$(cygpath -u "$LOCALAPPDATA")/l8s/logs"); fi
+for dir in "${dirs[@]}"; do
+  for log in "$dir"/*.log; do
+    [ -f "$log" ] || continue
+    echo "::group::l8s's log $log"
+    cat "$log"
+    echo "::endgroup::"
+  done
+done
+# The join job runs l8s in its l8s-join-* containers, as alice or root, which keep their logs.
+if [ "$flavor" = join ]; then
+  for container in $(docker ps --format '{{.Names}}' --filter name=l8s-join-); do
+    for log in $(docker exec "$container" sh -c 'ls /home/*/.local/state/l8s/logs/*.log /root/.local/state/l8s/logs/*.log 2> /dev/null'); do
+      echo "::group::l8s's log $log in $container"
+      docker exec "$container" cat "$log"
+      echo "::endgroup::"
+    done
+  done
+fi
+
 # On the run's page, which anyone can read without signing in, unlike the log: the pods, the last events, the end of
 # Lemonade's and the gateway's logs, and up to 3 pods that aren't Ready, within a step's 10 warnings.
 pods=$(kubectl get pods -A -o wide --request-timeout=30s 2>&1)
