@@ -6,7 +6,7 @@ Give each person on your team a coding agent of their own. [Coder](https://coder
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/coder-workspace.dark.svg">
-  <img alt="A person, in the browser or with coder ssh, reaches Coder, which starts the person's workspace pod in the agents namespace: Claude Code, non-root, with no Kubernetes token and its own user namespace. The pod takes the person's key from the Secret l8s-key-&lt;Coder user ID&gt; and the gateway's CA from the ConfigMap l8s-ca, and calls the gateway over HTTPS with the key, on /v1 and /mcp; the gateway sends each request to the engines of the key's tags. The internet, Lemonade's pods, and other pods are blocked." src="../assets/coder-workspace.light.svg" width="720">
+  <img alt="A person, in the browser or with coder ssh, reaches Coder, which starts the person's workspace pod in the agents namespace: Codex and Claude Code, non-root, with no Kubernetes token and its own user namespace. The pod takes the person's key from the Secret l8s-key-&lt;Coder user ID&gt; and the gateway's CA from the ConfigMap l8s-ca, and calls the gateway over HTTPS with the key, on /v1 and /mcp; the gateway sends each request to the engines of the key's tags. The internet, Lemonade's pods, and other pods are blocked." src="../assets/coder-workspace.light.svg" width="720">
 </picture>
 
 ## Run the demo

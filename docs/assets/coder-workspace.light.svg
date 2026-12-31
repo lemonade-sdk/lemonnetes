@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 356" width="840" height="356" role="img" aria-labelledby="t d">
   <title id="t">A person's Coder workspace</title>
-  <desc id="d">A person, in the browser or with coder ssh, reaches Coder, which starts the person's workspace pod in the agents namespace: Claude Code, non-root, with no Kubernetes token and its own user namespace. The pod takes the person's key from the Secret l8s-key-&lt;Coder user ID&gt; and the gateway's CA from the ConfigMap l8s-ca, and calls the gateway over HTTPS with the key, on /v1 and /mcp; the gateway sends each request to the engines of the key's tags. The internet, Lemonade's pods, and other pods are blocked.</desc>
+  <desc id="d">A person, in the browser or with coder ssh, reaches Coder, which starts the person's workspace pod in the agents namespace: Codex and Claude Code, non-root, with no Kubernetes token and its own user namespace. The pod takes the person's key from the Secret l8s-key-&lt;Coder user ID&gt; and the gateway's CA from the ConfigMap l8s-ca, and calls the gateway over HTTPS with the key, on /v1 and /mcp; the gateway sends each request to the engines of the key's tags. The internet, Lemonade's pods, and other pods are blocked.</desc>
   <defs>
     <marker id="m-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
     <marker id="m-key" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#1F2328" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
@@ -25,7 +25,7 @@
     <path d="M480 124 V144" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="4 4" marker-end="url(#m-arrow)"/>
     <rect x="352" y="148" width="256" height="100" rx="12" fill="#FFFFFF" stroke="#1F2328" stroke-width="2"/>
     <text x="364" y="169" font-size="14" font-weight="700">The person's workspace</text>
-    <text x="364" y="186" fill="#57606A">Claude Code, non-root</text>
+    <text x="364" y="186" fill="#57606A">Codex and Claude Code, non-root</text>
     <text x="364" y="203" fill="#57606A">no Kubernetes token</text>
     <text x="364" y="220" fill="#57606A">its own user namespace</text>
     <path d="M310 166 H322 Q328 166 328 172 V192 Q328 198 334 198 H348" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>

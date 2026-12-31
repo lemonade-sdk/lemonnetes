@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 420" width="840" height="420" role="img" aria-labelledby="t d">
   <title id="t">The demo's pieces</title>
-  <desc id="d">alice's browser opens Open WebUI and the Coder workspace with Claude Code; both call the gateway with alice's key, which has no tags, on /v1 and /mcp. The gateway sends chats to the qwen engine on each GPU host, the K3s server and host-2, and tool calls through agentgateway to the code runner, which runs each call in a sandbox with no network, and the docs fetcher, which reads only kubernetes.io, helm.sh, and docs.github.com. Prometheus reads the hosts and the gateway, and the Perses dashboard draws them.</desc>
+  <desc id="d">alice's browser opens Open WebUI and the Coder workspace with Codex; both call the gateway with alice's key, which has no tags, on /v1 and /mcp. The gateway sends chats to the qwen engine on each GPU host, the K3s server and host-2, and tool calls through agentgateway to the code runner, which runs each call in a sandbox with no network, and the docs fetcher, which reads only kubernetes.io, helm.sh, and docs.github.com. Prometheus reads the hosts and the gateway, and the Perses dashboard draws them.</desc>
   <defs>
     <marker id="m-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
     <marker id="m-key" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#E6EDF3" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
@@ -20,7 +20,7 @@
     <text x="202" y="90" fill="#A1ABB6">alice's chat</text>
     <rect x="190" y="150" width="164" height="84" rx="12" fill="#1D2430" stroke="#C9D1D9" stroke-width="2"/>
     <text x="202" y="171" font-size="14" font-weight="700">Coder workspace</text>
-    <text x="202" y="188" fill="#A1ABB6">Claude Code, in</text>
+    <text x="202" y="188" fill="#A1ABB6">Codex, in</text>
     <text x="202" y="205" fill="#A1ABB6">the workspace demo</text>
     <path d="M156 168 H170 Q174 168 174 164 V88 Q174 84 178 84 H186" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
     <path d="M156 168 H170 Q174 168 174 172 V188 Q174 192 178 192 H186" fill="none" stroke="#A1ABB6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#m-arrow)"/>
