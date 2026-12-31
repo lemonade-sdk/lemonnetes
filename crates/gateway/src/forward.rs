@@ -95,7 +95,9 @@ impl Gateway {
             let found = (checked.model.clone(), checked.tools, checked.content_type());
             (found.0, found.1, found.2, Some(checked), Vec::new(), Default::default())
         } else {
-            let checked = fields::check(route, &body)?;
+            // Moved in, so what was read is freed once its compact form is built.
+            let json = body;
+            let checked = fields::check(route, &json)?;
             let compact = checked.body_for("");
             (
                 checked.model.clone(),

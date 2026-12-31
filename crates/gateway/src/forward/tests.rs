@@ -852,3 +852,19 @@ async fn a_body_its_namespaces_lengthen_holds_the_budget_for_what_it_sends() {
     first.await.unwrap().unwrap().into_body().collect().await.unwrap();
     waiting.abort();
 }
+
+#[tokio::test]
+async fn the_body_read_is_freed_once_its_compact_form_is_built() {
+    let (world, engine) = World::alice();
+    let gateway = world.gateway(config());
+    let padding = " ".repeat(1 << 20);
+    let read = Bytes::from(format!(r#"{{"model": "Qwen3-0.6B",{padding}"messages": []}}"#));
+    let (call, sent) = through(&gateway, &engine, post(CHATS, KEY, read.clone())).await;
+    // While the request waits for its answer, only this test holds what the gateway read.
+    assert!(
+        read.is_unique(),
+        "the gateway still holds the body it read, past its budget"
+    );
+    sent.json(r#"{"model": "x", "choices": []}"#).await;
+    assert_eq!(call.await.unwrap().unwrap().status(), StatusCode::OK);
+}
