@@ -296,10 +296,13 @@ async fn a_request_under_an_agents_key_waits_behind_a_persons_that_came_later() 
 }
 
 #[tokio::test]
-async fn a_revoked_or_replaced_sessions_lease_ends_at_the_next_change_so_another_session_runs_at_once() {
-    for replaced in [false, true] {
+async fn a_revoked_replaced_or_uncleared_sessions_lease_ends_at_the_next_change_so_another_session_runs_at_once() {
+    for change in ["revoked", "replaced", "uncleared"] {
         let (mut world, engine) = World::alice();
-        let mut other = session(&objects(0).0, OTHER_KEY, "finance");
+        let mut bob = objects(0).0;
+        bob.metadata = meta("bob");
+        put(&mut world.users, bob.clone());
+        let mut other = session(&bob, OTHER_KEY, "finance");
         other.spec.class = Class::Agent;
         let mut agent = objects(0).1;
         agent.spec.class = Class::Agent;
@@ -314,16 +317,24 @@ async fn a_revoked_or_replaced_sessions_lease_ends_at_the_next_change_so_another
         ok(call, engine.take().await).await;
         let waits = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
         waits_at(&gateway, ENGINES[0]).await;
-        let changed = if replaced {
-            other.metadata.uid = Some("uid-recreated".to_owned());
-            watcher::Event::Apply(other)
+        if change == "uncleared" {
+            // bob's Session stands, but he's no longer cleared for its label.
+            bob.spec.clearance.clear();
+            let changed = watcher::Event::Apply(bob);
+            world.users.apply_watcher_event(&changed);
+            world.control.observe::<control::crd::User>(&Ok(changed));
         } else {
-            watcher::Event::Delete(other)
-        };
-        world.sessions.apply_watcher_event(&changed);
-        world.control.observe::<control::crd::Session>(&Ok(changed));
+            let changed = if change == "replaced" {
+                other.metadata.uid = Some("uid-recreated".to_owned());
+                watcher::Event::Apply(other)
+            } else {
+                watcher::Event::Delete(other)
+            };
+            world.sessions.apply_watcher_event(&changed);
+            world.control.observe::<control::crd::Session>(&Ok(changed));
+        }
         let sent = tokio::time::timeout(Duration::from_secs(5), engine.take()).await;
-        ok(waits, sent.unwrap_or_else(|_| panic!("replaced: {replaced}"))).await;
+        ok(waits, sent.unwrap_or_else(|_| panic!("{change}"))).await;
     }
 }
 

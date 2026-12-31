@@ -502,6 +502,19 @@ impl Control {
         })
     }
 
+    /// Whether `key`'s session may still open requests, as `check_key` and also with its `User` still
+    /// cleared for its label, and who holds it.
+    pub fn opens(&self, key: &KeyHash) -> Result<KeyHolder, ErrorReply> {
+        let holder = self.holder(key)?;
+        policy::within_clearance(&holder.label, &Label::new(&holder.user.spec.clearance))?;
+        Ok(KeyHolder {
+            user: holder.user.uid().unwrap_or_default(),
+            session: holder.session.uid().unwrap_or_default(),
+            label: holder.label,
+            class: holder.session.spec.class,
+        })
+    }
+
     /// Records that a request under `key` was refused with `code` before it opened, as for its
     /// body, its fields, or the gateway's budget, so the audit log names whose request it was.
     pub fn refused_before_open(&self, key: &KeyHash, trace_id: TraceId, code: &'static str) {
