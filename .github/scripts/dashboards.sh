@@ -110,7 +110,10 @@ while IFS=$'\t' read -r panel kind query; do
   found=
   # Every metric a query reads must be one Prometheus knows, so an empty answer can't hide a misspelled name.
   if ! [[ $query =~ node_drm_|node_hwmon_ ]]; then
-    { grep -oE '\b((kube|node|l8s|lemonade|container)_[A-Za-z0-9_]+|l8s:[A-Za-z0-9_:]+)' <<< "$query" || true; } | sort -u > "$RUNNER_TEMP/metrics.txt"
+    # kube_job_failed has no series until a Job fails, and Prometheus 3.17 keeps no metadata for a family without series
+    # where a scrape relabels metrics, as kube-state-metrics' does.
+    { grep -oE '\b((kube|node|l8s|lemonade|container)_[A-Za-z0-9_]+|l8s:[A-Za-z0-9_:]+)' <<< "$query" || true; } |
+      { grep -vx kube_job_failed || true; } | sort -u > "$RUNNER_TEMP/metrics.txt"
     while read -r metric; do
       known=false
       for _ in $(seq 60); do
