@@ -3223,7 +3223,8 @@ jobs:
           python3 .github/scripts/docs-blocks.py blocks docs/playbooks/run-the-demo.md "## What you'll see" "$RUNNER_TEMP/watch" --language bash --containing 'l8s watch' --count 1
           PATH=$PWD:$PATH bash -euo pipefail "$RUNNER_TEMP/watch/1.sh" > "$RUNNER_TEMP/watch.log" 2> "$RUNNER_TEMP/watch.err" &
           watch=$!
-          trap 'kill "$watch" 2>/dev/null || true' EXIT
+          # The block's l8s watch is the wrapper's child, so it ends with it.
+          trap 'pkill -P "$watch" 2>/dev/null; kill "$watch" 2>/dev/null || true' EXIT
           timeout 120 bash -c "until grep -q 'l8s: following the gateway' '$RUNNER_TEMP/watch.err'; do sleep 1; done" || { cat "$RUNNER_TEMP/watch.err"; exit 1; }
           curl -sf --retry 30 --retry-delay 2 --retry-all-errors -o /dev/null http://localhost:8080/health
           token=$(curl -sf -H 'Content-Type: application/json' -d '{"name": "Alice", "email": "alice@example.com", "password": "ci-password"}' \
