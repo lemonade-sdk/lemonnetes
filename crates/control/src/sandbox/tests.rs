@@ -229,3 +229,39 @@ fn a_claim_or_pod_being_deleted_holds_nothing() {
     stopping.metadata.deletion_timestamp = Some(deleting);
     assert!(!still_held(&session, Some(&stopping), Some(&held)));
 }
+
+#[test]
+fn a_pod_being_deleted_gets_no_key() {
+    let mut stopping = pod("pod-1", "sandbox-1");
+    stopping.metadata.deletion_timestamp = Some(k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
+        k8s_openapi::jiff::Timestamp::now(),
+    ));
+    let claims = [claim("alice-1", "sandbox-1", &[(USER, "alice")])];
+    assert!(matches!(
+        claimed(&stopping, &bound(), &claims, alice),
+        Err(Refused::Token(_))
+    ));
+}
+
+#[test]
+fn a_scan_reads_each_pod_and_claim_once_however_many_sessions_name_them() {
+    let session = |pod: &str, claim: &str| Session {
+        metadata: ObjectMeta {
+            annotations: Some(BTreeMap::from([
+                (POD.to_owned(), pod.to_owned()),
+                (POD_UID.to_owned(), "u".to_owned()),
+                (CLAIM.to_owned(), claim.to_owned()),
+            ])),
+            ..ObjectMeta::default()
+        },
+        spec: SessionSpec {
+            label: Vec::new(),
+            expiration_time: k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(k8s_openapi::jiff::Timestamp::now()),
+            class: Class::Agent,
+        },
+    };
+    let sessions = [session("p1", "c1"), session("p1", "c1"), session("p2", "c2")];
+    let (pods, claims) = named(&sessions);
+    assert_eq!(pods.into_iter().collect::<Vec<_>>(), ["p1", "p2"]);
+    assert_eq!(claims.into_iter().collect::<Vec<_>>(), ["c1", "c2"]);
+}

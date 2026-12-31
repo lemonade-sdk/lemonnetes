@@ -3,7 +3,7 @@
 //! key of the claim's `User`, label, and class. The key's `Session` names the pod and the claim,
 //! and lives only while the claim still names that pod's `Sandbox` as it did.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use k8s_openapi::api::authentication::v1::TokenReviewStatus;
 use k8s_openapi::api::core::v1::Pod;
@@ -88,16 +88,19 @@ pub fn admit(status: &TokenReviewStatus, account: &str) -> Result<Bound, Refused
     }
 }
 
-/// The `Sandbox` that controls `pod`, if `pod` is the one `bound` names.
+/// The `Sandbox` that controls `pod`, if `pod` is the one `bound` names and isn't being deleted: its token
+/// works through its grace period.
 fn sandbox_of(pod: &Pod, bound: &Bound) -> Option<String> {
-    (pod.uid().as_deref() == Some(bound.uid.as_str()) && pod.name_any() == bound.pod)
-        .then(|| {
-            pod.owner_references()
-                .iter()
-                .find(|o| o.kind == "Sandbox" && o.controller == Some(true))
-                .map(|o| o.name.clone())
-        })
-        .flatten()
+    (pod.uid().as_deref() == Some(bound.uid.as_str())
+        && pod.name_any() == bound.pod
+        && pod.metadata.deletion_timestamp.is_none())
+    .then(|| {
+        pod.owner_references()
+            .iter()
+            .find(|o| o.kind == "Sandbox" && o.controller == Some(true))
+            .map(|o| o.name.clone())
+    })
+    .flatten()
 }
 
 /// The claim's `status.sandbox.name`, the `Sandbox` it holds.
@@ -190,3 +193,17 @@ pub fn still_held(session: &Session, pod: Option<&Pod>, claim: Option<&DynamicOb
 
 #[cfg(test)]
 mod tests;
+
+/// The pods and claims that `sessions` issued to sandbox pods name, each once.
+pub fn named(sessions: &[Session]) -> (BTreeSet<String>, BTreeSet<String>) {
+    let held = sessions
+        .iter()
+        .map(ResourceExt::annotations)
+        .filter(|kept| kept.contains_key(POD_UID));
+    let (mut pods, mut claims) = (BTreeSet::new(), BTreeSet::new());
+    for kept in held {
+        pods.extend(kept.get(POD).cloned());
+        claims.extend(kept.get(CLAIM).cloned());
+    }
+    (pods, claims)
+}

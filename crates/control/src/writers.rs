@@ -2,6 +2,7 @@
 //! `Controller`s; agentgateway's configuration; the sweep of ended sessions; and the Lemonade
 //! pods' tender.
 
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::pin::pin;
 use std::sync::Arc;
@@ -195,15 +196,16 @@ impl Control {
     /// The sessions issued to warm sandbox pods whose pod or claim no longer holds them as it did,
     /// by name and UID; one the API server doesn't answer for stays until a sweep it does.
     async fn unheld(&self) -> Vec<(String, Option<String>)> {
-        let held: Vec<_> = self
+        let sessions: Vec<Session> = self
             .inner
             .stores
             .sessions
             .state()
             .into_iter()
             .filter(|s| s.meta().deletion_timestamp.is_none() && s.annotations().contains_key(sandbox::POD_UID))
+            .map(|s| (*s).clone())
             .collect();
-        if held.is_empty() {
+        if sessions.is_empty() {
             return Vec::new();
         }
         let client = self.inner.sessions.clone().into_client();
@@ -214,17 +216,30 @@ impl Control {
             "SandboxClaim",
         ));
         let claims: Api<DynamicObject> = Api::namespaced_with(client, &self.inner.namespace, &resource);
+        let (pod_names, claim_names) = sandbox::named(&sessions);
+        // Each pod and claim read once, all at once; one the API server doesn't answer for leaves its sessions be.
+        let read_pods = future::join_all(pod_names.iter().map(|name| pods.get_opt(name))).await;
+        let read_claims = future::join_all(claim_names.iter().map(|name| claims.get_opt(name))).await;
+        let found_pods: BTreeMap<&String, Option<Pod>> = pod_names
+            .iter()
+            .zip(read_pods)
+            .filter_map(|(n, r)| r.ok().map(|p| (n, p)))
+            .collect();
+        let found_claims: BTreeMap<&String, Option<DynamicObject>> = claim_names
+            .iter()
+            .zip(read_claims)
+            .filter_map(|(n, r)| r.ok().map(|c| (n, c)))
+            .collect();
         let mut unheld = Vec::new();
-        for session in held {
+        for session in &sessions {
             let kept = session.annotations();
-            let name = |key: &str| kept.get(key).cloned().unwrap_or_default();
-            let (Ok(pod), Ok(claim)) = (
-                pods.get_opt(&name(sandbox::POD)).await,
-                claims.get_opt(&name(sandbox::CLAIM)).await,
+            let (Some(pod), Some(claim)) = (
+                kept.get(sandbox::POD).and_then(|n| found_pods.get(n)),
+                kept.get(sandbox::CLAIM).and_then(|n| found_claims.get(n)),
             ) else {
                 continue;
             };
-            if !sandbox::still_held(&session, pod.as_ref(), claim.as_ref()) {
+            if !sandbox::still_held(session, pod.as_ref(), claim.as_ref()) {
                 unheld.push((session.name_any(), session.uid()));
             }
         }
