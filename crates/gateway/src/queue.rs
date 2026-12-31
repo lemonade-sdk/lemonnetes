@@ -135,6 +135,11 @@ struct State {
     /// By turn number.
     waiters: BTreeMap<u64, Waiter>,
     next: u64,
+    /// When the last grant pass ran, so requests that wake at once take one between them.
+    granted_at: Instant,
+    /// The grant passes so far.
+    #[cfg(test)]
+    passes: u64,
 }
 
 impl State {
@@ -275,6 +280,11 @@ impl State {
     /// each `aging` waited, then, among those that haven't waited one, the smallest first, then by
     /// turn. One pass is enough, since a grant only takes slots and leases.
     fn grant(&mut self, queue: &Queue, now: Instant) {
+        #[cfg(test)]
+        {
+            self.passes += 1;
+        }
+        self.granted_at = now;
         self.expire(now);
         let aging = self.limits.aging.as_millis().max(1);
         let mut order: Vec<(u32, usize, u64)> = self
@@ -362,6 +372,9 @@ impl Queue {
             suspects: HashMap::new(),
             waiters: BTreeMap::new(),
             next: 0,
+            granted_at: Instant::now(),
+            #[cfg(test)]
+            passes: 0,
         })))
     }
 
@@ -608,7 +621,10 @@ impl Ticket {
             if let Ok(granted) = tokio::time::timeout_at(wake, &mut self.granted).await {
                 return granted.ok();
             }
-            self.queue.0.lock().grant(&self.queue, Instant::now());
+            let mut state = self.queue.0.lock();
+            if state.granted_at < wake {
+                state.grant(&self.queue, Instant::now());
+            }
         }
     }
 

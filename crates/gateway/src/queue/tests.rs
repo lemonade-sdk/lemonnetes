@@ -774,3 +774,23 @@ async fn a_persons_request_from_a_leased_session_takes_another_engine_while_its_
     let mut person = queue.join(&claim, on(&["a", "b"]), None, false, None).unwrap();
     assert_eq!(person.try_slot().expect("b is idle").engine(), "b");
 }
+
+#[tokio::test(start_paused = true)]
+async fn requests_that_wake_at_once_as_a_lease_ends_take_one_pass_of_the_queue() {
+    let queue = leased(LEASE);
+    drop(agent(&queue, "alice", &["a"]).try_slot().unwrap());
+    let mut waiting: Vec<Ticket> = (0..8).map(|i| agent(&queue, &format!("agent-{i}"), &["a"])).collect();
+    let woken: Vec<_> = waiting
+        .iter_mut()
+        .map(|ticket| tokio::time::timeout(LEASE / 2 * 3, ticket.slot()))
+        .collect();
+    let before = queue.0.lock().passes;
+    let granted = futures::future::join_all(woken).await;
+    assert_eq!(
+        granted.iter().filter(|g| matches!(g, Ok(Some(_)))).count(),
+        1,
+        "one slot"
+    );
+    let passes = queue.0.lock().passes - before;
+    assert!(passes <= 3, "{passes} passes as the lease ended");
+}
