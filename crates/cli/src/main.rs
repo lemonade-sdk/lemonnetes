@@ -854,7 +854,7 @@ impl ModelsCommand {
                 settings.client(false).await?;
                 let (plan, note) = models::add_plan(settings, &names, &label)?;
                 if let Some(note) = note {
-                    eprintln!("l8s: {note}");
+                    console::brief(&format!("l8s: {}", note.short), &format!("l8s: {}", note.full));
                 }
                 if dry_run {
                     out!("{plan}");

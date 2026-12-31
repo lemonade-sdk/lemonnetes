@@ -398,6 +398,15 @@ pub fn log_to(log: Option<Log>, verbose: bool) {
     console.verbose = verbose;
 }
 
+/// Prints `short` on the terminal, or `full` with `--verbose`, and writes `full` to the log.
+pub fn brief(short: &str, full: &str) {
+    let mut console = lock(&CONSOLE);
+    if let Some(log) = console.log() {
+        log.line(full);
+    }
+    eprintln!("{}", if console.verbose { full } else { short });
+}
+
 /// A handle on the log, for a command's output while a stage line shows.
 pub fn log_handle() -> Option<File> {
     let mut console = lock(&CONSOLE);
