@@ -312,11 +312,15 @@ pub fn kernel_record(before: Option<&str>) -> Option<Step> {
     ))
 }
 
-/// Refuses a host where `kernel.yama.ptrace_scope` is 0, where Lemonade's pod won't start.
-pub fn check_ptrace_scope() -> Result<(), String> {
-    let scope = fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").unwrap_or_default();
+/// This host's `kernel.yama.ptrace_scope`, empty without Yama.
+pub fn ptrace_scope() -> String {
+    fs::read_to_string("/proc/sys/kernel/yama/ptrace_scope").unwrap_or_default()
+}
+
+/// Refuses a host whose `kernel.yama.ptrace_scope` is 0, where Lemonade's pod won't start.
+pub fn check_ptrace_scope(scope: &str) -> Result<(), String> {
     if scope.trim() == "0" {
-        return Err("kernel.yama.ptrace_scope is 0, so an engine could read another engine's memory, and Lemonade's pod won't start: set it to 1 with sudo sysctl kernel.yama.ptrace_scope=1, and in /etc/sysctl.d to keep it".to_owned());
+        return Err("kernel.yama.ptrace_scope is 0, so an engine could read another engine's memory, and Lemonade's pod won't start: set it to 1 with sudo sysctl kernel.yama.ptrace_scope=1, and keep it with: echo kernel.yama.ptrace_scope=1 | sudo tee /etc/sysctl.d/90-l8s-ptrace.conf".to_owned());
     }
     Ok(())
 }

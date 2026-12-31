@@ -1,6 +1,6 @@
 # AutoGen Studio
 
-[AutoGen Studio](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/autogen-studio) is Microsoft's no-code studio for teams of AutoGen agents, version 0.4.2.2. You build a team from agents, models, tools, and stop rules in the browser, give it a task, and watch the agents work. AMD adds a gallery of ready teams. Checked with its chart 0.5.9, from the commit [Run AMD's solution blueprints](README.md) names.
+[AutoGen Studio](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/autogen-studio) is Microsoft's no-code studio for teams of AutoGen agents, version 0.4.2.2. You build a team from agents, models, tools, and stop rules in the browser, give it a task, and watch the agents work. AMD adds a gallery of ready teams. Checked with its chart 0.5.9.
 
 ## What it needs
 

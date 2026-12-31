@@ -1,6 +1,6 @@
 # PDF to podcast
 
-[PDF to podcast](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/pdf-to-podcast) turns a PDF into a podcast: two hosts talk through the document, or one host reads a summary. You upload a PDF and pick the voices and a length, and the page shows the transcript and plays the MP3. Checked with its chart 0.3.0 and images 0.3.0, from the commit [Run AMD's solution blueprints](README.md) names.
+[PDF to podcast](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/pdf-to-podcast) turns a PDF into a podcast: two hosts talk through the document, or one host reads a summary. You upload a PDF and pick the voices and a length, and the page shows the transcript and plays the MP3. Checked with its chart 0.3.0 and images 0.3.0.
 
 ## What it needs
 

@@ -1,6 +1,6 @@
 # Run it on other distributions and Windows
 
-Run the chart on another Kubernetes, on Windows, as a namespace admin, or from a GitOps tool. You need Kubernetes 1.36 to 1.37 with a default storage class; CI tests [these](../../.github/CONTRIBUTING.md#the-end-to-end-tests-on-the-cpu) on the CPU.
+Run the chart on another Kubernetes, on Windows, as a namespace admin, or from a GitOps tool. You need Kubernetes 1.36 or later, with a default storage class; CI tests 1.36 and 1.37 on [these](../../.github/CONTRIBUTING.md#the-end-to-end-tests-on-the-cpu), on the CPU.
 
 - **A GPU** needs its vendor's device plugin. Without `--cpu`, `l8s install --no-k3s` installs AMD's, unless a DaemonSet already runs it or a node already offers `amd.com/gpu`.
 - **Keeping other pods out** needs a network plugin that enforces NetworkPolicy. With Cilium, set `policyCIDRMatchMode` to `nodes`, so the gateway may reach the API server.
@@ -15,7 +15,7 @@ The gateway's Service is a LoadBalancer, which stays Pending unless the cluster 
 
 ## Windows
 
-On Windows, Lemonnetes runs on the CPU in Rancher Desktop, as the [Quickstart](quickstart.md#on-windows) installs it, with kubectl's and Helm's kubeconfig.
+On Windows, Lemonnetes runs on the CPU in Rancher Desktop, as the [Quickstart](quickstart.md#on-windows) installs it, where Rancher Desktop's kubectl and Helm need no setup.
 
 l8s keeps its settings, such as the namespace and release, `lemonade` by default, in `%LOCALAPPDATA%\l8s\config.json`; flags and `L8S_` variables override them. It keeps a chart or version only when you give one, with `--chart` or `L8S_CHART`, and `--version` or `L8S_CHART_VERSION`; otherwise `l8s install` and `l8s models` use the chart of the CLI's own release.
 

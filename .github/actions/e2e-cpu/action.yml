@@ -431,7 +431,7 @@ runs:
           url=https://localhost:13308
         fi
         export GATEWAY_CA=$L8S_CA
-        curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/readyz" ||
+        curl -sSf --ssl-revoke-best-effort --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/readyz" ||
           { echo "the gateway didn't become ready at $url"; exit 1; }
         # Control deletes an expired session once it sees it, after every session made before it: then the tests' keys are all known.
         kubectl -n lemonade wait --for=delete "session/$expired" --timeout=2m
@@ -442,7 +442,7 @@ runs:
         timeout 60 bash -c 'until grep -q "following the gateway" "$1"; do sleep 1; done' _ "$RUNNER_TEMP/watch.err" ||
           { echo "l8s watch didn't start:"; cat "$RUNNER_TEMP/watch.err"; exit 1; }
         for key in "$KEY_FINANCE" "$KEY_LEGAL"; do
-          printf 'Authorization: Bearer %s\n' "$key" | curl -s --cacert "$GATEWAY_CA" -H @- -H 'Content-Type: application/json' -o /dev/null \
+          printf 'Authorization: Bearer %s\n' "$key" | curl -s --ssl-revoke-best-effort --cacert "$GATEWAY_CA" -H @- -H 'Content-Type: application/json' -o /dev/null \
             -d '{"model": "Qwen3-0.6B", "messages": [{"role": "user", "content": "Say hi."}], "max_tokens": 8}' "$url/v1/chat/completions"
         done
         timeout 60 bash -c 'until grep -q "  alice  finance  interactive  Qwen3-0.6B -> .*  completed in " "$1" &&
@@ -544,7 +544,7 @@ runs:
           url=https://localhost:13308
         fi
         export GATEWAY_CA=$L8S_CA
-        curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/readyz" ||
+        curl -sSf --ssl-revoke-best-effort --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/readyz" ||
           { echo "the gateway didn't become ready at $url"; exit 1; }
         # One shard's tests, by their marker; pytest fails a shard whose marker selects none.
         case $SUITES in

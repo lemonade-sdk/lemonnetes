@@ -1,6 +1,6 @@
 # Quickstart
 
-This walk-through takes one computer from nothing to a private AI service that two people, alice and bob, share. Each step shows what you should see, so you know it worked. Type the commands in a **terminal**, the window where you type commands: bash on Linux, which Ubuntu opens with Ctrl+Alt+T, or PowerShell on Windows, from the Start menu. Where a block has no PowerShell twin, the same command works in both.
+This walk-through takes one computer from nothing to a private AI service that two people, alice and bob, share. Each step shows what you should see, so you know it worked. Type the commands in a **terminal**: bash on Linux, which Ubuntu opens with Ctrl+Alt+T, or PowerShell on Windows, from the Start menu. Where a block has no PowerShell twin, the same command works in both.
 
 A few words you'll meet: a **GPU**, the graphics chip, runs models fast, and without one they run more slowly on the **CPU**. **Kubernetes** starts programs, restarts them when they stop, and spreads them across computers; **K3s** is a small Kubernetes, and **Helm** installs software into it. `curl` downloads files, and `sudo` runs a command as the computer's administrator, asking for your password. If a step doesn't match what you see, or a word is new, ask in the [Lemonnetes channel on Lemonade's Discord](https://discord.gg/Gw8EJc8fXw).
 
@@ -10,7 +10,7 @@ Pick the computer that becomes the host, which runs Lemonade. `l8s`, the Lemonne
 
 ### On Linux
 
-You need Linux on x86-64, or on Arm with `--cpu`, with `sudo`, `curl`, and WireGuard in the kernel, as in Linux 5.6 and later ([requirements](lemonade-on-kubernetes.md#requirements)).
+You need Linux on x86-64, or on Arm with `--cpu`, with `sudo`, `curl`, and Linux 5.6 or later ([requirements](lemonade-on-kubernetes.md#requirements)).
 
 Put the CLI on your PATH, and install K3s, AMD's GPU device plugin, and Lemonnetes. Without an AMD GPU, add `--cpu`:
 
@@ -25,7 +25,7 @@ Like any Kubernetes node, the computer then reboots about 10 s after a kernel pa
 
 ### On Windows
 
-You need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/). Engines run on the CPU. Rancher Desktop's Kubernetes runs in WSL, which gets half the computer's memory, and the install asks it for 6,704 MiB. So with 16 GB, first give WSL 10 GB: put `memory=10GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, and run `wsl --shutdown`. With too little, `l8s install` says so while it waits. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
+You need an x64 computer with 16 GB of memory, and [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/); then open a new PowerShell, which finds its `rdctl`. Engines run on the CPU. Rancher Desktop's Kubernetes runs in WSL, which gets half the computer's memory, and the install asks it for 6,704 MiB. So with 16 GB, first give WSL 10 GB: put `memory=10GB` under `[wsl2]` in `%UserProfile%\.wslconfig`, and run `wsl --shutdown`. With too little, `l8s install` says so while it waits. The CLI goes on your PATH with no admin rights, and `l8s install` starts its Kubernetes:
 
 ```powershell
 $bin = "$env:LOCALAPPDATA\Programs\l8s"
@@ -78,7 +78,7 @@ lemonade-qwen3-4b-instruct-2507-gguf-ccfe24-c3c39a68  l8s-gs-control-plane  Qwen
 Gateway certificate: expires 2029-03-14; renew from 2029-02-12
 ```
 
-Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. The last table lists each **engine**, a model ready to answer: here Qwen3-4B-Instruct-2507-GGUF, for the `public` tags. LOADED turns `yes` shortly after READY, once the model is in memory. `l8s status` exits 1 until everything is ready, and says why not, or 2 if it can't reach the cluster. A script can wait on every engine with `kubectl -n lemonade wait --for=condition=Ready modeldeployments --all`, which fails at once until the install has made one.
+Your host's name differs, and with a GPU, DEVICES and GPU MEMORY USED name it. The last table lists each **engine**, a model ready to answer: here Qwen3-4B-Instruct-2507-GGUF, for the `public` tags. LOADED turns `yes` shortly after READY, once the model is in memory. If a part isn't ready, WHY NOT says why.
 
 ## 2. Say hello
 
@@ -126,7 +126,7 @@ Add Qwen3-0.6B-GGUF, a small, fast model. Lemonade keeps serving while it downlo
 l8s models add Qwen3-0.6B-GGUF
 ```
 
-`l8s models list` names the models your install declares, then lists those it serves, and each one's engines, with their hosts and whether they're ready:
+`l8s models list` names the models your install declares, then those it serves, then their engines. It begins:
 
 ```text
 Declared: Qwen3-4B-Instruct-2507-GGUF, Qwen3-0.6B-GGUF
@@ -178,7 +178,7 @@ l8s key create --user bob --label legal
 l8s chat --user bob --list
 ```
 
-The list is empty, since no engine serves `legal` yet.
+It says the key reaches no model yet, since no engine serves `legal`.
 
 Give `legal` an engine. In a text editor, save this as `engines.yaml`, in the folder your terminal is in. Its two engines replace the default ones: Qwen3-4B-Instruct-2507-GGUF for `public`, and Qwen3-0.6B-GGUF for `legal`. `ctxSize` is how many tokens, pieces of words, one request may hold. On the CPU, an engine without one gets 4,096, so agents such as Claude Code need an engine declared with 16,384 or more ([Size engines](models.md#size-engines)):
 
@@ -234,16 +234,16 @@ It prints `Removed User bob, and closed all of bob's keys.`, and deletes bob's s
 
 ## Good to know
 
-- **Reboots and updates:** K3s and Lemonnetes start again with the computer, but a port-forward doesn't. To update, put a newer release's `l8s` on your PATH, and run `l8s install` again: a newer CLI installs its own release's chart.
-- **From other computers:** apps must use an address the gateway's certificate names, such as the host's own, or a Tailscale name you add to `tls.dnsNames` ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key)).
+- **Reboots and updates:** on Linux, Lemonnetes starts again with the computer; on Windows, once Rancher Desktop starts. A port-forward doesn't. To update, follow the [upgrade playbook](upgrade.md).
+- **From other computers:** apps must use an address the gateway's certificate names, such as the host's own, or a name you add to `tls.dnsNames` ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key)).
 - **Open WebUI's volume** holds its accounts and chats, so back it up. Models download again.
-- **Coming from Lemonade:** [How it compares with Lemonade on its own](lemonade-on-kubernetes.md#how-it-compares-with-lemonade-on-its-own). **From Kubernetes:** [Run it on other distributions](other-distributions.md), and [design.md](../design.md).
+- **Coming from Lemonade:** [How it compares](../compare.md). **From Kubernetes:** [Run it on other distributions](other-distributions.md), and [design.md](../design.md).
 
 ## Where next
 
 - [Serve models](models.md): what fits on your GPU, and the Lemonade features that work.
 - [Connect apps](connect-apps.md): your own apps, Continue, and n8n.
-- [Host agents with Coder](agents-with-coder.md): Claude Code in a browser workspace.
+- [Host agents with Coder](agents-with-coder.md): Codex and Claude Code in a browser workspace.
 - [Run it on several hosts](several-hosts.md): more computers behind the same URL.
 - [Troubleshooting and questions](troubleshooting.md).
 - [Uninstall](lemonade-on-kubernetes.md#uninstall), and remove Open WebUI as [its section](connect-apps.md#open-webui) ends by saying.

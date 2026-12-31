@@ -142,7 +142,7 @@ Each alert fires when:
 - **`L8sLemonadeUnreachable`:** the gateway hasn't reached an engine Service's Lemonade for 5 minutes, longer than a download's restart.
 - **`L8sGatewayBusy`:** the gateway has refused requests as `gateway_busy` in every 5 minutes for 10 minutes: its 128 MiB body budget stays full, from slow bodies or queues behind full engines. See **Request bodies held**.
 - **`L8sGatewayDown`:** the release's gateway hasn't answered Prometheus for 5 minutes, so no request reaches an engine, and the other alerts, which read the gateway's metrics, can't fire.
-- **`L8sRequestsFailing`:** more than 5% of requests, at more than one every 20 seconds, have been answered with a 5xx for 10 minutes, a 503 refusal such as `not_ready` included. **Requests by tags and outcome** and [Troubleshooting](troubleshooting.md#errors-from-the-gateway) name the codes.
+- **`L8sRequestsFailing`:** more than 5% of requests, at more than one every 20 seconds, have been answered with a 5xx for 10 minutes, a 503 refusal such as `not_ready` included. **Requests by outcome** and [Troubleshooting](troubleshooting.md#errors-from-the-gateway) name the codes.
 
 ### What the metrics name
 

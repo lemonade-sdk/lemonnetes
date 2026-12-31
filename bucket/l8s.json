@@ -1,0 +1,17 @@
+{
+    "version": "0.1.0-alpha.1",
+    "description": "The CLI that installs Lemonnetes, and manages its people, keys, and models.",
+    "homepage": "https://github.com/lemonade-sdk/lemonnetes",
+    "license": "Apache-2.0",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-windows-amd64.exe#/l8s.exe",
+            "hash": "0a187623452d5c50b97ae803eb4df61074be26fa6984b25b5dffcece6a680d22"
+        },
+        "arm64": {
+            "url": "https://github.com/lemonade-sdk/lemonnetes/releases/download/v0.1.0-alpha.1/l8s-windows-arm64.exe#/l8s.exe",
+            "hash": "a91790c20ca72efb655bf46c9a3ac406e5fbcb1e2ce82e0872d110b054a298de"
+        }
+    },
+    "bin": "l8s.exe"
+}

@@ -1,6 +1,6 @@
 # Agentic translation
 
-[Agentic translation](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/agentic-translation) translates text with three agents that check each other, for anyone who translates documents. You enter a text, its language, the language to translate into, and optional instructions; an action agent translates, a critique agent reviews it, and in the second round a judge says whether it's good enough. Checked with its chart 0.8.10, from the commit [Run AMD's solution blueprints](README.md) names.
+[Agentic translation](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/agentic-translation) translates text with three agents that check each other, for anyone who translates documents. You enter a text, its language, the language to translate into, and optional instructions; an action agent translates, a critique agent reviews it, and in the second round a judge says whether it's good enough. Checked with its chart 0.8.10.
 
 ## What it needs
 

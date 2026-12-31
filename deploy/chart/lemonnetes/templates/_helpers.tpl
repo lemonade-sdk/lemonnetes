@@ -1058,13 +1058,16 @@ most the batch. Where both spellings of a flag are set, the larger counts. */}}
 {{- min $batch $ubatch }}
 {{- end }}
 
-{{- /* Refuses, in llama-server flags (index . 0) that (index . 1) sets, those that share one KV cache
-across an engine's slots or save the slots to disk. */}}
+{{- /* Refuses, in llama-server flags (index . 0) that (index . 1) sets, those that share one KV cache, reuse
+earlier prompts' chunks, or save the slots to disk. */}}
 {{- define "l8s.refuseSharedCache" -}}
 {{- range $flag := list "-kvu" "--kv-unified" "--kv-unified-per-slot" "--slot-save-path" }}
 {{- if hasKey (index $ 0) $flag }}
 {{- fail (printf "%s sets llama-server's %s, which shares one KV cache across its slots or saves them to disk, against the chart's cache rules (design.md, The prompt cache, shared within a label)" (index $ 1) $flag) }}
 {{- end }}
+{{- end }}
+{{- if hasKey (index $ 0) "--cache-reuse" }}
+{{- fail (printf "%s sets llama-server's --cache-reuse, which reuses cached chunks of earlier prompts beyond their shared prefix, against the chart's cache rules (design.md, The prompt cache, shared within a label)" (index $ 1)) }}
 {{- end }}
 {{- end }}
 

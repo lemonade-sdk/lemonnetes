@@ -12,7 +12,7 @@ Add more computers to one Lemonnetes, behind the same gateway and URL. You need 
 
 ## Before you start
 
-- **Hosts:** Linux with IPv4, on the server's architecture, each with `curl`, the CLI, as in the [Quickstart](quickstart.md#on-linux), and WireGuard in its kernel (Linux 5.6 and later). The K3s server also needs Helm. CI runs x86-64 hosts on K3s v1.37.4; Arm hosts are untested.
+- **Hosts:** Linux with IPv4, on the server's architecture, each with `curl`, the CLI, from the [Quickstart's](quickstart.md#on-linux) first three lines, without `l8s install`, and WireGuard in its kernel (Linux 5.6 and later). The K3s server also needs Helm. CI runs x86-64 hosts on K3s v1.37.4; Arm hosts are untested.
 - **Ports:** open TCP 6443 (the API server, and the embedded registry on every host), 5001 (the embedded registry), 10250 (the kubelet), and 30050 (zot), and UDP 51820 (WireGuard, which encrypts what crosses the LAN, prompts included). With ufw on, also let in the pods' and Services' networks, 198.18.0.0/16 and 198.19.0.0/17 ([K3s's requirements](https://docs.k3s.io/installation/requirements)). `l8s join` lets in those networks, and every port but 30050, from the LAN it shares with the server.
 
 - **Clocks that agree,** through NTP or a time server on one host, such as chrony with `local stratum 10`. Point the others' timesyncd at it with `printf '[Time]\nNTP=server\n' | sudo install -D -m 0644 /dev/stdin /etc/systemd/timesyncd.conf.d/ntp.conf` and `sudo systemctl restart systemd-timesyncd`. The join token lasts 30 minutes, and logs compare times across hosts.
@@ -377,7 +377,7 @@ Upgrade with `l8s` or the Helm CLI, since the chart reads hosts, passwords, and 
 helm show crds oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 | kubectl apply --server-side --force-conflicts --field-manager=helm -f -
 ```
 
-**Then upgrade.** The chart refuses two upgrades whose Jobs would run before their passwords exist: one that builds for ROCm from a release before the ROCm build Jobs' own registry password, and one with hosts from a release that gave `registry.existingSecret`. Uninstall such a release with `helm -n lemonade uninstall lemonade`, which keeps the custom resource definitions and both volumes, then install as above.
+**Then upgrade.** The chart refuses two upgrades whose Jobs would run before their passwords exist: one that builds for ROCm from a release before the ROCm build Jobs' own registry password, and one with hosts from a release before the download Job's own registry password. Uninstall such a release with `helm -n lemonade uninstall lemonade`, which keeps the custom resource definitions and both volumes, then install as above.
 
 It also refuses a release whose registry is on port 30500, the chart's default before 30050, until its values keep the hosts' port. Add this to the values file you upgrade with, through `l8s install --values` or Helm's `-f`:
 

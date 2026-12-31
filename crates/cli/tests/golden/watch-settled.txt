@@ -3,14 +3,14 @@
 │ Qwen3-0.6B       @l8s-watch-control-plane finance ○○○○ 16 tok/s, first token 0.3s                          │
 └────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ┌ Requests ──────────────────────────────────────────────────────────────────────────────────────────────────┐
-│ 03:47:20 alice ──finance──▶ [gateway] ━━━━━━▶ Qwen3-0.6B @l8s-watch-control-plane ✓ 0.1s                   │
-│ 03:47:20 alice ──finance──▶ [gateway] ━━━━━━▶ Qwen3-0.6B @l8s-watch-control-plane ✓ 0.3s                   │
-│ 03:47:20 alice ──finance──▶ [gateway] ━━━━━━▶ Qwen3-0.6B @l8s-watch-control-plane ✓ 0.4s                   │
-│ 03:47:20 alice ──finance──▶ [gateway] ━━━━━━▶ Qwen3-0.6B @l8s-watch-control-plane ✓ 0.4s                   │
-│ 03:47:21 bob   ──legal────▶ [gateway] ✗ no engine at the key's tags                                        │
-│ 03:47:21 alice ──public───▶ [gateway] ✗ no engine at the key's tags                                        │
-│ 03:47:21 alice ──finance──▶ [gateway] ━━━━━━▶ Qwen3-0.6B @l8s-watch-control-plane ✗ failed after 1.4s      │
-│ 03:47:23 alice ──finance──▶ [gateway] ━━━━━━▶ Qwen3-0.6B @l8s-watch-control-plane ✓ 0.1s                   │
+│ 03:47:20 alice       ──finance──▶ [gateway] ━━━━━━▶ Qwen3-0.6B @l8s-watch-control-plane ✓ 0.1s             │
+│ 03:47:20 alice       ──finance──▶ [gateway] ━━━━━━▶ Qwen3-0.6B @l8s-watch-control-plane ✓ 0.3s             │
+│ 03:47:20 alice       ──finance──▶ [gateway] ━━━━━━▶ Qwen3-0.6B @l8s-watch-control-plane ✓ 0.4s             │
+│ 03:47:20 alice       ──finance──▶ [gateway] ━━━━━━▶ Qwen3-0.6B @l8s-watch-control-plane ✓ 0.4s             │
+│ 03:47:21 bob         ──legal────▶ [gateway] ✗ no engine at the key's tags                                  │
+│ 03:47:21 alice       ──public───▶ [gateway] ✗ no engine at the key's tags                                  │
+│ 03:47:21 alice       ──finance──▶ [gateway] ━━━━━━▶ Qwen3-0.6B @l8s-watch-control-plane ✗ failed after 1.4s│
+│ 03:47:23 alice agent ──finance──▶ [gateway] ━━━━━━▶ Qwen3-0.6B @l8s-watch-control-plane ✓ 0.1s             │
 │                                                                                                            │
 │                                                                                                            │
 │                                                                                                            │

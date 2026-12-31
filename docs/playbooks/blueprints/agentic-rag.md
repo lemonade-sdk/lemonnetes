@@ -1,6 +1,6 @@
 # Agentic RAG
 
-[Agentic RAG](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/agentic-rag) answers questions from documents you give it, with citations. You upload PDFs or text files into a collection and ask a question; an agent searches the collection as often as it needs, and answers from the passages it found. Checked with its chart 0.7.1, from the commit `bb233d0cc997c3da39fd8f5d1263103f2140c466`.
+[Agentic RAG](https://github.com/amd-enterprise-ai/solution-blueprints/tree/bb233d0cc997c3da39fd8f5d1263103f2140c466/solution-blueprints/agentic-rag) answers questions from documents you give it, with citations. You upload PDFs or text files into a collection and ask a question; an agent searches the collection as often as it needs, and answers from the passages it found. Checked with its chart 0.7.1.
 
 ## What it needs
 
@@ -62,7 +62,7 @@ $answer.answer
 $answer.citations.Count
 ```
 
-**What you should see:** on kind on the CPU, with engines of Qwen3-4B-Instruct-2507 (a `ctxSize` of 16,384) and Qwen3-Embedding-0.6B (8,192) for keys with no tags, the steps took 90 seconds, from the chart's download to the answer. The answer read "The on-call nurse at the Lemon Grove clinic on Tuesdays is alice, at extension 4417.", citing `roster.txt`'s one chunk.
+**What you should see:** on kind on the CPU, with engines of Qwen3-4B-Instruct-2507-GGUF (a `ctxSize` of 16,384) and Qwen3-Embedding-0.6B-GGUF (8,192) for keys with no tags, the steps took 90 seconds, from the chart's download to the answer. The answer read "The on-call nurse at the Lemon Grove clinic on Tuesdays is alice, at extension 4417.", citing `roster.txt`'s one chunk.
 
 ## How it's wired
 

@@ -377,6 +377,7 @@ impl App {
         let widest = |of: &dyn Fn(&Row) -> String| shown.iter().map(|row| of(row).chars().count()).max().unwrap_or(0);
         let widths = (
             widest(&|row| row.person(&self.snapshot.people)),
+            widest(&|row| row.class.clone().filter(|c| c != "interactive").unwrap_or_default()),
             widest(&|row| wire_label(row)),
         );
         shown
@@ -385,10 +386,17 @@ impl App {
             .collect()
     }
 
-    /// A request's line: who sent it, with which tags, through the gateway to which engine, and
-    /// how it ended, or where it is; its person and its wire's label padded to `widths`, and in
-    /// a compact line, its route only by its model, shortened to leave how it ended in `width`.
-    fn request_line(&self, row: &Row, (person, label): (usize, usize), width: usize, compact: bool) -> Line<'static> {
+    /// A request's line: who sent it, at which class if not a person's own, with which tags, through the gateway to which
+    /// engine, and how it ended, or where it is; its person, class, and wire's label padded to
+    /// `widths`; its route, in a compact line only by its model, shortened to leave how it ended in
+    /// `width`.
+    fn request_line(
+        &self,
+        row: &Row,
+        (person, class, label): (usize, usize, usize),
+        width: usize,
+        compact: bool,
+    ) -> Line<'static> {
         let at = row
             .opened
             .or(row.ended.as_ref().map(|(at, _)| *at))
@@ -399,6 +407,10 @@ impl App {
             Span::from(format!(" {at} ")),
             Span::from(format!("{:<person$}", row.person(&self.snapshot.people))).bold(),
         ];
+        if class > 0 {
+            let shown = row.class.as_deref().filter(|c| *c != "interactive").unwrap_or_default();
+            spans.push(Span::from(format!(" {shown:<class$}")).magenta().bold());
+        }
         if compact {
             spans.push(Span::from(format!(" {:<label$} ", wire_label(row))).cyan().bold());
         } else {
@@ -410,25 +422,25 @@ impl App {
             spans.push(Span::from(through));
         }
         let route = match (&row.asked, &row.engine) {
-            (Asked::Model(model), Some(engine)) if compact => {
-                let route = format!(" {}", model.as_deref().unwrap_or(engine));
+            (Asked::Model(model), Some(engine)) => {
+                let model = model.as_deref().unwrap_or(engine);
+                let (route, wire) = if compact {
+                    (format!(" {model}"), "━━━▶")
+                } else {
+                    (format!(" {model} @{}", row.host.as_deref().unwrap_or("?")), " ━━━━━━▶")
+                };
                 let ended = row
                     .ended
                     .as_ref()
                     .map_or(0, |_| self.progress(row, None, compact).iter().map(Span::width).sum());
                 let room =
-                    width.saturating_sub(spans.iter().map(Span::width).sum::<usize>() + "━━━▶".chars().count() + ended);
+                    width.saturating_sub(spans.iter().map(Span::width).sum::<usize>() + wire.chars().count() + ended);
                 if route.chars().count() > room {
                     Some(route.chars().take(room.saturating_sub(1)).collect::<String>() + "…")
                 } else {
                     Some(route)
                 }
             }
-            (Asked::Model(model), Some(engine)) => Some(format!(
-                " {} @{}",
-                model.as_deref().unwrap_or(engine),
-                row.host.as_deref().unwrap_or("?")
-            )),
             _ => None,
         };
         spans.extend(self.progress(row, route.as_deref(), compact));
@@ -736,7 +748,32 @@ mod tests {
         }
         app.refresh(snapshot(0));
         app.refresh(snapshot(0));
-        crate::plan::golden("watch-settled", &shown(&app, at("03:47:24")));
+        let settled = shown(&app, at("03:47:24"));
+        crate::plan::golden("watch-settled", &settled);
+        // Each row says its class, so an agent's request stands apart from a person's.
+        let row = |at: &str| {
+            settled
+                .lines()
+                .find(|line| line.starts_with(&format!("│ {at} ")))
+                .unwrap_or_default()
+        };
+        assert!(row("03:47:23").contains(" agent "), "{settled}");
+        assert!(!row("03:47:20").contains("interactive"), "{settled}");
+    }
+
+    #[test]
+    fn a_wide_class_column_shortens_the_route_before_it_clips_how_a_request_ended() {
+        let mut app = App::new(snapshot(0), TimeZone::UTC);
+        let log = LOG.replace("\"l8s.class\":\"agent\"", "\"l8s.class\":\"background\"");
+        for line in log.lines() {
+            app.trace.take(POD, line);
+        }
+        app.refresh(snapshot(0));
+        app.refresh(snapshot(0));
+        let settled = shown(&app, at("03:47:24"));
+        assert!(settled.contains(" background "), "{settled}");
+        assert!(settled.contains("✗ failed after 1.4s"), "{settled}");
+        assert!(settled.contains("✓ 0.1s"), "{settled}");
     }
 
     #[test]

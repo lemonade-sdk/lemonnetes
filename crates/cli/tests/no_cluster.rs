@@ -67,3 +67,27 @@ fn status_exits_2_when_it_can_t_read_the_cluster_and_1_only_when_not_ready() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn models_add_names_a_missing_cluster_before_it_runs_helm() {
+    let dir = std::env::temp_dir().join(format!("l8s-test-add-no-cluster-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_l8s"))
+        .args(["models", "add", "Qwen3-0.6B-GGUF"])
+        .env("KUBECONFIG", dir.join("none"))
+        .env_remove("L8S_KUBECONFIG")
+        .env("L8S_HELM", dir.join("no-helm"))
+        .env("HOME", &dir)
+        .env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("XDG_CACHE_HOME", dir.join("cache"))
+        .env("LOCALAPPDATA", dir.join("config"))
+        .env_remove("KUBERNETES_SERVICE_HOST")
+        .output()
+        .unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.starts_with("l8s: no cluster to reach: l8s install sets one up, or name one with --kubeconfig"),
+        "{stderr}"
+    );
+}

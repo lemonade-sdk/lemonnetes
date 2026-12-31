@@ -41,7 +41,7 @@ Most measurements come from one Strix Halo; [What we haven't measured](#what-we-
 
 - **Measured:** the GTT each engine took at Lemonade's default context, `ctx_size: -1`, which sizes the context to the free GTT.
 - **Setup:** two Lemonade v2026.47.1 pods (llama.cpp b12109), one load each, Qwen3-4B. One session.
-- **Result:** beyond a 512 MiB carve-out, the GPU works in GTT, capped by default at 62.5 GiB (64,042 MiB). The first engine got 262,144 tokens and 40,155 MiB, and the second, in the second pod, the remaining 136,154 tokens and 22,197 MiB, bringing GTT in use to 62,390 MiB, 1,610 MiB under the cap. Lemonade refuses `--ctx-size` among an engine's arguments; only `ctx_size` changes the context.
+- **Result:** beyond a 512 MiB carve-out, the GPU works in GTT, capped by default at 62.5 GiB (64,042 MiB). The first engine got 262,144 tokens and 40,155 MiB, and the second, in the second pod, the remaining 136,154 tokens and 22,197 MiB, bringing GTT in use to 62,390 MiB, 1,652 MiB under the cap. Lemonade refuses `--ctx-size` among an engine's arguments; only `ctx_size` changes the context.
 - **Date:** 2026-11-30.
 
 ### On the CPU, each engine holds its own copy of its weights, its KV cache, and a compute buffer its batch sizes, beside one page-cached copy of the files
@@ -332,7 +332,7 @@ Each label gets its own engines, sharing the prompt cache only within the label 
   | gpt-oss-20b, Q4_K_M | 10 | 3, 3, 1, 0, 3 | 46.8 s (17.2–168.5) | 0.21 s (0.28), 122 | 5.3 s | 0.985 |
   | gpt-oss-120b, Q4_K_M | 15 | 3, 3, 3, 3, 3 | 27.8 s (17.7–55.1) | 0.51 s (0.73), 160 | 0.40 s, previous run's prefix cached | 0.989 |
 
-  Qwen3-Coder-30B-A3B-Instruct's failure and Qwen3-30B-A3B-Instruct-2507's 5 used files under `HOME` instead of the repository and reported success. Of gpt-oss-20b's 5, 4 ended on HTTP 500s from llama-server's output parser, and 1 hit the 30-turn cap. A session's first call read a median of 9.6K–9.8K tokens (7.8K with gpt-oss-20b's tokenizer). gpt-oss-120b loaded in 16.8 s and peaked at 61,055 MiB of the 64,043 MiB of GTT in use, sampled every second.
+  Qwen3-Coder-30B-A3B-Instruct's failure and Qwen3-30B-A3B-Instruct-2507's 5 used files under `HOME` instead of the repository and reported success. Of gpt-oss-20b's 5, 4 ended on HTTP 500s from llama-server's output parser, and 1 hit the 30-turn cap. A session's first call read a median of 9.6K–9.8K tokens (7.8K with gpt-oss-20b's tokenizer). gpt-oss-120b loaded in 16.8 s and peaked at 61,055 MiB of the 64,042 MiB of GTT in use, sampled every second.
 - **Result, compaction:**
 
   | Model | Compacted on turn | Summaries, all non-empty | Kept the planted code | Asked for the code without reading a file |
@@ -441,17 +441,17 @@ The first two come from one several-hosts install on 2026-12-02: a K3s v1.37.2+k
 ### On the Strix Halo's CPU, switching a host that served alone to several took 124 s; requests failed for 21 s, and one got no answer for 120 s
 
 - **Measured:** requests through the gateway, one every half second, one at a time, while `l8s node add` switched the server to several hosts and then added an agent.
-- **Setup:** the Strix Halo's CPU, with K3s v1.37.2+k3s1 in Docker through k3d: a server and two agents, each a container; Lemonade v2026.50.10; Qwen3-0.6B on the CPU at a 4,096-token context, as an engine with no tags and one tagged `finance`; 2 output tokens per request; a 120 s client timeout; CI's e2e-grow job; one run each. One session.
+- **Setup:** the Strix Halo's CPU, with K3s v1.37.2+k3s1 in Docker through k3d: a server and two agents, each a container; Lemonade v2026.50.10; Qwen3-0.6B on the CPU at a 4,096-token context, as an engine with no tags and one tagged `finance`; 2 output tokens per request; a 120 s client timeout; one run each. One session.
 - **Result:** the switch took 124 s, with 173 requests. Requests failed for 21.1 s from 2 s in, as the first upgrade restarted the server's Lemonade. One request, started 92 s in, during the second upgrade, got no answer until the client stopped it at 120 s. On a server serving as several hosts from the start, adding a host took 29 s, with 45 requests, and removing it took 19 s, with 30 requests; none failed.
 - **Date:** 2026-12-16.
 
 ## What we haven't measured
 
-- **Devices:** discrete GPUs' memory and sharing (beyond the W7900's decode speed in [section 7](#7-what-does-serving-from-several-hosts-take)); NPUs' speed, and an NPU engine per label keeping labels apart; benchmarks on CPU-only hosts; Windows hosts, where Rancher Desktop's K3s gives pods no GPU.
+- **Devices:** discrete GPUs' memory and sharing; NPUs' speed, and an NPU engine per label keeping labels apart; benchmarks on CPU-only hosts; Windows hosts, where Rancher Desktop's K3s gives pods no GPU.
 - **Capacity:** the gateway under load (concurrent streams, TLS handshakes, added latency); how many people one host serves, with our runs one request at a time per engine; chat's time between tokens while agents re-read prompts.
 - **Agents:** a workspace's memory, CPU, and start time, and Coder's footprint, on a Strix Halo; real agents beside an engine, where every load here is synthetic.
 - **Models and memory:** models larger than Qwen3-30B-A3B beyond Qwen3.6-35B-A3B and gpt-oss-120b; a GTT cap above 62.5 GiB; an engine per label against one engine serving several labels.
-- **The cache-off cost at 32K, 64K, and 128K tokens:** the longest fully recorded turn is 34,708 tokens (section 3), and cache-off runs reach 17,606.
+- **The cache-off cost at 32K, 64K, and 128K tokens:** cache-off runs reach 17,606.
 - **Agent Router (formerly Envoy AI Gateway) v1.3.0 against the gateway** on one host.
 - **A host lost under load:** how long requests still reach its engine, and how its streams end.
 - **A workstation owner's real applications,** such as a browser, a video call, and a build, and their GPU use beside the engines; and the host's wall power, noise, and heat.
