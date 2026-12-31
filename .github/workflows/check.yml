@@ -832,6 +832,11 @@ jobs:
           image() { kubectl -n lemonade get deploy lemonade -o jsonpath='{.spec.template.spec.containers[0].image}'; }
           [ "$(image)" = l8s-lemonade:ci ]
           slim=$(ask)
+          # The engine that answered, on the CPU, took its share of the pod's CPUs from LLAMA_ARG_THREADS.
+          # shellcheck disable=SC2016 # Expanded in Lemonade's container.
+          kubectl -n lemonade exec deploy/lemonade -c lemonade -- sh -c 'for p in /proc/[0-9]*; do
+              grep -q llama-server "$p/cmdline" 2>/dev/null && tr "\0" "\n" < "$p/environ" | grep -qx "LLAMA_ARG_THREADS=[1-9][0-9]*" && exit 0
+            done; echo "no llama-server has LLAMA_ARG_THREADS" >&2; exit 1'
           # devices again, as the upgrade above sets it, since --reuse-values drops a null.
           helm -n lemonade upgrade lemonade deploy/chart/lemonnetes --reuse-values --set "devices.amd\.com/gpu=0" --set slim=false
           kubectl -n lemonade rollout status deploy/lemonade --timeout=15m
