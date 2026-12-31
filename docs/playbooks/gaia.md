@@ -22,7 +22,7 @@ $env:GAIA_HOME = "$HOME\.gaia"
 
 ## Point GAIA at the gateway
 
-Give GAIA the gateway's URL under `/api/v1` and a key, as [Connect apps](connect-apps.md) sets up for any app:
+Give GAIA the gateway's URL under `/api/v1` and a key, as [Connect apps](connect-apps.md) sets up for any app. On Windows, `gaia -p`'s native agent, gaiacpp, reads no CA file: it trusts the certificates in your Windows certificate stores, so the PowerShell steps add l8s's CA to your own account's intermediate store, which gaiacpp reads and Windows doesn't take as a root for other apps. `Remove-Item "Cert:\CurrentUser\CA\$((Get-PfxCertificate $env:L8S_CA).Thumbprint)"` removes it later:
 
 ```bash
 export LEMONADE_BASE_URL="${OPENAI_BASE_URL%/v1}/api/v1"
@@ -37,6 +37,7 @@ $env:LEMONADE_API_KEY = $env:OPENAI_API_KEY
 $env:SSL_CERT_FILE = $env:L8S_CA
 $env:REQUESTS_CA_BUNDLE = $env:L8S_CA
 $env:NODE_EXTRA_CA_CERTS = $env:L8S_CA
+Import-Certificate -FilePath $env:L8S_CA -CertStoreLocation Cert:\CurrentUser\CA | Out-Null
 gaia init --remote --yes --skip-models
 ```
 
