@@ -430,6 +430,34 @@ tests:
           path: spec.template.spec.containers[0].command[2]
           pattern: '(?m)^ulimit -c 0\n(.*\n)*exec lemond '
 
+  - it: on the CPU, splits the pod's own CPUs among its llama.cpp engines, so engines answering at once don't each take them all
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: {}
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: []}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance]}
+      gateway.enabled: true
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: '(?m)^cpus=.*/sys/fs/cgroup/cpu\.max.*\n(.*\n)*export LLAMA_ARG_THREADS=\$\(\( *\$cpus / 2 *> *1 *\? *\$cpus / 2 *: *1 *\)\)\n(.*\n)*exec lemond '
+
+  - it: leaves llama.cpp engines on a device their own threads
+    template: deployment.yaml
+    set:
+      node: node-a
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: []}
+      gateway.enabled: true
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: LLAMA_ARG_THREADS
+
   - it: refuses to start Lemonade on a host whose ptrace_scope lets one engine read another's memory
     template: deployment.yaml
     asserts:
