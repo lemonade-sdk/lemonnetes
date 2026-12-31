@@ -7,3 +7,6 @@ deploy/blueprints/*/chart/*/
 deploy/blueprints/*/chart/*.tgz
 /blueprint.yaml
 /l8s-bp-*.tar
+/l8s
+/l8s.exe
+/images.tar

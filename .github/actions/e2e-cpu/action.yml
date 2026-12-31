@@ -275,10 +275,10 @@ runs:
       if: inputs.upgrade-from
       shell: bash
       env:
-        PODMONITOR_CRD: https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.95.2/example/prometheus-operator-crd/monitoring.coreos.com_podmonitors.yaml
-        PODMONITOR_CRD_SHA256: 29d555a01b8559d560376ecefc1bf84a15eca3066bf97020f81d87c552709cf6
-        PROMETHEUSRULE_CRD: https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.95.2/example/prometheus-operator-crd/monitoring.coreos.com_prometheusrules.yaml
-        PROMETHEUSRULE_CRD_SHA256: 76c6ed5e3e4fb1fd500506e21d33c6753e912e4380aef8f29960702d59ec81eb
+        PODMONITOR_CRD: https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.96.0/example/prometheus-operator-crd/monitoring.coreos.com_podmonitors.yaml
+        PODMONITOR_CRD_SHA256: c5c36f8972d1a4e61a1c24394c401fbb2b872698e7630268aff3dae9a303a86c
+        PROMETHEUSRULE_CRD: https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.96.0/example/prometheus-operator-crd/monitoring.coreos.com_prometheusrules.yaml
+        PROMETHEUSRULE_CRD_SHA256: 775f47be1659f21f355b356c118a077ea10802eecb766991d02affdf6d5cc8ef
       run: |
         source .github/scripts/annotate-failures.sh "monitoring"
         bash .github/scripts/fetch.sh "$PODMONITOR_CRD" "$PODMONITOR_CRD_SHA256" "$RUNNER_TEMP/podmonitors.yaml"
@@ -431,7 +431,7 @@ runs:
           url=https://localhost:13308
         fi
         export GATEWAY_CA=$L8S_CA
-        curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/readyz" ||
+        curl -sSf --ssl-revoke-best-effort --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/readyz" ||
           { echo "the gateway didn't become ready at $url"; exit 1; }
         # Control deletes an expired session once it sees it, after every session made before it: then the tests' keys are all known.
         kubectl -n lemonade wait --for=delete "session/$expired" --timeout=2m
@@ -442,7 +442,7 @@ runs:
         timeout 60 bash -c 'until grep -q "following the gateway" "$1"; do sleep 1; done' _ "$RUNNER_TEMP/watch.err" ||
           { echo "l8s watch didn't start:"; cat "$RUNNER_TEMP/watch.err"; exit 1; }
         for key in "$KEY_FINANCE" "$KEY_LEGAL"; do
-          printf 'Authorization: Bearer %s\n' "$key" | curl -s --cacert "$GATEWAY_CA" -H @- -H 'Content-Type: application/json' -o /dev/null \
+          printf 'Authorization: Bearer %s\n' "$key" | curl -s --ssl-revoke-best-effort --cacert "$GATEWAY_CA" -H @- -H 'Content-Type: application/json' -o /dev/null \
             -d '{"model": "Qwen3-0.6B", "messages": [{"role": "user", "content": "Say hi."}], "max_tokens": 8}' "$url/v1/chat/completions"
         done
         timeout 60 bash -c 'until grep -q "  alice  finance  interactive  Qwen3-0.6B -> .*  completed in " "$1" &&
@@ -544,7 +544,7 @@ runs:
           url=https://localhost:13308
         fi
         export GATEWAY_CA=$L8S_CA
-        curl -sf --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/readyz" ||
+        curl -sSf --ssl-revoke-best-effort --cacert "$GATEWAY_CA" --retry 60 --retry-delay 1 --retry-all-errors -o /dev/null "$url/readyz" ||
           { echo "the gateway didn't become ready at $url"; exit 1; }
         # One shard's tests, by their marker; pytest fails a shard whose marker selects none.
         case $SUITES in

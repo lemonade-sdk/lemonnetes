@@ -1053,6 +1053,7 @@ tests:
           data:
             tls.crt: a2VwdA==
             tls.key: a2VwdC1rZXk=
+            ca.crt: a2VwdC1jYQ==
         - apiVersion: apps/v1
           kind: Deployment
           metadata:
@@ -1065,10 +1066,84 @@ tests:
           value: a2VwdA==
       - equal:
           path: data["ca.crt"]
-          value: a2VwdA==
+          value: a2VwdC1jYQ==
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/renew-after"]
           value: "4102444800"
+
+  - it: replaces a certificate that's its own CA, as releases before its CA made, though its names stay the same
+    template: tls.yaml
+    kubernetesProvider:
+      scheme: *secretDeploymentScheme
+      objects:
+        - apiVersion: v1
+          kind: Secret
+          metadata:
+            name: lemonade-gateway-tls
+            namespace: lemonade
+            annotations:
+              l8s.lemonade-server.ai/names: b0aa735e8a616fda2a3ae480acf28935ac9f872bc110ce006aadcdbcf47190ad
+              l8s.lemonade-server.ai/renew-after: "4102444800"
+          data:
+            tls.crt: a2VwdA==
+            tls.key: a2VwdC1rZXk=
+            ca.crt: a2VwdA==
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: lemonade
+            namespace: lemonade
+            labels: {app.kubernetes.io/name: l8s, app.kubernetes.io/component: lemonade}
+    asserts:
+      - notEqual:
+          path: data["tls.crt"]
+          value: a2VwdA==
+      - notEqual:
+          path: data["ca.crt"]
+          value: a2VwdA==
+
+  - it: replaces a certificate whose Secret has no CA, though its names stay the same
+    template: tls.yaml
+    kubernetesProvider:
+      scheme: *secretDeploymentScheme
+      objects:
+        - apiVersion: v1
+          kind: Secret
+          metadata:
+            name: lemonade-gateway-tls
+            namespace: lemonade
+            annotations:
+              l8s.lemonade-server.ai/names: b0aa735e8a616fda2a3ae480acf28935ac9f872bc110ce006aadcdbcf47190ad
+              l8s.lemonade-server.ai/renew-after: "4102444800"
+          data:
+            tls.crt: a2VwdA==
+            tls.key: a2VwdC1rZXk=
+            ca.crt: ""
+        - apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: lemonade
+            namespace: lemonade
+            labels: {app.kubernetes.io/name: l8s, app.kubernetes.io/component: lemonade}
+    asserts:
+      - notEqual:
+          path: data["tls.crt"]
+          value: a2VwdA==
+      - notEqual:
+          path: data["ca.crt"]
+          value: ""
+
+  - it: keeps the gateway's certificate, its key, and its CA in its Secret, and not the CA's key
+    template: tls.yaml
+    asserts:
+      - exists:
+          path: data["tls.crt"]
+      - exists:
+          path: data["tls.key"]
+      - exists:
+          path: data["ca.crt"]
+      - notExists:
+          path: data["ca.key"]
 
   - it: makes a new self-signed certificate when its names change, or as it nears its end
     template: tls.yaml

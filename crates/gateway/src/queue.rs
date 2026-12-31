@@ -54,6 +54,16 @@ struct Running {
     unattended: usize,
 }
 
+/// How long a failed engine is passed over the first time, doubling with each failure in a row.
+const SUSPECT_FIRST: Duration = Duration::from_secs(2);
+const SUSPECT_MOST: Duration = Duration::from_secs(30);
+
+/// An engine that failed requests, passed over while another may serve them.
+struct Suspect {
+    failures: u32,
+    until: Instant,
+}
+
 /// When a request joined: it keeps its turn when its engine goes and it joins again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Turn {
@@ -104,6 +114,10 @@ struct Waiter {
     engines: Vec<String>,
     /// Whether no other engine may, as its prompt is cached on this one.
     stays: bool,
+    /// The engines that may serve one that stays once its own fails.
+    others: Vec<String>,
+    /// The engine that failed it, which never serves it again.
+    failed: Option<String>,
     grant: oneshot::Sender<Slot>,
 }
 
@@ -113,6 +127,8 @@ struct State {
     running: HashMap<String, Running>,
     /// By engine, then session.
     leases: HashMap<String, HashMap<String, Lease>>,
+    /// By engine, those whose last request failed.
+    suspects: HashMap<String, Suspect>,
     /// By turn number.
     waiters: BTreeMap<u64, Waiter>,
     next: u64,
@@ -122,6 +138,23 @@ impl State {
     fn free(&self, engine: &str, class: Class) -> usize {
         let running = self.running.get(engine).copied().unwrap_or_default();
         self.limits.free(running, class)
+    }
+
+    fn suspect(&self, engine: &str, now: Instant) -> bool {
+        self.suspects.get(engine).is_some_and(|s| now < s.until)
+    }
+
+    /// The first of `engines` a request of `claim` may take a slot of now as `rank`, with what its
+    /// leases let it do there: a suspect one only if they all are.
+    fn open<'a>(&self, engines: &'a [String], claim: &Claim, rank: u32, now: Instant) -> Option<(&'a String, Leasing)> {
+        let all = engines.iter().all(|e| self.suspect(e, now));
+        engines
+            .iter()
+            .filter(|e| self.free(e, claim.class) > 0 && (all || !self.suspect(e, now)))
+            .find_map(|e| match self.leasable(e, claim.class, &claim.session, rank) {
+                Leasing::Full => None,
+                leasing => Some((e, leasing)),
+            })
     }
 
     fn waiting(&self, engine: &str, class: Class) -> usize {
@@ -162,7 +195,7 @@ impl State {
     }
 
     /// The slots of `engine` a new request of `class` from `session` may take now.
-    fn open(&self, engine: &str, class: Class, session: &str) -> usize {
+    fn open_for(&self, engine: &str, class: Class, session: &str) -> usize {
         match self.leasable(engine, class, session, class as u32) {
             Leasing::Full => 0,
             Leasing::Unleased | Leasing::Held | Leasing::Takes(_) => self.free(engine, class),
@@ -198,7 +231,7 @@ impl State {
                 continue;
             }
             for engine in new {
-                if !waiter.engines.contains(engine) {
+                if !waiter.engines.contains(engine) && waiter.failed.as_ref() != Some(engine) {
                     waiter.engines.push(engine.clone());
                 }
             }
@@ -223,17 +256,12 @@ impl State {
             .collect();
         order.sort_unstable();
         for (rank, _, number) in order {
-            let Some((engine, leasing)) = self.waiters.get(&number).and_then(|w| {
-                w.engines.iter().find_map(|engine| {
-                    if self.free(engine, w.claim.class) == 0 {
-                        return None;
-                    }
-                    match self.leasable(engine, w.claim.class, &w.claim.session, rank) {
-                        Leasing::Full => None,
-                        leasing => Some((engine.clone(), leasing)),
-                    }
-                })
-            }) else {
+            let Some((engine, leasing)) = self
+                .waiters
+                .get(&number)
+                .and_then(|w| self.open(&w.engines, &w.claim, rank, now))
+                .map(|(engine, leasing)| (engine.clone(), leasing))
+            else {
                 continue;
             };
             let Some(waiter) = self.waiters.remove(&number) else {
@@ -298,6 +326,7 @@ impl Queue {
             limits,
             running: HashMap::new(),
             leases: HashMap::new(),
+            suspects: HashMap::new(),
             waiters: BTreeMap::new(),
             next: 0,
         })))
@@ -315,7 +344,7 @@ impl Queue {
         state.expire(Instant::now());
         engines
             .map(|engine| {
-                let free = state.open(engine, class, session);
+                let free = state.open_for(engine, class, session);
                 let waiting = state.waiting(engine, class);
                 let places = free + state.limits.waiting.saturating_sub(waiting);
                 (engine, (free, places))
@@ -358,26 +387,75 @@ impl Queue {
         state.grant(self, Instant::now());
     }
 
+    /// Passes `engine` over for a while, as it failed a request, for those another may serve.
+    pub fn failed(&self, engine: &str) {
+        let now = Instant::now();
+        let mut state = self.0.lock();
+        let failures = state.suspects.get(engine).map_or(0, |s| s.failures);
+        let passed = SUSPECT_FIRST.saturating_mul(1 << failures.min(8)).min(SUSPECT_MOST);
+        let until = now + passed;
+        // An engine that's gone leaves nothing behind for long.
+        state.suspects.retain(|_, s| now < s.until + SUSPECT_MOST);
+        state.suspects.insert(
+            engine.to_owned(),
+            Suspect {
+                failures: failures + 1,
+                until,
+            },
+        );
+        // A failed engine's cache is no reason to wait for it while another may serve.
+        for waiter in state.waiters.values_mut() {
+            if waiter.stays && waiter.engines.iter().any(|e| e == engine) {
+                waiter.stays = false;
+                waiter.engines.append(&mut waiter.others);
+            }
+        }
+        // Requests may wait for it alone by now, so its slots are given out once it's back.
+        let queue = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep_until(until).await;
+            queue.0.lock().grant(&queue, Instant::now());
+        });
+    }
+
+    /// Whether `engine` is passed over now.
+    pub fn suspects(&self, engine: &str) -> bool {
+        self.0.lock().suspect(engine, Instant::now())
+    }
+
+    /// Takes `engine` as sound, as it answered a request.
+    pub fn answered(&self, engine: &str) {
+        let mut state = self.0.lock();
+        if state.suspects.remove(engine).is_some() {
+            state.grant(self, Instant::now());
+        }
+    }
+
     /// Joins the queue for a slot of any of `engines`, the preferred first, at `turn` if the
-    /// request had one already; or `None` when none of them has a slot or a place left. One that
-    /// `stays` waits for the first alone while it has room, and is served by no engine that gets
-    /// ready later; once it has none, the others serve it as if it didn't stay.
-    pub fn join(&self, claim: &Claim, mut engines: Vec<String>, turn: Option<Turn>, stays: bool) -> Option<Ticket> {
+    /// request had one already, and never of `failed`; or `None` when none of them has a slot or a
+    /// place left. One that `stays` waits for the first alone while it has room and it hasn't failed,
+    /// and is served by no engine that gets ready later; otherwise the others serve it as if it didn't
+    /// stay.
+    pub fn join(
+        &self,
+        claim: &Claim,
+        mut engines: Vec<String>,
+        turn: Option<Turn>,
+        stays: bool,
+        failed: Option<&str>,
+    ) -> Option<Ticket> {
         let now = Instant::now();
         let class = claim.class;
         let mut state = self.0.lock();
         state.expire(now);
-        let open = |state: &State, engine: &str| state.open(engine, class, &claim.session);
         let room = |state: &State, engine: &str| {
-            open(state, engine) > 0 || state.waiting(engine, class) < state.limits.waiting
+            state.open_for(engine, class, &claim.session) > 0 || state.waiting(engine, class) < state.limits.waiting
         };
         let stays = stays && engines.first().is_some_and(|first| room(&state, first));
-        if stays {
-            engines.truncate(1);
-        }
-        let home = engines
-            .iter()
-            .find(|engine| open(&state, engine) > 0)
+        let others = if stays { engines.split_off(1) } else { Vec::new() };
+        let home = state
+            .open(&engines, claim, class as u32, now)
+            .map(|(engine, _)| engine)
             .or_else(|| {
                 engines
                     .iter()
@@ -399,6 +477,8 @@ impl Queue {
                 home: home.clone(),
                 engines,
                 stays,
+                others,
+                failed: failed.map(str::to_owned),
                 grant,
             },
         );
@@ -461,14 +541,15 @@ impl Ticket {
     }
 
     /// Lets exactly `engines` serve the request, those it had already in the order it had them,
-    /// unless it stays on its own; those of its engines that went serve no one waiting. The new ones serve those waiting with it too, so whichever
-    /// hears of an engine first doesn't take it from one served before it.
+    /// unless it stays on its own while that stands; those of its engines that went serve no one
+    /// waiting. The new ones serve those waiting with it too, so whichever hears of an engine first
+    /// doesn't take it from one served before it.
     pub fn serve(&self, engines: &[&str]) {
         let mut state = self.queue.0.lock();
-        let Some(waiter) = state.waiters.get_mut(&self.turn.number) else {
+        let Some(waiter) = state.waiters.get(&self.turn.number) else {
             return;
         };
-        if waiter.stays {
+        if waiter.stays && waiter.engines.iter().all(|e| engines.contains(&e.as_str())) {
             return;
         }
         let had = waiter.engines.clone();
@@ -486,15 +567,24 @@ impl Ticket {
         if let Some(waiter) = state.waiters.get_mut(&self.turn.number) {
             waiter.engines.extend(new.iter().cloned());
         }
+        // A prompt's cache goes with its engine, so those that stayed on one that went take any.
+        for waiter in state.waiters.values_mut() {
+            if waiter.stays && waiter.engines.iter().any(|e| gone.contains(e)) {
+                waiter.stays = false;
+                waiter.engines = engines.iter().map(|e| (*e).to_owned()).collect();
+                waiter.others.clear();
+            }
+        }
         // Before those go, so a request that had only them is offered the new ones too.
         state.offer(&had, &new);
         // An engine that went serves none of those waiting, whoever hears of it first.
         for waiter in state.waiters.values_mut() {
-            waiter.engines.retain(|e| !gone.contains(e));
+            let failed = waiter.failed.as_ref();
+            waiter.engines.retain(|e| !gone.contains(e) && Some(e) != failed);
+            waiter.others.retain(|e| !gone.contains(e));
         }
-        if !new.is_empty() {
-            state.grant(&self.queue, Instant::now());
-        }
+        // Even one that only went may leave a request a passed-over engine as all it has.
+        state.grant(&self.queue, Instant::now());
     }
 }
 

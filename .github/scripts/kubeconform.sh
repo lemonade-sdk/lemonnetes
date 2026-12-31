@@ -9,7 +9,7 @@ version=${1:?$usage}
 skip=${2:-}
 raw=https://raw.githubusercontent.com
 kubernetes=yannh/kubernetes-json-schema/d1c4696e4196b30341bd6831f1eaead0585ce936
-crds=datreeio/CRDs-catalog/b50f3fbc45169a14b6d2d3f767b32fd96ef4a3fa
+crds=datreeio/CRDs-catalog/30883252474b5f2f5eba6a187d7bdc40da0678da
 manifests=$(cat)
 schemas=$(mktemp -d)
 trap 'rm -rf "$schemas"' EXIT

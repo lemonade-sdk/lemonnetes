@@ -106,31 +106,37 @@ healthy='^(nodes-not-ready|engines-not-ready|pods-not-ready)$'
 # started, as in CI, a percentile or a share of requests has nothing to divide.
 any='node_drm_|node_hwmon_|kube_pod_container_status_restarts_total|histogram_quantile|lemonade_model_cache_tokens_total'
 
+# Every name a target's exposition declares. Prometheus 3.17 keeps no metadata for a family without series where a
+# scrape relabels metrics, as kube-state-metrics' does, so a family such as kube_job_failed, before any Job fails, is
+# known only from its exporter.
+bash .github/scripts/exposed-metrics.sh > "$RUNNER_TEMP/exposed.txt"
+# A metric Prometheus has metadata or a series for in the last day, or one an exporter declares, tried this many times.
+known_metric() {
+  local metric=$1 tries=$2 name
+  for _ in $(seq "$tries"); do
+    for name in "$metric" "$(sed -E 's/_(bucket|count|sum|total)$//' <<< "$metric")"; do
+      curl -fsS -G --data-urlencode "metric=$name" "$prometheus/metadata" | jq -e '.data | length > 0' >/dev/null && return
+      grep -qxF "$name" "$RUNNER_TEMP/exposed.txt" && return
+    done
+    # Or it was stored within a day, as a held value's metric is while its engine isn't loaded.
+    curl -fsS -G --data-urlencode "match[]={__name__=\"$metric\"}" --data-urlencode "start=$(($(date +%s) - 86400))" \
+      "$prometheus/series" | jq -e '.data | length > 0' >/dev/null && return
+    wait_for_perses
+  done
+  return 1
+}
+# The check itself: a declared family with no series here passes, and a misspelling of it doesn't.
+known_metric kube_job_failed 60 || { echo "known_metric: kube_job_failed, which kube-state-metrics declares, isn't known"; exit 1; }
+! known_metric kube_job_faild 1 || { echo "known_metric: kube_job_faild, a misspelling, is known"; exit 1; }
+
 while IFS=$'\t' read -r panel kind query; do
   found=
-  # Every metric a query reads must be one Prometheus knows, so an empty answer can't hide a misspelled name.
+  # Every metric a query reads must be one Prometheus or an exporter knows, so an empty answer can't hide a misspelling.
   if ! [[ $query =~ node_drm_|node_hwmon_ ]]; then
-    { grep -oE '\b((kube|node|l8s|lemonade|container)_[A-Za-z0-9_]+|l8s:[A-Za-z0-9_:]+)' <<< "$query" || true; } | sort -u > "$RUNNER_TEMP/metrics.txt"
+    { grep -oE '\b((kube|node|l8s|lemonade|container)_[A-Za-z0-9_]+|l8s:[A-Za-z0-9_:]+)' <<< "$query" || true; } |
+      sort -u > "$RUNNER_TEMP/metrics.txt"
     while read -r metric; do
-      known=false
-      for _ in $(seq 60); do
-        for name in "$metric" "$(sed -E 's/_(bucket|count|sum|total)$//' <<< "$metric")"; do
-          if curl -fsS -G --data-urlencode "metric=$name" "$prometheus/metadata" | jq -e '.data | length > 0' >/dev/null; then
-            known=true
-          fi
-        done
-        # Or it was stored within a day, as a held value's metric is while its engine isn't loaded.
-        if curl -fsS -G --data-urlencode "match[]={__name__=\"$metric\"}" --data-urlencode "start=$(($(date +%s) - 86400))" \
-          "$prometheus/series" | jq -e '.data | length > 0' >/dev/null; then
-          known=true
-        fi
-        [ "$known" = true ] && break
-        wait_for_perses
-      done
-      if [ "$known" != true ]; then
-        echo "$panel: Prometheus knows no metric $metric"
-        exit 1
-      fi
+      known_metric "$metric" 60 || { echo "$panel: Prometheus knows no metric $metric"; exit 1; }
     done < "$RUNNER_TEMP/metrics.txt"
   fi
   answered=false

@@ -7,12 +7,14 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
+use http::header::CONTENT_TYPE;
+use http::{HeaderMap, Response};
 use http_body::Frame;
 use http_body_util::BodyExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{Instant, Sleep};
 
-use crate::fields::{self, Namespaced};
+use crate::fields::{self, Namespaced, Route};
 use crate::{Body, BoxError, MAX_ANSWER};
 
 /// The most of an answer the gateway holds for a client reading slower than its engine writes, so
@@ -29,6 +31,8 @@ pub(crate) type End = Box<dyn FnOnce(Ended) -> Result<(), BoxError> + Send + Syn
 
 pub(crate) struct Ended {
     pub(crate) whole: bool,
+    /// Whether the engine stopped short, rather than the client or the gateway.
+    pub(crate) cut: bool,
     pub(crate) first_output: Option<Instant>,
     pub(crate) error: Option<String>,
     pub(crate) prompt_cache: Option<fields::PromptCache>,
@@ -88,6 +92,116 @@ where
         receiver.poll_recv(cx).map(|taken| taken.map(|(frame, _room)| frame))
     }))
     .boxed()
+}
+
+/// An engine's answer, with the first piece of its body if that was read ahead.
+pub(crate) struct Begun<B> {
+    first: Option<Frame<Bytes>>,
+    rest: B,
+}
+
+impl<B> From<B> for Begun<B> {
+    fn from(rest: B) -> Self {
+        Self { first: None, rest }
+    }
+}
+
+impl<B: http_body::Body<Data = Bytes> + Unpin> http_body::Body for Begun<B> {
+    type Data = Bytes;
+    type Error = B::Error;
+
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, B::Error>>> {
+        match self.first.take() {
+            Some(first) => Poll::Ready(Some(Ok(first))),
+            None => Pin::new(&mut self.rest).poll_frame(cx),
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.first.is_none() && self.rest.is_end_stream()
+    }
+}
+
+/// The kinds of error Lemonade reports once it has lost its engine, as it does for one that died and
+/// that it couldn't start again.
+const ENGINE_LOST: [&str; 2] = ["model_not_loaded", "backend_error"];
+
+/// Whether an engine that reports an error of `kind` is lost, rather than refusing the request.
+pub(crate) fn lost(kind: &str) -> bool {
+    ENGINE_LOST.contains(&kind)
+}
+
+/// The media type `headers` give their body, in lower case, or nothing.
+pub(crate) fn media(headers: &HeaderMap) -> String {
+    headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+/// The data of the first event in `read`, the start of a stream, once a blank line closes it: one
+/// left open is discarded, as the event stream format says.
+fn first_data(read: &[u8]) -> Option<&[u8]> {
+    let mut data = None;
+    let mut left = read;
+    loop {
+        let (line, rest) = left.split_at(left.iter().position(|b| matches!(b, b'\r' | b'\n'))?);
+        if line.is_empty() && data.is_some() {
+            return data;
+        }
+        data = data.or(line.strip_prefix(b"data:"));
+        left = rest.strip_prefix(b"\r\n").or(rest.get(1..))?;
+    }
+}
+
+/// `response` once its answer has begun, or `None` if its engine fails or is lost first, or sends
+/// nothing for `silence`. JSON begins once it's whole, as none of it goes to a client before. A
+/// stream begins at its first event: headers don't say an answer is coming, as llama-server sends
+/// them before it reads the prompt, nor do comments, as Lemonade sends one each second until
+/// there's an answer. A stream with only comments goes to its client after `silence`, and a
+/// Messages one once its client is due a ping.
+pub(crate) async fn begun<B>(response: Response<B>, silence: Duration, route: Route) -> Option<Response<Begun<B>>>
+where
+    B: http_body::Body<Data = Bytes> + Unpin,
+{
+    let media = media(response.headers());
+    let whole = media.starts_with("application/json");
+    let streamed = media.starts_with("text/event-stream") && response.status().is_success();
+    if !whole && !streamed {
+        return Some(response.map(Begun::from));
+    }
+    let pings = streamed && route == Route::Messages;
+    let within = if pings { PING_EVERY } else { silence };
+    let (parts, mut rest) = response.into_parts();
+    let mut until = Instant::now() + within;
+    let mut read = Vec::new();
+    // JSON too long to read whole goes on to be refused.
+    while if whole {
+        read.len() <= MAX_ANSWER
+    } else {
+        first_data(&read).is_none() && read.len() < TAIL
+    } {
+        match tokio::time::timeout_at(until, rest.frame()).await {
+            Ok(Some(Ok(frame))) => read.extend_from_slice(&frame.into_data().unwrap_or_default()),
+            Ok(None) if whole => break,
+            Err(_) if streamed && (pings || !read.is_empty()) => break,
+            _ => return None,
+        }
+        if whole {
+            until = Instant::now() + silence;
+        }
+    }
+    // A body closed short of its end can still end cleanly, as one without a length does.
+    if whole && read.len() <= MAX_ANSWER && serde_json::from_slice::<serde::de::IgnoredAny>(&read).is_err() {
+        return None;
+    }
+    let answer = if whole { Some(&read[..]) } else { first_data(&read) };
+    if answer.and_then(fields::engine_error).is_some_and(|kind| lost(&kind)) {
+        return None;
+    }
+    let first = (!read.is_empty()).then(|| Frame::data(Bytes::from(read)));
+    Some(Response::from_parts(parts, Begun { first, rest }))
 }
 
 pub struct Events {
@@ -240,19 +354,21 @@ impl<B> Passed<B> {
         self
     }
 
-    fn settle(&mut self, whole: bool) -> Result<(), BoxError> {
+    fn settle(&mut self, whole: bool, cut: bool) -> Result<(), BoxError> {
         let Some(end) = self.end.take() else {
             return Ok(());
         };
         let ended = match self.events.as_mut() {
             Some(events) => Ended {
                 whole: whole && events.ended && events.error.is_none(),
+                cut: cut && !events.ended && events.error.is_none(),
                 first_output: events.first_output,
                 error: events.error.take(),
                 prompt_cache: events.prompt_cache,
             },
             None => Ended {
                 whole,
+                cut: false,
                 first_output: None,
                 error: None,
                 prompt_cache: None,
@@ -274,7 +390,7 @@ where
         loop {
             match Pin::new(&mut self.inner).poll_frame(cx) {
                 Poll::Ready(None) => {
-                    let settled = self.settle(true);
+                    let settled = self.settle(true, true);
                     let Some(events) = self.events.as_mut() else {
                         return Poll::Ready(settled.err().map(Err));
                     };
@@ -295,13 +411,13 @@ where
                         None => data,
                         Some(Ok(out)) => Bytes::from(out),
                         Some(Err(why)) => {
-                            _ = self.settle(false);
+                            _ = self.settle(false, false);
                             return Poll::Ready(Some(Err(why.into())));
                         }
                     };
                     // hyper may stop polling once the body says it's at its end, so the last frame counts too.
                     if self.inner.is_end_stream() {
-                        let settled = self.settle(true);
+                        let settled = self.settle(true, true);
                         let rest = self.events.as_mut().map_or_default(Events::rest);
                         if !rest.is_empty() {
                             out = [&out[..], &rest].concat().into();
@@ -319,12 +435,12 @@ where
                     }
                 }
                 Poll::Ready(Some(Err(error))) => {
-                    _ = self.settle(false);
+                    _ = self.settle(false, true);
                     return Poll::Ready(Some(Err(error.into())));
                 }
                 Poll::Pending => {
                     if self.silence.as_mut().poll(cx).is_ready() {
-                        _ = self.settle(false);
+                        _ = self.settle(false, true);
                         return Poll::Ready(Some(Err("the answer went silent".into())));
                     }
                     let this = &mut *self;
@@ -355,7 +471,7 @@ where
 
 impl<B> Drop for Passed<B> {
     fn drop(&mut self) {
-        _ = self.settle(false);
+        _ = self.settle(false, false);
     }
 }
 

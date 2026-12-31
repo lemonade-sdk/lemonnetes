@@ -199,14 +199,14 @@ fn labeled(mut response: Response<Body>, label: &control::policy::Label) -> Resp
 /// `untrusted`, since model output can be steered by its input.
 pub const LABEL_HEADER: &str = "l8s-label";
 
-pub fn label_value(label: &control::policy::Label) -> String {
+pub(crate) fn label_value(label: &control::policy::Label) -> String {
     let tags: Vec<&str> = label.tags().collect();
     json!({"version": 1, "confidentiality": tags, "integrity": "untrusted"}).to_string()
 }
 
 /// The request ID every answer carries, by the name `OpenAI`'s API gives it; on `/v1/messages`,
 /// it's also in `request-id`, as Anthropic's API names it.
-pub const REQUEST_ID: &str = "x-request-id";
+pub(crate) const REQUEST_ID: &str = "x-request-id";
 
 impl Gateway {
     pub async fn handle<B>(self: Arc<Self>, request: Request<B>) -> Result<Response<Body>, Infallible>
