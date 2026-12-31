@@ -3558,7 +3558,7 @@ jobs:
           if L8S_KEY=$bob_key l8s chat --list 2> bob-closed.txt; then
             echo "::error::The gateway still takes bob's closed key"; exit 1
           fi
-          grep -q '"invalid_api_key"' bob-closed.txt
+          grep -qF '(invalid_api_key)' bob-closed.txt
 
       - *kind-state
 

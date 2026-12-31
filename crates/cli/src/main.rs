@@ -35,6 +35,7 @@ macro_rules! outln {
 mod cluster;
 mod cmd;
 mod config;
+mod console;
 mod host;
 mod plan;
 mod progress;
@@ -99,6 +100,10 @@ struct Global {
     /// Print what would change, and change nothing.
     #[arg(long, global = true, display_order = 100)]
     dry_run: bool,
+    /// Show each step and each command's output as it runs, in place of one line per stage; the
+    /// log has them either way.
+    #[arg(long, short = 'v', global = true, display_order = 100)]
+    verbose: bool,
 }
 
 #[derive(Args)]
@@ -656,13 +661,24 @@ fn command() -> clap::Command {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
-    let cli = match Cli::from_arg_matches(&command().get_matches()) {
+    let matches = command().get_matches();
+    let mut named = Vec::new();
+    let mut at = &matches;
+    while let Some((name, under)) = at.subcommand() {
+        named.push(name);
+        at = under;
+    }
+    let cli = match Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
         Err(e) => e.exit(),
     };
+    console::set_up(cli.global.verbose, &named.join("-"));
     match run(cli).await {
         Ok(code) => code,
         Err(error) => {
+            if let Some(tail) = console::failed() {
+                eprintln!("{tail}");
+            }
             eprintln!("l8s: {error}");
             ExitCode::FAILURE
         }
@@ -680,6 +696,7 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         kubeconfig,
         context,
         dry_run,
+        ..
     } = cli.global;
     let base = Flags {
         kubeconfig,

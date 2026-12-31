@@ -16,10 +16,11 @@ use crate::cluster::helm::{check_release, fetch_helm, helm, helm_output, install
 use crate::cmd::join::registry_of;
 use crate::cmd::models;
 use crate::config::{Chart, File, K3sOrigin, OPERATORS, RELEASE_VERSION, Settings};
+use crate::console::Stage;
 use crate::host::gpu::{AmdGpu, GPU_ISOLATION_RULE, GpuIsolation, GpuRule, NOT_HERE, gpu_isolation_note};
 use crate::host::k3s::{
-    AUDIT_DAYS, CURL_RETRY_FLAGS, K3S_KUBECONFIG, K3S_SERVER, K3sHere, NPU_MEMLOCK, NPU_MEMLOCK_LIMIT, Panic,
-    check_panic, check_ptrace_scope, k3s_here_steps, k3s_server_flags, k3s_server_steps, kernel_before,
+    AUDIT_DAYS, CURL_RETRY_FLAGS, K3S_KUBECONFIG, K3S_SERVER, K3S_VERSION, K3sHere, NPU_MEMLOCK, NPU_MEMLOCK_LIMIT,
+    Panic, check_panic, check_ptrace_scope, k3s_here_steps, k3s_server_flags, k3s_server_steps, kernel_before,
     panic_unit_here, ptrace_scope, render_gid, root_file, route_source, systemd,
 };
 use crate::host::proxy::Proxy;
@@ -602,6 +603,7 @@ pub fn plan(
         ..settings.file.clone()
     };
     if k3s {
+        steps.push(Step::Stage(Stage::install(format!("K3s {K3S_VERSION}"))));
         let flags = options.k3s_server_flags(settings, &mut file);
         let kubeconfig = settings.dirs.config.join("kubeconfig");
         file.kubeconfig = Some(kubeconfig.clone());
@@ -866,6 +868,10 @@ fn refuse_what_doesnt_apply(host: &Host, options: &Options, recorded: Option<K3s
 /// the release's `devices` and `backend` stay, such as a GPU named by product, else the chart's.
 /// `gpu_memory_mib` is the GPU memory the chart checks the engines against; `proxy`, the proxy and
 /// its values file, which Helm reads first.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the cluster's checks, the device plugin, and the chart's values, in the order they run"
+)]
 fn chart_steps(
     installed: &Settings,
     chart: String,
@@ -877,7 +883,11 @@ fn chart_steps(
     // A release Helm holds pending, the chart's Kubernetes versions, and the namespace's Pod
     // Security first, so a cluster l8s refuses gets nothing; then the definitions the upgrade's
     // dry run needs, and only once it fits, the device plugin and the proxy's Secret.
-    let mut steps = vec![Step::Kube(Kube::WaitNode), Step::Release(None)];
+    let mut steps = vec![
+        Step::Stage(Stage::new("Checking the cluster", "Checked the cluster")),
+        Step::Kube(Kube::WaitNode),
+        Step::Release(None),
+    ];
     let [show_crds, show_chart, version, apply] = crd_steps(installed, &chart, installed.chart_version.as_ref());
     steps.extend([
         show_crds,
@@ -888,8 +898,12 @@ fn chart_steps(
     ]);
     let mut fitted = match (&device_groups, options.device) {
         (None, _) => Vec::new(),
-        (Some(_), Device::Npu) => npu_device_plugin_steps(installed),
-        (Some(_), _) => device_plugin_steps(installed, options.no_k3s),
+        (Some(_), Device::Npu) => std::iter::once(Step::Stage(Stage::install("the NPU's device plugin")))
+            .chain(npu_device_plugin_steps(installed))
+            .collect(),
+        (Some(_), _) => std::iter::once(Step::Stage(Stage::install("the GPU's device plugin")))
+            .chain(device_plugin_steps(installed, options.no_k3s))
+            .collect(),
     };
     fitted.extend(proxy.and_then(|(_, proxy)| proxy.secret(&installed.namespace)));
     // crd_steps applied the definitions; Helm's own apply on a first install would drop a CRD chart's ownership of them.
@@ -975,6 +989,11 @@ fn chart_steps(
     });
     steps.push(Step::Fits(Box::new(fits)));
     steps.extend(fitted);
+    let version = installed
+        .chart_version
+        .as_ref()
+        .map_or_else(String::new, |v| format!(" {v}"));
+    steps.push(Step::Stage(Stage::install(format!("Lemonnetes{version}"))));
     steps.push(replace);
     steps.push(Step::Helm(upgrade));
     steps.extend(rollout_steps(installed));
@@ -990,8 +1009,12 @@ fn local_disk(installed: &Settings) -> Option<PathBuf> {
 
 /// Waits for each Lemonade, then the gateway, if the release has one, then its engines, which
 /// register once Lemonade's pod has their memory.
-fn rollout_steps(installed: &Settings) -> [Step; 3] {
+fn rollout_steps(installed: &Settings) -> [Step; 5] {
     [
+        Step::Stage(Stage::new(
+            "Starting Lemonade and the gateway",
+            "Started Lemonade and the gateway",
+        )),
         Step::Kube(Kube::Lemonades {
             namespace: installed.namespace.clone(),
             selector: installed.selector("lemonade"),
@@ -1000,6 +1023,7 @@ fn rollout_steps(installed: &Settings) -> [Step; 3] {
             namespace: installed.namespace.clone(),
             deployment: format!("{}-gateway", installed.release),
         }),
+        Step::Stage(Stage::new("Loading the engines", "Engines ready")),
         Step::Kube(Kube::Engines {
             namespace: installed.namespace.clone(),
             selector: installed.selector("lemonade"),
@@ -1175,13 +1199,15 @@ pub fn upgrade_with(
             &settings.namespace,
         )),
     });
+    steps.push(Step::Stage(Stage::new("Checking the cluster", "Checked the cluster")));
     steps.push(Step::Fits(Box::new(fits)));
+    steps.push(Step::Stage(Stage::new("Upgrading Lemonnetes", "Upgraded Lemonnetes")));
     steps.push(replace);
     steps.push(Step::HelmUpgrade(upgrade));
     // --rollback-on-failure has Helm wait for the release's Deployments; the engines' Ready, which
     // the gateway sets later, it can't wait for.
-    let [_, _, engines] = rollout_steps(settings);
-    steps.push(engines);
+    let [_, _, _, loading, engines] = rollout_steps(settings);
+    steps.extend([loading, engines]);
     Ok(Plan(steps))
 }
 
@@ -3100,8 +3126,9 @@ mod tests {
         let here = PathBuf::from("/home/alice/.cache/l8s/k3s-here.yaml");
         let mut copy = Run::root(["cat", K3S_KUBECONFIG]);
         copy.stdout = Some(here.clone());
+        // After the K3s stage's line, which the plan doesn't print.
         assert_eq!(
-            steps[..3],
+            steps[1..4],
             [
                 Step::Run(copy),
                 Step::K3sNetworks(here.clone()),
