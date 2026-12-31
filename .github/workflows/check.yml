@@ -718,16 +718,17 @@ jobs:
           docs=(README.md THIRD-PARTY.md .github/RELEASING.md docs)
           missing=0
           # Each file the docs link to, name with a placeholder, or name as NOTICES.html, for each architecture: an amd64
-          # file stands for the arm64 one, and <file> for each CLI.
+          # file stands for the arm64 one, an x86_64 or $(uname -m) one for both machines, and <file> for each CLI.
           # shellcheck disable=SC2016 # The docs' own $arch.
           while read -r file; do
             curl -fsSIL --retry 3 -o /dev/null "https://github.com/lemonade-sdk/lemonnetes/releases/download/v$version/$file" ||
               { echo "::error::The docs name $file, which the v$version release doesn't have"; missing=1; }
-          done < <({ grep -rhoE "releases/download/v$escaped/[[:alnum:]._\$-]+" "${docs[@]}" | sed 's|.*/||'
+          done < <({ grep -rhoE "releases/download/v$escaped/[[:alnum:]._\$-]+(\(uname -m\))?" "${docs[@]}" | sed 's|.*/||'
             grep -rhoE -e '`[[:alnum:]_-]*<(version|arch|file)>[[:alnum:]_-]*(\.[a-z]+)+`' -e '`NOTICES\.html`' "${docs[@]}" |
               tr -d '`' | sed "s/<version>/$version/"; } |
-            sed -E 's/^(.*)(amd64|arm64|<arch>|\$arch)(.*)$/\1amd64\3\n\1arm64\3/' |
-            awk '/<file>/ { each[$0] = 1; next } { print } /^l8s-[a-z]+-[a-z0-9]+(\.exe)?$/ { cli[$0] = 1 }
+            sed -E -e 's/^(.*)(amd64|arm64|<arch>|\$arch)(.*)$/\1amd64\3\n\1arm64\3/' \
+              -e 's/^(.*)(x86_64|aarch64|\$\(uname -m\))(.*)$/\1x86_64\3\n\1aarch64\3/' |
+            awk '/<file>/ { each[$0] = 1; next } { print } /^l8s-[a-z]+-[a-z0-9_]+(\.exe)?$/ { cli[$0] = 1 }
               END { for (name in each) for (c in cli) { file = name; sub(/<file>/, c, file); print file } }' | sort -u)
           while read -r repo; do
             # ghcr.io refuses a token for a repository it doesn't have, so the manifest's request fails too.
