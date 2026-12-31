@@ -755,7 +755,7 @@ async fn a_moved_request_waits_for_another_engine_past_the_time_its_own_is_passe
     });
     let (call, first, on) = on_one_of_two(&gateway, &engines, KEY).await;
     let other = vec![["engine-finance-1", "engine-finance"][on].to_owned()];
-    let ticket = gateway.queue.join(Class::Interactive, other, None, false, None);
+    let ticket = gateway.queue.join(&claim(Class::Interactive), other, None, false, None);
     let busy = ticket.unwrap().try_slot().unwrap();
     drop(first);
     // Its engine is offered again after 2 s, and it stays where it is.
@@ -796,7 +796,9 @@ async fn a_request_moves_to_an_engine_that_wasnt_ready_when_it_opened() {
     });
     let taken = || {
         let engine = vec!["engine-finance-1".to_owned()];
-        let ticket = gateway.queue.join(Class::Interactive, engine, None, false, None);
+        let ticket = gateway
+            .queue
+            .join(&claim(Class::Interactive), engine, None, false, None);
         ticket.unwrap().try_slot().unwrap()
     };
     let busy = taken();
@@ -826,7 +828,7 @@ async fn a_request_its_own_engine_fails_moves_to_one_that_got_ready_while_it_wai
     let taken = |engine: &str| {
         let ticket = gateway
             .queue
-            .join(Class::Interactive, vec![engine.to_owned()], None, false, None);
+            .join(&claim(Class::Interactive), vec![engine.to_owned()], None, false, None);
         ticket.unwrap().try_slot().unwrap()
     };
     let (busy, busy_first) = (taken("engine-finance-1"), taken("engine-finance"));
@@ -852,7 +854,7 @@ async fn an_engine_lost_in_its_json_answer_is_passed_over_before_its_slot_goes_t
         ..config()
     });
     let third = gateway.queue.join(
-        Class::Interactive,
+        &claim(Class::Interactive),
         vec!["engine-finance-2".to_owned()],
         None,
         false,
@@ -898,7 +900,7 @@ async fn a_moved_request_keeps_its_turn_over_one_its_engine_failing_frees_from_t
     answered(call, sent).await;
     let other = gateway
         .queue
-        .join(Class::Interactive, vec![named(1 - on)], None, false, None);
+        .join(&claim(Class::Interactive), vec![named(1 - on)], None, false, None);
     let busy = other.unwrap().try_slot().unwrap();
     let moved = tokio::spawn(gateway.clone().handle(post(CHATS, KEY, LONG_CHAT)));
     let first = engines[on].take().await;

@@ -51,7 +51,7 @@ use tracing_appender::non_blocking::WorkerGuard;
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::layer::SubscriberExt;
 
-use crate::admit::{CLASS_AGING, ENGINE_WAITING, KEPT_SLOTS, Sticky, Waits};
+use crate::admit::{CLASS_AGING, ENGINE_WAITING, KEPT_SLOTS, SESSION_LEASE, Sticky, Waits};
 use crate::budget::UserShare;
 use crate::metrics::Metrics;
 use crate::queue::{Limits, Queue};
@@ -98,7 +98,7 @@ pub struct Gateway {
     queue: Queue,
     waits: Mutex<HashMap<String, Waits>>,
     /// Each session's last engine, so its prompt cache stays warm.
-    sticky: Mutex<Sticky>,
+    sticky: Arc<Mutex<Sticky>>,
     /// By engine, the endpoint it was asked to load at, so a failed load isn't asked again until
     /// its Lemonade is replaced: Lemonade unloads every engine to retry a failed load.
     load_asked: Mutex<HashMap<String, String>>,
@@ -126,9 +126,10 @@ impl Gateway {
                 kept: KEPT_SLOTS,
                 waiting: ENGINE_WAITING,
                 aging: CLASS_AGING,
+                lease: SESSION_LEASE,
             }),
             waits: Mutex::default(),
-            sticky: Mutex::default(),
+            sticky: Arc::default(),
             load_asked: Mutex::default(),
             metrics: Arc::default(),
             tools: config.tools.clone().map(mcp::Tools::new),

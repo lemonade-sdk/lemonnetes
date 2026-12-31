@@ -496,6 +496,20 @@ impl Control {
     pub fn check_key(&self, key: &KeyHash) -> Result<KeyHolder, ErrorReply> {
         self.holder(key).map(|holder| KeyHolder {
             user: holder.user.uid().unwrap_or_default(),
+            session: holder.session.uid().unwrap_or_default(),
+            label: holder.label,
+            class: holder.session.spec.class,
+        })
+    }
+
+    /// Whether `key`'s session may still open requests, as `check_key` and also with its `User` still
+    /// cleared for its label, and who holds it.
+    pub fn opens(&self, key: &KeyHash) -> Result<KeyHolder, ErrorReply> {
+        let holder = self.holder(key)?;
+        policy::within_clearance(&holder.label, &Label::new(&holder.user.spec.clearance))?;
+        Ok(KeyHolder {
+            user: holder.user.uid().unwrap_or_default(),
+            session: holder.session.uid().unwrap_or_default(),
             label: holder.label,
             class: holder.session.spec.class,
         })

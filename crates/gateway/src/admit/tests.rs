@@ -169,7 +169,7 @@ async fn a_session_stays_on_its_engine_while_it_has_room_and_admission_takes_onl
     let load = |requests: [usize; 2]| -> Vec<Ticket> {
         let joined = ENGINES.into_iter().zip(requests).flat_map(|(on, n)| {
             let queue = &gateway.queue;
-            (0..n).map(move |_| queue.join(Class::default(), vec![on.to_owned()], None, false, None))
+            (0..n).map(move |_| queue.join(&claim(Class::default()), vec![on.to_owned()], None, false, None))
         });
         joined.map(Option::unwrap).collect()
     };
@@ -191,8 +191,13 @@ async fn a_session_stays_on_its_engine_while_it_has_room_and_admission_takes_onl
     }
 
     let _loaded = load([full - 1, full - 1]);
-    let admit =
-        |session: &str, candidates: &[Candidate]| gateway.admit(session, Class::default(), candidates, None, None);
+    let admit = |session: &str, candidates: &[Candidate]| {
+        let claim = Claim {
+            session: session.to_owned(),
+            ..claim(Class::default())
+        };
+        gateway.admit(&claim, candidates, None, None)
+    };
     let mut tickets = Vec::new();
     let on: Vec<String> = (0..3)
         .map(|i| match admit(&format!("session-{i}"), &candidates) {
@@ -291,6 +296,100 @@ async fn a_request_under_an_agents_key_waits_behind_a_persons_that_came_later() 
 }
 
 #[tokio::test]
+async fn a_revoked_replaced_or_uncleared_sessions_lease_ends_at_the_next_change_so_another_session_runs_at_once() {
+    for change in ["revoked", "replaced", "uncleared"] {
+        let (mut world, engine) = World::alice();
+        let mut bob = objects(0).0;
+        bob.metadata = meta("bob");
+        put(&mut world.users, bob.clone());
+        let mut other = session(&bob, OTHER_KEY, "finance");
+        other.spec.class = Class::Agent;
+        let mut agent = objects(0).1;
+        agent.spec.class = Class::Agent;
+        put(&mut world.sessions, other.clone());
+        put(&mut world.sessions, agent);
+        let gateway = world.gateway(Config {
+            engine_parallel: 1,
+            ..config()
+        });
+        tokio::spawn(gateway.clone().revoke_leases());
+        let call = tokio::spawn(gateway.clone().handle(post(PATH, OTHER_KEY, CHAT)));
+        ok(call, engine.take().await).await;
+        let waits = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+        waits_at(&gateway, ENGINES[0]).await;
+        if change == "uncleared" {
+            // bob's Session stands, but he's no longer cleared for its label.
+            bob.spec.clearance.clear();
+            let changed = watcher::Event::Apply(bob);
+            world.users.apply_watcher_event(&changed);
+            world.control.observe::<control::crd::User>(&Ok(changed));
+        } else {
+            let changed = if change == "replaced" {
+                other.metadata.uid = Some("uid-recreated".to_owned());
+                watcher::Event::Apply(other)
+            } else {
+                watcher::Event::Delete(other)
+            };
+            world.sessions.apply_watcher_event(&changed);
+            world.control.observe::<control::crd::Session>(&Ok(changed));
+        }
+        let sent = tokio::time::timeout(Duration::from_secs(5), engine.take()).await;
+        ok(waits, sent.unwrap_or_else(|_| panic!("{change}"))).await;
+    }
+}
+
+#[tokio::test]
+async fn a_request_refused_once_granted_a_slot_leaves_no_lease_behind() {
+    let (mut world, engine) = World::alice();
+    let mut batch = session(&objects(0).0, OTHER_KEY, "finance");
+    batch.spec.class = Class::Background;
+    let mut agent = objects(0).1;
+    agent.spec.class = Class::Agent;
+    put(&mut world.sessions, batch);
+    put(&mut world.sessions, agent.clone());
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let (first, streaming) = stream(&gateway, &engine, OTHER_KEY).await;
+    let refused = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    waits_at(&gateway, ENGINES[0]).await;
+    // Gone before control's update reaches the waiting request.
+    world.sessions.apply_watcher_event(&watcher::Event::Delete(agent));
+    end(first, streaming).await;
+    let response = refused.await.unwrap().unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert!(gateway.queue.leases().is_empty(), "{:?}", gateway.queue.leases());
+}
+
+#[tokio::test]
+async fn a_request_whose_engine_went_once_granted_a_slot_leaves_no_lease_behind() {
+    let (mut world, engine) = World::alice();
+    let mut batch = session(&objects(0).0, OTHER_KEY, "finance");
+    batch.spec.class = Class::Background;
+    let mut agent = objects(0).1;
+    agent.spec.class = Class::Agent;
+    put(&mut world.sessions, batch);
+    put(&mut world.sessions, agent);
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        hold: Duration::from_millis(100),
+        ..config()
+    });
+    let (first, streaming) = stream(&gateway, &engine, OTHER_KEY).await;
+    let refused = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    waits_at(&gateway, ENGINES[0]).await;
+    // Gone before control's update reaches the waiting request.
+    world
+        .deployments
+        .apply_watcher_event(&watcher::Event::Delete(objects(0).3));
+    end(first, streaming).await;
+    let response = refused.await.unwrap().unwrap();
+    assert!(!response.status().is_success(), "{}", response.status());
+    assert!(gateway.queue.leases().is_empty(), "{:?}", gateway.queue.leases());
+}
+
+#[tokio::test]
 async fn a_waiting_request_goes_to_whichever_of_its_engines_frees_a_slot_first() {
     for frees in [0, 1] {
         let (world, engines) = World::hosts(2);
@@ -343,6 +442,31 @@ async fn a_waiting_session_keeps_its_cache_engine() {
     let (call, sent) = busy[home].take().unwrap();
     ok(call, sent).await;
     ok(waits, engines[home].take().await).await;
+}
+
+#[test]
+fn an_answer_that_ends_after_a_later_one_of_its_session_neither_counts_nor_moves_its_last_prompt() {
+    let mut sticky = Sticky::default();
+    let counted = |cached, prompt| PromptCache { cached, prompt };
+    let first = sticky.remember("a".to_owned(), "engine-a".to_owned(), 3);
+    let second = sticky.remember("a".to_owned(), "engine-a".to_owned(), 3);
+    assert!(!sticky.read_again("a", second, counted(0, 4000)), "nothing before it");
+    assert!(!sticky.read_again("a", first, counted(0, 2000)), "older: ignored");
+    let third = sticky.remember("a".to_owned(), "engine-a".to_owned(), 3);
+    assert!(
+        sticky.read_again("a", third, counted(1500, 4100)),
+        "against the second's 4,000"
+    );
+    for (cached, again) in [(2049, true), (2050, false), (4100, false)] {
+        let used = sticky.remember("a".to_owned(), "engine-a".to_owned(), 3);
+        sticky.read_again("a", used, counted(0, 4100));
+        let used = sticky.remember("a".to_owned(), "engine-a".to_owned(), 3);
+        assert_eq!(
+            sticky.read_again("a", used, counted(cached, 4200)),
+            again,
+            "{cached} of 4,100"
+        );
+    }
 }
 
 #[test]
@@ -491,7 +615,7 @@ fn a_padded_request_waiting_for_a_slot_goes_to_its_engines_replacement_charged_o
             assert_eq!(room(), share - charge, "{label}: room in its label's share");
             let replacement = replacement_full.then(|| {
                 let engines = vec!["engine-finance-2".to_owned()];
-                let ticket = gateway.queue.join(Class::default(), engines, None, false, None);
+                let ticket = gateway.queue.join(&claim(Class::default()), engines, None, false, None);
                 ticket.unwrap().try_slot().unwrap()
             });
             // Meanwhile the model's thinking turns optional, with sampling for each mode.
@@ -577,7 +701,9 @@ async fn a_request_given_another_engines_slot_as_its_own_goes_keeps_it() {
     let join = |on: &[&str]| {
         let engines = on.iter().map(|e| (*e).to_owned()).collect();
         let queue = &gateway.queue;
-        queue.join(Class::default(), engines, None, false, None).unwrap()
+        queue
+            .join(&claim(Class::default()), engines, None, false, None)
+            .unwrap()
     };
     let _first = join(&ENGINES[..1]).try_slot().unwrap();
     let second = join(&ENGINES[1..]).try_slot().unwrap();
@@ -741,7 +867,7 @@ async fn sessions_racing_for_their_cache_engines_last_place_both_get_one() {
             let engines = vec![engine.to_owned()];
             gateway
                 .queue
-                .join(Class::default(), engines, None, false, None)
+                .join(&claim(Class::default()), engines, None, false, None)
                 .unwrap()
         };
         let _loaded: Vec<Ticket> = (0..PARALLEL + ENGINE_WAITING - 1)
@@ -755,7 +881,11 @@ async fn sessions_racing_for_their_cache_engines_last_place_both_get_one() {
                     let (gateway, candidates, start) = (&gateway, &candidates, &start);
                     scope.spawn(move || {
                         start.wait();
-                        let placed = gateway.admit(session, Class::default(), candidates, None, None);
+                        let claim = Claim {
+                            session: session.to_owned(),
+                            ..claim(Class::default())
+                        };
+                        let placed = gateway.admit(&claim, candidates, None, None);
                         matches!(placed, Placed::Admitted(_))
                     })
                 })
@@ -781,16 +911,19 @@ async fn an_engines_replacement_goes_to_the_first_served_though_a_later_one_hear
     let on_old = || vec![ENGINES[0].to_owned()];
     let _running = gateway
         .queue
-        .join(Class::Interactive, on_old(), None, false, None)
+        .join(&claim(Class::Interactive), on_old(), None, false, None)
         .unwrap()
         .try_slot()
         .unwrap();
     // A person's request, and an agent's that came after.
     let mut person = gateway
         .queue
-        .join(Class::Interactive, on_old(), None, false, None)
+        .join(&claim(Class::Interactive), on_old(), None, false, None)
         .unwrap();
-    let mut agent = gateway.queue.join(Class::Agent, on_old(), None, false, None).unwrap();
+    let mut agent = gateway
+        .queue
+        .join(&claim(Class::Agent), on_old(), None, false, None)
+        .unwrap();
     upgrade(&mut world, &engine);
     let model = Name::new("Qwen3-0.6B").unwrap();
     let until = Instant::now() + SLOT_WAIT;
@@ -825,12 +958,18 @@ async fn a_key_that_no_longer_holds_takes_its_engine_from_no_one_else_waiting() 
     let on = || vec![ENGINES[0].to_owned()];
     let running = gateway
         .queue
-        .join(Class::Interactive, on(), None, false, None)
+        .join(&claim(Class::Interactive), on(), None, false, None)
         .unwrap()
         .try_slot()
         .unwrap();
-    let mut closed = gateway.queue.join(Class::Interactive, on(), None, false, None).unwrap();
-    let mut other = gateway.queue.join(Class::Interactive, on(), None, false, None).unwrap();
+    let mut closed = gateway
+        .queue
+        .join(&claim(Class::Interactive), on(), None, false, None)
+        .unwrap();
+    let mut other = gateway
+        .queue
+        .join(&claim(Class::Interactive), on(), None, false, None)
+        .unwrap();
     world
         .sessions
         .apply_watcher_event(&watcher::Event::Delete(objects(0).1));

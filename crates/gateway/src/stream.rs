@@ -35,6 +35,7 @@ pub(crate) struct Ended {
     pub(crate) cut: bool,
     pub(crate) first_output: Option<Instant>,
     pub(crate) error: Option<String>,
+    pub(crate) prompt_cache: Option<fields::PromptCache>,
 }
 
 /// Read in a task of its own up to `TAIL` bytes ahead of its client, so it gives back `held`, its
@@ -218,6 +219,7 @@ pub struct Events {
     pub ended: bool,
     pub first_output: Option<Instant>,
     pub error: Option<String>,
+    pub prompt_cache: Option<fields::PromptCache>,
 }
 
 impl Events {
@@ -231,6 +233,7 @@ impl Events {
             ended: false,
             first_output: None,
             error: None,
+            prompt_cache: None,
         }
     }
 
@@ -299,6 +302,9 @@ impl Events {
             if self.error.is_none() {
                 self.error = reported;
             }
+            if let Some(counted) = fields::prompt_cache(value) {
+                self.prompt_cache = Some(counted);
+            }
         }
         let given = if field == b"data" && value != b"[DONE]" {
             fields::for_client(value, &self.model, &self.namespaced)?
@@ -360,12 +366,14 @@ impl<B> Passed<B> {
                 cut: cut && !events.ended && events.error.is_none(),
                 first_output: events.first_output,
                 error: events.error.take(),
+                prompt_cache: events.prompt_cache,
             },
             None => Ended {
                 whole,
                 cut: false,
                 first_output: None,
                 error: None,
+                prompt_cache: None,
             },
         };
         end(ended)

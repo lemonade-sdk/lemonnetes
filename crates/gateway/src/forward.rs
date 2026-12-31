@@ -141,7 +141,7 @@ impl Gateway {
         } = self
             .dispatched(&model, &caller, held + names_held, &mut opened, guard, None)
             .await?;
-        self.remember(opened.session.clone(), engine.deployment.clone());
+        let mut used = self.remember(opened.session.clone(), engine.deployment.clone());
         let named = format!("user.{}", engine.deployment);
         let json = form.is_none();
         let sent = match form {
@@ -227,7 +227,7 @@ impl Gateway {
                     Some(moved),
                 )
                 .await?;
-            self.remember(opened.session.clone(), engine.deployment.clone());
+            used = self.remember(opened.session.clone(), engine.deployment.clone());
             let named = format!("user.{}", engine.deployment);
             // It has its sampling already.
             let Some(renamed) = fields::for_engine(route, &body, &named, None) else {
@@ -272,9 +272,10 @@ impl Gateway {
         // goes on byte for byte as it comes, however long.
         let mut out = if streamed || !media.starts_with("application/json") {
             let metrics = Arc::clone(&self.metrics);
+            let sticky = Arc::clone(&self.sticky);
+            let (session, deployment) = (opened.session, engine.deployment.clone());
             let tags = caller.tags.to_owned();
             let queue = self.queue.clone();
-            let deployment = engine.deployment.clone();
             let held = (slot, kept_names);
             let end = move |ended: Ended| {
                 if ended.cut || ended.error.as_deref().is_some_and(lost) {
@@ -283,6 +284,9 @@ impl Gateway {
                     queue.answered(&deployment);
                 }
                 metrics.duration(route.as_str(), arrived.elapsed(), trace_id);
+                if let Some(counted) = ended.prompt_cache {
+                    metrics.prompt_cached(&deployment, sticky.lock().read_again(&session, used, counted));
+                }
                 if let Some(first) = ended.first_output.filter(|_| succeeded) {
                     metrics.first_token(agent, first - arrived, trace_id);
                 }
@@ -336,6 +340,10 @@ impl Gateway {
                     unreachable(code, message, &engine)
                 })?
                 .to_bytes();
+            if let Some(counted) = fields::prompt_cache(&answer) {
+                let read_again = self.sticky.lock().read_again(&opened.session, used, counted);
+                self.metrics.prompt_cached(&engine.deployment, read_again);
+            }
             let lost = fields::engine_error(&answer).is_some_and(|kind| lost(&kind));
             let answer = match fields::for_client(&answer, &requested, &namespaced) {
                 Ok(given) => given.map_or(answer, Bytes::from),

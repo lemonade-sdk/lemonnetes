@@ -47,6 +47,7 @@ async fn before_any_request_every_known_series_is_listed_at_zero_and_what_isnt_k
             r#"l8s_gateway_requests_total{route="images_generations",tags="finance",outcome="ok",code="200"} 0"#,
             r#"l8s_gateway_engine_requests{engine="engine-finance",state="running"} 0"#,
             r#"l8s_gateway_engine_requests{engine="engine-finance",state="waiting"} 0"#,
+            r#"l8s_gateway_engine_leases{engine="engine-finance"} 0"#,
             &format!(r#"l8s_gateway_engine_slots{{engine="engine-finance"}} {PARALLEL}"#),
             "l8s_users 1",
             "l8s_sessions 1",
@@ -55,6 +56,7 @@ async fn before_any_request_every_known_series_is_listed_at_zero_and_what_isnt_k
             assert_eq!(found, listed, "{sample}\n{text}");
         }
         assert_eq!(text.contains("l8s_users "), listed, "{text}");
+        assert!(!text.contains("l8s_gateway_engine_reprefills_total{"), "{text}");
         let expiry = "l8s_gateway_certificate_expiration_timestamp_seconds ";
         let shown = text.lines().find_map(|line| line.strip_prefix(expiry));
         assert_eq!(shown, expires.map(|_| "4949673406"), "{text}");
@@ -124,9 +126,51 @@ async fn metrics_count_by_route_tags_outcome_and_engine_and_name_no_person_or_ke
         r#"l8s_gateway_first_token_seconds_count{kind="chat"} 0"#,
         r#"l8s_gateway_engine_requests{engine="engine-finance",state="running"} 0"#,
         r#"l8s_gateway_engine_requests{engine="engine-finance",state="waiting"} 0"#,
+        r#"l8s_gateway_engine_leases{engine="engine-finance"} 0"#,
         "l8s_users 1",
         "l8s_sessions 1",
         "l8s_gateway_certificate_expiration_timestamp_seconds 4949673406",
+    ] {
+        assert!(text.lines().any(|line| line == sample), "{sample}\n{text}");
+    }
+}
+
+#[tokio::test]
+async fn an_agents_request_whose_engine_read_under_half_its_sessions_last_prompt_from_cache_counts_and_leases() {
+    let (mut world, engine) = World::alice();
+    let mut agent = objects(0).1;
+    agent.spec.class = control::crd::Class::Agent;
+    put(&mut world.sessions, agent);
+    let gateway = world.gateway(config());
+    let timed = |cached: u32, read: u32| format!(r#""timings":{{"cache_n":{cached},"prompt_n":{read}}}"#);
+    let whole = |cached, read| {
+        format!(
+            r#"{{"model":"user.engine-finance","choices":[],{}}}"#,
+            timed(cached, read)
+        )
+    };
+    // Read whole, read again on a stream with 100 of its 2,000 tokens cached, then cached.
+    let (first, last) = (whole(0, 2000), whole(1990, 10));
+    let streamed = format!(
+        "data: {{\"model\":\"user.engine-finance\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"42\"}}}}],{}}}\n\ndata: [DONE]\n\n",
+        timed(100, 1900)
+    );
+    let streamed_chat = r#"{"model": "Qwen3-0.6B", "messages": [], "stream": true}"#;
+    let lemonade = tokio::spawn(async move {
+        engine.take().await.json(&first).await;
+        let sent = engine.take().await;
+        sent.answer(200, "text/event-stream", &streamed).await;
+        engine.take().await.json(&last).await;
+    });
+    for body in [CHAT, streamed_chat, CHAT] {
+        let (status, _) = called(&gateway, post("/v1/chat/completions", KEY, body)).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    lemonade.await.unwrap();
+    let text = scraped(&gateway, None).await;
+    for sample in [
+        r#"l8s_gateway_engine_reprefills_total{engine="engine-finance"} 1"#,
+        r#"l8s_gateway_engine_leases{engine="engine-finance"} 1"#,
     ] {
         assert!(text.lines().any(|line| line == sample), "{sample}\n{text}");
     }
@@ -193,4 +237,102 @@ async fn an_engine_control_no_longer_serves_stops_reporting_its_slots() {
         .observe::<control::crd::ModelDeployment>(&Ok(watcher::Event::Delete(old)));
     let after = scraped(&gateway, None).await;
     assert!(!after.contains("l8s_gateway_engine_slots{"), "{after}");
+}
+
+#[tokio::test]
+async fn an_engine_control_no_longer_serves_stops_reporting_its_idle_leases() {
+    let (mut world, _engine, _ready) = World::unready();
+    let gateway = world.gateway(config());
+    let agent = claim(control::crd::Class::Agent);
+    let engines = vec!["engine-finance".to_owned()];
+    drop(
+        gateway
+            .queue
+            .join(&agent, engines, None, false, None)
+            .unwrap()
+            .try_slot()
+            .unwrap(),
+    );
+    let leases = r#"l8s_gateway_engine_leases{engine="engine-finance"} 1"#;
+    let before = scraped(&gateway, None).await;
+    assert!(before.lines().any(|line| line == leases), "{before}");
+    let (_, _, _, old, _, _) = objects(0);
+    world
+        .deployments
+        .apply_watcher_event(&watcher::Event::Delete(old.clone()));
+    world
+        .control
+        .observe::<control::crd::ModelDeployment>(&Ok(watcher::Event::Delete(old)));
+    let after = scraped(&gateway, None).await;
+    assert!(!after.contains("l8s_gateway_engine_leases{"), "{after}");
+}
+
+#[test]
+fn an_engine_gone_with_its_leases_stops_reporting_them() {
+    let metrics = Metrics::default();
+    let scrape = |engines: &[EngineLoad]| {
+        metrics.encode(&Scrape {
+            engines,
+            engines_known: true,
+            users: Some(0),
+            sessions: Some(0),
+            control_current: true,
+            certificate_expires: None,
+            bodies_held: 0,
+            body_budget: 0,
+        })
+    };
+    let leased = EngineLoad {
+        name: "engine-gone",
+        tags: None,
+        slots: Some(PARALLEL),
+        running: 0,
+        waiting: 0,
+        leases: 1,
+        longest_wait: Duration::ZERO,
+    };
+    let before = scrape(&[leased]);
+    assert!(
+        before.contains(r#"l8s_gateway_engine_leases{engine="engine-gone"} 1"#),
+        "{before}"
+    );
+    let after = scrape(&[]);
+    assert!(
+        !after.contains(r#"l8s_gateway_engine_leases{engine="engine-gone"}"#),
+        "{after}"
+    );
+}
+
+#[test]
+fn scrapes_at_once_each_report_every_engines_leases() {
+    let metrics = Metrics::default();
+    let leased = EngineLoad {
+        name: "engine-finance",
+        tags: None,
+        slots: Some(PARALLEL),
+        running: 0,
+        waiting: 0,
+        leases: 1,
+        longest_wait: Duration::ZERO,
+    };
+    let sample = r#"l8s_gateway_engine_leases{engine="engine-finance"} 1"#;
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            scope.spawn(|| {
+                for _ in 0..500 {
+                    let text = metrics.encode(&Scrape {
+                        engines: std::slice::from_ref(&leased),
+                        engines_known: true,
+                        users: Some(0),
+                        sessions: Some(0),
+                        control_current: true,
+                        certificate_expires: None,
+                        bodies_held: 0,
+                        body_budget: 0,
+                    });
+                    assert!(text.lines().any(|line| line == sample), "{text}");
+                }
+            });
+        }
+    });
 }

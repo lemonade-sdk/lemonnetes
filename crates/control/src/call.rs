@@ -90,6 +90,8 @@ pub enum Answer {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyHolder {
     pub user: String,
+    /// The `Session`'s UID.
+    pub session: String,
     pub label: Label,
     /// The first class its requests are served as.
     pub class: Class,

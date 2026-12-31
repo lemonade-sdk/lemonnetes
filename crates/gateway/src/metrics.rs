@@ -93,6 +93,7 @@ pub struct EngineLoad<'a> {
     pub slots: Option<usize>,
     pub running: usize,
     pub waiting: usize,
+    pub leases: usize,
     pub longest_wait: Duration,
 }
 
@@ -116,6 +117,10 @@ pub struct Metrics {
     first_token: Family<Client, Linked, fn() -> Linked>,
     engine_requests: Family<Engine, Gauge>,
     engine_slots: Family<EngineName, Gauge>,
+    engine_leases: Family<EngineName, Gauge>,
+    /// Held while a scrape updates and encodes, as each clears the leases' family first.
+    scraping: Mutex<()>,
+    reprefills: Family<EngineName, Counter>,
     /// The engines `engine_slots` reports.
     slotted: Mutex<BTreeSet<String>>,
     engine_wait: Family<EngineName, Histogram, fn() -> Histogram>,
@@ -145,6 +150,9 @@ impl Default for Metrics {
             first_token,
             engine_requests: Family::default(),
             engine_slots: Family::default(),
+            engine_leases: Family::default(),
+            scraping: Mutex::default(),
+            reprefills: Family::default(),
             slotted: Mutex::default(),
             engine_wait: Family::new_with_constructor(|| Histogram::new(ENGINE_WAIT_BUCKETS)),
             longest_wait: Family::default(),
@@ -191,6 +199,16 @@ impl Metrics {
             "engine_slots",
             "Slots each engine has: the requests the gateway runs on it at once",
             self.engine_slots.clone(),
+        );
+        registry.register(
+            "engine_leases",
+            "Agent and background Sessions each engine serves at once, at most its slots: those with a request running there, or whose last one there ended within the session lease",
+            self.engine_leases.clone(),
+        );
+        registry.register(
+            "engine_reprefills",
+            "Requests whose engine's cache served under half of the prompt their Session last sent, read again from the start; only engines whose answers say what their cache served have one",
+            self.reprefills.clone(),
         );
         registry.register_with_unit(
             "engine_wait",
@@ -258,6 +276,16 @@ impl Metrics {
                 code,
             })
             .inc();
+    }
+
+    /// Counts a request that `engine`'s cache served, and whether it read its Session's prompt again.
+    pub fn prompt_cached(&self, engine: &str, read_again: bool) {
+        let counter = self.reprefills.get_or_create(&EngineName {
+            engine: engine.to_owned(),
+        });
+        if read_again {
+            counter.inc();
+        }
     }
 
     pub fn engine_wait(&self, engine: &str, waited: Duration) {
@@ -335,6 +363,7 @@ impl Metrics {
             bodies_held,
             body_budget,
         } = *scrape;
+        let _scraping = self.scraping.lock();
         for route in Route::ALL {
             drop(self.duration.get_or_create(&RouteName { route: route.as_str() }));
         }
@@ -356,6 +385,8 @@ impl Metrics {
             }
         }
         self.report_slots(engines, engines_known);
+        // Leases end with their engine, so the family holds only this scrape's engines.
+        self.engine_leases.clear();
         for engine in engines {
             for (state, count) in [("running", engine.running), ("waiting", engine.waiting)] {
                 self.engine_requests
@@ -365,6 +396,11 @@ impl Metrics {
                     })
                     .set(i64::try_from(count).unwrap_or(i64::MAX));
             }
+            self.engine_leases
+                .get_or_create(&EngineName {
+                    engine: engine.name.to_owned(),
+                })
+                .set(i64::try_from(engine.leases).unwrap_or(i64::MAX));
             drop(self.engine_wait.get_or_create(&EngineName {
                 engine: engine.name.to_owned(),
             }));
@@ -411,6 +447,14 @@ impl Gateway {
         let mut loads: BTreeMap<String, (usize, usize)> =
             reported.keys().map(|engine| (engine.clone(), (0, 0))).collect();
         loads.extend(self.queue.loads());
+        let leases = self.queue.leases();
+        // An engine control deleted keeps idle leases until they expire, but isn't reported.
+        for engine in leases
+            .keys()
+            .filter(|engine| !engines_known || reported.contains_key(*engine))
+        {
+            loads.entry(engine.clone()).or_default();
+        }
         let now = Instant::now();
         let waits = self.waits.lock();
         let engines: Vec<EngineLoad> = loads
@@ -422,6 +466,7 @@ impl Gateway {
                     .then_some(self.config.engine_parallel),
                 running: *running,
                 waiting: *waiting,
+                leases: leases.get(engine).copied().unwrap_or_default(),
                 longest_wait: waits.get(engine).map_or(Duration::ZERO, |w| w.longest(now)),
             })
             .collect();

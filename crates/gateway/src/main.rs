@@ -152,6 +152,7 @@ async fn run() -> Result<(), String> {
     let gateway = Arc::new(Gateway::new(control, settings.gateway));
     tokio::spawn(certificate.clone().watch());
     tokio::spawn(gateway.clone().preload());
+    tokio::spawn(gateway.clone().revoke_leases());
     let listener = TcpListener::bind(LISTEN).await.map_err(|e| format!("{LISTEN}: {e}"))?;
     let health = TcpListener::bind(HEALTH).await.map_err(|e| format!("{HEALTH}: {e}"))?;
     let metrics = TcpListener::bind(METRICS)

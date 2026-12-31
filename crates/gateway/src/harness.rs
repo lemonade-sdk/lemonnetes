@@ -31,6 +31,7 @@ use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::fields::Namespaced;
+use crate::queue::Claim;
 use crate::stream::{End, Passed};
 
 use crate::*;
@@ -45,6 +46,16 @@ pub(crate) const PARALLEL: usize = 4;
 pub(crate) const HEADERS_TIMEOUT: Duration = Duration::from_secs(600);
 pub(crate) const SLOT_WAIT: Duration = Duration::from_secs(300);
 pub(crate) const HOLD: Duration = Duration::from_secs(120);
+
+/// A request of `class` from one session, under `KEY`.
+pub(crate) fn claim(class: Class) -> Claim {
+    Claim {
+        class,
+        session: "uid-session".to_owned(),
+        key: KeyHash::of(KEY),
+        footprint: 0,
+    }
+}
 
 /// A gateway's settings as the chart's defaults give them, with a roomy body budget.
 pub(crate) fn config() -> Config {

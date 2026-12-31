@@ -3,6 +3,7 @@
 //! most the slot wait.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
 use control::crd::Class;
@@ -12,8 +13,9 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::Gateway;
+use crate::fields::PromptCache;
 use crate::forward::Opened;
-use crate::queue::{Slot, Ticket, Turn};
+use crate::queue::{Claim, Slot, Ticket, Turn};
 use crate::refusal::Refusal;
 
 /// Requests of one class that may wait for an engine, beyond those it works on.
@@ -24,6 +26,10 @@ pub(crate) const KEPT_SLOTS: usize = 1;
 
 /// How long a request waits to be served as the class before its own, so no class starves.
 pub(crate) const CLASS_AGING: Duration = Duration::from_secs(30);
+
+/// How long an agent's session keeps its lease on an engine once its last request there ends:
+/// longer than most tool calls, and no longer than a waiting request's aging.
+pub(crate) const SESSION_LEASE: Duration = Duration::from_secs(30);
 
 const STICKY_SESSIONS: usize = 1024;
 
@@ -36,6 +42,9 @@ pub(crate) struct Sticky {
     uses: VecDeque<(String, u64)>,
     next: u64,
     sessions: HashMap<String, usize>,
+    /// By session, the use and prompt tokens of its latest request sent whose answer said what the
+    /// cache served.
+    prompts: HashMap<String, (u64, u64)>,
 }
 
 impl Sticky {
@@ -43,7 +52,8 @@ impl Sticky {
         self.engines.get(session).map(|(deployment, _)| deployment)
     }
 
-    fn remember(&mut self, session: String, deployment: String, limit: usize) {
+    /// Records `session`'s request sent to `deployment`, and returns its use.
+    fn remember(&mut self, session: String, deployment: String, limit: usize) -> u64 {
         let used = self.next;
         self.next += 1;
         *self.sessions.entry(deployment.clone()).or_default() += 1;
@@ -58,6 +68,7 @@ impl Sticky {
             if self.engines.get(&oldest).is_some_and(|(_, last)| *last == at)
                 && let Some((deployment, _)) = self.engines.remove(&oldest)
             {
+                self.prompts.remove(&oldest);
                 self.leave(&deployment);
             }
         }
@@ -68,6 +79,22 @@ impl Sticky {
             self.uses
                 .retain(|(session, at)| engines.get(session).is_some_and(|(_, last)| last == at));
         }
+        used
+    }
+
+    /// Whether the cache served under half of the prompt `session` sent before its request `used`,
+    /// so the engine read it again; and keeps this one's for the next. An answer that ends after a
+    /// later request's counts neither.
+    pub(crate) fn read_again(&mut self, session: &str, used: u64, counted: PromptCache) -> bool {
+        if !self.engines.contains_key(session) {
+            return false;
+        }
+        let last = self.prompts.get(session).copied();
+        if last.is_some_and(|(at, _)| at > used) {
+            return false;
+        }
+        self.prompts.insert(session.to_owned(), (used, counted.prompt));
+        last.is_some_and(|(_, last)| counted.cached.saturating_mul(2) < last)
     }
 
     fn leave(&mut self, deployment: &str) {
@@ -185,7 +212,9 @@ impl Gateway {
                     .collect(),
             )
         };
-        let room = self.queue.room(candidates.iter().map(|c| c.deployment.as_str()), class);
+        let room = self
+            .queue
+            .room(candidates.iter().map(|c| c.deployment.as_str()), class, session);
         let room = |deployment: &str| room.get(deployment).copied().unwrap_or_default();
         let none_free = candidates.iter().all(|c| room(&c.deployment).0 == 0);
         candidates
@@ -211,17 +240,11 @@ impl Gateway {
     /// A ticket for a slot of the session's last engine if `choose` picks it and it still has room
     /// as the request joins, or else of any of `candidates`, preferred in the order it picks them,
     /// at `turn` if the request had one, and never of `failed`.
-    fn admit(
-        &self,
-        session: &str,
-        class: Class,
-        candidates: &[Candidate],
-        turn: Option<Turn>,
-        failed: Option<&str>,
-    ) -> Placed {
+    fn admit(&self, claim: &Claim, candidates: &[Candidate], turn: Option<Turn>, failed: Option<&str>) -> Placed {
         if candidates.is_empty() {
             return Placed::Nowhere;
         }
+        let (session, class) = (claim.session.as_str(), claim.class);
         let cached = self.sticky.lock().engine(session).cloned();
         let cached = cached.filter(|engine| !self.queue.suspects(engine));
         let mut stays = false;
@@ -237,12 +260,23 @@ impl Gateway {
             engines.push(next.deployment);
         }
         self.queue
-            .join(class, engines, turn, stays, failed)
+            .join(claim, engines, turn, stays, failed)
             .map_or(Placed::Busy, Placed::Admitted)
     }
 
-    pub(crate) fn remember(&self, session: String, deployment: String) {
-        self.sticky.lock().remember(session, deployment, STICKY_SESSIONS);
+    /// At each change to control's caches, ends the leases of sessions that no longer open.
+    pub async fn revoke_leases(self: Arc<Self>) {
+        let mut changes = self.control.updates();
+        while changes.changed().await.is_ok() {
+            if self.control.current().is_ok() {
+                self.queue
+                    .revoke(|key, session| self.control.opens(key).map_or(true, |holder| holder.session != session));
+            }
+        }
+    }
+
+    pub(crate) fn remember(&self, session: String, deployment: String) -> u64 {
+        self.sticky.lock().remember(session, deployment, STICKY_SESSIONS)
     }
 
     pub(crate) async fn open_held(
@@ -276,16 +310,13 @@ impl Gateway {
             });
             // First, so its engine's replacement goes to whoever waited longest; but not for a
             // refusal of this key alone, as for its closed key, which says nothing of the engines.
-            if let Ok(ready) = &read {
-                ticket.serve(&ready.iter().map(|c| c.deployment.as_str()).collect::<Vec<_>>());
+            let ready: Vec<&str> = read.iter().flatten().map(|c| c.deployment.as_str()).collect();
+            if read.is_ok() {
+                ticket.serve(&ready);
             }
-            let ready = read.unwrap_or_default();
-            if !ready.iter().any(|c| c.deployment == ticket.home()) {
+            if !ready.contains(&ticket.home()) {
                 // Another engine may have given it a slot meanwhile.
-                return ticket
-                    .try_slot()
-                    .filter(|slot| ready.iter().any(|c| c.deployment == slot.engine()))
-                    .map_or(Waited::Gone, Waited::Slot);
+                return ticket.slot_on(&ready).map_or(Waited::Gone, Waited::Slot);
             }
             tokio::select! {
                 slot = tokio::time::timeout_at(until, ticket.slot()) => {
@@ -357,6 +388,12 @@ impl Gateway {
             Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "engine_busy", message).hint("try again shortly")
         };
         let until = Instant::now() + self.config.slot_wait;
+        let claim = Claim {
+            class: caller.class,
+            session: opened.session.clone(),
+            key: *key,
+            footprint: bytes,
+        };
         let mut room = None;
         let (mut turn, from, mut left) = match moved {
             Some(Moved { turn, from, slot }) => (Some(turn), Some(from), Some(slot)),
@@ -370,7 +407,7 @@ impl Gateway {
             }
             // Before the candidates are read, so no change after they are goes unseen.
             let changes = self.control.updates();
-            let mut ticket = match self.admit(&opened.session, caller.class, &opened.candidates, turn, from) {
+            let mut ticket = match self.admit(&claim, &opened.candidates, turn, from) {
                 Placed::Nowhere => return Err(guard.refuse(Refusal::not_ready())),
                 Placed::Busy => {
                     return Err(guard.refuse(busy(format!(
@@ -428,14 +465,17 @@ impl Gateway {
                 Err(ErrorReply {
                     denial: Some(denial), ..
                 }) if denial.engine_unavailable() => {
-                    drop(slot);
+                    slot.forfeit();
                     opened.candidates = match self.reread(key, model, until).await {
                         Ok(ready) => ready,
                         Err(refusal) => return Err(guard.refuse(refusal)),
                     };
                     opened.candidates.retain(|c| Some(c.deployment.as_str()) != from);
                 }
-                Err(reply) => return Err(reply.into()),
+                Err(reply) => {
+                    slot.forfeit();
+                    return Err(reply.into());
+                }
             }
         }
     }
