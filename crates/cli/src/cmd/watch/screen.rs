@@ -388,8 +388,8 @@ impl App {
 
     /// A request's line: who sent it, at which class if not a person's own, with which tags, through the gateway to which
     /// engine, and how it ended, or where it is; its person, class, and wire's label padded to
-    /// `widths`, and in a compact line, its route only by its model, shortened to leave how it
-    /// ended in `width`.
+    /// `widths`; its route, in a compact line only by its model, shortened to leave how it ended in
+    /// `width`.
     fn request_line(
         &self,
         row: &Row,
@@ -422,25 +422,25 @@ impl App {
             spans.push(Span::from(through));
         }
         let route = match (&row.asked, &row.engine) {
-            (Asked::Model(model), Some(engine)) if compact => {
-                let route = format!(" {}", model.as_deref().unwrap_or(engine));
+            (Asked::Model(model), Some(engine)) => {
+                let model = model.as_deref().unwrap_or(engine);
+                let (route, wire) = if compact {
+                    (format!(" {model}"), "━━━▶")
+                } else {
+                    (format!(" {model} @{}", row.host.as_deref().unwrap_or("?")), " ━━━━━━▶")
+                };
                 let ended = row
                     .ended
                     .as_ref()
                     .map_or(0, |_| self.progress(row, None, compact).iter().map(Span::width).sum());
                 let room =
-                    width.saturating_sub(spans.iter().map(Span::width).sum::<usize>() + "━━━▶".chars().count() + ended);
+                    width.saturating_sub(spans.iter().map(Span::width).sum::<usize>() + wire.chars().count() + ended);
                 if route.chars().count() > room {
                     Some(route.chars().take(room.saturating_sub(1)).collect::<String>() + "…")
                 } else {
                     Some(route)
                 }
             }
-            (Asked::Model(model), Some(engine)) => Some(format!(
-                " {} @{}",
-                model.as_deref().unwrap_or(engine),
-                row.host.as_deref().unwrap_or("?")
-            )),
             _ => None,
         };
         spans.extend(self.progress(row, route.as_deref(), compact));
@@ -759,6 +759,21 @@ mod tests {
         };
         assert!(row("03:47:23").contains(" agent "), "{settled}");
         assert!(!row("03:47:20").contains("interactive"), "{settled}");
+    }
+
+    #[test]
+    fn a_wide_class_column_shortens_the_route_before_it_clips_how_a_request_ended() {
+        let mut app = App::new(snapshot(0), TimeZone::UTC);
+        let log = LOG.replace("\"l8s.class\":\"agent\"", "\"l8s.class\":\"background\"");
+        for line in log.lines() {
+            app.trace.take(POD, line);
+        }
+        app.refresh(snapshot(0));
+        app.refresh(snapshot(0));
+        let settled = shown(&app, at("03:47:24"));
+        assert!(settled.contains(" background "), "{settled}");
+        assert!(settled.contains("✗ failed after 1.4s"), "{settled}");
+        assert!(settled.contains("✓ 0.1s"), "{settled}");
     }
 
     #[test]
