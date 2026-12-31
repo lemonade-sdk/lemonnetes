@@ -362,14 +362,13 @@ impl Gateway {
             // Past the headers timeout its client gets the timeout, but a replica can't cancel an
             // answer it isn't streaming, so the slot stays taken until it answers or its connection
             // closes, as when its liveness probe restarts it.
-            let response = match tokio::time::timeout(headers, &mut asked).await {
-                Ok(response) => response,
-                Err(_) => {
-                    if let Some(told) = told.take() {
-                        drop(told.send(Err(None)));
-                    }
-                    asked.await
+            let response = if let Ok(response) = tokio::time::timeout(headers, &mut asked).await {
+                response
+            } else {
+                if let Some(told) = told.take() {
+                    drop(told.send(Err(None)));
                 }
+                asked.await
             };
             let (parts, mut incoming) = match response {
                 Ok(response) => response.into_parts(),
