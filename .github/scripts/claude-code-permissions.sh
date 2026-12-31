@@ -306,7 +306,11 @@ for ran in function-ran ps4-ran shell-ran prefix-ran home-ran; do
 done
 check shell 'all(content | select(.type == "tool_result"); .content | tostring | test("ld.so") | not)' \
   "ld.so loaded the settings file's LD_PRELOAD or LD_AUDIT into ls"
-session shell-unlocked "${ask[@]}" "${unlocked[@]}" -e USER_SETTINGS="$shell_env" -e SETUP="$shells" -- "$ls_prompt" "${short[@]}" --tools Bash
+# Unpinned, every program prints ld.so's errors and xtrace traces through PS4's touch, so ls's result is long; with
+# 2.1.358, claude was still running 300 s after ls returned in two of three runs. The checks need only the call, so
+# the session ends after it.
+session shell-unlocked "${ask[@]}" "${unlocked[@]}" -e USER_SETTINGS="$shell_env" -e SETUP="$shells" -- "$ls_prompt" "${short[@]}" --tools Bash \
+  --max-turns 1
 check shell-unlocked 'called("ls")' "the model didn't run ls; the test, not Claude Code, failed"
 for ran in function-ran ps4-ran shell-ran prefix-ran home-ran; do
   logged shell-unlocked $ran || { echo "shell-unlocked: $ran is missing without the pins" >&2; exit 1; }
