@@ -354,7 +354,7 @@ impl App {
                     .filter(|_| !compact)
                     .and_then(|s| std::time::Duration::try_from_secs_f64(s).ok())
                 {
-                    spans.push(Span::from(format!(", first token {}", live::wait(first))));
+                    spans.push(Span::from(format!(", first token {}", live::timing(first))));
                 }
                 if !e.ready {
                     spans.push(Span::from(" not ready").red().bold());
@@ -454,7 +454,7 @@ impl App {
     fn progress(&self, row: &Row, route: Option<&str>, compact: bool) -> Vec<Span<'static>> {
         let mut spans = Vec::new();
         let wire = if compact { "━━━" } else { " ━━━━━━" };
-        let took = row.took().map_or_else(String::new, |t| format!(" {}", live::wait(t)));
+        let took = row.took().map_or_else(String::new, |t| format!(" {}", live::timing(t)));
         let routed = |spans: &mut Vec<Span<'static>>, wire: Span<'static>| {
             if let Some(route) = route {
                 spans.push(wire);
@@ -775,8 +775,8 @@ mod tests {
         app.refresh(snapshot(0));
         let settled = shown(&app, at("03:47:24"));
         assert!(settled.contains(" background "), "{settled}");
-        assert!(settled.contains("✗ failed after 1.4s"), "{settled}");
-        assert!(settled.contains("✓ 0.1s"), "{settled}");
+        assert!(settled.contains("✗ failed after 1.44s"), "{settled}");
+        assert!(settled.contains("✓ 93ms"), "{settled}");
     }
 
     #[test]
@@ -867,7 +867,7 @@ mod tests {
         let small = shown_at(&app, at("03:47:24"), (60, 18));
         let failed = small.lines().find(|line| line.contains(" 03:47:21 alice finance ━"));
         assert!(
-            failed.is_some_and(|line| line.contains(" Qwen3.6") && line.ends_with(" ✗ failed after 1.4s")),
+            failed.is_some_and(|line| line.contains(" Qwen3.6") && line.ends_with(" ✗ failed after 1.44s")),
             "{small}"
         );
     }

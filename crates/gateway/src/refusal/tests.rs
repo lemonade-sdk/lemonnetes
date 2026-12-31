@@ -12,12 +12,14 @@ fn a_refused_key_learns_where_its_fix_is_documented() {
         Denial::ToolServesOtherLabel,
     ] {
         let refusal = Refusal::from(ErrorReply::from(denial));
-        let (page, anchor) = refusal
-            .message
+        // The reason alone is the message; the link is in the hint.
+        assert!(!refusal.message.contains("https://"), "{}", refusal.message);
+        let hint = refusal.hint.unwrap_or_default();
+        let (page, anchor) = hint
             .split_once("/blob/main/")
             .and_then(|(_, rest)| rest.split_once(' '))
             .and_then(|(link, _)| link.split_once('#'))
-            .expect(&refusal.message);
+            .expect(hint);
         let doc = std::fs::read_to_string(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../..")

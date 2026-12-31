@@ -78,6 +78,12 @@ impl Waiting {
     }
 
     fn on_stderr(what: String, showing: bool) -> Self {
+        // While a stage line shows, the wait goes to the log, and its reasons to the stage line.
+        if crate::console::staged()
+            && let Some(log) = crate::console::log_handle()
+        {
+            return Self::lines(what, Box::new(log));
+        }
         let dumb = std::env::var_os("TERM").is_some_and(|term| term == "dumb");
         if !std::io::stderr().is_terminal() || dumb {
             Self::lines(what, Box::new(std::io::stderr()))
@@ -117,7 +123,13 @@ impl Waiting {
         // break the line a terminal redraws.
         let reason: String = reason.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
         let reason = reason.as_str();
-        *lock(&self.0.seen) = Some(reason.to_owned());
+        let before = lock(&self.0.seen).replace(reason.to_owned());
+        crate::console::progress(reason);
+        // While a stage line shows, the wait's lines go to the log already.
+        if !crate::console::staged() && before.as_deref() != Some(reason) {
+            let waited = live::wait(self.0.started.elapsed());
+            crate::console::log_only(&format!("l8s: {} {waited} {}: {reason}", now_utc(), self.0.what));
+        }
         if let Shown::Lines { throttle, out } = &mut *lock(&self.0.shown) {
             let now = Instant::now();
             if throttle.admit(now, reason) {
@@ -130,6 +142,11 @@ impl Waiting {
 
     /// Prints `line`, which stays, above the line that waits.
     pub fn note(&self, line: &str) {
+        if crate::console::staged() {
+            crate::console::note(&format!("l8s: {line}"));
+            return;
+        }
+        crate::console::log_only(&format!("l8s: {line}"));
         match &mut *lock(&self.0.shown) {
             Shown::Lines { out, .. } => {
                 let _ = writeln!(out, "l8s: {line}");
@@ -170,6 +187,9 @@ impl Waiting {
     /// Stops showing the wait, and says `said`, such as `a Node is Ready`, with how long it took.
     pub fn done(&self, said: &str) {
         let waited = live::wait(self.0.started.elapsed());
+        if !crate::console::staged() {
+            crate::console::log_only(&format!("l8s: {} {said}, after {waited}", now_utc()));
+        }
         let mut shown = lock(&self.0.shown);
         match &mut *shown {
             Shown::Lines { out, .. } => {
@@ -207,7 +227,7 @@ fn clear(shown: &mut Shown) {
 
 /// The terminal's width, read once per wait: on Unix, what `stty size` says of the terminal, which
 /// follows a resize, else `COLUMNS`, else 80, as on Windows, where std can't ask the console.
-fn width() -> usize {
+pub fn width() -> usize {
     #[cfg(unix)]
     let columns = (|| {
         let tty = std::fs::File::open("/dev/tty").ok()?;

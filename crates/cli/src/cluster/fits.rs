@@ -816,7 +816,8 @@ impl Fits {
         let catalog = models::catalog(settings)?;
         let declared = declared(&values, &catalog);
         let total = adding(&files(&manifests), &declared, &BTreeMap::new(), &[]);
-        eprintln!("l8s: {}", fetch_line(&declared, total));
+        crate::console::detail(&format!("l8s: {}", fetch_line(&declared, total)));
+        crate::console::summary(&format!("{} to download at most", progress::bytes(total.bytes)));
         self.check_disk(client.clone(), settings, &manifests, &declared, &catalog, total)
             .await?;
         let nodes = Api::<Node>::all(client)
@@ -825,7 +826,7 @@ impl Fits {
             .map(|listed| listed.items)
             .map_err(|e| e.to_string());
         for line in memory_verdict(&lemonade_requests(&manifests), nodes.as_deref().map_err(Clone::clone))? {
-            eprintln!("l8s: {line}");
+            crate::console::detail(&format!("l8s: {line}"));
         }
         Ok(())
     }
@@ -888,13 +889,15 @@ impl Fits {
         if let Some(volume) = volume
             && let Some(note) = volume_verdict(total, kept, volume, provisioner.as_deref())?
         {
-            eprintln!("l8s: {note}");
+            crate::console::detail(&format!("l8s: {note}"));
         }
         let Some(disk) = local_disk(self.disk.as_deref(), provisioner.as_deref()) else {
-            eprintln!("l8s: the cluster doesn't report the free disk under the models' volume, so l8s can't check it");
+            crate::console::detail(
+                "l8s: the cluster doesn't report the free disk under the models' volume, so l8s can't check it",
+            );
             return Ok(());
         };
-        eprintln!("l8s: {}", disk_verdict(disk, free_disk(disk)?, adding)?);
+        crate::console::detail(&format!("l8s: {}", disk_verdict(disk, free_disk(disk)?, adding)?));
         Ok(())
     }
 }

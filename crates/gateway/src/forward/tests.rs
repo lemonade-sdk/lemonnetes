@@ -887,6 +887,36 @@ async fn an_engine_lost_in_its_json_answer_is_passed_over_before_its_slot_goes_t
 }
 
 #[tokio::test]
+async fn a_moved_request_keeps_its_turn_over_one_its_engine_failing_frees_from_that_engines_cache() {
+    let (world, engines) = World::hosts(2);
+    let gateway = world.gateway(Config {
+        engine_parallel: 1,
+        ..config()
+    });
+    let named = |i: usize| ["engine-finance", "engine-finance-1"][i].to_owned();
+    let (call, sent, on) = on_one_of_two(&gateway, &engines, OTHER_KEY).await;
+    answered(call, sent).await;
+    let other = gateway
+        .queue
+        .join(Class::Interactive, vec![named(1 - on)], None, false, None);
+    let busy = other.unwrap().try_slot().unwrap();
+    let moved = tokio::spawn(gateway.clone().handle(post(CHATS, KEY, LONG_CHAT)));
+    let first = engines[on].take().await;
+    let cached = tokio::spawn(gateway.clone().handle(post(CHATS, OTHER_KEY, CHAT)));
+    waits_at(&gateway, &named(on)).await;
+    drop(busy);
+    drop(first);
+    let next = engines[1 - on].take().await;
+    assert!(
+        next.text.contains("hello"),
+        "the request its cache engine freed went first: {}",
+        next.text
+    );
+    answered(moved, next).await;
+    answered(cached, engines[1 - on].take().await).await;
+}
+
+#[tokio::test]
 async fn a_request_whose_answer_began_isnt_sent_again_when_its_engine_dies() {
     let began = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\n";
     let (world, engines) = World::hosts(2);
