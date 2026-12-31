@@ -9,7 +9,7 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 - **`l8s leave`, and a new label that needs no `helm upgrade`,** when hosts join and leave without an operator ([#34](https://github.com/lemonade-sdk/lemonnetes/issues/34)).
 - **`llamacpp-hrx` across hosts,** when a team needs it ([#75](https://github.com/lemonade-sdk/lemonnetes/issues/75)).
 - **`vllm` across hosts,** when a team needs it ([#76](https://github.com/lemonade-sdk/lemonnetes/issues/76)).
-- **`flm` on the NPU,** when a team brings an NPU host. No pod gets `/dev/accel` yet ([#77](https://github.com/lemonade-sdk/lemonnetes/issues/77)).
+- **`flm` on the NPU,** when a team brings an NPU host. No pod gets `/dev/accel` yet ([#77](https://github.com/lemonade-sdk/lemonnetes/issues/77), [#6](https://github.com/lemonade-sdk/lemonnetes/pull/6)).
 - **Several CPU architectures,** when a team brings arm64 and x86-64 hosts ([#78](https://github.com/lemonade-sdk/lemonnetes/issues/78)).
 - **ModelScope,** when a team's model is only there ([#79](https://github.com/lemonade-sdk/lemonnetes/issues/79)).
 - **More for several hosts,** when hosts join without an operator, or a workstation joins: owner labels, with the owner's consent; a tag label checked against the owner's clearance; conformance; a Lemonade key per trust group; workloads kept off workstations; noticing a lost host, and saying why a label has no engine; an encrypted datastore with off-host snapshots; registry reads over mutual TLS, with hosts' K3s client certificates; and the registry's egress capped ([#34](https://github.com/lemonade-sdk/lemonnetes/issues/34)).
@@ -22,7 +22,7 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 - **Tools with side effects,** with the first tool that has side effects, or when a team asks: web search for public sessions; idempotency keys; labels in MCP's `_meta`; and links in the docs fetcher's pages.
 - **The docs fetcher behind a proxy,** when a team behind one needs it.
 - **The code runner's sandboxes in VMs,** with agents in microVMs, or code from untrusted sources.
-- **Agents in Firecracker microVMs,** with no network device or key in the VM, when a review requires it, or an escape is published ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53)).
+- **Agents in Firecracker microVMs,** governed by AMD's GAS, with no network device or key in the VM, when a review requires it, or an escape is published ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53), [#207](https://github.com/lemonade-sdk/lemonnetes/pull/207)).
 - **A key-holding sidecar for agents,** keeping the key out of the workspace's container as the blueprints' Envoy key sidecar does, when a review requires it.
 - **Self-service agents,** when per-workspace keys burden the operator: an agent controller issuing agents' keys ([#53](https://github.com/lemonade-sdk/lemonnetes/issues/53)).
 - **Wiping a workspace when its label changes,** when files a steered agent left behind turn up.
@@ -35,6 +35,8 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 - **Fair shares within a class,** when one person's requests delay another's first token past the chat target ([#30](https://github.com/lemonade-sdk/lemonnetes/issues/30)).
 - **Classes an operator defines,** when a team asks for finer ordering than the four classes: named classes with an order value each, as Kubernetes's PriorityClass has, beside the built-in four. Keys and requests still name a class, and a request may only lower its own.
 - **A per-engine output cap,** `max_tokens` clamped per engine, when a long answer delays a first token past the chat target.
+- **Agent session leases,** once measured on a Strix Halo: an engine's slots leased to as many agent Sessions, so an agent keeps its cache between tool calls ([#208](https://github.com/lemonade-sdk/lemonnetes/pull/208)).
+- **Erasing a revoked key's cached prompts** from its label's engines, when another key at that label must not match them ([#214](https://github.com/lemonade-sdk/lemonnetes/issues/214)).
 - **Live cuts,** when a revocation bound is below an answer's length: revocation ends open streams, and a lost engine's streams end visibly cut ([#31](https://github.com/lemonade-sdk/lemonnetes/issues/31)).
 - **Padding for streamed answers,** when a threat model includes LAN observers.
 - **A key on the metrics port,** when a host runs other teams' workloads. Processes on the gateway's node reach its metrics without one.
@@ -56,9 +58,10 @@ The **chat target**: a p99 time to first token of 2.0 s or less for a request a 
 
 - **Replica engines,** once the proof of concept runs on a Strix Halo: each engine a server in its own pod, with no Lemonade, starting with Plasm ([#150](https://github.com/lemonade-sdk/lemonnetes/pull/150)).
 - **Engines as their own pods,** scaled to zero by KEDA, when a host's engines don't fit its GPU's memory, or labels mustn't trust each other's engines ([#32](https://github.com/lemonade-sdk/lemonnetes/issues/32)).
-- **GPU memory that Kubernetes counts,** when Kubernetes places an engine, or a host spills ([#32](https://github.com/lemonade-sdk/lemonnetes/issues/32)).
+- **GPU memory that Kubernetes counts,** through AMD's DRA driver: opt-in once it passes on a Strix Halo, and the default once a release carries [its memory sharing](https://github.com/ROCm/k8s-gpu-dra-driver/pull/148) ([#32](https://github.com/lemonade-sdk/lemonnetes/issues/32), [#206](https://github.com/lemonade-sdk/lemonnetes/pull/206)).
 - **Serving the engines that fit,** when a user asks for it: control grants a host's memory to its engines in a fixed order until the Node is full, and marks the rest `MemoryPastNode`.
 - **A prompt cache per Session,** when an engine takes a per-request cache key. Waits on upstream ([#9](https://github.com/lemonade-sdk/lemonnetes/issues/9)).
+- **An NPU shared by hardware contexts,** when engines declare the contexts they use, as IRON's runtime caps them: a device plugin or DRA driver counting contexts, not whole NPUs.
 - **Lemonade's router within a label,** when a team asks.
 - **Lemonade's other recipes,** each once it passes the chart's recipe checks: `acestep`, `loom`, `onnxruntime`, `openmoss`, `thenoise`, `thinksound`, and `trellis`; Loom first, for the Strix Halo and the R9700.
 - **Lemonade's container back ends as pods,** when Lemonade can run them as Kubernetes pods. They need `docker` or `podman`, which Lemonade's restricted pod doesn't have ([lemonade-sdk/lemonade#4519](https://github.com/lemonade-sdk/lemonade/issues/4519)).
