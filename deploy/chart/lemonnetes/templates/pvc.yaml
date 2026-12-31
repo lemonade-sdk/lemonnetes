@@ -3,8 +3,9 @@ apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: {{ .Release.Name }}-models
+  {{- /* Kept across releases, and made by the volume Job on one host, so without the chart's version, which an upgrade would have to take from the Job. */}}
   labels:
-    {{- include "l8s.labels" (list . "lemonade") | nindent 4 }}
+    {{- include "l8s.podLabels" (list . "lemonade") | nindent 4 }}
   annotations:
     helm.sh/resource-policy: keep
     {{- /* Argo CD makes it in the download's wave: a volume that binds at its first pod never turns healthy in a wave of its own. */}}

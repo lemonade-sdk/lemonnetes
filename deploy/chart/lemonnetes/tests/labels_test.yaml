@@ -1,6 +1,9 @@
 suite: Kubernetes's recommended labels on every object the chart makes
 templates:
   - "*.yaml"
+# The models' volume carries no version, as storage_test.yaml checks; the volume Job's objects, as download_test.yaml does.
+excludeTemplates:
+  - pvc.yaml
 chart:
   version: 1.2.3-test
 release:

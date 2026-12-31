@@ -1128,6 +1128,25 @@ tests:
           path: spec.template.spec.containers[0].env[0].value
           pattern: '"meta.helm.sh/release-name":"lemonade","meta.helm.sh/release-namespace":"lemonade"'
         documentIndex: 5
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].env[0].value
+          pattern: 'app\.kubernetes\.io/version|helm\.sh/chart'
+        documentIndex: 5
+      - exists:
+          path: metadata.labels["helm.sh/chart"]
+        documentIndex: 1
+      - exists:
+          path: metadata.labels["helm.sh/chart"]
+        documentIndex: 2
+      - exists:
+          path: metadata.labels["helm.sh/chart"]
+        documentIndex: 3
+      - exists:
+          path: metadata.labels["helm.sh/chart"]
+        documentIndex: 4
+      - exists:
+          path: metadata.labels["helm.sh/chart"]
+        documentIndex: 5
       - equal:
           path: spec.template.spec.containers[0].image
           value: example.com/l8s-gateway:test
