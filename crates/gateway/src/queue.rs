@@ -62,6 +62,9 @@ const SUSPECT_MOST: Duration = Duration::from_secs(30);
 struct Suspect {
     failures: u32,
     until: Instant,
+    /// When its leases end if it's suspect still: `SUSPECT_MOST` after the first of its failures
+    /// in a row.
+    leases_until: Instant,
 }
 
 /// When a request joined: it keeps its turn when its engine goes and it joins again.
@@ -144,6 +147,22 @@ impl State {
         self.suspects.get(engine).is_some_and(|s| now < s.until)
     }
 
+    /// Whether `session` holds a lease on `engine` while it's suspect, so its requests wait for it.
+    fn held_through(&self, engine: &str, session: &str, now: Instant) -> bool {
+        self.suspect(engine, now) && self.leases.get(engine).is_some_and(|l| l.contains_key(session))
+    }
+
+    /// Ends the leases on `engine`, and lets the requests that stayed for it go to their others.
+    fn unlease(&mut self, engine: &str) {
+        self.leases.remove(engine);
+        for waiter in self.waiters.values_mut() {
+            if waiter.stays && waiter.engines.iter().any(|e| e == engine) {
+                waiter.stays = false;
+                waiter.engines.append(&mut waiter.others);
+            }
+        }
+    }
+
     /// The first of `engines` a request of `claim` may take a slot of now as `rank`, with what its
     /// leases let it do there: a suspect one only if they all are.
     fn open<'a>(&self, engines: &'a [String], claim: &Claim, rank: u32, now: Instant) -> Option<(&'a String, Leasing)> {
@@ -151,6 +170,7 @@ impl State {
         engines
             .iter()
             .filter(|e| self.free(e, claim.class) > 0 && (all || !self.suspect(e, now)))
+            .filter(|e| !self.held_through(e, &claim.session, now))
             .find_map(|e| match self.leasable(e, claim.class, &claim.session, rank) {
                 Leasing::Full => None,
                 leasing => Some((e, leasing)),
@@ -164,11 +184,15 @@ impl State {
             .count()
     }
 
-    /// Ends the leases idle for `lease`.
+    /// Ends the leases idle for `lease`, counted from the end of their engine's cooldown.
     fn expire(&mut self, now: Instant) {
         let lease = self.limits.lease;
-        for leases in self.leases.values_mut() {
-            leases.retain(|_, l| l.running > 0 || now.saturating_duration_since(l.idle_since) < lease);
+        for (engine, leases) in &mut self.leases {
+            let back = self.suspects.get(engine).map(|s| s.until);
+            leases.retain(|_, l| {
+                let idle = back.map_or(l.idle_since, |back| back.max(l.idle_since));
+                l.running > 0 || now.saturating_duration_since(idle) < lease
+            });
         }
         self.leases.retain(|_, leases| !leases.is_empty());
     }
@@ -215,10 +239,16 @@ impl State {
             .and_then(|waited| waiter.turn.since.checked_add(waited));
         let ends = self
             .leases
-            .values()
-            .flat_map(HashMap::values)
-            .filter(|l| l.running == 0)
-            .filter_map(|l| l.idle_since.checked_add(self.limits.lease))
+            .iter()
+            .flat_map(|(engine, leases)| {
+                let back = self.suspects.get(engine).map(|s| s.until);
+                leases.values().map(move |l| (back, l))
+            })
+            .filter(|(_, l)| l.running == 0)
+            .filter_map(|(back, l)| {
+                let idle = back.map_or(l.idle_since, |back| back.max(l.idle_since));
+                idle.checked_add(self.limits.lease)
+            })
             .min();
         aged.into_iter().chain(ends).min()
     }
@@ -391,23 +421,38 @@ impl Queue {
     pub fn failed(&self, engine: &str) {
         let now = Instant::now();
         let mut state = self.0.lock();
-        let failures = state.suspects.get(engine).map_or(0, |s| s.failures);
-        let passed = SUSPECT_FIRST.saturating_mul(1 << failures.min(8)).min(SUSPECT_MOST);
-        let until = now + passed;
+        let again = state.suspect(engine, now);
+        let old = state.suspects.get(engine);
+        let failures = old.map_or(0, |s| s.failures);
+        let leases_until = old
+            .filter(|s| now < s.until + SUSPECT_MOST)
+            .map_or(now + SUSPECT_MOST, |s| s.leases_until);
         // An engine that's gone leaves nothing behind for long.
         state.suspects.retain(|_, s| now < s.until + SUSPECT_MOST);
+        let passed = SUSPECT_FIRST.saturating_mul(1 << failures.min(8)).min(SUSPECT_MOST);
+        let until = now + passed;
         state.suspects.insert(
             engine.to_owned(),
             Suspect {
                 failures: failures + 1,
                 until,
+                leases_until,
             },
         );
-        // A failed engine's cache is no reason to wait for it while another may serve.
-        for waiter in state.waiters.values_mut() {
-            if waiter.stays && waiter.engines.iter().any(|e| e == engine) {
-                waiter.stays = false;
-                waiter.engines.append(&mut waiter.others);
+        if again || now >= leases_until {
+            state.unlease(engine);
+            state.grant(self, now);
+        } else {
+            // A failed engine's cache is no reason to wait for it while another may serve, but a
+            // session's lease is: its requests wait out the cooldown.
+            let State { waiters, leases, .. } = &mut *state;
+            let leased = leases.get(engine);
+            for waiter in waiters.values_mut() {
+                let held = leased.is_some_and(|l| l.contains_key(&waiter.claim.session));
+                if waiter.stays && !held && waiter.engines.iter().any(|e| e == engine) {
+                    waiter.stays = false;
+                    waiter.engines.append(&mut waiter.others);
+                }
             }
         }
         // Requests may wait for it alone by now, so its slots are given out once it's back.
@@ -415,6 +460,21 @@ impl Queue {
         tokio::spawn(async move {
             tokio::time::sleep_until(until).await;
             queue.0.lock().grant(&queue, Instant::now());
+        });
+        // Its leases end if it's suspect still by then.
+        let (queue, engine) = (self.clone(), engine.to_owned());
+        tokio::spawn(async move {
+            tokio::time::sleep_until(leases_until).await;
+            let now = Instant::now();
+            let mut state = queue.0.lock();
+            let current = state
+                .suspects
+                .get(&engine)
+                .is_some_and(|s| s.leases_until == leases_until);
+            if current && state.suspect(&engine, now) {
+                state.unlease(&engine);
+                state.grant(&queue, now);
+            }
         });
     }
 
@@ -451,7 +511,15 @@ impl Queue {
         let room = |state: &State, engine: &str| {
             state.open_for(engine, class, &claim.session) > 0 || state.waiting(engine, class) < state.limits.waiting
         };
-        let stays = stays && engines.first().is_some_and(|first| room(&state, first));
+        // One whose session leases a suspect engine waits for it alone.
+        let held = engines.iter().position(|e| state.held_through(e, &claim.session, now));
+        let stays = if let Some(held) = held {
+            let engine = engines.remove(held);
+            engines.insert(0, engine);
+            true
+        } else {
+            stays && engines.first().is_some_and(|first| room(&state, first))
+        };
         let others = if stays { engines.split_off(1) } else { Vec::new() };
         let home = state
             .open(&engines, claim, class as u32, now)

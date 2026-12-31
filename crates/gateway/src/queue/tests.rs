@@ -697,3 +697,67 @@ async fn a_request_kept_on_its_cache_engine_goes_to_another_once_that_engine_fai
         "an engine no other can stand for still serves"
     );
 }
+
+/// An agent's request from `session`, for any of `engines`.
+fn agent(queue: &Queue, session: &str, engines: &[&str]) -> Ticket {
+    let claim = Claim {
+        session: session.to_owned(),
+        ..claim(Agent)
+    };
+    queue.join(&claim, on(engines), None, false, None).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_blip_within_the_cooldown_keeps_the_lease_and_its_session_returns_to_the_engine() {
+    let queue = leased(LEASE);
+    drop(agent(&queue, "alice", &["a"]).try_slot().unwrap());
+    queue.failed("a");
+    let mut alice = agent(&queue, "alice", &["a", "b"]);
+    assert!(alice.try_slot().is_none(), "alice waits for her leased engine, not b");
+    assert_eq!(queue.leases(), BTreeMap::from([("a".to_owned(), 1)]));
+    let slot = tokio::time::timeout(SUSPECT_FIRST * 2, alice.slot()).await;
+    assert_eq!(slot.unwrap().expect("a is back").engine(), "a");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_failure_while_suspect_revokes_the_lease() {
+    let queue = leased(LEASE);
+    drop(agent(&queue, "alice", &["a"]).try_slot().unwrap());
+    queue.failed("a");
+    assert_eq!(queue.leases(), BTreeMap::from([("a".to_owned(), 1)]));
+    queue.failed("a");
+    assert!(queue.leases().is_empty(), "{:?}", queue.leases());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_engine_still_suspect_at_the_deadline_loses_its_leases() {
+    let queue = leased(Duration::from_secs(10));
+    drop(agent(&queue, "alice", &["a"]).try_slot().unwrap());
+    // Each failure after the last cooldown ended, so none comes while it's suspect.
+    let mut at = 0;
+    for next in [0, 3, 8, 17] {
+        tokio::time::advance(Duration::from_secs(next - at)).await;
+        at = next;
+        queue.failed("a");
+    }
+    tokio::time::advance(Duration::from_secs(29 - at)).await;
+    assert_eq!(
+        queue.leases(),
+        BTreeMap::from([("a".to_owned(), 1)]),
+        "kept through the cooldown, past its own idle time"
+    );
+    tokio::time::advance(Duration::from_secs(1)).await;
+    tokio::task::yield_now().await;
+    assert!(queue.leases().is_empty(), "{:?}", queue.leases());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_revoked_sessions_waiting_request_moves_to_another_engine() {
+    let queue = leased(LEASE);
+    drop(agent(&queue, "alice", &["a"]).try_slot().unwrap());
+    queue.failed("a");
+    let mut alice = agent(&queue, "alice", &["a", "b"]);
+    assert!(alice.try_slot().is_none(), "alice waits for her leased engine");
+    queue.failed("a");
+    assert_eq!(alice.try_slot().expect("b serves it").engine(), "b");
+}
