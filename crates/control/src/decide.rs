@@ -800,6 +800,23 @@ impl Control {
         checked.map_err(ErrorReply::from)
     }
 
+    /// Takes a started request opened under `key` off its engine, which failed before it answered, so
+    /// it can be dispatched again, checked anew.
+    pub fn requeue_request(&self, key: &KeyHash, request: u64) -> Result<(), ErrorReply> {
+        let mut requests = self.inner.requests.lock();
+        let open = requests
+            .open
+            .get_mut(&request)
+            .filter(|r| r.session == String::from(*key))
+            .ok_or(Denial::UnknownRequest)?;
+        if open.started.is_none() {
+            return Err(Denial::RequestNotStarted.into());
+        }
+        Audit::ended("request_requeued", request, open).write(Ok(()));
+        open.started = None;
+        Ok(())
+    }
+
     /// Ends a request opened under `key` that didn't complete, started or not, without checking
     /// it again, and whatever has become of its session, with the kind of `error` its engine
     /// reported, if it reported one.

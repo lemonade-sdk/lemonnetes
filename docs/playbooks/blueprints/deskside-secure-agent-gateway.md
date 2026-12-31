@@ -37,13 +37,13 @@ You need Docker with Buildx, and what [Set up a namespace](README.md#set-up-a-na
 
    ```bash
    SOURCE_DATE_EPOCH=0 docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-deskside-secure-agent-gateway.tar,rewrite-timestamp=true,name=l8s-bp-deskside-secure-agent-gateway:3.0.3 deploy/blueprints/deskside-secure-agent-gateway/image
-   tar -xOf l8s-bp-deskside-secure-agent-gateway.tar index.json | jq -e '.manifests[0].digest == "sha256:4a49294ed16f9bc1e01227b6a7be123c1a30a94927c3dc7af2443e1c8b5e5528"'
+   tar -xOf l8s-bp-deskside-secure-agent-gateway.tar index.json | jq -e '.manifests[0].digest == "sha256:4d96df46b5f9008891babe897308c48c8f72904827c5e3860960e0e61cdf9076"'
    ```
 
    ```powershell
    $env:SOURCE_DATE_EPOCH = "0"
    docker buildx build --platform linux/amd64 --provenance=false --sbom=false --output type=oci,dest=l8s-bp-deskside-secure-agent-gateway.tar,rewrite-timestamp=true,name=l8s-bp-deskside-secure-agent-gateway:3.0.3 deploy/blueprints/deskside-secure-agent-gateway/image
-   if ((tar -xOf l8s-bp-deskside-secure-agent-gateway.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:4a49294ed16f9bc1e01227b6a7be123c1a30a94927c3dc7af2443e1c8b5e5528") { throw "l8s-bp-deskside-secure-agent-gateway.tar isn't the image this playbook names" }
+   if ((tar -xOf l8s-bp-deskside-secure-agent-gateway.tar index.json | ConvertFrom-Json).manifests[0].digest -ne "sha256:4d96df46b5f9008891babe897308c48c8f72904827c5e3860960e0e61cdf9076") { throw "l8s-bp-deskside-secure-agent-gateway.tar isn't the image this playbook names" }
    ```
 
    A first build downloads the 305 MiB Rust image, the 80 MiB Node image, Claude Code's 183 MiB, about 100 MB of Debian packages, AXIS's Rust crates, and the npm packages. It writes a 493 MiB archive, and took 235 seconds here, with the two images already pulled.

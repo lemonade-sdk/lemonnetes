@@ -313,8 +313,8 @@ if [ -n "$off" ] || [ -n "$exposed" ]; then
   } >&2
   exit 2
 fi
-# Coder's chart 2.40.2, its image's version in values.yaml.
-coder_chart=oci://ghcr.io/coder/chart/coder@sha256:d93cbbbe80f5a317e53c97d578c2460ae81e30e56ff0a874f67c4b3f51e7ff43
+# Coder's chart 2.40.4, its image's version in values.yaml.
+coder_chart=oci://ghcr.io/coder/chart/coder@sha256:1cf38f9f2082c16bf168697193b9e9d92e96144a5874a65c18419c0987f194dd
 # Secrets reach kubectl on stdin, not in its arguments, which any user on the host can list.
 if ! kubectl -n coder get secret coder-db >/dev/null 2>&1; then
   # Windows' openssl ends its line with CRLF, and a CR in the URL keeps Coder from starting.

@@ -387,7 +387,7 @@ impl App {
     }
 
     /// A request's line: who sent it, at which class if not a person's own, with which tags, through the gateway to which
-    /// engine, and how it ended, or where it is; its person, class, and wire's label padded to
+    /// engine, and how it ended, or where it is; its person, class on a full screen, and wire's label padded to
     /// `widths`; its route, in a compact line only by its model, shortened to leave how it ended in
     /// `width`.
     fn request_line(
@@ -407,8 +407,11 @@ impl App {
             Span::from(format!(" {at} ")),
             Span::from(format!("{:<person$}", row.person(&self.snapshot.people))).bold(),
         ];
-        if class > 0 {
-            let shown = row.class.as_deref().filter(|c| *c != "interactive").unwrap_or_default();
+        let shown = row.class.as_deref().filter(|c| *c != "interactive").unwrap_or_default();
+        // A compact line has no room to pad a class it doesn't have.
+        if compact && !shown.is_empty() {
+            spans.push(Span::from(format!(" {shown}")).magenta().bold());
+        } else if !compact && class > 0 {
             spans.push(Span::from(format!(" {shown:<class$}")).magenta().bold());
         }
         if compact {
@@ -774,6 +777,24 @@ mod tests {
         assert!(settled.contains(" background "), "{settled}");
         assert!(settled.contains("✗ failed after 1.4s"), "{settled}");
         assert!(settled.contains("✓ 0.1s"), "{settled}");
+    }
+
+    #[test]
+    fn a_small_terminal_pads_no_row_for_a_class_it_doesnt_have() {
+        let mut app = App::new(snapshot(0), TimeZone::UTC);
+        let log = LOG.replace("\"l8s.class\":\"agent\"", "\"l8s.class\":\"background\"");
+        for line in log.lines() {
+            app.trace.take(POD, line);
+        }
+        app.refresh(snapshot(0));
+        app.refresh(snapshot(0));
+        let small = shown_at(&app, at("03:47:24"), (60, 18));
+        assert!(small.contains(" background "), "{small}");
+        let refused: Vec<&str> = small.lines().filter(|line| line.contains(" ✗ no engine")).collect();
+        assert!(!refused.is_empty(), "{small}");
+        for line in refused {
+            assert!(line.trim_end().ends_with("✗ no engine at the key's tags"), "{small}");
+        }
     }
 
     #[test]

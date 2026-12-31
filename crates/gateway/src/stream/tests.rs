@@ -382,3 +382,123 @@ fn passed<B>(inner: B, refuse: bool) -> (Passed<B>, Arc<StdMutex<Vec<bool>>>) {
     });
     (Passed::new(inner, IDLE, None, Some(end)), ends)
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_stream_is_held_past_its_comments_until_its_first_event_or_the_silence_bound() {
+    let ping = || Ok::<_, Infallible>(Frame::data(Bytes::from_static(b": ping\n\n")));
+    let event = || Ok(Frame::data(Bytes::from_static(b"data: {}\n\n")));
+    let pinging = || {
+        stream::repeat_with(ping).then(|frame| async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            frame
+        })
+    };
+    let response = |body| {
+        Response::builder()
+            .header(CONTENT_TYPE, "text/event-stream")
+            .body(StreamBody::new(body))
+            .unwrap()
+    };
+    let route = Route::ChatCompletions;
+
+    let begins = pinging().take(3).chain(stream::iter([event()])).boxed();
+    let begun_ = begun(response(begins), IDLE, route).await.unwrap();
+    let body = begun_.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(body, ": ping\n\n: ping\n\n: ping\n\ndata: {}\n\n", "nothing is lost");
+
+    for (kind, moves) in [
+        ("model_not_loaded", true),
+        ("backend_error", true),
+        ("exceed_context_size_error", false),
+    ] {
+        // In two pieces, as a read may end anywhere.
+        let error = format!("data: {{\"error\":{{\"message\":\"m\",\"type\":\"{kind}\"}}}}\n\n");
+        let (start, end) = error.split_at(20);
+        let pieces = [start, end].map(|p| Ok(Frame::data(Bytes::copy_from_slice(p.as_bytes()))));
+        let errs = pinging().take(1).chain(stream::iter(pieces)).boxed();
+        let passed = begun(response(errs), IDLE, route).await;
+        assert_eq!(passed.is_none(), moves, "{kind}");
+    }
+
+    let dies = pinging().take(3).boxed();
+    assert!(begun(response(dies), IDLE, route).await.is_none());
+
+    let started = Instant::now();
+    let slow = begun(response(pinging().boxed()), IDLE, route).await;
+    assert!(slow.is_some(), "a long prompt isn't a failure");
+    assert_eq!(started.elapsed(), IDLE);
+
+    let silent = stream::pending::<Result<Frame<Bytes>, Infallible>>().boxed();
+    assert!(begun(response(silent), IDLE, route).await.is_none());
+}
+
+#[tokio::test]
+async fn only_an_answer_its_engine_left_unfinished_counts_against_the_engine() {
+    let piece = "data: {\"choices\": [{\"delta\": {\"content\": \"a\"}}]}\n\n";
+    let error = "data: {\"error\": {\"type\": \"server_error\"}}\n\n";
+    for (sent, breaks, cut) in [
+        (piece, true, true),
+        (piece, false, true),
+        ("data: [DONE]\n\n", true, false),
+        ("data: [DONE]\n\n", false, false),
+        (error, true, false),
+    ] {
+        let mut frames = vec![Ok(Frame::data(Bytes::from_static(sent.as_bytes())))];
+        if breaks {
+            frames.push(Err("reset"));
+        }
+        let cuts = Arc::new(StdMutex::new(Vec::new()));
+        let seen = Arc::clone(&cuts);
+        let end: End = Box::new(move |ended| {
+            seen.lock().unwrap().push(ended.cut);
+            Ok(())
+        });
+        let inner = StreamBody::new(stream::iter(frames));
+        let mut body =
+            Passed::new(inner, IDLE, None, Some(end)).events("Qwen3-0.6B".to_owned(), Namespaced::default(), false);
+        while let Some(Ok(_)) = body.frame().await {}
+        drop(body);
+        assert_eq!(*cuts.lock().unwrap(), [cut], "{sent} {breaks}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_begins_at_its_first_closed_event_or_once_its_json_is_whole() {
+    let event = "data: {}\n\n";
+    let lost = r#"{"error": {"type": "backend_error"}}"#;
+    let refused = r#"{"error": {"type": "invalid_request_error"}}"#;
+    for (media, status, pieces, breaks, passes) in [
+        ("text/event-stream", 200, &["data: {}\n"][..], true, false),
+        ("text/event-stream", 200, &["data: {}\r\n"], true, false),
+        ("text/event-stream", 200, &["data: {}\r", "\n", "\r\n"], true, true),
+        ("text/event-stream", 200, &["data: {}\r\r"], true, true),
+        ("text/event-stream", 200, &[event], true, true),
+        ("Text/Event-Stream", 200, &[": ping\n\n"], true, false),
+        ("application/json", 200, &["{\"a\":", "1}"], false, true),
+        ("application/json", 200, &["{\"a\":"], true, false),
+        ("application/json", 200, &["{\"a\":"], false, false),
+        ("Application/JSON; charset=utf-8", 200, &["{"], true, false),
+        ("application/json", 500, &[lost], false, false),
+        ("application/json", 400, &[refused], false, true),
+        ("audio/wav", 200, &["RIFF"], true, true),
+    ] {
+        let mut frames: Vec<_> = pieces
+            .iter()
+            .map(|p| Ok(Frame::data(Bytes::from_static(p.as_bytes()))))
+            .collect();
+        if breaks {
+            frames.push(Err("reset"));
+        }
+        let response = Response::builder()
+            .status(status)
+            .header(CONTENT_TYPE, media)
+            .body(StreamBody::new(stream::iter(frames)))
+            .unwrap();
+        let answer = begun(response, IDLE, Route::ChatCompletions).await;
+        assert_eq!(answer.is_some(), passes, "{media} {status} {pieces:?}");
+        if let Some(answer) = answer.filter(|_| !breaks) {
+            let given = answer.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(given, pieces.concat(), "nothing is lost");
+        }
+    }
+}
