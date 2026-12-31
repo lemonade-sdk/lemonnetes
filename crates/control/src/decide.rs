@@ -615,9 +615,9 @@ impl Control {
         })?;
         let models: BTreeSet<ListedModel> = candidates
             .0
-            .into_iter()
+            .iter()
             .map(|c| ListedModel {
-                name: c.model,
+                name: c.model.clone(),
                 created: c.model_created,
             })
             .collect();
@@ -625,6 +625,7 @@ impl Control {
             session: holder.session.uid().unwrap_or_default(),
             label: holder.label,
             models: models.into_iter().collect(),
+            engines: candidates.0,
         })
     }
 

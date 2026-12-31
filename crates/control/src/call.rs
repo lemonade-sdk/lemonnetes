@@ -126,6 +126,8 @@ pub struct ModelList {
     pub label: Label,
     /// Ascending by name, without duplicates.
     pub models: Vec<ListedModel>,
+    /// The ready engines that serve them to the key, each once.
+    pub engines: Vec<Candidate>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

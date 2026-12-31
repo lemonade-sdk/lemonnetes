@@ -969,6 +969,22 @@ async fn listing_models_reads_eligibility() {
     );
     assert_eq!(legal.session, "session-key-l");
     assert_eq!((world.control.users(), world.control.sessions()), (Some(2), Some(3)));
+    // The ready engines behind them, as ready_now reads each model's, from the same one read.
+    for (list, key, model) in [(&finance, "key-a", MODEL), (&legal, "key-l", "Other-GGUF")] {
+        let mut engines: Vec<(&str, &str)> = list
+            .engines
+            .iter()
+            .map(|c| (c.model.as_str(), c.deployment.as_str()))
+            .collect();
+        engines.sort_unstable();
+        let ready = world.control.ready_now(&key_hash(key), &name(model)).unwrap();
+        let mut each: Vec<(&str, &str)> = ready
+            .iter()
+            .map(|c| (c.model.as_str(), c.deployment.as_str()))
+            .collect();
+        each.sort_unstable();
+        assert_eq!(engines, each, "{key}");
+    }
 }
 
 #[tokio::test]

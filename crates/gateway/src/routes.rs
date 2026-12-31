@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use control::crd::Class;
-use control::{KeyHash, Name, TraceId};
+use control::{Candidate, KeyHash, TraceId};
 use http::header::{ALLOW, AUTHORIZATION, CACHE_CONTROL, CONNECTION, CONTENT_TYPE, RETRY_AFTER, WWW_AUTHENTICATE};
 use http::{HeaderMap, HeaderName, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{BodyExt, Full};
@@ -354,14 +354,7 @@ impl Gateway {
     /// parallel requests of those engines, which a request gets wherever it lands. Nothing of
     /// another label's models, or of their engines' checkpoints or arguments.
     async fn health(&self, key: &KeyHash, trace_id: TraceId) -> Result<Response<Body>, Refusal> {
-        let engines = |model: &str| {
-            let model = Name::new(model).ok();
-            model
-                .and_then(|model| self.control.ready_now(key, &model).ok())
-                .unwrap_or_default()
-        };
-        let endpoints: BTreeSet<String> = (self.control.list_models(key, trace_id)?.models.iter())
-            .flat_map(|model| engines(&model.name))
+        let endpoints: BTreeSet<String> = (self.control.list_models(key, trace_id)?.engines.into_iter())
             .map(|engine| engine.endpoint)
             .collect();
         // At once, so one stalled Lemonade holds the answer for its own timeout, not each one's.
@@ -383,7 +376,7 @@ impl Gateway {
         let mut versions = Vec::new();
         let mut loaded = Vec::new();
         for model in &now.models {
-            let engines = engines(&model.name);
+            let engines: Vec<&Candidate> = now.engines.iter().filter(|e| e.model == model.name).collect();
             versions.extend(
                 engines
                     .iter()
