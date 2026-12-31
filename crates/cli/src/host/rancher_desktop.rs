@@ -93,7 +93,7 @@ pub fn check_rancher_desktop(settings: Option<&Value>) -> Result<(), String> {
 
 /// Rancher Desktop's settings checked, then its Kubernetes started, with rdctl's output in a log in
 /// l8s's cache, since rdctl hands its output handles on to Rancher Desktop, which keeps them.
-pub fn rancher_desktop_steps(settings: &Settings) -> [Step; 2] {
+pub fn rancher_desktop_steps(settings: &Settings) -> [Step; 3] {
     let mut start = Run::new([
         "rdctl".to_owned(),
         "start".to_owned(),
@@ -112,5 +112,12 @@ pub fn rancher_desktop_steps(settings: &Settings) -> [Step; 2] {
         "Rancher Desktop may be stuck starting: quit it, run wsl --shutdown, and run l8s install again",
     ));
     start.log = Some(settings.dirs.cache.join("rdctl-start.log"));
-    [Step::RancherDesktop, Step::Run(start)]
+    [
+        Step::Stage(crate::console::Stage::new(
+            "Starting Rancher Desktop",
+            "Started Rancher Desktop",
+        )),
+        Step::RancherDesktop,
+        Step::Run(start),
+    ]
 }

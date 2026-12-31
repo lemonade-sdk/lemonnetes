@@ -24,6 +24,7 @@ use x509_cert::der::Decode;
 use crate::cmd::install::Os;
 use crate::cmd::node::TAG;
 use crate::config::Settings;
+use crate::console::Stage;
 use crate::host::gpu::{AmdGpu, GpuIsolation, GpuRule, gpu_isolation_note};
 use crate::host::hardware::{HARDWARE, Report};
 use crate::host::k3s::{
@@ -676,6 +677,8 @@ pub fn plan(
         Some((JOIN_DEADLINE, JOIN_STUCK)),
         host.proxy.as_ref().map(|proxy| (proxy, std::slice::from_ref(&server))),
     );
+    steps.insert(0, Step::Stage(Stage::install(format!("K3s {}", token.k3s))));
+    steps.push(Step::Stage(Stage::new("Joining the cluster", "Joined the cluster")));
     steps.extend(registered(token, name, &host.report)?);
     Ok(Plan(steps))
 }
@@ -892,6 +895,30 @@ mod tests {
         .unwrap();
         golden("join-linux", &plan);
         assert!(!plan.to_string().contains("abcdef"), "{plan}");
+    }
+
+    #[test]
+    fn a_join_s_log_holds_no_part_of_its_token() {
+        let plan = plan(
+            &token(),
+            "host-2",
+            Some("192.0.2.0/24"),
+            (Panic::Reboot, GpuIsolation::On),
+            &linux(),
+            &alice(Flags::default()),
+        )
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("l8s-join-log-{}", std::process::id()));
+        let mut log = crate::console::Log::create(&dir, "join").unwrap();
+        for step in &plan.0 {
+            log.line(&step.logged());
+        }
+        let logged = fs::read_to_string(log.path()).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(logged.contains("K3s's token, from the join token"), "{logged}");
+        for part in ["0a0a0a0a", "abcdef", "0123456789abcdef"] {
+            assert!(!logged.contains(part), "{part} in {logged}");
+        }
     }
 
     #[cfg(unix)]

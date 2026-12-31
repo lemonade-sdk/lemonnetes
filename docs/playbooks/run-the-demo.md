@@ -126,7 +126,7 @@ Run these on the K3s server, in the clone that the agents playbook's [Run the de
      The tool refuses it, and the dashboard's **Refused, by reason** lists the code:
 
      ```text
-     {"error":{"code":-32602,"message":"internet_tool_public_only: that tool reaches the internet, so it serves only keys without tags: call it with a key that has none"},"id":1,"jsonrpc":"2.0"}
+     {"error":{"code":-32602,"data":{"hint":"call it with a key that has none"},"message":"internet_tool_public_only: that tool reaches the internet, so it serves only keys without tags"},"id":1,"jsonrpc":"2.0"}
      ```
 
 5. **The hosts' load:** on the dashboard, the agent's host rises in **GPU busy**, **GPU memory used**, the engine graphs, and the agents' amber lines of **Time to first token**. Set the View to **People's work** or **Agents' work** for Open WebUI's or the workspace's CPU and memory ([What each graph shows](dashboards.md#what-each-graph-shows)).

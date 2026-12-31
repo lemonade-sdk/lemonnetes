@@ -49,9 +49,15 @@ Homebrew and Scoop update it with each release.
 
 ### Check every part
 
-While the model downloads, the terminal may sit quiet for several minutes. It's done when the install prints its next steps:
+The install shows a line for each stage, with a check mark once it's done, and the model's download as it goes, which can take several minutes. It's done when it prints its next steps:
 
 ```text
+✓ Installed K3s v1.37.2+k3s1   41s
+✓ Checked the cluster (2.3 GiB to download at most)   3.1s
+✓ Installed the GPU's device plugin   6.0s
+✓ Installed Lemonnetes 0.1.0-alpha.1   3m12s
+✓ Started Lemonade and the gateway   2.0s
+✓ Engines ready   12s
 l8s: installed. Give alice a key, and say hello:
 ```
 
@@ -229,7 +235,7 @@ l8s user remove bob
 It prints `Removed User bob, and closed all of bob's keys.`, and deletes bob's saved key. An app still holding one of bob's keys gets the gateway's refusal:
 
 ```text
-{"error":{"code":"invalid_api_key","message":"send a key that is open and unexpired, as Authorization: Bearer <key> or x-api-key: <key>","param":null,"type":"invalid_request_error"}}
+{"error":{"code":"invalid_api_key","hint":"send one as Authorization: Bearer <key> or x-api-key: <key>","message":"the request has no open, unexpired key","param":null,"type":"invalid_request_error"}}
 ```
 
 ## Good to know
