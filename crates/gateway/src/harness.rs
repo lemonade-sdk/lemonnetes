@@ -49,7 +49,7 @@ pub(crate) const HOLD: Duration = Duration::from_secs(120);
 /// A gateway's settings as the chart's defaults give them, with a roomy body budget.
 pub(crate) fn config() -> Config {
     Config {
-        lemonade_key: "lemonade-key".to_owned(),
+        lemonade_key: Some("lemonade-key".to_owned()),
         body_budget: ROOMY,
         idle_timeout: IDLE,
         headers_timeout: HEADERS_TIMEOUT,
@@ -491,6 +491,8 @@ pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node
     let model = Model {
         metadata: meta("qwen3"),
         spec: ModelSpec {
+            engine: control::crd::EngineKind::Lemonade,
+            routes: None,
             name: "Qwen3-0.6B".to_owned(),
             recipe: "llamacpp".to_owned(),
             recipe_options: None,
@@ -512,6 +514,7 @@ pub(crate) fn objects(port: u16) -> (User, Session, Model, ModelDeployment, Node
     let deployment = ModelDeployment {
         metadata: meta("engine-finance"),
         spec: ModelDeploymentSpec {
+            slots: None,
             node_name: "node-a".to_owned(),
             model_name: "qwen3".to_owned(),
             trusted_for: vec!["finance".to_owned()],

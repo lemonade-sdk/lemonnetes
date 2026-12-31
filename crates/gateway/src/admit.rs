@@ -147,6 +147,8 @@ pub(crate) struct Caller<'a> {
     /// The key's label.
     pub(crate) tags: &'a str,
     pub(crate) class: Class,
+    /// The path of the route it came on, which its engine must serve.
+    pub(crate) route: &'static str,
 }
 
 pub(crate) struct Dispatched {
@@ -161,8 +163,9 @@ pub(crate) struct Moved {
     pub(crate) turn: Turn,
     /// The engine, which it doesn't go back to.
     pub(crate) from: String,
-    /// Its slot there, held until the request joins again, so none that joined later goes first.
-    pub(crate) slot: Slot,
+    /// Its slot there, held until the request joins again, so none that joined later goes first; none
+    /// where a replica's exchange keeps it, as past the headers timeout.
+    pub(crate) slot: Option<Slot>,
 }
 
 enum Placed {
@@ -185,6 +188,7 @@ impl Gateway {
                     .collect(),
             )
         };
+        self.queue.size(candidates);
         let room = self.queue.room(candidates.iter().map(|c| c.deployment.as_str()), class);
         let room = |deployment: &str| room.get(deployment).copied().unwrap_or_default();
         let none_free = candidates.iter().all(|c| room(&c.deployment).0 == 0);
@@ -245,38 +249,48 @@ impl Gateway {
         self.sticky.lock().remember(session, deployment, STICKY_SESSIONS);
     }
 
+    /// Opens the request to the caller's route once one of its model's engines at the key's label
+    /// is ready, waiting up to `hold` while they're all unready.
     pub(crate) async fn open_held(
         &self,
         key: &KeyHash,
         trace_id: TraceId,
         model: &Name,
-        class: Class,
+        caller: &Caller<'_>,
     ) -> Result<RequestOpened, ErrorReply> {
         // The engines are read while it waits, and the request opened once, so a refusal writes one
         // audit line.
-        let _ = self.ready_held(key, model).await;
-        self.control.open_request(key, trace_id, Some(model), class)
+        let _ = self.ready_held(key, model, Some(caller.route)).await;
+        self.control
+            .open_request(key, trace_id, Some(model), Some(caller.route), caller.class)
     }
 
     /// On any engine that's ready, or `Gone` once the one whose place `ticket` holds isn't.
     /// `changes` predates the read of the candidates, so that engine may have gone already.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what it reads the engines with, its place in the queue, and the engine it moved from"
+    )]
     async fn slot(
         &self,
         key: &KeyHash,
         model: &Name,
+        route: &str,
         ticket: &mut Ticket,
         until: Instant,
         mut changes: watch::Receiver<u64>,
         from: Option<&str>,
     ) -> Waited {
         loop {
-            let read = self.control.ready_now(key, model).map(|mut ready| {
+            let read = self.control.ready_now(key, model, Some(route)).map(|mut ready| {
                 ready.retain(|c| Some(c.deployment.as_str()) != from);
                 ready
             });
             // First, so its engine's replacement goes to whoever waited longest; but not for a
             // refusal of this key alone, as for its closed key, which says nothing of the engines.
             if let Ok(ready) = &read {
+                // Each engine's slots first, so a replacement replica serves no more than its own.
+                self.queue.size(ready);
                 ticket.serve(&ready.iter().map(|c| c.deployment.as_str()).collect::<Vec<_>>());
             }
             let ready = read.unwrap_or_default();
@@ -304,11 +318,16 @@ impl Gateway {
         }
     }
 
-    async fn ready_held(&self, key: &KeyHash, model: &Name) -> Result<Vec<Candidate>, ErrorReply> {
+    pub(crate) async fn ready_held(
+        &self,
+        key: &KeyHash,
+        model: &Name,
+        route: Option<&str>,
+    ) -> Result<Vec<Candidate>, ErrorReply> {
         let held = Instant::now() + self.config.hold;
         let mut changes = self.control.updates();
         loop {
-            match self.control.ready_now(key, model) {
+            match self.control.ready_now(key, model, route) {
                 Err(reply) if reply.code == ErrorCode::NotReady && Instant::now() < held => {
                     if let Ok(Err(_)) = tokio::time::timeout_at(held, changes.changed()).await {
                         return Err(reply);
@@ -319,8 +338,15 @@ impl Gateway {
         }
     }
 
-    async fn reread(&self, key: &KeyHash, model: &Name, until: Instant) -> Result<Vec<Candidate>, Refusal> {
-        match tokio::time::timeout_at(until, self.ready_held(key, model)).await {
+    /// The engines ready for `model` at `route` again, as an engine the request waited for went.
+    async fn reread(
+        &self,
+        key: &KeyHash,
+        model: &Name,
+        route: &str,
+        until: Instant,
+    ) -> Result<Vec<Candidate>, Refusal> {
+        match tokio::time::timeout_at(until, self.ready_held(key, model, Some(route))).await {
             Ok(Ok(ready)) => Ok(ready),
             Ok(Err(reply)) => Err(reply.into()),
             Err(_) => Err(self.stayed_full(model)),
@@ -332,9 +358,8 @@ impl Gateway {
             StatusCode::SERVICE_UNAVAILABLE,
             "engine_busy",
             format!(
-                "the engine serving {model} at this key's label stayed full: this request waited {} s for one of its {} slots",
-                self.config.slot_wait.as_secs(),
-                self.config.engine_parallel
+                "the engine serving {model} at this key's label stayed full: this request waited {} s for a slot",
+                self.config.slot_wait.as_secs()
             ),
         )
         .hint("try again shortly")
@@ -356,10 +381,11 @@ impl Gateway {
         let busy = |message: String| {
             Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "engine_busy", message).hint("try again shortly")
         };
+        let route = caller.route;
         let until = Instant::now() + self.config.slot_wait;
         let mut room = None;
         let (mut turn, from, mut left) = match moved {
-            Some(Moved { turn, from, slot }) => (Some(turn), Some(from), Some(slot)),
+            Some(Moved { turn, from, slot }) => (Some(turn), Some(from), slot),
             None => (None, None, None),
         };
         let from = from.as_deref();
@@ -374,8 +400,7 @@ impl Gateway {
                 Placed::Nowhere => return Err(guard.refuse(Refusal::not_ready())),
                 Placed::Busy => {
                     return Err(guard.refuse(busy(format!(
-                        "every engine serving {model} at this key's label is full: each runs {} requests and has {ENGINE_WAITING} more waiting",
-                        self.config.engine_parallel
+                        "every engine serving {model} at this key's label is full: each has all its slots running and {ENGINE_WAITING} more waiting"
                     ))));
                 }
                 Placed::Admitted(ticket) => ticket,
@@ -396,14 +421,14 @@ impl Gateway {
                         );
                     }
                 }
-                self.slot(key, model, &mut ticket, until, changes, from).await
+                self.slot(key, model, route, &mut ticket, until, changes, from).await
             };
             drop(waiting);
             drop(ticket);
             let slot = match waited {
                 Waited::Slot(slot) => slot,
                 Waited::Gone => {
-                    opened.candidates = match self.reread(key, model, until).await {
+                    opened.candidates = match self.reread(key, model, route, until).await {
                         Ok(ready) => ready,
                         Err(refusal) => return Err(guard.refuse(refusal)),
                     };
@@ -429,7 +454,7 @@ impl Gateway {
                     denial: Some(denial), ..
                 }) if denial.engine_unavailable() => {
                     drop(slot);
-                    opened.candidates = match self.reread(key, model, until).await {
+                    opened.candidates = match self.reread(key, model, route, until).await {
                         Ok(ready) => ready,
                         Err(refusal) => return Err(guard.refuse(refusal)),
                     };

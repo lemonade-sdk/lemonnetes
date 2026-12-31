@@ -104,7 +104,7 @@ impl Settings {
         let max_days: u64 = setting("L8S_MAX_SESSION_DAYS")?;
         Ok(Self {
             gateway: Config {
-                lemonade_key: setting("LEMONADE_API_KEY")?,
+                lemonade_key: std::env::var("LEMONADE_API_KEY").ok().filter(|key| !key.is_empty()),
                 body_budget: BODY_BUDGET,
                 idle_timeout: seconds("L8S_IDLE_TIMEOUT_SECONDS")?,
                 headers_timeout: seconds("L8S_HEADERS_TIMEOUT_SECONDS")?,

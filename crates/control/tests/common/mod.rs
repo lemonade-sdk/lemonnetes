@@ -82,6 +82,8 @@ pub fn model(name: &str, served: &str, approved_for: &[&str]) -> Model {
     Model {
         metadata: meta(name, &format!("uid-{name}")),
         spec: ModelSpec {
+            engine: control::crd::EngineKind::Lemonade,
+            routes: None,
             name: served.to_owned(),
             recipe: "llamacpp".to_owned(),
             recipe_options: None,
@@ -107,6 +109,7 @@ pub fn deployment(name: &str, node: &str, trusted_for: &[&str]) -> ModelDeployme
     ModelDeployment {
         metadata: meta(name, &format!("uid-{name}")),
         spec: ModelDeploymentSpec {
+            slots: None,
             node_name: node.to_owned(),
             model_name: "qwen3".to_owned(),
             trusted_for: trusted_for.iter().map(|c| (*c).to_owned()).collect(),

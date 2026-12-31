@@ -21,7 +21,7 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
         let model = model.map(name);
         world
             .control
-            .open_request(&key_hash(key), TraceId::random(), model.as_ref(), class)
+            .open_request(&key_hash(key), TraceId::random(), model.as_ref(), None, class)
     };
     let opened = open("key-a", Some(MODEL), Class::Agent).unwrap();
     let after_open = captured.audit();
@@ -112,6 +112,7 @@ fn a_sent_answer_ending_after_its_session_closed_is_audited_as_delivered(world: 
             &key_hash("key-a"),
             TraceId::random(),
             Some(&name(MODEL)),
+            None,
             Class::default(),
         )
         .unwrap()
@@ -150,6 +151,7 @@ fn a_label_is_audited_as_its_tags_sorted_and_joined_by_commas(world: &mut World,
         &key_hash("key-c"),
         TraceId::random(),
         Some(&name(MODEL)),
+        None,
         Class::default(),
     );
     let line = captured.audit().pop().unwrap();
@@ -162,7 +164,7 @@ fn a_moved_request_is_audited_on_each_engine(world: &mut World, captured: &Captu
     let key = key_hash("key-d");
     let opened = world
         .control
-        .open_request(&key, TraceId::random(), Some(&name(MODEL)), Class::default())
+        .open_request(&key, TraceId::random(), Some(&name(MODEL)), None, Class::default())
         .unwrap();
     world.control.dispatch(&key, opened.request, &name(DEPLOYMENT)).unwrap();
     world.control.requeue_request(&key, opened.request).unwrap();

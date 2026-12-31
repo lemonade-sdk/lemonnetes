@@ -1,0 +1,23 @@
+# A release of replicas, with no Lemonade, for the lint job's renders and checks.
+node: host-1
+deviceGroups: [992]
+gateway:
+  image: example.com/l8s-gateway:test
+  apiServer:
+    cidrs: [192.0.2.1/32]
+    ports: [6443]
+models:
+  - name: Qwen3-0.6B-Replica
+    recipe: llama-server
+    replica:
+      image: example.com/llama-server@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      args: [-m, "$(L8S_MODEL_DIR)/Qwen3-0.6B-Q4_0.gguf", --host, 0.0.0.0, --port, "$(L8S_PORT)", --parallel, "1", --cache-ram, "0"]
+      slots: 1
+      routes: [/v1/chat/completions]
+      memoryMiB: 1024
+    checkpoints:
+      main:
+        checkpoint: unsloth/Qwen3-0.6B-GGUF:Q4_0
+        revision: 0123456789abcdef0123456789abcdef01234567
+        files:
+          Qwen3-0.6B-Q4_0.gguf: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc

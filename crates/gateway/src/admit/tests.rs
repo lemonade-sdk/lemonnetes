@@ -14,7 +14,7 @@ use http_body_util::{BodyExt, StreamBody};
 use k8s_openapi::api::discovery::v1::EndpointSlice;
 use kube::runtime::watcher;
 use serde_json::Value;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
@@ -125,7 +125,7 @@ async fn sessions_on_two_hosts_take_the_idler_engine_then_one_no_session_uses_an
     let (world, engines) = World::hosts(2);
     let opened = world
         .control
-        .open_request(&KeyHash::of(KEY), TraceId::random(), None, Class::default());
+        .open_request(&KeyHash::of(KEY), TraceId::random(), None, None, Class::default());
     let candidates = opened.unwrap().candidates;
     let gateway = world.gateway(config());
     let chosen = |session: &str| {
@@ -162,7 +162,7 @@ async fn a_session_stays_on_its_engine_while_it_has_room_and_admission_takes_onl
     let (world, _engines) = World::hosts(2);
     let opened = world
         .control
-        .open_request(&KeyHash::of(KEY), TraceId::random(), None, Class::default());
+        .open_request(&KeyHash::of(KEY), TraceId::random(), None, None, Class::default());
     let candidates = opened.unwrap().candidates;
     let gateway = world.gateway(config());
     // Each engine with that many requests, running or waiting, until they're dropped.
@@ -410,7 +410,7 @@ async fn a_request_waits_for_a_slot_as_long_as_the_slot_wait_and_no_longer_and_i
             let body = refused.into_body().collect().await.unwrap().to_bytes();
             assert_eq!(
                 serde_json::from_slice::<Value>(&body).unwrap()["error"]["message"],
-                "the engine serving Qwen3-0.6B at this key's label stayed full: this request waited 1 s for one of its 1 slots"
+                "the engine serving Qwen3-0.6B at this key's label stayed full: this request waited 1 s for a slot"
             );
         } else {
             tokio::time::sleep(wait / 2).await;
@@ -541,8 +541,14 @@ async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_g
     let (mut world, engine, gateway, first, streaming) = held(SLOT_WAIT, HOLD).await;
     let key = KeyHash::of(KEY);
     let model = Name::new("Qwen3-0.6B").unwrap();
+    let caller = Caller {
+        user: "",
+        tags: "finance",
+        class: Class::default(),
+        route: PATH,
+    };
     let mut opened = gateway
-        .open_held(&key, TraceId::random(), &model, Class::default())
+        .open_held(&key, TraceId::random(), &model, &caller)
         .await
         .unwrap();
     let guard = Opened {
@@ -552,11 +558,6 @@ async fn a_request_whose_engine_is_replaced_after_it_opens_and_before_it_waits_g
         open: true,
     };
     upgrade(&mut world, &engine);
-    let caller = Caller {
-        user: "",
-        tags: "finance",
-        class: Class::default(),
-    };
     let dispatched = gateway.dispatched(&model, &caller, 1, &mut opened, guard, None);
     let dispatched = tokio::time::timeout(Duration::from_secs(5), dispatched)
         .await
@@ -590,7 +591,7 @@ async fn a_request_given_another_engines_slot_as_its_own_goes_keeps_it() {
     let until = Instant::now() + SLOT_WAIT;
     let changes = gateway.control.updates();
     let waited = gateway
-        .slot(&KeyHash::of(KEY), &model, &mut ticket, until, changes, None)
+        .slot(&KeyHash::of(KEY), &model, PATH, &mut ticket, until, changes, None)
         .await;
     let Waited::Slot(slot) = waited else {
         panic!("it lost its slot");
@@ -728,7 +729,7 @@ async fn sessions_racing_for_their_cache_engines_last_place_both_get_one() {
     let (world, _engines) = World::hosts(2);
     let opened = world
         .control
-        .open_request(&KeyHash::of(KEY), TraceId::random(), None, Class::default());
+        .open_request(&KeyHash::of(KEY), TraceId::random(), None, None, Class::default());
     let candidates = opened.unwrap().candidates;
     let gateway = world.gateway(config());
     let sessions = ["uid-1", "uid-2", "uid-3", "uid-4", "uid-5", "uid-6", "uid-7", "uid-8"];
@@ -798,6 +799,7 @@ async fn an_engines_replacement_goes_to_the_first_served_though_a_later_one_hear
         .slot(
             &KeyHash::of(KEY),
             &model,
+            PATH,
             &mut agent,
             until,
             world.control.updates(),
@@ -840,6 +842,7 @@ async fn a_key_that_no_longer_holds_takes_its_engine_from_no_one_else_waiting() 
         .slot(
             &KeyHash::of(KEY),
             &model,
+            PATH,
             &mut closed,
             until,
             world.control.updates(),
@@ -852,4 +855,376 @@ async fn a_key_that_no_longer_holds_takes_its_engine_from_no_one_else_waiting() 
     drop(running);
     let slot = other.try_slot().expect("the engine is still ready for the other key");
     assert_eq!(slot.engine(), ENGINES[0]);
+}
+
+/// alice's model as a replica's: its engine a server of its own, with `slots` and serving `routes`.
+fn as_replica(world: &mut World, engine: &Engine, slots: i32, routes: &[&str]) {
+    let (_, _, mut model, mut deployment, _, _) = objects(engine.port());
+    model.spec.engine = control::crd::EngineKind::Replica;
+    model.spec.routes = Some(routes.iter().map(|r| (*r).to_owned()).collect());
+    deployment.spec.slots = Some(slots);
+    put(&mut world.models, model);
+    put(&mut world.deployments, deployment);
+}
+
+#[tokio::test]
+async fn a_replica_takes_as_many_requests_at_once_as_its_slots() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let first = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let sent = engine.take().await;
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    // Its one slot is taken, though the gateway's own count is more.
+    waits_at(&gateway, "engine-finance").await;
+    ok(first, sent).await;
+    ok(second, engine.take().await).await;
+}
+
+#[tokio::test]
+async fn a_replica_gets_its_model_s_own_name_and_no_lemonade_key() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let call = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let sent = engine.take().await;
+    let text = sent.text.to_ascii_lowercase();
+    assert!(!text.contains("lemonade-key"), "{}", sent.text);
+    assert!(sent.text.contains(r#""model":"Qwen3-0.6B""#), "{}", sent.text);
+    ok(call, sent).await;
+}
+
+#[tokio::test]
+async fn a_replica_gets_its_body_with_its_length_not_in_chunks() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let call = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let sent = engine.take().await;
+    // Plasm's front, on Python's standard library, reads a body by its length alone.
+    let text = sent.text.to_ascii_lowercase();
+    assert!(text.contains("content-length: "), "{}", sent.text);
+    assert!(!text.contains("transfer-encoding"), "{}", sent.text);
+    ok(call, sent).await;
+}
+
+#[tokio::test]
+async fn a_route_a_replica_doesn_t_serve_is_refused_before_any_engine_sees_it() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let call = tokio::spawn(gateway.clone().handle(post(
+        "/v1/messages",
+        KEY,
+        r#"{"model": "Qwen3-0.6B", "max_tokens": 8, "messages": []}"#,
+    )));
+    let response = tokio::select! {
+        response = call => response.unwrap().unwrap(),
+        sent = engine.take() => panic!("the engine got {}", sent.text),
+    };
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(refusal_code(response).await, "route_not_served");
+}
+
+#[tokio::test]
+async fn a_replica_s_stream_frees_its_slot_when_its_client_leaves() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let (mut sent, streaming) = stream(&gateway, &engine, KEY).await;
+    streaming.abort();
+    _ = streaming.await;
+    // The replica reads its connection's end, which cancels a stream, and the next request takes the slot.
+    let mut rest = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), sent.socket.read_to_end(&mut rest))
+        .await
+        .expect("the gateway closes the replica's connection")
+        .unwrap();
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    ok(second, engine.take().await).await;
+}
+
+#[tokio::test]
+async fn a_replica_s_stream_whose_client_left_before_its_headers_still_ends() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let holder = tokio::spawn(gateway.clone().handle(post(PATH, KEY, STREAMED)));
+    let mut sent = engine.take().await;
+    // Its client leaves during the prefill, before the replica's headers.
+    holder.abort();
+    _ = holder.await;
+    sent.socket
+        .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n")
+        .await
+        .unwrap();
+    // The replica goes on generating; the gateway closes its connection, which cancels it.
+    let event = b"a\r\ndata: {}\n\n\r\n";
+    let cut = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if sent.socket.write_all(event).await.is_err() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(cut.is_ok(), "the gateway kept the replica's connection open");
+}
+
+#[tokio::test]
+async fn a_replica_s_stream_whose_client_leaves_during_its_prefill_is_cancelled_at_once() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let holder = tokio::spawn(gateway.clone().handle(post(PATH, KEY, STREAMED)));
+    let mut sent = engine.take().await;
+    // Its client leaves while the replica reads its prompt, before any header.
+    holder.abort();
+    _ = holder.await;
+    // The gateway closes the replica's connection, which cancels the stream, well before the headers timeout.
+    let mut rest = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), sent.socket.read_to_end(&mut rest))
+        .await
+        .expect("the gateway closes the replica's connection")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_replica_s_stream_in_any_media_type_case_frees_its_slot_when_its_client_leaves() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let holder = tokio::spawn(gateway.clone().handle(post(PATH, KEY, STREAMED)));
+    let mut sent = engine.take().await;
+    sent.socket
+        .write_all(
+            b"HTTP/1.1 200 OK\r\ncontent-type: Text/Event-Stream; charset=utf-8\r\ntransfer-encoding: chunked\r\n\r\n",
+        )
+        .await
+        .unwrap();
+    let streaming = tokio::spawn(holder.await.unwrap().unwrap().into_body().collect());
+    streaming.abort();
+    _ = streaming.await;
+    let mut rest = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), sent.socket.read_to_end(&mut rest))
+        .await
+        .expect("the gateway closes the replica's connection")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_replica_s_replacement_takes_no_more_requests_at_once_than_its_own_slots() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    // Waiters of another session, which no engine holds, so they're served by whichever engine is ready.
+    let alice = objects(0).0;
+    put(&mut world.sessions, session(&alice, OTHER_KEY, "finance"));
+    let gateway = world.gateway(config());
+    let (first, streaming) = stream(&gateway, &engine, KEY).await;
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, OTHER_KEY, CHAT)));
+    let third = tokio::spawn(gateway.clone().handle(post(PATH, OTHER_KEY, CHAT)));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while waiting(&gateway, "engine-finance") < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("both requests waited for the replica's one slot");
+    // Its replacement, of one slot too, which no request has read yet.
+    let old = objects(0).3;
+    let new = ModelDeployment {
+        metadata: meta("engine-finance-2"),
+        spec: control::crd::ModelDeploymentSpec {
+            slots: Some(1),
+            ..old.spec.clone()
+        },
+        ..old.clone()
+    };
+    put(&mut world.deployments, new.clone());
+    world.deployments.apply_watcher_event(&watcher::Event::Delete(old));
+    world
+        .control
+        .observe::<ModelDeployment>(&Ok(watcher::Event::Apply(new)));
+    let sent = engine.take().await;
+    waits_at(&gateway, "engine-finance-2").await;
+    // Whichever of the two came first, the other goes to the replacement once the first's answer ends.
+    sent.json(ANSWER).await;
+    engine.take().await.json(ANSWER).await;
+    for call in [second, third] {
+        assert_eq!(call.await.unwrap().unwrap().status(), StatusCode::OK);
+    }
+    end(first, streaming).await;
+}
+
+#[tokio::test]
+async fn a_replica_past_the_headers_timeout_keeps_its_slot_until_it_answers() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(Config {
+        headers_timeout: Duration::from_millis(200),
+        ..config()
+    });
+    let first = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let late = engine.take().await;
+    assert_eq!(first.await.unwrap().unwrap().status(), StatusCode::GATEWAY_TIMEOUT);
+    // A replica can't cancel an answer it isn't streaming, so it goes on, and the next request waits.
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    waits_at(&gateway, "engine-finance").await;
+    // Its answer comes in more than one piece, read to its end with no one to take it.
+    let mut late = late;
+    let head = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+        ANSWER.len()
+    );
+    late.socket.write_all(head.as_bytes()).await.unwrap();
+    for piece in ANSWER.as_bytes().chunks(8) {
+        late.socket.write_all(piece).await.unwrap();
+        late.socket.flush().await.unwrap();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    ok(second, engine.take().await).await;
+}
+
+#[tokio::test]
+async fn a_replica_s_stream_past_the_headers_timeout_is_cancelled_and_its_slot_given_back() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(Config {
+        headers_timeout: Duration::from_millis(200),
+        ..config()
+    });
+    let first = tokio::spawn(gateway.clone().handle(post(PATH, KEY, STREAMED)));
+    let mut late = engine.take().await;
+    assert_eq!(first.await.unwrap().unwrap().status(), StatusCode::GATEWAY_TIMEOUT);
+    // A replica cancels a stream whose connection closes, so the gateway closes it and the next request runs.
+    let mut rest = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), late.socket.read_to_end(&mut rest))
+        .await
+        .expect("the gateway closes the replica's connection")
+        .unwrap();
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    ok(second, engine.take().await).await;
+}
+
+#[tokio::test]
+async fn a_replica_that_goes_before_answering_gives_its_slot_back() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(Config {
+        headers_timeout: Duration::from_millis(200),
+        ..config()
+    });
+    let first = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let gone = engine.take().await;
+    assert_eq!(first.await.unwrap().unwrap().status(), StatusCode::GATEWAY_TIMEOUT);
+    // As when its pod restarts: the connection closes, and the slot goes back.
+    drop(gone);
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let sent = tokio::time::timeout(Duration::from_secs(5), engine.take())
+        .await
+        .expect("the gone replica's slot went back");
+    ok(second, sent).await;
+}
+
+#[tokio::test]
+async fn a_replica_silent_mid_answer_not_streamed_gives_its_slot_back_at_the_idle_timeout() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(Config {
+        idle_timeout: Duration::from_millis(200),
+        ..config()
+    });
+    let first = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let mut stalled = engine.take().await;
+    let head = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+        ANSWER.len()
+    );
+    stalled.socket.write_all(head.as_bytes()).await.unwrap();
+    _ = first.await;
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let sent = tokio::time::timeout(Duration::from_secs(5), engine.take())
+        .await
+        .expect("the silent answer's slot went back");
+    ok(second, sent).await;
+    drop(stalled);
+}
+
+#[tokio::test]
+async fn a_replica_answer_cut_by_the_idle_timeout_is_refused_as_cut_not_passed_on_as_whole() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(Config {
+        idle_timeout: Duration::from_millis(200),
+        ..config()
+    });
+    let call = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let mut stalled = engine.take().await;
+    let head = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n",
+        ANSWER.len()
+    );
+    stalled.socket.write_all(head.as_bytes()).await.unwrap();
+    stalled.socket.write_all(&ANSWER.as_bytes()[..10]).await.unwrap();
+    let response = call.await.unwrap().unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(refusal_code(response).await, "engine_answer_truncated");
+    drop(stalled);
+}
+
+#[tokio::test]
+async fn a_replica_silent_mid_answer_gives_its_slot_back_at_the_idle_timeout() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(Config {
+        idle_timeout: Duration::from_millis(200),
+        ..config()
+    });
+    let (stalled, streaming) = stream(&gateway, &engine, KEY).await;
+    // Its client stays, and its engine sends nothing more.
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let sent = tokio::time::timeout(Duration::from_secs(5), engine.take())
+        .await
+        .expect("the silent answer's slot went back");
+    ok(second, sent).await;
+    drop(stalled);
+    _ = streaming.await;
+}
+
+#[tokio::test]
+async fn a_replica_s_slot_stays_taken_until_an_answer_not_streamed_ends_though_its_client_left() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let first = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    let mut sent = engine.take().await;
+    let head = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\ncontent-length: {}\r\n\r\n",
+        ANSWER.len()
+    );
+    sent.socket.write_all(head.as_bytes()).await.unwrap();
+    // Its client leaves; a replica can't cancel an answer it isn't streaming, and goes on.
+    first.abort();
+    _ = first.await;
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    waits_at(&gateway, "engine-finance").await;
+    sent.socket.write_all(ANSWER.as_bytes()).await.unwrap();
+    drop(sent);
+    ok(second, engine.take().await).await;
+}
+
+#[tokio::test]
+async fn a_request_reading_its_engines_again_reads_only_those_that_serve_its_route() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let model = Name::new("Qwen3-0.6B").unwrap();
+    let key = KeyHash::of(KEY);
+    assert_eq!(gateway.ready_held(&key, &model, Some(PATH)).await.unwrap().len(), 1);
+    let refused = gateway
+        .ready_held(&key, &model, Some("/v1/messages"))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.denial.unwrap().reason(), "route_not_served");
 }

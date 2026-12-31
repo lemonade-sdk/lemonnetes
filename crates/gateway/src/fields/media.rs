@@ -181,6 +181,7 @@ pub async fn check_form(route: Route, content_type: Option<&str>, body: Bytes) -
         body: Body::Form { boundary, parts },
         model,
         tools: false,
+        streams: false,
         namespaced: Namespaced::default(),
         set: Vec::new(),
     })

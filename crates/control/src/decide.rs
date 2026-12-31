@@ -14,7 +14,9 @@ use kube::{Resource, ResourceExt};
 use crate::call::{
     Answer, Candidate, ErrorCode, ErrorReply, KeyHolder, ListedModel, ModelList, RequestOpened, ThinkingSwitch,
 };
-use crate::crd::{Class, HOST_KIND_LABEL, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, User};
+use crate::crd::{
+    Class, ENGINE_LABEL, EngineKind, HOST_KIND_LABEL, ModelDeployment, Session, TAG_LABEL_PREFIX, Thinking, User,
+};
 use crate::facts::{Control, SERVICE_SLICES};
 use crate::policy::{self, Denial, Label};
 use crate::wire::{KeyHash, Name, TraceId};
@@ -23,9 +25,6 @@ mod tools;
 
 pub use tools::{TAGS_HEADER, ToolCall};
 
-/// On a `ModelDeployment`, the engine it is a version of: the chart names each version of an
-/// engine anew, and labels each with the engine's name in values.
-const ENGINE: &str = "l8s.lemonade-server.ai/engine";
 /// The conditions control writes into a `ModelDeployment`'s status, and of them, `Ready` into a
 /// `Tool`'s.
 pub(crate) const CONDITION_TYPES: [&str; 2] = ["Accepted", "Ready"];
@@ -53,6 +52,8 @@ struct Request {
     user_uid: Option<String>,
     /// The model the client named, which every deployment it starts on must serve.
     model: Option<String>,
+    /// The gateway's route it came on, which a replica it starts on must serve.
+    route: Option<String>,
     started: Option<Started>,
     trace_id: TraceId,
 }
@@ -90,12 +91,17 @@ struct Engine {
     trusted_for: Label,
     node: String,
     node_seen: Option<Arc<Node>>,
-    /// The engine this deployment is a version of: its `ENGINE` label, else its name.
+    /// The engine this deployment is a version of: its `ENGINE_LABEL` label, else its name.
     version_of: String,
     /// With a host kind, the labels its Node must carry, each as `(key, value)`: the kind's, then
     /// each tag's of its label.
     trust: Vec<(String, String)>,
     thinking: Option<ThinkingSwitch>,
+    /// A server of its own, in a pod of its own: ready by its endpoint alone.
+    replica: bool,
+    /// The routes it serves, by path, if its `Model` lists them; otherwise every route.
+    routes: Option<Vec<String>>,
+    slots: Option<usize>,
 }
 
 /// Whether `endpoint` is ready: unset means ready, as kube-proxy reads it.
@@ -121,6 +127,18 @@ impl Candidate {
             node: engine.node,
             endpoint,
             thinking: engine.thinking,
+            replica: engine.replica,
+            slots: engine.slots,
+        }
+    }
+
+    /// The model name its server takes: a replica's, the model's own; a Lemonade engine's, the
+    /// name Lemonade registered the engine under.
+    pub fn served_as(&self) -> String {
+        if self.replica {
+            self.model.clone()
+        } else {
+            format!("user.{}", self.deployment)
         }
     }
 }
@@ -249,18 +267,24 @@ impl Control {
             node_seen,
             version_of: deployment
                 .labels()
-                .get(ENGINE)
+                .get(ENGINE_LABEL)
                 .cloned()
                 .unwrap_or_else(|| deployment.name_any()),
             trust,
             thinking,
+            replica: model.spec.engine == EngineKind::Replica,
+            routes: model.spec.routes.clone(),
+            slots: spec.slots.and_then(|s| usize::try_from(s).ok()),
         })
     }
 
     /// The engine's address and port, from a ready endpoint of its Service on its node, once
-    /// the Lemonade there has registered it.
+    /// the Lemonade there has registered it; a replica's, from that endpoint alone.
     fn readiness(&self, deployment: &ModelDeployment, engine: &Engine) -> Result<String, Unready> {
         let endpoint = self.endpoint(deployment, engine)?;
+        if engine.replica {
+            return Ok(endpoint);
+        }
         let host = endpoint
             .parse::<SocketAddr>()
             .map_or_else(|_| String::new(), |a| a.ip().to_string());
@@ -511,12 +535,14 @@ impl Control {
 
     /// Arrival-time authorization, before any prompt leaves the gateway: the request starts
     /// unbound, with the deployments it may run on. An explicit model with none is refused (no
-    /// substitution); automatic routing (`model: None`) with none returns empty candidates.
+    /// substitution); automatic routing (`model: None`) with none returns empty candidates. With
+    /// `route`, a path, a model whose engines don't serve it is refused.
     pub fn open_request(
         &self,
         key: &KeyHash,
         trace_id: TraceId,
         model: Option<&Name>,
+        route: Option<&str>,
         class: Class,
     ) -> Result<RequestOpened, ErrorReply> {
         let mut requests = self.inner.requests.lock();
@@ -526,7 +552,7 @@ impl Control {
             class: Some(class.as_str()),
             ..Audit::of("request_opened", &holder, trace_id)
         };
-        let (candidates, unready) = match self.candidates(&holder, model) {
+        let (candidates, unready) = match self.candidates(&holder, model, route) {
             Ok(found) => found,
             Err(refused) => {
                 match &refused.denial {
@@ -545,6 +571,7 @@ impl Control {
                 session_uid: holder.session.uid(),
                 user_uid: holder.user.uid(),
                 model: model.map(|m| m.as_str().to_owned()),
+                route: route.map(str::to_owned),
                 started: None,
                 trace_id,
             },
@@ -565,14 +592,30 @@ impl Control {
     }
 
     /// The ready deployments the session may use, and the unready ones it could.
-    fn candidates(&self, holder: &Holder, model: Option<&Name>) -> Result<(Vec<Candidate>, Vec<String>), ErrorReply> {
+    fn candidates(
+        &self,
+        holder: &Holder,
+        model: Option<&Name>,
+        route: Option<&str>,
+    ) -> Result<(Vec<Candidate>, Vec<String>), ErrorReply> {
         policy::within_clearance(&holder.label, &Label::new(&holder.user.spec.clearance))?;
-        let (ready, unready): (Vec<_>, Vec<_>) = self
-            .engines(|e| {
-                model.is_none_or(|m| e.served == m.as_str()) && policy::serves(&holder.label, &e.label).is_ok()
-            })
-            .into_iter()
-            .partition(|(_, readiness)| readiness.is_ok());
+        let engines = self.engines(|e| {
+            model.is_none_or(|m| e.served == m.as_str()) && policy::serves(&holder.label, &e.label).is_ok()
+        });
+        // Every engine of a served model shares its one Model, and so its routes.
+        if let (Some(m), Some(route)) = (model, route)
+            && let Some(served) = engines
+                .iter()
+                .find_map(|(e, _)| e.routes.as_ref().filter(|routes| !routes.iter().any(|r| r == route)))
+        {
+            return Err(Denial::RouteNotServed {
+                model: m.as_str().to_owned(),
+                route: route.to_owned(),
+                served: served.clone(),
+            }
+            .into());
+        }
+        let (ready, unready): (Vec<_>, Vec<_>) = engines.into_iter().partition(|(_, readiness)| readiness.is_ok());
         let unready: Vec<String> = unready.into_iter().map(|(e, _)| e.name).collect();
         if let Some(m) = model
             && ready.is_empty()
@@ -598,15 +641,15 @@ impl Control {
 
     /// The ready engines the key's session may use for `model` now, as an open request whose
     /// engine went reads them again, without opening another or writing an audit line.
-    pub fn ready_now(&self, key: &KeyHash, model: &Name) -> Result<Vec<Candidate>, ErrorReply> {
+    pub fn ready_now(&self, key: &KeyHash, model: &Name, route: Option<&str>) -> Result<Vec<Candidate>, ErrorReply> {
         let holder = self.holder(key)?;
-        self.candidates(&holder, Some(model)).map(|(ready, _)| ready)
+        self.candidates(&holder, Some(model), route).map(|(ready, _)| ready)
     }
 
     /// The models the key's session may use now, without opening a request.
     pub fn list_models(&self, key: &KeyHash, trace_id: TraceId) -> Result<ModelList, ErrorReply> {
         let holder = self.holder(key)?;
-        let candidates = self.candidates(&holder, None).inspect_err(|refused| {
+        let candidates = self.candidates(&holder, None, None).inspect_err(|refused| {
             if let Some(denial) = &refused.denial {
                 Audit::of("models_listed", &holder, trace_id).write(Err(denial));
             }
@@ -661,10 +704,15 @@ impl Control {
             Err(Denial::RequestNotUnstarted)
         } else {
             self.place(&holder, deployment.as_str())
-                .and_then(|(engine, endpoint)| match &open.model {
-                    Some(model) if *model != engine.served => {
+                .and_then(|(engine, endpoint)| match (&open.model, &open.route, &engine.routes) {
+                    (Some(model), _, _) if *model != engine.served => {
                         Err(Denial::DeploymentServesOtherModel { model: model.clone() })
                     }
+                    (_, Some(route), Some(served)) if !served.contains(route) => Err(Denial::RouteNotServed {
+                        model: engine.served.clone(),
+                        route: route.clone(),
+                        served: served.clone(),
+                    }),
                     _ => Ok((engine, endpoint)),
                 })
                 .inspect(|(engine, _)| {
@@ -862,33 +910,34 @@ impl Control {
         self.current().ok().map(|()| self.inner.stores.users.len())
     }
 
-    /// The engines the caches accept, by name, with the label of the keys each serves, for the
-    /// gateway's metrics, or `None` while the caches can't be decided from.
-    pub fn engine_labels(&self) -> Option<Vec<(String, Label)>> {
+    /// The engines the caches accept, by name, with the label of the keys each serves and the
+    /// slots it says it has, as a replica does, for the gateway's metrics, or `None` while the
+    /// caches can't be decided from.
+    pub fn engine_labels(&self) -> Option<Vec<(String, Label, Option<usize>)>> {
         self.current().ok()?;
         Some(
             self.engines(|_| true)
                 .into_iter()
-                .map(|(engine, _)| (engine.name, engine.label))
+                .map(|(engine, _)| (engine.name, engine.label, engine.slots))
                 .collect(),
         )
     }
 
-    /// The ready engines, by name, each with the address and port of its endpoint, for the
-    /// gateway to load each ahead of its first request, or `None` while the caches can't be
+    /// The ready Lemonade engines, by name, each with the address and port of its endpoint, for
+    /// the gateway to load each ahead of its first request, or `None` while the caches can't be
     /// decided from.
     pub fn ready_engines(&self) -> Option<Vec<(String, String)>> {
         self.current().ok()?;
         Some(
-            self.engines(|_| true)
+            self.engines(|e| !e.replica)
                 .into_iter()
                 .filter_map(|(engine, ready)| Some((engine.name, ready.ok()?)))
                 .collect(),
         )
     }
 
-    /// The accepted engines whose Service has a ready endpoint on their node, registered or not,
-    /// each with that endpoint, for the gateway to ask its Lemonade which engines it has
+    /// The accepted Lemonade engines whose Service has a ready endpoint on their node, registered
+    /// or not, each with that endpoint, for the gateway to ask its Lemonade which engines it has
     /// registered, or `None` while the caches can't be decided from.
     pub fn engine_endpoints(&self) -> Option<Vec<(String, String)>> {
         self.current().ok()?;
@@ -899,7 +948,7 @@ impl Control {
                 .state()
                 .iter()
                 .filter_map(|d| {
-                    let engine = self.engine(d).ok()?;
+                    let engine = self.engine(d).ok().filter(|e| !e.replica)?;
                     let endpoint = self.endpoint(d, &engine).ok()?;
                     Some((engine.name, endpoint))
                 })
@@ -907,14 +956,14 @@ impl Control {
         )
     }
 
-    /// The engine Services of the engines the caches accept, ready or not, each with the address
+    /// The engine Services of the Lemonade engines the caches accept, ready or not, each with the address
     /// and port of its ready endpoint if an engine of it is ready, for the gateway to relay
     /// Lemonade's own metrics from, or `None` while the caches can't be decided from.
     pub fn engine_services(&self) -> Option<BTreeMap<String, Option<String>>> {
         self.current().ok()?;
         let mut services: BTreeMap<String, Option<String>> = BTreeMap::new();
         for deployment in self.inner.stores.deployments.state() {
-            let Ok(engine) = self.engine(&deployment) else {
+            let Some(engine) = self.engine(&deployment).ok().filter(|e| !e.replica) else {
                 continue;
             };
             let endpoint = services.entry(deployment.spec.engine_service_name.clone()).or_default();

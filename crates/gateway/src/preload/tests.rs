@@ -88,9 +88,13 @@ async fn an_engine_is_ready_once_its_lemonade_lists_it_as_registered() {
     lemonade(&engine);
     let model = Name::new("Qwen3-0.6B").unwrap();
     let opened = || {
-        world
-            .control
-            .open_request(&KeyHash::of(KEY), TraceId::random(), Some(&model), Class::default())
+        world.control.open_request(
+            &KeyHash::of(KEY),
+            TraceId::random(),
+            Some(&model),
+            None,
+            Class::default(),
+        )
     };
     assert_eq!(opened().unwrap_err().code, ErrorCode::NotReady);
     gateway.preload_once().await;

@@ -506,6 +506,12 @@ pub fn add(
     names: &[String],
     tags: &[String],
 ) -> Result<(Plan, Option<String>), String> {
+    if array(values, "models").iter().any(|m| m.get("replica").is_some()) {
+        return Err(format!(
+            "release {} serves replica models, and a release serves Lemonade's or replicas, not both, for now: declare a replica model in its values, as docs/playbooks/plasm.md shows",
+            settings.release
+        ));
+    }
     let mut engines = array(values, "engines");
     let mut note = None;
     if engines.is_empty() && !tags.is_empty() {
@@ -785,6 +791,15 @@ mod tests {
                 .models[0]
                 .moe
         );
+    }
+
+    #[test]
+    fn add_refuses_lemonade_s_models_in_a_release_of_replicas() {
+        let values = json!({"models": [{"name": "Qwen4-Plasm", "recipe": "plasm", "replica": {}}]});
+        let names = ["Qwen3-0.6B-GGUF".to_owned()];
+        let refused = add(&released(), None, &values, &repository_s(), &names, &[]).unwrap_err();
+        assert!(refused.contains("serves replica models"), "{refused}");
+        assert!(refused.contains("docs/playbooks/plasm.md"), "{refused}");
     }
 
     fn repository_s() -> Catalog {

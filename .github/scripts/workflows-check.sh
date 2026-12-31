@@ -21,6 +21,6 @@ git grep -I -l -e '^#!/' -- . | while read -r file; do
   grep -q '^i/lf ' < <(git ls-files --eol -- "$file") || { echo "::error file=$file::$file has CRLF in the index"; exit 1; }
 done
 docker run --rm -v "$PWD:/repo" -w /repo --entrypoint shellcheck "$(pin docker.io/rhysd/actionlint:)" \
-  .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh deploy/coder/claude-code/git tests/e2e/workspace/*.sh \
+  .github/scripts/*.sh deploy/coder/*.sh deploy/coder/claude-code/*.sh deploy/coder/claude-code/git deploy/plasm/*.sh tests/e2e/workspace/*.sh \
   deploy/chart/lemonnetes/files/*.sh deploy/chart/lemonnetes/tests/*.sh
 docker run --rm -v "$PWD:/repo:ro" -w /repo "$(pin ghcr.io/zizmorcore/zizmor:)" --offline "${zizmor[@]}" .

@@ -1,17 +1,20 @@
 //! A request sent on to its engine, and its answer brought back as its client asked for it.
 
+use std::convert::Infallible;
 use std::sync::Arc;
 
 use bytes::Bytes;
 use control::{Answer, Candidate, Control, KeyHash, Name, TraceId};
 use http::header::{ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
 use http::{HeaderValue, Request, Response, StatusCode};
+use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use tokio::time::Instant;
 
 use crate::admit::{Caller, Dispatched, Moved};
 use crate::budget::{MAX_BODY, Received, fitted, holding, shrunk};
 use crate::fields::{self, Namespaced, Route};
+use crate::queue::Slot;
 use crate::refusal::Refusal;
 use crate::routes::CLASS;
 use crate::stream::{Begun, End, Ended, Passed, begun, lost, media, pumped};
@@ -89,7 +92,7 @@ impl Gateway {
         // known. A JSON body is checked in place, then built now, so one padded with whitespace
         // holds only what goes on while it waits; its engine's name and sampling go in once the
         // engine is known, which may not be the one it first waits for.
-        let (requested, agent, sent_type, form, compact, namespaced) = if route == Route::Transcriptions {
+        let (requested, agent, sent_type, form, compact, namespaced, streams) = if route == Route::Transcriptions {
             let content_type = content_type.as_ref().and_then(|v| v.to_str().ok());
             let checked = fields::check_form(route, content_type, body).await?;
             let found = (checked.model.clone(), checked.tools, checked.content_type());
@@ -100,6 +103,7 @@ impl Gateway {
                 Some(checked),
                 Vec::new(),
                 Namespaced::default(),
+                false,
             )
         } else {
             let json = body;
@@ -112,6 +116,7 @@ impl Gateway {
                 None,
                 compact,
                 checked.namespaced,
+                checked.streams,
             )
         };
         // What it holds is its allocation, which may be more than its length, with room for a
@@ -126,7 +131,7 @@ impl Gateway {
         let model = Name::new(requested.as_str()).map_err(|_| {
             Refusal::new(StatusCode::BAD_REQUEST, "invalid_model", "the model name isn't valid").param("model")
         })?;
-        let mut opened = self.open_held(&key, trace_id, &model, caller.class).await?;
+        let mut opened = self.open_held(&key, trace_id, &model, &caller).await?;
         let guard = Opened {
             control: self.control.clone(),
             key,
@@ -142,19 +147,24 @@ impl Gateway {
             .dispatched(&model, &caller, held + names_held, &mut opened, guard, None)
             .await?;
         self.remember(opened.session.clone(), engine.deployment.clone());
-        let named = format!("user.{}", engine.deployment);
+        let named = engine.served_as();
         let json = form.is_none();
         let sent = match form {
             Some(checked) => checked.body_for(&named),
-            None => fields::for_engine(route, &compact, &named, engine.thinking.as_ref().filter(|_| thinks))
-                .ok_or_else(|| {
-                    Refusal::new(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "internal_error",
-                        "the gateway couldn't read the body it built",
-                    )
-                    .audited()
-                })?,
+            None => fields::for_engine(
+                route,
+                &compact,
+                &engine.served_as(),
+                engine.thinking.as_ref().filter(|_| thinks),
+            )
+            .ok_or_else(|| {
+                Refusal::new(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal_error",
+                    "the gateway couldn't read the body it built",
+                )
+                .audited()
+            })?,
         };
         drop(compact);
         let size = sent.capacity();
@@ -163,7 +173,10 @@ impl Gateway {
         // Held until an engine answers, if another could take this one's place: engines may have come
         // since the request opened.
         let others = || {
-            let ready = self.control.ready_now(&key, &model).unwrap_or_default();
+            let ready = self
+                .control
+                .ready_now(&key, &model, Some(caller.route))
+                .unwrap_or_default();
             ready.iter().any(|c| c.deployment != engine.deployment)
         };
         let mut kept = (json && others()).then(|| (sent.clone(), Arc::clone(&budget)));
@@ -174,20 +187,23 @@ impl Gateway {
             self.queue.failed(&engine.deployment);
             Refusal::new(StatusCode::BAD_GATEWAY, code, message).audited()
         };
-        let response = loop {
-            let upstream = Request::post(format!("http://{}{}", engine.endpoint, route.path()))
-                .header(AUTHORIZATION, format!("Bearer {}", self.config.lemonade_key))
+        let (response, slot) = loop {
+            let mut upstream = Request::post(format!("http://{}{}", engine.endpoint, route.path()));
+            if let Some(key) = self.config.lemonade_key.as_ref().filter(|_| !engine.replica) {
+                upstream = upstream.header(AUTHORIZATION, format!("Bearer {key}"));
+            }
+            let upstream = upstream
                 .header(CONTENT_TYPE, &sent_type)
                 .header(ACCEPT, &accept)
                 .body(holding(std::mem::take(&mut sent), budget.take()))
                 .map_err(|_| Refusal::not_ready().audited())?;
-            let answered = tokio::time::timeout(self.config.headers_timeout, self.client.request(upstream)).await;
+            let (answered, held_slot) = self.exchanged(&engine, upstream, slot, streams).await;
             let answered = match answered {
-                Ok(Ok(response)) if kept.is_some() => begun(response, self.config.idle_timeout, route).await,
-                Ok(Ok(response)) => Some(response.map(Begun::from)),
-                Ok(Err(_)) => None,
+                Ok(response) if kept.is_some() => begun(response, self.config.idle_timeout, route).await,
+                Ok(response) => Some(response.map(Begun::from)),
+                Err(Unanswered::Failed) => None,
                 // It has had all the time a request gets.
-                Err(_) => {
+                Err(Unanswered::Late) => {
                     return Err(Refusal {
                         status: StatusCode::GATEWAY_TIMEOUT,
                         ..unreachable("engine_timeout", "the model's engine didn't answer in time", &engine)
@@ -195,22 +211,26 @@ impl Gateway {
                 }
             };
             if let Some(response) = answered {
-                break response;
+                break (response, held_slot);
             }
             let refusal = unreachable("engine_unreachable", "the model's engine didn't answer", &engine);
             // Nothing reached the client, so another engine may answer in its place, once.
             let Some((body, held)) = kept.take() else {
                 return Err(refusal);
             };
-            opened.candidates = self.control.ready_now(&key, &model).unwrap_or_default();
+            opened.candidates = self
+                .control
+                .ready_now(&key, &model, Some(caller.route))
+                .unwrap_or_default();
             opened.candidates.retain(|c| c.deployment != engine.deployment);
             if opened.candidates.is_empty() || self.control.requeue_request(&key, guard.request).is_err() {
                 return Err(refusal);
             }
+            // Held until the request joins again, a replica's too, which its exchange gave back with the failure.
             let moved = Moved {
                 turn,
                 from: engine.deployment,
-                slot,
+                slot: held_slot,
             };
             Dispatched {
                 guard,
@@ -228,9 +248,8 @@ impl Gateway {
                 )
                 .await?;
             self.remember(opened.session.clone(), engine.deployment.clone());
-            let named = format!("user.{}", engine.deployment);
             // It has its sampling already.
-            let Some(renamed) = fields::for_engine(route, &body, &named, None) else {
+            let Some(renamed) = fields::for_engine(route, &body, &engine.served_as(), None) else {
                 return Err(refusal);
             };
             sent = Bytes::from(renamed);
@@ -242,7 +261,7 @@ impl Gateway {
             parts.status,
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN | StatusCode::NOT_FOUND
         ) {
-            tracing::warn!(deployment = engine.deployment, status = %parts.status, "Lemonade refused the gateway's request");
+            tracing::warn!(deployment = engine.deployment, status = %parts.status, "the engine refused the gateway's request");
             return Err(Refusal::new(
                 StatusCode::BAD_GATEWAY,
                 "engine_misconfigured",
@@ -256,7 +275,7 @@ impl Gateway {
         let streamed = media.starts_with("text/event-stream");
         // A failure whose body says nothing a client can show, as an empty one, gets the gateway's own.
         if !succeeded && !streamed && !media.starts_with("application/json") {
-            tracing::warn!(deployment = engine.deployment, status = %parts.status, media, "Lemonade answered a failure with no JSON body");
+            tracing::warn!(deployment = engine.deployment, status = %parts.status, media, "the engine answered a failure with no JSON body");
             // An engine's failure, not a decision: the request ends as failed.
             return Err(Refusal::new(
                 parts.status,
@@ -373,6 +392,129 @@ impl Gateway {
         out.headers_mut().insert(CLASS, served);
         Ok(out)
     }
+
+    /// The engine's answer to `upstream`, and its `slot` back for a Lemonade engine, or for a replica
+    /// that failed before it answered, so the gateway passes it over before the slot goes; or why
+    /// there's none. A replica, such as Plasm's front, can't tell that its client left and goes on
+    /// with an answer no one reads, so its exchange runs in a task of its own, which holds the slot
+    /// until the answer ends, read or not.
+    async fn exchanged(
+        &self,
+        engine: &Candidate,
+        upstream: Request<BoxBody<Bytes, Infallible>>,
+        slot: Slot,
+        streams: bool,
+    ) -> (Result<Response<BoxBody<Bytes, hyper::Error>>, Unanswered>, Option<Slot>) {
+        let asked = self.client.request(upstream);
+        if !engine.replica {
+            let response = match tokio::time::timeout(self.config.headers_timeout, asked).await {
+                Ok(Ok(response)) => Ok(response.map(BodyExt::boxed)),
+                Ok(Err(_)) => Err(Unanswered::Failed),
+                Err(_) => Err(Unanswered::Late),
+            };
+            return (response, Some(slot));
+        }
+        let (told, answer) = tokio::sync::oneshot::channel();
+        let (headers, idle) = (self.config.headers_timeout, self.config.idle_timeout);
+        tokio::spawn(async move {
+            let mut slot = Some(slot);
+            let mut told = Some(told);
+            let mut asked = std::pin::pin!(asked);
+            // A stream whose client left before its headers ends here: closing its connection cancels
+            // it, prefill included.
+            let left = async {
+                match told.as_mut() {
+                    Some(told) if streams => told.closed().await,
+                    _ => std::future::pending().await,
+                }
+            };
+            let asked_or_left = tokio::select! {
+                response = tokio::time::timeout(headers, &mut asked) => Some(response),
+                () = left => None,
+            };
+            let Some(asked_in_time) = asked_or_left else {
+                return;
+            };
+            // Past the headers timeout its client gets the timeout. A stream ends here, as closing its
+            // connection cancels it; a replica can't cancel an answer it isn't streaming, so that slot
+            // stays taken until it answers or its connection closes, as when its liveness probe restarts it.
+            let response = if let Ok(response) = asked_in_time {
+                response
+            } else {
+                if let Some(told) = told.take() {
+                    drop(told.send(Err(None)));
+                }
+                if streams {
+                    return;
+                }
+                asked.await
+            };
+            let (parts, mut incoming) = match response {
+                Ok(response) => response.into_parts(),
+                // Its slot goes back with the failure, so the gateway passes the replica over first.
+                Err(error) => {
+                    if let Some(told) = told.take() {
+                        drop(told.send(Err(Some((error, slot.take())))));
+                    }
+                    return;
+                }
+            };
+            // A replica cancels a stream whose connection closes, but goes on with an answer it isn't streaming.
+            let streamed = parts
+                .headers
+                .get(CONTENT_TYPE)
+                .and_then(|kind| kind.to_str().ok())
+                .is_some_and(|kind| kind.to_ascii_lowercase().starts_with("text/event-stream"));
+            let (frames, mut read) = tokio::sync::mpsc::channel(1);
+            let body = http_body_util::StreamBody::new(futures::stream::poll_fn(move |cx| read.poll_recv(cx)));
+            // With no one to take it, the answer's reader goes at once, so it's read to its end unread.
+            match told {
+                Some(told) => drop(told.send(Ok(Response::from_parts(parts, body.boxed())))),
+                None => drop(body),
+            }
+            // While its client reads, the client's own idle timeout cuts a silent answer, so it ends
+            // as cut, not whole; once no one reads, this task's ends it.
+            let mut silent = tokio::time::Instant::now() + idle;
+            loop {
+                let frame = tokio::select! {
+                    frame = incoming.frame() => frame,
+                    // At once for a stream whose reader left already, so the replica's connection closes.
+                    () = frames.closed(), if streamed || !frames.is_closed() => {
+                        if streamed {
+                            return;
+                        }
+                        continue;
+                    }
+                    () = tokio::time::sleep_until(silent), if frames.is_closed() => return,
+                };
+                let Some(frame) = frame else { return };
+                silent = tokio::time::Instant::now() + idle;
+                let failed = frame.is_err();
+                if !frames.is_closed() {
+                    drop(frames.send(frame).await);
+                }
+                if failed {
+                    return;
+                }
+            }
+        });
+        // The task says whether the headers timeout ended it, so the refusal never depends on
+        // which of two clocks fired first.
+        match answer.await {
+            Ok(Ok(response)) => (Ok(response), None),
+            Ok(Err(None)) => (Err(Unanswered::Late), None),
+            Ok(Err(Some((_, slot)))) => (Err(Unanswered::Failed), slot),
+            Err(_) => (Err(Unanswered::Failed), None),
+        }
+    }
+}
+
+/// Why an engine gave no answer.
+enum Unanswered {
+    /// It didn't answer within the headers timeout.
+    Late,
+    /// It failed before it answered.
+    Failed,
 }
 
 #[cfg(test)]

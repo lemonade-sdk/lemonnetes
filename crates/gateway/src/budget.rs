@@ -82,17 +82,43 @@ pub(crate) fn fitted(budget: &mut Budget, held: usize, namespaced: &Namespaced) 
     Ok(Some((more(&budget.0, names)?, more(&budget.1, names)?)))
 }
 
-/// `body` as it goes on, holding `held`, its budget, until it's sent and dropped.
+/// `body` as it goes on, holding `held`, its budget, until it's sent and dropped. It keeps its exact
+/// length, so it goes out with a `Content-Length`: Plasm's front, on Python's standard library,
+/// reads no chunked body.
 pub(crate) fn holding<H>(body: Bytes, held: H) -> BoxBody<Bytes, Infallible>
 where
-    H: Send + Sync + 'static,
+    H: Send + Sync + Unpin + 'static,
 {
-    Full::new(body)
-        .map_frame(move |frame| {
-            let _ = &held;
-            frame
-        })
-        .boxed()
+    Held {
+        body: Full::new(body),
+        _held: held,
+    }
+    .boxed()
+}
+
+struct Held<H> {
+    body: Full<Bytes>,
+    _held: H,
+}
+
+impl<H: Unpin> http_body::Body for Held<H> {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<http_body::Frame<Bytes>, Infallible>>> {
+        std::pin::Pin::new(&mut self.body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.body.is_end_stream()
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        self.body.size_hint()
+    }
 }
 
 impl Gateway {

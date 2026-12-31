@@ -156,7 +156,12 @@ fn denials() -> Vec<Denial> {
         Denial::LabelExceedsClearance { .. } => Some(Denial::UnknownDeployment),
         Denial::UnknownDeployment => Some(Denial::DeploymentServesOtherLabel),
         Denial::DeploymentServesOtherLabel => Some(Denial::NoDeploymentForLabel { model: String::new() }),
-        Denial::NoDeploymentForLabel { .. } => Some(Denial::DeploymentServesOtherModel { model: String::new() }),
+        Denial::NoDeploymentForLabel { .. } => Some(Denial::RouteNotServed {
+            model: String::new(),
+            route: String::new(),
+            served: Vec::new(),
+        }),
+        Denial::RouteNotServed { .. } => Some(Denial::DeploymentServesOtherModel { model: String::new() }),
         Denial::DeploymentServesOtherModel { .. } => Some(Denial::NodeNotReady { node: String::new() }),
         Denial::NodeNotReady { .. } => Some(Denial::NodeNotTrusted { node: String::new() }),
         Denial::NodeNotTrusted { .. } => Some(Denial::DeploymentNotReady {

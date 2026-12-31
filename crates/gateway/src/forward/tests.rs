@@ -441,7 +441,7 @@ async fn a_messages_request_keyed_by_x_api_key_reaches_its_engine_as_it_came() {
         .collect();
     assert_eq!(
         headers.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["accept", "authorization", "content-type", "host", "transfer-encoding"],
+        ["accept", "authorization", "content-length", "content-type", "host"],
         "{head}"
     );
     assert_eq!(headers["authorization"], "Bearer lemonade-key");
@@ -539,10 +539,10 @@ async fn the_other_engines_routes_reach_the_engine_and_answer_as_it_does() {
         assert!(text.starts_with(&format!("POST {path} HTTP/1.1")), "{text}");
         let typed = format!("content-type: {content_type}\r\n");
         assert!(text.to_lowercase().contains(&typed), "{text}");
-        let (_, chunked) = text.split_once("\r\n\r\n").unwrap();
-        let (size, rest) = chunked.split_once("\r\n").unwrap();
-        let size = usize::from_str_radix(size, 16).unwrap();
-        assert_eq!(&rest.as_bytes()[..size], sent, "{path}");
+        let length = format!("content-length: {}\r\n", sent.len());
+        assert!(text.to_lowercase().contains(&length), "{text}");
+        let (_, rest) = text.split_once("\r\n\r\n").unwrap();
+        assert_eq!(&rest.as_bytes()[..sent.len()], sent, "{path}");
         answer_bytes(taken, answer_type, Bytes::copy_from_slice(answer));
         let response = call.await.unwrap().unwrap();
         assert_eq!(response.status(), StatusCode::OK, "{path}");
@@ -568,9 +568,13 @@ fn a_request_still_open_when_the_runtime_stops_is_audited_before_the_log_closes(
         .unwrap();
     let (world, _engine) = runtime.block_on(async { World::alice() });
     let model = Name::new("Qwen3-0.6B").unwrap();
-    let opened = world
-        .control
-        .open_request(&KeyHash::of(KEY), TraceId::random(), Some(&model), Class::default());
+    let opened = world.control.open_request(
+        &KeyHash::of(KEY),
+        TraceId::random(),
+        Some(&model),
+        None,
+        Class::default(),
+    );
     let guard = Opened {
         control: world.control.clone(),
         key: KeyHash::of(KEY),
@@ -944,6 +948,88 @@ async fn an_engine_lost_after_its_answer_began_is_passed_over() {
     let (next, sent, took) = on_one_of_two(&gateway, &engines, KEY).await;
     assert_eq!(took, 1 - on, "its session went back to the lost engine");
     answered(next, sent).await;
+}
+
+/// Two replicas of alice's model, engine-finance and engine-finance-1, with a slot each.
+fn replicas() -> (World, Vec<Engine>) {
+    let (mut world, engines) = World::hosts(2);
+    for (i, engine) in engines.iter().enumerate() {
+        let (_, _, mut model, mut deployment, _, _) = objects(engine.port());
+        model.spec.engine = control::crd::EngineKind::Replica;
+        model.spec.routes = Some(vec![CHATS.to_owned()]);
+        deployment.spec.slots = Some(1);
+        if i > 0 {
+            deployment.metadata = meta(&format!("engine-finance-{i}"));
+            deployment.spec.node_name = format!("node-{i}");
+            deployment.spec.engine_service_name = format!("lemonade-lemonade-{i}");
+        }
+        put(&mut world.models, model);
+        put(&mut world.deployments, deployment);
+    }
+    (world, engines)
+}
+
+#[tokio::test]
+async fn a_replica_that_fails_before_it_answers_passes_its_request_on_and_is_passed_over() {
+    let (world, engines) = replicas();
+    let gateway = world.gateway(config());
+    let (call, first, on) = on_one_of_two(&gateway, &engines, KEY).await;
+    drop(first);
+    let second = tokio::time::timeout(Duration::from_secs(5), engines[1 - on].take())
+        .await
+        .expect("the request went to the other replica");
+    // Plasm's front, on Python's standard library, reads a body by its length alone.
+    let text = second.text.to_ascii_lowercase();
+    assert!(text.contains("content-length: "), "{}", second.text);
+    assert!(!text.contains("transfer-encoding"), "{}", second.text);
+    let failed = ["engine-finance", "engine-finance-1"][on];
+    assert!(gateway.queue.suspects(failed), "{failed} isn't passed over");
+    answered(call, second).await;
+}
+
+#[tokio::test]
+async fn a_replica_that_fails_before_it_answers_is_passed_over_before_its_slot_goes_to_a_waiting_request() {
+    let (world, engines) = replicas();
+    let gateway = world.gateway(config());
+    // Each replica's one slot taken, then a request waiting for either.
+    let (first, failing, on) = on_one_of_two(&gateway, &engines, KEY).await;
+    let other = tokio::spawn(gateway.clone().handle(post(CHATS, KEY, CHAT)));
+    let busy = engines[1 - on].take().await;
+    let waiting = tokio::spawn(gateway.clone().handle(post(CHATS, OTHER_KEY, CHAT)));
+    waits_at(&gateway, ["engine-finance", "engine-finance-1"][on]).await;
+    drop(failing);
+    // The failed replica gets neither the moved request nor the waiting one.
+    let again = tokio::time::timeout(Duration::from_secs(1), engines[on].take()).await;
+    assert!(again.is_err(), "a request went to the replica that just failed");
+    answered(other, busy).await;
+    let next = engines[1 - on].take().await;
+    let then = engines[1 - on].take();
+    answered_either(first, waiting, next, then).await;
+}
+
+/// `a` and `b` each answered, by the two requests the engine takes next.
+async fn answered_either(a: Call, b: Call, first: Sent, then: impl std::future::Future<Output = Sent>) {
+    first.json(r#"{"model": "x", "choices": []}"#).await;
+    then.await.json(r#"{"model": "x", "choices": []}"#).await;
+    assert_eq!(a.await.unwrap().unwrap().status(), StatusCode::OK);
+    assert_eq!(b.await.unwrap().unwrap().status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_replica_that_fails_after_its_answer_began_isnt_sent_the_request_again() {
+    let began = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"4\"}}]}\n\n";
+    let (world, engines) = replicas();
+    let gateway = world.gateway(config());
+    let (call, mut first, on) = on_one_of_two(&gateway, &engines, KEY).await;
+    first.socket.write_all(began.as_bytes()).await.unwrap();
+    let response = call.await.unwrap().unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    drop(first);
+    let (given, cut) = read(response.into_body()).await;
+    let given = String::from_utf8_lossy(&given);
+    assert!(given.contains(r#""content":"4""#) && cut, "{given}");
+    let again = tokio::time::timeout(Duration::from_secs(1), engines[1 - on].take()).await;
+    assert!(again.is_err(), "it was sent again after its answer began");
 }
 
 #[tokio::test]

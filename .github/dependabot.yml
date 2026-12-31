@@ -90,6 +90,7 @@ updates:
     directories:
       - /deploy/coder/claude-code
       - /deploy/open-webui
+      - /deploy/plasm
       - /tests/e2e/workspace
     multi-ecosystem-group: dependencies
     patterns: ["*"]
