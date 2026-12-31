@@ -4,7 +4,7 @@
 
 ## Install GAIA
 
-Install GAIA, with the extras its setup and documents need and [`mcp-proxy`](https://pypi.org/project/mcp-proxy/), at the versions checked here, pinned by hash, in a virtual environment of its own. `gaia init` then finds them installed: it would otherwise download them in a shell that trusts only the gateway's certificate, and fail. `GAIA_HOME` is where GAIA keeps its state and settings, `~/.gaia` if unset; on a host whose home folder is shared, set it to a local folder of your own:
+Install GAIA, with the extras its setup and documents need and [`mcp-proxy`](https://pypi.org/project/mcp-proxy/), at the versions checked here, pinned by hash, in a virtual environment of its own, from Python 3.12, which they're checked on (GAIA needs 3.10 or later). `gaia init` then finds them installed: it would otherwise download them in a shell that trusts only the gateway's certificate, and fail. `GAIA_HOME` is where GAIA keeps its state and settings, `~/.gaia` if unset; on a host whose home folder is shared, set it to a local folder of your own:
 
 ```bash
 python3 -m venv ~/gaia-venv
@@ -80,14 +80,16 @@ This needs the engine's `ctxSize` big enough for GAIA's own system prompt and to
 
 ## An agent with tool calls
 
-Without `--bare`, GAIA's native tools (file read, file search, shell, ...) are available, and a small model can call them:
+Without `--bare`, GAIA's native tools (file read, file search, shell, ...) are available, and a small model can call them, here on a note in the current folder:
 
 ```bash
+echo 'GAIA was here.' > note.txt
 gaia -p "List the files in the current directory, then read note.txt and tell me what it says." \
   --base-url "$LEMONADE_BASE_URL" --model <your-model> --no-memory --yes --native-tools always --debug
 ```
 
 ```powershell
+Set-Content note.txt 'GAIA was here.'
 gaia -p "List the files in the current directory, then read note.txt and tell me what it says." `
   --base-url $env:LEMONADE_BASE_URL --model <your-model> --no-memory --yes --native-tools always --debug
 ```
@@ -122,14 +124,16 @@ GAIA sets llama.cpp's `id_slot` on each request to keep a conversation on one sl
 
 ## Documents (RAG)
 
-Declare an embedding model as an engine, and name it. A small model needs the prompt to tell it to call the tools:
+Declare an embedding model as an engine, and name it. A small model needs the prompt to tell it to call the tools, here on a document in the current folder:
 
 ```bash
+echo 'The capital of Freedonia is Lemonville, founded in the year 1823.' > freedonia.txt
 gaia -p "You must call the index_document tool on freedonia.txt first, then call query_documents asking about the capital and founding year. Do not answer from memory." \
   --base-url "$LEMONADE_BASE_URL" --model <your-model> --embedding-model <your-embedding-model> --native-tools always --no-memory --no-vision --yes
 ```
 
 ```powershell
+Set-Content freedonia.txt 'The capital of Freedonia is Lemonville, founded in the year 1823.'
 gaia -p "You must call the index_document tool on freedonia.txt first, then call query_documents asking about the capital and founding year. Do not answer from memory." `
   --base-url $env:LEMONADE_BASE_URL --model <your-model> --embedding-model <your-embedding-model> --native-tools always --no-memory --no-vision --yes
 ```

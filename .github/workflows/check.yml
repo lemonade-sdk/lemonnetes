@@ -1933,8 +1933,6 @@ jobs:
           if ($servers.Contains('<')) { throw "mcp_servers.json keeps a placeholder: $servers" }
           New-Item -ItemType Directory -Force $env:GAIA_HOME | Out-Null
           Set-Content "$env:GAIA_HOME\mcp_servers.json" $servers
-          Set-Content freedonia.txt 'The capital of Freedonia is Lemonville, founded in the year 1823.'
-          Set-Content note.txt 'GAIA was here.'
           foreach ($step in 'chat', 'tools', 'llm', 'rag', 'mcp', 'voice') {
             foreach ($block in Get-ChildItem "$dir\$step\*.ps1" | Sort-Object Name) { & $block.FullName }
           }
@@ -4160,8 +4158,6 @@ jobs:
           source "$dir/point/1.sh"
           mkdir -p "$GAIA_HOME"
           mv "$dir/servers/1.json" "$GAIA_HOME/mcp_servers.json"
-          echo 'The capital of Freedonia is Lemonville, founded in the year 1823.' > freedonia.txt
-          echo 'GAIA was here.' > note.txt
           for step in chat tools llm rag mcp voice; do
             for block in "$dir/$step"/*.sh; do
               bash -euo pipefail "$block"
