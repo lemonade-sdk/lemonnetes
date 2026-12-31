@@ -35,7 +35,7 @@ It keeps its files, including Coder's password, in `.demo`, so only you should r
 
 1. Builds the workspace's image, whose [Dockerfile](../../deploy/coder/claude-code/Dockerfile) downloads Codex and Claude Code from npm and checks their SHA-256.
 2. Installs Lemonnetes on the CPU with [demo.yaml](../../deploy/coder/demo.yaml)'s Qwen3-0.6B, or with `--release lemonade` adds its engine to the Quickstart's install. It replaces the install's models and engines, so use a test cluster, or run it before you declare your own.
-3. Installs PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder 2.40.2, with path-based apps off. [postgres.yaml](../../deploy/coder/postgres.yaml) is a 1 GiB trial database; for a team, put a backed-up one's URL in the `coder-db` Secret's `url`.
+3. Installs PostgreSQL, the `agents` namespace with its NetworkPolicy, and Coder 2.40.4, with path-based apps off. [postgres.yaml](../../deploy/coder/postgres.yaml) is a 1 GiB trial database; for a team, put a backed-up one's URL in the `coder-db` Secret's `url`.
 4. Copies the gateway's certificate into `agents`, gives alice a Lemonnetes User, and makes alice Coder's first admin. It issues alice's key into the Secret named for alice's Coder user ID, and pushes the [template](../../deploy/coder/template/main.tf) with the engine's `ctxSize` as `context_tokens` ([why](../design.md#claude-codes-settings)).
 5. Creates or updates alice's workspace, `demo`, and checks the wiring: Codex and Claude Code each get an answer through the gateway, the managed settings are read-only, and the workspace reaches the gateway, but not the internet or Lemonade's pod:
 
@@ -131,7 +131,7 @@ Open either in the browser or from a terminal. The parts below say what the work
 
 The workspace's `permissions` parameter picks the mode:
 
-- **`ask`:** Codex can't run with the approval policy `never`, and asks before each `/mcp` tool call, so `codex exec` can't make one. Claude Code asks first, before every Git command too, with no "don't ask again".
+- **`ask`:** Codex can't run with the approval policy `never`, and asks before each `/mcp` tool call, so `codex exec` can't make one; for that, switch with `coder restart demo --parameter permissions=agentic --yes`, which restarts the workspace in that mode. Claude Code asks first, before every Git command too, with no "don't ask again".
 - **`agentic`:** Codex's button runs every command unasked. Claude Code runs edits, Git, Helm, Python, pytest, typos, and `/mcp` tools unasked, and refuses the rest. Git and Python run any program, so the pod, not the list, is the boundary.
 
 **Codex** takes the gateway, its key, and these from `/etc/codex/requirements.toml`, which no `config.toml` overrides ([requirements](https://developers.openai.com/codex/enterprise/managed-configuration)): no web search, OpenTelemetry export, feedback uploads, update checks, login shell, or hooks; and no MCP server but the gateway's `/mcp`, which it calls with `L8S_KEY`. The image's [codex.toml](../../deploy/coder/claude-code/codex.toml) gives Codex's commands only an allowlist of variables, so not the key, but a `config.toml` in the home folder, or in a repository's `.codex` once trusted, can change it and the model.
@@ -141,7 +141,7 @@ The workspace's `permissions` parameter picks the mode:
 - **From the image only:** hooks, permission rules, skills, subagents, status line and file suggestion commands, and the helpers for its key, a proxy's login, and telemetry headers.
 - **The gateway only:** for requests, and for MCP, the server the template sets up; no plugin marketplace.
 - **No memory from `~/.claude`.** A repository's own `CLAUDE.md` files still load, so a later session in that checkout reads what an earlier one wrote there.
-- **Its own environment for commands:** shell, home and config folders, `PATH`, `LD_*`, `BUN_OPTIONS`, and `NODE_OPTIONS`, whatever a settings file's `env` or the starting terminal sets.
+- **Its own environment for commands:** shell, home and config folders, `PATH`, `LD_*`, `BUN_OPTIONS`, `BUN_INSPECT_PRELOAD`, and `NODE_OPTIONS`, whatever a settings file's `env` or the starting terminal sets.
 - **No auto mode,** which needs Claude models.
 
 **Git** still runs programs a repository's own config names, even on `git status`. The image's [Dockerfile](../../deploy/coder/claude-code/Dockerfile) overrides the one-value keys, such as `core.fsmonitor` and `credential.helper`, and blanks every filter and textconv, but not `diff.external`, diff and merge drivers, a remote's `uploadpack`, `core.gitProxy`, or `!` aliases. So use repositories whose `.git` you made in the workspace, as [Work on a repository](#work-on-a-repository) does.
@@ -164,7 +164,7 @@ Git over `coder ssh` moves your checkout into `demo` and the agent's commits out
    coder restart demo --yes --always-prompt --parameter "git_name=Alice Example" --parameter git_email=alice@example.com
    ```
 
-   Pass both: with `--always-prompt`, Coder's CLI 2.40.2 asks for any left out. `--parameter permissions=agentic` sets the mode.
+   Pass both: with `--always-prompt`, Coder's CLI 2.40.4 asks for any left out. `--parameter permissions=agentic` sets the mode.
 3. Open Codex in the repository, or Claude Code with `claude`:
 
    ```bash

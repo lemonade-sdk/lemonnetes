@@ -8,16 +8,16 @@ use control::{Answer, Candidate, Control, KeyHash, Name, TraceId};
 use http::header::{ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE};
 use http::{HeaderValue, Request, Response, StatusCode};
 use http_body_util::combinators::BoxBody;
-use http_body_util::{BodyExt, Full, Limited};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use tokio::time::Instant;
 
-use crate::admit::{Caller, Dispatched};
-use crate::budget::{MAX_BODY, Received, holding};
+use crate::admit::{Caller, Dispatched, Moved};
+use crate::budget::{MAX_BODY, Received, fitted, holding, shrunk};
 use crate::fields::{self, Namespaced, Route};
 use crate::queue::Slot;
 use crate::refusal::Refusal;
 use crate::routes::CLASS;
-use crate::stream::{End, Ended, Passed, pumped};
+use crate::stream::{Begun, End, Ended, Passed, begun, lost, media, pumped};
 use crate::{Body, BoxError, Gateway, MAX_ANSWER};
 
 /// Room in a request's charge for what `fields::for_engine` adds once its engine is known:
@@ -68,7 +68,6 @@ impl Drop for Opened {
 
 impl Gateway {
     /// A refusal it returns is counted by `handle`.
-    #[expect(clippy::too_many_lines, reason = "one request from its body to its answer")]
     pub(crate) async fn forward<B>(
         &self,
         route: Route,
@@ -125,35 +124,8 @@ impl Gateway {
         } else {
             compact.capacity() + NAME_ROOM + if thinks { THINKING_ROOM } else { 0 }
         };
-        let busy = || {
-            Refusal::new(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "gateway_busy",
-                "the gateway is holding too much for other requests; try again shortly",
-            )
-        };
-        let more = |permit: &tokio::sync::OwnedSemaphorePermit, bytes: usize| {
-            let bytes = u32::try_from(bytes).unwrap_or(u32::MAX);
-            Arc::clone(permit.semaphore())
-                .try_acquire_many_owned(bytes)
-                .map_err(|_| busy())
-        };
-        for permit in [&mut budget.0, &mut budget.1] {
-            drop(permit.split(permit.num_permits().saturating_sub(held)));
-            // Its namespaces' flat names may make the body it sends longer than what reading it took.
-            let short = held.saturating_sub(permit.num_permits());
-            if short > 0 && !namespaced.is_empty() {
-                permit.merge(more(permit, short)?);
-            }
-        }
-        // The namespaces' names stay as long as the answer, so their bytes take more of the budget,
-        // from the person's share and the gateway's alike, until it ends.
-        let kept = namespaced.bytes();
-        let kept_names = if kept == 0 {
-            None
-        } else {
-            Some((more(&budget.0, kept)?, more(&budget.1, kept)?))
-        };
+        let names_held = namespaced.bytes();
+        let kept_names = fitted(&mut budget, held, &namespaced)?;
         let model = Name::new(requested.as_str()).map_err(|_| {
             Refusal::new(StatusCode::BAD_REQUEST, "invalid_model", "the model name isn't valid").param("model")
         })?;
@@ -164,11 +136,17 @@ impl Gateway {
             request: opened.request,
             open: true,
         };
-        let Dispatched { guard, engine, slot } = self
-            .dispatched(&key, &model, &caller, held + kept, &mut opened, guard)
+        let Dispatched {
+            mut guard,
+            mut engine,
+            mut slot,
+            turn,
+        } = self
+            .dispatched(&model, &caller, held + names_held, &mut opened, guard, None)
             .await?;
-        self.remember(opened.session, engine.deployment.clone());
+        self.remember(opened.session.clone(), engine.deployment.clone());
         let named = engine.served_as();
+        let json = form.is_none();
         let sent = match form {
             Some(checked) => checked.body_for(&named),
             None => fields::for_engine(
@@ -188,21 +166,94 @@ impl Gateway {
         };
         drop(compact);
         let size = sent.capacity();
-        let sent = holding(Bytes::from(sent), budget, size);
-        let mut upstream = Request::post(format!("http://{}{}", engine.endpoint, route.path()));
-        if let Some(key) = self.config.lemonade_key.as_ref().filter(|_| !engine.replica) {
-            upstream = upstream.header(AUTHORIZATION, format!("Bearer {key}"));
-        }
-        let upstream = upstream
-            .header(CONTENT_TYPE, sent_type)
-            .header(ACCEPT, accept.unwrap_or(HeaderValue::from_static("*/*")))
-            .body(sent)
-            .map_err(|_| Refusal::not_ready().audited())?;
-        let (response, slot) = self.exchanged(&engine, upstream, slot).await?;
-        let unreachable = |code, message: &str| {
+        let mut sent = Bytes::from(sent);
+        let budget = Arc::new(shrunk(budget, size));
+        // Held until an engine answers, if another could take this one's place: engines may have come
+        // since the request opened.
+        let others = || {
+            let ready = self
+                .control
+                .ready_now(&key, &model, Some(caller.route))
+                .unwrap_or_default();
+            ready.iter().any(|c| c.deployment != engine.deployment)
+        };
+        let mut kept = (json && others()).then(|| (sent.clone(), Arc::clone(&budget)));
+        let mut budget = Some(budget);
+        let accept = accept.unwrap_or(HeaderValue::from_static("*/*"));
+        let unreachable = |code, message: &str, engine: &Candidate| {
             tracing::warn!(deployment = engine.deployment, code, "an engine didn't answer");
+            self.queue.failed(&engine.deployment);
             Refusal::new(StatusCode::BAD_GATEWAY, code, message).audited()
         };
+        let (response, slot) = loop {
+            let mut upstream = Request::post(format!("http://{}{}", engine.endpoint, route.path()));
+            if let Some(key) = self.config.lemonade_key.as_ref().filter(|_| !engine.replica) {
+                upstream = upstream.header(AUTHORIZATION, format!("Bearer {key}"));
+            }
+            let upstream = upstream
+                .header(CONTENT_TYPE, &sent_type)
+                .header(ACCEPT, &accept)
+                .body(holding(std::mem::take(&mut sent), budget.take()))
+                .map_err(|_| Refusal::not_ready().audited())?;
+            let (answered, held_slot) = self.exchanged(&engine, upstream, slot).await;
+            let answered = match answered {
+                Ok(response) if kept.is_some() => begun(response, self.config.idle_timeout, route).await,
+                Ok(response) => Some(response.map(Begun::from)),
+                Err(Unanswered::Failed) => None,
+                // It has had all the time a request gets.
+                Err(Unanswered::Late) => {
+                    return Err(Refusal {
+                        status: StatusCode::GATEWAY_TIMEOUT,
+                        ..unreachable("engine_timeout", "the model's engine didn't answer in time", &engine)
+                    });
+                }
+            };
+            if let Some(response) = answered {
+                break (response, held_slot);
+            }
+            let refusal = unreachable("engine_unreachable", "the model's engine didn't answer", &engine);
+            // Once it's passed over, so the next request doesn't take the engine that failed.
+            drop(held_slot);
+            // Nothing reached the client, so another engine may answer in its place, once.
+            let Some((body, held)) = kept.take() else {
+                return Err(refusal);
+            };
+            opened.candidates = self
+                .control
+                .ready_now(&key, &model, Some(caller.route))
+                .unwrap_or_default();
+            let moved = Moved {
+                turn,
+                from: engine.deployment,
+            };
+            opened.candidates.retain(|c| c.deployment != moved.from);
+            if opened.candidates.is_empty() || self.control.requeue_request(&key, guard.request).is_err() {
+                return Err(refusal);
+            }
+            Dispatched {
+                guard,
+                engine,
+                slot,
+                ..
+            } = self
+                .dispatched(
+                    &model,
+                    &caller,
+                    body.len() + names_held,
+                    &mut opened,
+                    guard,
+                    Some(&moved),
+                )
+                .await?;
+            self.remember(opened.session.clone(), engine.deployment.clone());
+            // It has its sampling already.
+            let Some(renamed) = fields::for_engine(route, &body, &engine.served_as(), None) else {
+                return Err(refusal);
+            };
+            sent = Bytes::from(renamed);
+            budget = Some(held);
+        };
+        drop(kept);
         let (parts, incoming) = response.into_parts();
         if matches!(
             parts.status,
@@ -217,12 +268,7 @@ impl Gateway {
             .audited());
         }
         let succeeded = parts.status.is_success();
-        let media = parts
-            .headers
-            .get(CONTENT_TYPE)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or_default()
-            .to_ascii_lowercase();
+        let media = media(&parts.headers);
         let streamed = media.starts_with("text/event-stream");
         // A failure whose body says nothing a client can show, as an empty one, gets the gateway's own.
         if !succeeded && !streamed && !media.starts_with("application/json") {
@@ -243,8 +289,15 @@ impl Gateway {
         let mut out = if streamed || !media.starts_with("application/json") {
             let metrics = Arc::clone(&self.metrics);
             let tags = caller.tags.to_owned();
+            let queue = self.queue.clone();
+            let deployment = engine.deployment.clone();
             let held = (slot, kept_names);
             let end = move |ended: Ended| {
+                if ended.cut || ended.error.as_deref().is_some_and(lost) {
+                    queue.failed(&deployment);
+                } else if succeeded && ended.whole {
+                    queue.answered(&deployment);
+                }
                 metrics.duration(route.as_str(), arrived.elapsed(), trace_id);
                 if let Some(first) = ended.first_output.filter(|_| succeeded) {
                     metrics.first_token(agent, first - arrived, trace_id);
@@ -289,22 +342,33 @@ impl Gateway {
             let answer = Limited::new(Passed::new(incoming, self.config.idle_timeout, None, None), MAX_ANSWER)
                 .collect()
                 .await
-                .map_err(|_| {
-                    unreachable(
-                        "engine_answer_truncated",
-                        "the model's engine stopped before its answer was whole",
-                    )
+                .map_err(|error| {
+                    let code = "engine_answer_truncated";
+                    if error.is::<LengthLimitError>() {
+                        let message = "the model's engine gave an answer too long to read whole";
+                        return Refusal::new(StatusCode::BAD_GATEWAY, code, message).audited();
+                    }
+                    let message = "the model's engine stopped before its answer was whole";
+                    unreachable(code, message, &engine)
                 })?
                 .to_bytes();
+            let lost = fields::engine_error(&answer).is_some_and(|kind| lost(&kind));
             let answer = match fields::for_client(&answer, &requested, &namespaced) {
                 Ok(given) => given.map_or(answer, Bytes::from),
                 Err(fields::Unreadable) => {
                     return Err(unreachable(
                         "engine_answer_unreadable",
                         "the model's engine answered with JSON the gateway can't read",
+                        &engine,
                     ));
                 }
             };
+            // Before its slot goes to the next request, which would otherwise take a lost engine.
+            if lost {
+                self.queue.failed(&engine.deployment);
+            } else if succeeded {
+                self.queue.answered(&engine.deployment);
+            }
             drop(slot);
             // Nothing is sent yet, so an answer whose request no longer passes is withheld.
             if succeeded {
@@ -327,31 +391,23 @@ impl Gateway {
     }
 
     /// The engine's answer to `upstream`, and for a Lemonade engine, its `slot` back; or why there's
-    /// none, `Some` after the headers timeout. A replica, such as Plasm's front, can't tell that its
-    /// client left and goes on with an answer no one reads, so its exchange runs in a task of its
-    /// own, which holds the slot until the answer ends, read or not.
+    /// none. A replica, such as Plasm's front, can't tell that its client left and goes on with an
+    /// answer no one reads, so its exchange runs in a task of its own, which holds the slot until
+    /// the answer ends, read or not, or the replica fails before it answers.
     async fn exchanged(
         &self,
         engine: &Candidate,
         upstream: Request<BoxBody<Bytes, Infallible>>,
         slot: Slot,
-    ) -> Result<(Response<BoxBody<Bytes, hyper::Error>>, Option<Slot>), Refusal> {
-        let unreachable = |code, message: &str| {
-            tracing::warn!(deployment = engine.deployment, code, "an engine didn't answer");
-            Refusal::new(StatusCode::BAD_GATEWAY, code, message).audited()
-        };
-        let failed = |_| unreachable("engine_unreachable", "the model's engine didn't answer");
-        let late = || Refusal {
-            status: StatusCode::GATEWAY_TIMEOUT,
-            ..unreachable("engine_timeout", "the model's engine didn't answer in time")
-        };
+    ) -> (Result<Response<BoxBody<Bytes, hyper::Error>>, Unanswered>, Option<Slot>) {
         let asked = self.client.request(upstream);
         if !engine.replica {
-            let response = tokio::time::timeout(self.config.headers_timeout, asked)
-                .await
-                .map_err(|_| late())?
-                .map_err(failed)?;
-            return Ok((response.map(BodyExt::boxed), Some(slot)));
+            let response = match tokio::time::timeout(self.config.headers_timeout, asked).await {
+                Ok(Ok(response)) => Ok(response.map(BodyExt::boxed)),
+                Ok(Err(_)) => Err(Unanswered::Failed),
+                Err(_) => Err(Unanswered::Late),
+            };
+            return (response, Some(slot));
         }
         let (told, answer) = tokio::sync::oneshot::channel();
         let (headers, idle) = (self.config.headers_timeout, self.config.idle_timeout);
@@ -420,12 +476,21 @@ impl Gateway {
         });
         // The task says whether the headers timeout ended it, so the refusal never depends on
         // which of two clocks fired first.
-        let response = answer
-            .await
-            .map_err(|_| unreachable("engine_unreachable", "the model's engine didn't answer"))?
-            .map_err(|error| error.map_or_else(late, failed))?;
-        Ok((response, None))
+        let response = match answer.await {
+            Ok(Ok(response)) => Ok(response),
+            Ok(Err(None)) => Err(Unanswered::Late),
+            Ok(Err(Some(_))) | Err(_) => Err(Unanswered::Failed),
+        };
+        (response, None)
     }
+}
+
+/// Why an engine gave no answer.
+enum Unanswered {
+    /// It didn't answer within the headers timeout.
+    Late,
+    /// It failed before it answered.
+    Failed,
 }
 
 #[cfg(test)]

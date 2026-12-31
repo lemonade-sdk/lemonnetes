@@ -6,11 +6,11 @@ use http::StatusCode;
 
 /// Seconds a client waits after a busy refusal: a full engine, the gateway's byte budget, or a
 /// person's body share clears as soon as a request ends.
-pub const RETRY_BUSY: u32 = 1;
+pub(crate) const RETRY_BUSY: u32 = 1;
 
 /// Seconds a client waits after a not-ready refusal: an engine's start takes at least this long
 /// (Qwen3-4B loaded in 2.8 to 3.4 s on a Strix Halo), so a sooner retry would likely be refused again.
-pub const RETRY_NOT_READY: u32 = 5;
+pub(crate) const RETRY_NOT_READY: u32 = 5;
 
 /// The status, a stable code, and a message without content.
 #[derive(Debug, Clone, PartialEq, Eq)]

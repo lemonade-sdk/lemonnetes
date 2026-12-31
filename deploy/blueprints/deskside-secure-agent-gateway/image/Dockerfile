@@ -41,8 +41,8 @@ RUN sed -i -E 's|^URIs: http://deb.debian.org/(debian(-security)?)$|URIs: http:/
   && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 COPY --from=axis /src/target/release/axis /src/target/release/axis-seccomp-launcher /usr/local/bin/
 COPY --from=stack /opt/deskside /opt/deskside
-ADD --checksum=sha256:7c9da03e96071b6ae1e235cd284e38ac88560270ad0edc3aeaf53eeb2e124511 \
-  https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.334.tgz /tmp/claude.tgz
+ADD --checksum=sha256:2da49c7c61ec87f27789f9f2e0cbd40b39a1dffa156f10df74c3e674cd83368a \
+  https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.358.tgz /tmp/claude.tgz
 RUN tar -xzf /tmp/claude.tgz -C /usr/local/bin --strip-components=1 package/claude && rm /tmp/claude.tgz
 # Root's, so the agent can't change them: Claude Code's only tools are the connector's, which run each command in AXIS.
 COPY managed-settings.json managed-mcp.json /etc/claude-code/

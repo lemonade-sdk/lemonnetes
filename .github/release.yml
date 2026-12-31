@@ -8,5 +8,21 @@ changelog:
       labels: [security]
     - title: Fixes
       labels: [bug]
+    - title: Gateway
+      labels: ["area::gateway"]
+    - title: Control
+      labels: ["area::control"]
+    - title: CLI
+      labels: ["area::cli"]
+    - title: Chart
+      labels: ["area::chart"]
+    - title: Agents
+      labels: ["area::agents"]
+    - title: Tools
+      labels: ["area::tools"]
+    - title: CI
+      labels: ["area::ci"]
+    - title: Dependencies
+      labels: [dependencies]
     - title: Other changes
       labels: ["*"]

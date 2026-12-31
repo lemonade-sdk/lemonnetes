@@ -1,6 +1,6 @@
 # Troubleshooting and questions
 
-Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s logs` often say why first.
+Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s logs` often say why first. Fixes with `sudo` are for Linux hosts.
 
 ## Errors from the gateway
 
@@ -42,13 +42,7 @@ Find a gateway error's code, or what you see, and its fix. `l8s status` and `l8s
 
 ### Apps fail with an expired certificate
 
-`l8s status` shows when it expires. With your own Secret, from `tls.existingSecret`, renew the certificate in it; the gateway serves the new one within minutes, with no restart. With cert-manager's, check the Certificate's events. With the chart's own, upgrade for a new one:
-
-```bash
-helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values
-```
-
-Then give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5).
+`l8s status` shows when it expires. With your own Secret, from `tls.existingSecret`, renew the certificate in it; the gateway serves the new one within minutes, with no restart. With cert-manager's, check the Certificate's events. With the chart's own, run `l8s install` again for a new one, repeating the host's flags you installed with, such as `--cpu`, `--no-k3s`, or `--no-panic-reboot`, but not `--model` or `--values`; with Helm alone, upgrade with `--reset-then-reuse-values`. Then give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5).
 
 ### An app in a namespace `l8s connect` set up fails to verify the gateway's certificate
 
@@ -56,11 +50,7 @@ The certificate reaches only pods made after `l8s connect`, in containers that d
 
 ### Every request gets 503 `unavailable` after the API server's address changed
 
-The chart reads the API server's address, and the node's for its own certificate, at each install and upgrade. DHCP can change them; a fixed address avoids this. **Fix:** upgrade, then, if the certificate changed, give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5):
-
-```bash
-helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values
-```
+The chart reads the API server's address, and the node's for its own certificate, at each install and upgrade. DHCP can change them; a fixed address avoids this. **Fix:** run `l8s install` again, as for an expired certificate above, then, if the certificate changed, give apps the new one ([Give each person a key](lemonade-on-kubernetes.md#give-each-person-a-key) step 5).
 
 ### The pod stays Pending
 
@@ -95,11 +85,11 @@ Good to know:
 
 ### `helm rollback --wait` times out with "Service lemonade-lemonade has no ready endpoint"
 
-A chart before 0.1.0-alpha.1 made that revision, which leaves Lemonade stopped until a Job that runs after Helm's wait starts it. **Fix:** roll back without `--wait`, which ends with Lemonade serving.
+The first release's chart made that revision, which leaves Lemonade stopped until a Job that runs after Helm's wait starts it. **Fix:** roll back without `--wait`, which ends with Lemonade serving.
 
 ### `helm install --wait` fails with "PVC is not Bound", or times out on the models' volume or a ModelDeployment
 
-With several hosts, Helm 3, or a chart before 0.1.0-alpha.1, an install's download runs only after Helm stops waiting. On K3s's and kind's default storage, a volume binds when a pod first uses it. **Fix:** install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
+With several hosts, Helm 3, or the first release's chart, an install's download runs only after Helm stops waiting. On K3s's and kind's default storage, a volume binds when a pod first uses it. **Fix:** install without `--wait`, `--rollback-on-failure`, or `--atomic`, then upgrade:
 
 ```bash
 helm -n lemonade upgrade lemonade oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version 0.1.0-alpha.1 --reset-then-reuse-values
@@ -116,7 +106,7 @@ Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`).
 - **On a host `l8s join` added,** rerun the script with the agent's command line and environment file:
 
   ```bash
-  version=v1.37.2+k3s1  # the K3s server's version
+  version=v1.37.4+k3s1  # the K3s server's version
   curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o k3s-install.sh https://raw.githubusercontent.com/k3s-io/k3s/$version/install.sh
   exec=$(systemctl show k3s-agent -p ExecStart --value | sed -E 's/.*argv\[\]=[^ ]+ (.*) ; ignore_errors=.*/\1/')
   sudo sh -c 'set -a; . /etc/systemd/system/k3s-agent.service.env; INSTALL_K3S_VERSION=$1 INSTALL_K3S_EXEC=$2 sh k3s-install.sh' sh "$version" "$exec"
@@ -236,7 +226,7 @@ K3s's certificates last a year, and K3s renews them only when it starts within 1
 
 ### The host's disk fills up
 
-K3s evicts pods once its disk has less than 5% free. The models' volume, and with several hosts zot's, live under `/var/lib/rancher/k3s/storage`, their sizes unenforced; a model you remove leaves both at the upgrade after. K3s's audit log takes at most 2.2 GB over its default 14 days, and up to 0.15 GB more a day `l8s install --audit-days` adds. **Fix:** remove unneeded models from `models`, keeping one, since the volume keeps the last ones while none is declared, and upgrade twice. Or install K3s with `--default-local-storage-path` on a larger disk.
+K3s evicts pods once its disk has less than 5% free. The models' volume, and with several hosts zot's, live under `/var/lib/rancher/k3s/storage`, their sizes unenforced; a model you remove leaves both at the upgrade after. K3s's audit log takes at most 2.2 GB over its default 14 days, and up to 0.15 GB more a day `l8s install --audit-days` adds. **Fix:** remove unneeded models from `models`, keeping one, since the volume keeps the last ones while none is declared, and upgrade twice.
 
 ## Questions
 

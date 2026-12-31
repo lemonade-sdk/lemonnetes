@@ -155,6 +155,14 @@ pub(crate) struct Dispatched {
     pub(crate) guard: Opened,
     pub(crate) engine: Candidate,
     pub(crate) slot: Slot,
+    pub(crate) turn: Turn,
+}
+
+/// A request taken off an engine that failed before it answered.
+pub(crate) struct Moved {
+    pub(crate) turn: Turn,
+    /// The engine, which it doesn't go back to.
+    pub(crate) from: String,
 }
 
 enum Placed {
@@ -203,12 +211,20 @@ impl Gateway {
 
     /// A ticket for a slot of the session's last engine if `choose` picks it and it still has room
     /// as the request joins, or else of any of `candidates`, preferred in the order it picks them,
-    /// at `turn` if the request had one.
-    fn admit(&self, session: &str, class: Class, candidates: &[Candidate], turn: Option<Turn>) -> Placed {
+    /// at `turn` if the request had one, and never of `failed`.
+    fn admit(
+        &self,
+        session: &str,
+        class: Class,
+        candidates: &[Candidate],
+        turn: Option<Turn>,
+        failed: Option<&str>,
+    ) -> Placed {
         if candidates.is_empty() {
             return Placed::Nowhere;
         }
         let cached = self.sticky.lock().engine(session).cloned();
+        let cached = cached.filter(|engine| !self.queue.suspects(engine));
         let mut stays = false;
         let mut left = candidates.to_vec();
         let mut engines = Vec::with_capacity(left.len());
@@ -222,7 +238,7 @@ impl Gateway {
             engines.push(next.deployment);
         }
         self.queue
-            .join(class, engines, turn, stays)
+            .join(class, engines, turn, stays, failed)
             .map_or(Placed::Busy, Placed::Admitted)
     }
 
@@ -248,6 +264,10 @@ impl Gateway {
 
     /// On any engine that's ready, or `Gone` once the one whose place `ticket` holds isn't.
     /// `changes` predates the read of the candidates, so that engine may have gone already.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "what it reads the engines with, its place in the queue, and the engine it moved from"
+    )]
     async fn slot(
         &self,
         key: &KeyHash,
@@ -256,9 +276,13 @@ impl Gateway {
         ticket: &mut Ticket,
         until: Instant,
         mut changes: watch::Receiver<u64>,
+        from: Option<&str>,
     ) -> Waited {
         loop {
-            let read = self.control.ready_now(key, model, Some(route));
+            let read = self.control.ready_now(key, model, Some(route)).map(|mut ready| {
+                ready.retain(|c| Some(c.deployment.as_str()) != from);
+                ready
+            });
             // First, so its engine's replacement goes to whoever waited longest; but not for a
             // refusal of this key alone, as for its closed key, which says nothing of the engines.
             if let Ok(ready) = &read {
@@ -339,21 +363,23 @@ impl Gateway {
 
     /// An upgrade may replace the engine, or it may go unready, while the request waits: it then
     /// goes on among the engines that stand, at the turn it had, within the same slot wait and its
-    /// one waiting share.
+    /// one waiting share. One that `moved` joins again at its turn.
     pub(crate) async fn dispatched(
         &self,
-        key: &KeyHash,
         model: &Name,
         caller: &Caller<'_>,
         bytes: usize,
         opened: &mut RequestOpened,
         guard: Opened,
+        moved: Option<&Moved>,
     ) -> Result<Dispatched, Refusal> {
+        let key = &guard.key.clone();
         let busy = |message: String| Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "engine_busy", message);
         let route = caller.route;
         let until = Instant::now() + self.config.slot_wait;
         let mut room = None;
-        let mut turn = None;
+        let mut turn = moved.map(|m| m.turn);
+        let from = moved.map(|m| m.from.as_str());
         loop {
             // One slot wait in all, however many engines the request waits for.
             if Instant::now() >= until {
@@ -361,7 +387,7 @@ impl Gateway {
             }
             // Before the candidates are read, so no change after they are goes unseen.
             let changes = self.control.updates();
-            let mut ticket = match self.admit(&opened.session, caller.class, &opened.candidates, turn) {
+            let mut ticket = match self.admit(&opened.session, caller.class, &opened.candidates, turn, from) {
                 Placed::Nowhere => return Err(guard.refuse(Refusal::not_ready())),
                 Placed::Busy => {
                     return Err(guard.refuse(busy(format!(
@@ -370,7 +396,8 @@ impl Gateway {
                 }
                 Placed::Admitted(ticket) => ticket,
             };
-            turn = Some(ticket.turn());
+            let joined = ticket.turn();
+            turn = Some(joined);
             let home = ticket.home().to_owned();
             let waiting = Waiting::begin(self, &home);
             let waited = if let Some(slot) = ticket.try_slot() {
@@ -384,7 +411,7 @@ impl Gateway {
                         )));
                     }
                 }
-                self.slot(key, model, route, &mut ticket, until, changes).await
+                self.slot(key, model, route, &mut ticket, until, changes, from).await
             };
             drop(waiting);
             drop(ticket);
@@ -395,6 +422,7 @@ impl Gateway {
                         Ok(ready) => ready,
                         Err(refusal) => return Err(guard.refuse(refusal)),
                     };
+                    opened.candidates.retain(|c| Some(c.deployment.as_str()) != from);
                     continue;
                 }
                 Waited::Full => return Err(guard.refuse(self.stayed_full(model))),
@@ -405,7 +433,12 @@ impl Gateway {
             // The engine as dispatch authorized it, which may have changed since the request opened.
             match self.control.dispatch(key, guard.request, &deployment) {
                 Ok(engine) => {
-                    return Ok(Dispatched { guard, engine, slot });
+                    return Ok(Dispatched {
+                        guard,
+                        engine,
+                        slot,
+                        turn: joined,
+                    });
                 }
                 Err(ErrorReply {
                     denial: Some(denial), ..
@@ -415,6 +448,7 @@ impl Gateway {
                         Ok(ready) => ready,
                         Err(refusal) => return Err(guard.refuse(refusal)),
                     };
+                    opened.candidates.retain(|c| Some(c.deployment.as_str()) != from);
                 }
                 Err(reply) => return Err(reply.into()),
             }

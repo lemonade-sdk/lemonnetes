@@ -494,7 +494,7 @@ fn engine_name(model: &str, tags: &[String]) -> String {
 }
 
 /// Adds `names` to the release's `values`, keeping the models and engines it has, and upgrades
-/// it as l8s install --values does: a Job downloads the new ones while Lemonade is stopped. With
+/// it as l8s install --values does. With
 /// engines in `values`, or `tags`, each new model gets an engine for `tags`, as one already served
 /// gets one for new tags, which with several hosts runs on every host its tags trust; otherwise
 /// the chart's default engines serve each chat model, for no tags.

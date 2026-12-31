@@ -4,7 +4,9 @@
 
 mod common;
 
-use common::{Captured, DEPLOYMENT, MODEL, NODE, World, denial, key_hash, name, put, remove, session, user};
+use common::{
+    Captured, DEPLOYMENT, MODEL, NODE, OTHER_DEPLOYMENT, World, denial, key_hash, name, put, remove, session, user,
+};
 use control::crd::Class;
 use control::policy::Denial;
 use control::{Answer, TraceId};
@@ -94,6 +96,7 @@ async fn each_decision_is_audited_before_its_reply_by_uid_alone() {
 
     a_sent_answer_ending_after_its_session_closed_is_audited_as_delivered(&mut world, &captured);
     a_label_is_audited_as_its_tags_sorted_and_joined_by_commas(&mut world, &captured);
+    a_moved_request_is_audited_on_each_engine(&mut world, &captured);
 
     for who in ["alice", "bob"] {
         assert!(!captured.text().contains(who), "{}", captured.text());
@@ -153,4 +156,33 @@ fn a_label_is_audited_as_its_tags_sorted_and_joined_by_commas(world: &mut World,
     );
     let line = captured.audit().pop().unwrap();
     assert_eq!(line["l8s.label"], "finance,legal", "{line}");
+}
+
+fn a_moved_request_is_audited_on_each_engine(world: &mut World, captured: &Captured) {
+    let alice = user("alice", &["finance", "legal"]);
+    put(&mut world.sessions, session("key-d", &alice, &["finance"]));
+    let key = key_hash("key-d");
+    let opened = world
+        .control
+        .open_request(&key, TraceId::random(), Some(&name(MODEL)), None, Class::default())
+        .unwrap();
+    world.control.dispatch(&key, opened.request, &name(DEPLOYMENT)).unwrap();
+    world.control.requeue_request(&key, opened.request).unwrap();
+    world
+        .control
+        .dispatch(&key, opened.request, &name(OTHER_DEPLOYMENT))
+        .unwrap();
+    let lines = captured.audit();
+    let moved = &lines[lines.len() - 3..];
+    for (line, (action, deployment)) in moved.iter().zip([
+        ("granted", DEPLOYMENT),
+        ("request_requeued", DEPLOYMENT),
+        ("granted", OTHER_DEPLOYMENT),
+    ]) {
+        assert_eq!(line["l8s.action"], action, "{line}");
+        assert_eq!(line["l8s.decision"], "allow", "{line}");
+        assert_eq!(line["l8s.deployment"], deployment, "{line}");
+        assert_eq!(line["l8s.request"], opened.request, "{line}");
+        assert_eq!(line["trace_id"], moved[0]["trace_id"], "{line}");
+    }
 }

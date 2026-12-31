@@ -18,19 +18,26 @@ pub const RANCHER_DESKTOP_CONTEXT: &str = "rancher-desktop";
 /// How long Rancher Desktop may take to start, as CI allows it; its start can hang on Windows.
 pub const RANCHER_DESKTOP_START: Duration = Duration::from_mins(6);
 /// Rancher Desktop's settings: `rdctl list-settings`'s while it runs, else those it keeps in
-/// `%LOCALAPPDATA%`, else none, before it first starts.
-pub fn rancher_desktop_settings() -> Result<Option<Value>, String> {
-    let listed = Command::new("rdctl")
+/// `%LOCALAPPDATA%`, else none, before it first starts. Refused without `rdctl` on PATH, as in a
+/// PowerShell opened before Rancher Desktop was installed.
+pub fn rancher_desktop_settings(rdctl: &str) -> Result<Option<Value>, String> {
+    let listed = Command::new(rdctl)
         .arg("list-settings")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output();
-    if let Ok(output) = listed
-        && output.status.success()
-    {
-        return serde_json::from_slice(&output.stdout)
-            .map(Some)
-            .map_err(|e| format!("rdctl list-settings: {e}"));
+    match listed {
+        Ok(output) if output.status.success() => {
+            return serde_json::from_slice(&output.stdout)
+                .map(Some)
+                .map_err(|e| format!("rdctl list-settings: {e}"));
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return Err(format!(
+                "{rdctl} isn't on PATH: install Rancher Desktop, then open a new PowerShell, since one opened before the install doesn't find it"
+            ));
+        }
+        _ => {}
     }
     let Some(local) = std::env::var_os("LOCALAPPDATA") else {
         return Ok(None);
@@ -79,7 +86,7 @@ pub fn check_rancher_desktop(settings: Option<&Value>) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "l8s install would change Rancher Desktop's settings: {}. To let it, set them yourself, with rdctl set --kubernetes.version={RANCHER_DESKTOP_KUBERNETES} --container-engine.name={RANCHER_DESKTOP_ENGINE} or in its Preferences, and run l8s install again; to install on Rancher Desktop's Kubernetes as it is, run l8s install --no-k3s --cpu",
+        "l8s install would change Rancher Desktop's settings: {}. To let it, run rdctl start --kubernetes.version={RANCHER_DESKTOP_KUBERNETES} --container-engine.name={RANCHER_DESKTOP_ENGINE}, which applies them whether Rancher Desktop runs or not, or set them in its Preferences, and run l8s install again; to install on Rancher Desktop's Kubernetes as it is, run l8s install --no-k3s --cpu",
         changes.join(", and ")
     ))
 }

@@ -1129,25 +1129,129 @@ async fn serve(listener: TcpListener, pods: Api<Pod>, selector: String) -> Resul
                 let listed = pods
                     .list(&ListParams::default().labels(&selector).fields("status.phase=Running"))
                     .await
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| format!("forwarding a connection: listing the gateway's pods: {e}"))?;
                 let pod = listed
                     .items
                     .first()
                     .and_then(|p| p.metadata.name.clone())
-                    .ok_or("the gateway isn't running")?;
-                let mut forwarder = pods.portforward(&pod, &[13308]).await.map_err(|e| e.to_string())?;
-                let mut upstream = forwarder.take_stream(13308).ok_or("no stream")?;
-                tokio::io::copy_bidirectional(&mut connection, &mut upstream)
+                    .ok_or("forwarding a connection: the gateway isn't running")?;
+                let mut forwarder = pods
+                    .portforward(&pod, &[13308])
                     .await
-                    .map_err(|e| e.to_string())?;
+                    .map_err(|e| format!("forwarding a connection: opening a stream to {pod}: {e}"))?;
+                let mut upstream = forwarder
+                    .take_stream(13308)
+                    .ok_or("forwarding a connection: no stream")?;
+                relay(&mut connection, &mut upstream).await?;
                 drop(upstream);
-                forwarder.join().await.map_err(|e| e.to_string())
+                forwarder
+                    .join()
+                    .await
+                    .map_err(|e| format!("forwarding a connection: closing the stream to {pod}: {e}"))
             };
             if let Err(e) = forwarded.await {
-                eprintln!("l8s: forwarding a connection: {e}");
+                eprintln!("l8s: {e}");
             }
         });
     }
+}
+
+/// An I/O error of one end of a forwarded connection, named by `end`.
+#[derive(Debug)]
+struct Ended {
+    end: &'static str,
+    error: std::io::Error,
+}
+
+impl std::fmt::Display for Ended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.error)
+    }
+}
+
+impl std::error::Error for Ended {}
+
+/// One end of a forwarded connection, whose I/O errors are `Ended`, named `end`.
+struct End<'a, S> {
+    stream: &'a mut S,
+    end: &'static str,
+}
+
+impl<S> End<'_, S> {
+    fn named<T>(&self, poll: std::task::Poll<std::io::Result<T>>) -> std::task::Poll<std::io::Result<T>> {
+        let end = self.end;
+        poll.map(|done| done.map_err(|error| std::io::Error::new(error.kind(), Ended { end, error })))
+    }
+}
+
+impl<S: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for End<'_, S> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let poll = std::pin::Pin::new(&mut *self.stream).poll_read(cx, buf);
+        self.named(poll)
+    }
+}
+
+impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for End<'_, S> {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        let poll = std::pin::Pin::new(&mut *self.stream).poll_write(cx, buf);
+        self.named(poll)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let poll = std::pin::Pin::new(&mut *self.stream).poll_flush(cx);
+        self.named(poll)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let poll = std::pin::Pin::new(&mut *self.stream).poll_shutdown(cx);
+        self.named(poll)
+    }
+}
+
+/// Copies between `app`'s connection and `gateway`'s stream until both end, or says which of them
+/// failed, and that the forwarder serves on.
+async fn relay<A, G>(app: &mut A, gateway: &mut G) -> Result<(), String>
+where
+    A: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    G: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let mut app = End {
+        stream: app,
+        end: "the app's connection",
+    };
+    let mut gateway = End {
+        stream: gateway,
+        end: "the gateway's stream through the API server",
+    };
+    tokio::io::copy_bidirectional(&mut app, &mut gateway)
+        .await
+        .map(|_| ())
+        .map_err(|e| {
+            let how = if matches!(e.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted) {
+                "was reset"
+            } else {
+                "failed"
+            };
+            let end = e
+                .get_ref()
+                .and_then(|inner| inner.downcast_ref::<Ended>())
+                .map_or("the connection", |ended| ended.end);
+            format!("{end} {how} ({e}): only that connection ended, and l8s keeps forwarding")
+        })
 }
 
 /// A TLS client that trusts `ca`, in PEM, alone.
@@ -1169,6 +1273,39 @@ pub fn tls_config(ca: &[u8]) -> Result<rustls::ClientConfig, String> {
 
 #[cfg(test)]
 mod tests {
+    /// A connected pair of local TCP streams, the first as `relay` holds it, and its peer.
+    async fn pair() -> (tokio::net::TcpStream, tokio::net::TcpStream) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let connecting = tokio::net::TcpStream::connect(listener.local_addr().unwrap());
+        let (accepted, connected) = tokio::join!(listener.accept(), connecting);
+        (accepted.unwrap().0, connected.unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_forwarded_connection_s_error_names_the_side_that_ended_it() {
+        for (app_resets, said) in [
+            (true, "the app's connection was reset ("),
+            (false, "the gateway's stream through the API server was reset ("),
+        ] {
+            let ((mut app, app_peer), (mut gateway, gateway_peer)) = (pair().await, pair().await);
+            let (reset, kept) = if app_resets {
+                (app_peer, gateway_peer)
+            } else {
+                (gateway_peer, app_peer)
+            };
+            // A close with no linger sends a reset, as a peer that's killed or cut off does.
+            reset.set_zero_linger().unwrap();
+            drop(reset);
+            let ended = relay(&mut app, &mut gateway).await.unwrap_err();
+            drop(kept);
+            assert!(ended.starts_with(said), "{ended}");
+            assert!(
+                ended.ends_with("): only that connection ended, and l8s keeps forwarding"),
+                "{ended}"
+            );
+        }
+    }
+
     use super::*;
     use crate::test_support::{engine, model};
 

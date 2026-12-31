@@ -1,6 +1,6 @@
 # Financial stock intelligence
 
-[Financial stock intelligence](https://github.com/amd-enterprise-ai/solution-blueprints/tree/e2126f78c665c4fe9715a153b92ff795023e2c76/solution-blueprints/financial-stock-intelligence) writes a report on a stock, such as `AMD`, for an investor profile, such as `Moderate`, ending in BUY, SELL, or HOLD, and answers questions about it in a chat. It reads prices, figures, analysts' ratings, and headlines from Yahoo Finance, and its README says it's for education and research, not financial advice. Checked with its chart 0.6.1, from the commit [Run AMD's solution blueprints](README.md) names.
+[Financial stock intelligence](https://github.com/amd-enterprise-ai/solution-blueprints/tree/e2126f78c665c4fe9715a153b92ff795023e2c76/solution-blueprints/financial-stock-intelligence) writes a report on a stock, such as `AMD`, for an investor profile, such as `Moderate`, ending in BUY, SELL, or HOLD, and answers questions about it in a chat. It reads prices, figures, analysts' ratings, and headlines from Yahoo Finance, and its README says it's for education and research, not financial advice. Checked with its chart 0.6.1.
 
 ## What it needs
 

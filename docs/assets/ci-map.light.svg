@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 470" width="840" height="470" role="img" aria-labelledby="t d">
   <title id="t">What CI runs on a pull request, and every night</title>
-  <desc id="d">A pull request runs lint, the build, Helm 3's chart check, and the comment check; the install jobs wait for the build. On the CPU: 8 jobs on K3s (read, upgrade, five download jobs, and apps); 10 on Windows, in K3s in WSL2, the same with apps split in three; 3 on several hosts in k3d (tests, upgrade, and apps); and 1 smoke job each on kind, k0s, minikube, RKE2, and kubeadm. Beside them: the release's dry run, and more checks, such as cargo-mutants in a shard per 20 mutants, a minute of fuzzing per target, arm64, and the playbooks as written. A pull request merges once Checks and the dry run pass. Nightly, on main: every job on every cluster, the full 8 each, cargo-mutants in 8 shards, half an hour of fuzzing per target, and the other blueprints; a failure opens an issue labeled nightly, or comments on the open one.</desc>
+  <desc id="d">A pull request runs lint, the build, Helm 3's chart check, and the comment check; the install jobs wait for the build. On the CPU: 8 jobs on K3s (read, upgrade, five download jobs, and apps); 10 on Windows, in K3s in WSL2, the same with apps split in three; 3 on several hosts in k3d (tests, upgrade, and apps); and 1 smoke job each on kind, k0s, minikube, RKE2, and kubeadm. Beside them: the release's dry run, and more checks, such as cargo-mutants in a shard per 20 mutants, a minute of fuzzing per target, arm64, and the playbooks as written. A pull request merges once Checks and the dry run pass. Nightly, on main: every job on every cluster, the full 8 each, cargo-mutants in 8 shards, half an hour of fuzzing per target, and the other blueprints; a failure opens or updates an issue labeled failing-on-main, which the next passing run closes.</desc>
   <defs>
     <marker id="m-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#57606A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
   </defs>
@@ -61,6 +61,6 @@
     <rect x="16" y="376" width="808" height="82" rx="14" fill="#FFF6EB" stroke="#B4610E" stroke-width="1.5"/>
     <text x="30" y="398" font-size="13.5" font-weight="700">Nightly, on main</text>
     <text x="30" y="418" font-size="12.5">Every job on every cluster, the full 8 each; mutants in 8 shards; half an hour of fuzzing a target; the other blueprints.</text>
-    <text x="30" y="438" font-size="12.5" fill="#57606A">A failure opens an issue labeled nightly, or comments on the open one.</text>
+    <text x="30" y="438" font-size="12.5" fill="#57606A">A failure opens or updates an issue labeled failing-on-main, which the next passing run closes.</text>
   </g>
 </svg>

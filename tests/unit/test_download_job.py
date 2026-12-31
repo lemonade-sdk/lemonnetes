@@ -47,3 +47,55 @@ def test_a_file_moved_aside_before_its_repository_is_put_back_into_it(tmp_path, 
     assert (snapshot / "weights.gguf").read_text() == "the weights"
     assert (snapshot / "config.json").exists()
     assert not (repository / "snapshots" / "b").exists()
+
+
+@pytest.fixture(scope="module")
+def imported() -> str:
+    """The Job's import of a model, retried while Hugging Face limits its rate, as the chart renders it on the CPU."""
+    (function,) = re.findall(
+        r"^ *(imported\(\) \{\n.*?^ *\}\n)",
+        rendered("download.yaml"),
+        re.MULTILINE | re.DOTALL,
+    )
+    return function
+
+
+@pytest.mark.parametrize(
+    ("answers", "status", "waits"),
+    [
+        (["429", "503", "ok"], 0, [10, 20]),
+        (["429"] * 9, 3, [10, 20, 40, 80]),
+        (["no such file"], 1, []),
+    ],
+    ids=["rate-limited-then-imported", "rate-limited-throughout", "another-failure"],
+)
+def test_an_import_hugging_face_rate_limits_waits_and_tries_again_within_its_budget(
+    tmp_path, imported, answers, status, waits
+):
+    (tmp_path / "answers").write_text("".join(f"{answer}\n" for answer in answers))
+    lemonade = tmp_path / "bin" / "lemonade"
+    lemonade.parent.mkdir()
+    # As Lemonade's own import reports Hugging Face's refusals, one answer per run.
+    lemonade.write_text(
+        "#!/bin/sh\n"
+        f'answer=$(head -n 1 "{tmp_path}/answers"); sed -i 1d "{tmp_path}/answers"\n'
+        '[ "$answer" = ok ] && exit 0\n'
+        'case $answer in 4*|5*) echo "Error pulling model: Hugging Face API returned status $answer for org/repo" ;;\n'
+        '*) echo "Error pulling model: $answer" ;; esac\n'
+        "exit 1\n"
+    )
+    lemonade.chmod(0o755)
+    ran = subprocess.run(
+        [
+            "sh",
+            "-c",
+            f'set -eu\nsleep() {{ echo "$1" >> {tmp_path}/slept; }}\nrate_waited=0\n{imported}imported model.json',
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={"PATH": f"{lemonade.parent}:/usr/bin:/bin", "TMPDIR": str(tmp_path)},
+    )
+    assert ran.returncode == status, ran.stdout + ran.stderr
+    slept = (tmp_path / "slept").read_text().split() if (tmp_path / "slept").exists() else []
+    assert [int(s) for s in slept] == waits, ran.stdout

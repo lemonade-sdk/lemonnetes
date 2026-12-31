@@ -176,3 +176,10 @@ fn help_leads_newcomers_with_examples_and_the_person_before_the_operator() {
     let help = l8s(&["key", "create", "--help"]);
     assert!(help.find("--user").unwrap() < help.find("--as ").unwrap(), "{help}");
 }
+
+#[test]
+fn models_add_help_says_it_upgrades_as_install_does_without_promising_an_outage() {
+    let help = l8s(&["models", "add", "--help"]);
+    assert!(help.contains("as l8s install --values does"), "{help}");
+    assert!(!help.contains("Lemonade stops"), "{help}");
+}

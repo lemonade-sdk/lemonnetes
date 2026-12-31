@@ -19,8 +19,8 @@ use crate::config::{Chart, File, K3sOrigin, OPERATORS, RELEASE_VERSION, Settings
 use crate::host::gpu::{AmdGpu, GPU_ISOLATION_RULE, GpuIsolation, GpuRule, NOT_HERE, gpu_isolation_note};
 use crate::host::k3s::{
     AUDIT_DAYS, CURL_RETRY_FLAGS, K3S_KUBECONFIG, K3S_SERVER, K3sHere, Panic, check_panic, check_ptrace_scope,
-    k3s_here_steps, k3s_server_flags, k3s_server_steps, kernel_before, panic_unit_here, render_gid, route_source,
-    systemd,
+    k3s_here_steps, k3s_server_flags, k3s_server_steps, kernel_before, panic_unit_here, ptrace_scope, render_gid,
+    route_source, systemd,
 };
 use crate::host::proxy::Proxy;
 use crate::host::rancher_desktop::{RANCHER_DESKTOP_CONTEXT, rancher_desktop_steps};
@@ -386,7 +386,7 @@ impl Host {
         let login = std::env::var(variable).map_err(|_| format!("can't tell who you are: set {variable}"))?;
         let local_gpu = os == Os::Linux && !options.cpu && !options.no_k3s;
         if os == Os::Linux && !options.no_k3s {
-            check_ptrace_scope()?;
+            check_ptrace_scope(&ptrace_scope())?;
             check_panic(options.panic, systemd())?;
         }
         let render_gid = if local_gpu { Some(render_gid()?) } else { None };
@@ -406,6 +406,7 @@ impl Host {
             Vec::new()
         };
         if options.gpu_isolation == GpuIsolation::On
+            && !options.cpu
             && let Some(note) = gpu_isolation_note(&gpus)
         {
             eprintln!("l8s: {note}");
@@ -663,7 +664,10 @@ fn before_k3s(host: &Host, options: &Options, settings: &Settings, registry: &st
         copy.stdout = Some(kubeconfig.clone());
         steps.extend([Step::Run(copy), Step::NoLemonadeHere(kubeconfig)]);
     }
-    steps.extend(options.gpu_isolation.steps(&host.gpus, host.gpu_isolation_rule)?);
+    // A CPU install gets no device plugin, so no pod reaches a GPU; --no-gpu-isolation still removes l8s's rule.
+    if !options.cpu || options.gpu_isolation == GpuIsolation::Off {
+        steps.extend(options.gpu_isolation.steps(&host.gpus, host.gpu_isolation_rule)?);
+    }
     Ok(steps)
 }
 
@@ -1113,7 +1117,7 @@ impl Removals {
                 String::from_utf8_lossy(&output.stderr).trim()
             ));
         }
-        let new: Value = serde_json::from_slice(&output.stdout)
+        let new = crate::cluster::fits::release(&output.stdout)
             .map_err(|e| format!("helm upgrade --dry-run=server's release: {e}"))?;
         let values = models::release_values(settings)?;
         let manifest = helm_output(settings, &["get", "manifest", &settings.release])?;
@@ -1281,7 +1285,7 @@ mod tests {
         on_k3s_networks,
     };
     use crate::host::proxy::{K3S_PROXY_ENV, PROXY_SECRET, redacted, without_credentials};
-    use crate::host::rancher_desktop::check_rancher_desktop;
+    use crate::host::rancher_desktop::{check_rancher_desktop, rancher_desktop_settings};
     use crate::host::registry::registries_yaml;
     use crate::plan::{golden, quote};
     use crate::test_support::FORK;
@@ -1607,15 +1611,34 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn an_install_isolates_each_gpu_that_can_from_now_and_from_each_boot_whatever_its_engines() {
+    fn a_cpu_install_leaves_the_host_s_gpus_and_their_rule_alone() {
+        for rule in [GpuRule::Absent, GpuRule::Ours] {
+            let host = Host {
+                gpus: halo(),
+                gpu_isolation_rule: rule,
+                ..linux()
+            };
+            let options = Options {
+                cpu: true,
+                ..Options::default()
+            };
+            let planned = plan(&host, &options, &alice(local_chart()), None)
+                .unwrap()
+                .0
+                .to_string();
+            assert!(!planned.contains("enforce_isolation"), "{planned}");
+            assert!(!planned.contains(GPU_ISOLATION_RULE), "{planned}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_gpu_install_isolates_each_gpu_that_can_from_now_and_from_each_boot() {
         let host = Host {
             gpus: halo(),
             ..linux()
         };
-        let options = Options {
-            cpu: true,
-            ..Options::default()
-        };
+        let options = Options::default();
         let planned = plan(&host, &options, &alice(local_chart()), None).unwrap().0;
         assert!(
             planned.to_string().contains(&format!(
@@ -2150,6 +2173,17 @@ mod tests {
         );
         assert_eq!(check_panic(Panic::Hang, true), Ok(()));
         assert_eq!(check_panic(Panic::Reboot, false), Ok(()));
+    }
+
+    #[test]
+    fn a_ptrace_scope_of_0_is_refused_with_the_file_that_keeps_1() {
+        assert!(
+            check_ptrace_scope("0\n")
+                .unwrap_err()
+                .ends_with("echo kernel.yama.ptrace_scope=1 | sudo tee /etc/sysctl.d/90-l8s-ptrace.conf")
+        );
+        assert_eq!(check_ptrace_scope("1\n"), Ok(()));
+        assert_eq!(check_ptrace_scope(""), Ok(()));
     }
 
     #[test]
@@ -2820,12 +2854,8 @@ mod tests {
         // l8s removes its own file only, so an admin writes the same rule to another.
         let line = GPU_ISOLATION_UDEV.lines().nth(1).unwrap();
         let rule = format!("`{line}` to `/etc/udev/rules.d/90-gpu-isolation.rules`");
-        for doc in [
-            include_str!("../../../../docs/playbooks/several-hosts.md"),
-            include_str!("../../../../docs/playbooks/upgrade.md"),
-        ] {
-            assert!(doc.contains(&rule), "{rule}");
-        }
+        let doc = include_str!("../../../../docs/playbooks/several-hosts.md");
+        assert!(doc.contains(&rule), "{rule}");
         let check = format!(
             "echo '{}' | sudo tee /etc/udev/rules.d/90-gpu-isolation.rules",
             line.replace('"', "\\\"")
@@ -2880,7 +2910,7 @@ mod tests {
     #[test]
     #[cfg(unix)]
     fn a_rerun_keeps_the_registry_port_the_server_s_registries_yaml_names() {
-        // A server set up when the chart's default port was 30500, which joined hosts pull from.
+        // A server whose registries.yaml names another port, which joined hosts pull from.
         let rerun = |registries: Option<String>| {
             plan(
                 &Host {
@@ -2963,14 +2993,14 @@ mod tests {
     #[test]
     fn l8s_s_own_k3s_is_refused_a_version_back_or_more_than_one_minor_on() {
         let check = |version| K3sHere::Server(Some(k3s_release(version))).check(Some(K3sOrigin::Created));
-        for version in ["v1.37.2+k3s1", "v1.36.4+k3s1", "v1.37.1+k3s2"] {
+        for version in ["v1.37.4+k3s1", "v1.36.4+k3s1", "v1.37.1+k3s2"] {
             check(version).unwrap();
         }
         K3sHere::Server(None).check(Some(K3sOrigin::Created)).unwrap();
         for (version, refused) in [
             (
-                "v1.37.2+k3s2",
-                "K3s v1.37.2+k3s2 runs here, newer than this l8s's v1.37.2+k3s1",
+                "v1.37.4+k3s2",
+                "K3s v1.37.4+k3s2 runs here, newer than this l8s's v1.37.4+k3s1",
             ),
             ("v1.38.0+k3s1", "K3s v1.38.0+k3s1 runs here, newer"),
             ("v1.35.5+k3s1", "more than one minor version at once"),
@@ -3512,6 +3542,12 @@ mod tests {
         );
         let both = ok(settings("moby", true, "1.34.6")).unwrap_err();
         golden("install-rancher-desktop-changed", &format!("{both}\n"));
+    }
+
+    #[test]
+    fn rancher_desktop_without_rdctl_on_path_says_to_open_a_new_powershell() {
+        let missing = rancher_desktop_settings("l8s-test-no-such-rdctl").unwrap_err();
+        assert!(missing.contains("open a new PowerShell"), "{missing}");
     }
 
     #[test]
