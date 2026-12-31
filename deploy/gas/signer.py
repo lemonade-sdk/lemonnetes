@@ -28,6 +28,8 @@ NODE_NAME = "authentication.kubernetes.io/node-name"
 READ_TIMEOUT = 5
 # The longest a caller may take to send its whole request, however it trickles it.
 READ_DEADLINE = 10
+# Connections served at once: each is a thread.
+MAX_CONNECTIONS = 16
 REVIEW_TIMEOUT = 10
 SIGN_TIMEOUT = 15
 
@@ -67,6 +69,36 @@ class Limit:
                 return False
             self.spent[pod] = (tokens - 1, now)
             return True
+
+
+def token_shaped(token: str) -> bool:
+    """Whether `token` has a JWT's shape, three base64url parts, as a projected ServiceAccount token does."""
+    parts = token.split(".")
+    return (
+        len(token) <= 8192
+        and len(parts) == 3
+        and all(p and all(c.isascii() and (c.isalnum() or c in "-_") for c in p) for p in parts)
+    )
+
+
+class Bounded(ThreadingHTTPServer):
+    """A ThreadingHTTPServer that serves at most MAX_CONNECTIONS connections at once, closing any past them."""
+
+    def __init__(self, *args: object) -> None:
+        super().__init__(*args)
+        self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+    def process_request(self, request: socket.socket, client_address: object) -> None:
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request: socket.socket, client_address: object) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
 
 
 def review(token: str) -> dict:
@@ -133,6 +165,8 @@ def sign(digest: bytes, handle: str, auth: str) -> bytes:
 
 
 def handler(args: argparse.Namespace, limit: Limit) -> type[BaseHTTPRequestHandler]:
+    reviews = Limit(interval=0.5, burst=20)
+
     class Handler(BaseHTTPRequestHandler):
         timeout = READ_TIMEOUT
 
@@ -167,6 +201,12 @@ def handler(args: argparse.Namespace, limit: Limit) -> type[BaseHTTPRequestHandl
             body = self.rfile.read(int(length))
             self.deadline.cancel()
             token = self.headers.get("authorization", "").removeprefix("Bearer ").strip()
+            # Before asking the API server, which every caller shares: a token no pod could have, and past a few a
+            # second, no review.
+            if not token_shaped(token):
+                return self.answer(401, json.dumps({"error": "send the pod's projected token"}).encode())
+            if not reviews.take("all", time.monotonic()):
+                return self.answer(429, json.dumps({"error": "the signer reviews a few tokens a second"}).encode())
             try:
                 pod, uid = admit(review(token), args.allowed, args.node)
             except (OSError, ValueError) as e:
@@ -265,7 +305,7 @@ def main() -> int:
     args = parser.parse_args()
     if not args.node:
         parser.error("set --node or NODE_NAME")
-    server = ThreadingHTTPServer(("", args.port), handler(args, Limit(args.interval, args.burst)))
+    server = Bounded(("", args.port), handler(args, Limit(args.interval, args.burst)))
     server.serve_forever()
     return 0
 

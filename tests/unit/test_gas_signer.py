@@ -236,3 +236,20 @@ def test_the_signer_and_its_stand_in_take_a_der_signature_or_a_64_byte_one() -> 
     for bad in (b"", b"\x30" * 80, b"\x31" + DER[1:]):
         with pytest.raises(ValueError):
             signer.checked(bad)
+
+
+def test_the_signer_refuses_a_token_no_pod_could_have_without_reviewing_it(server: tuple[str, int]) -> None:
+    body = b'{"digest": "' + b"00" * 32 + b'"}'
+    request = b"POST /sign HTTP/1.1\r\nhost: signer\r\nauthorization: Bearer not-a-token\r\n"
+    answer, _ = exchange(server, request + f"content-length: {len(body)}\r\n\r\n".encode() + body)
+    assert answer.startswith(b"HTTP/1.0 401"), answer
+
+
+def test_the_signer_serves_a_bounded_number_of_connections_at_once(server: tuple[str, int]) -> None:
+    held = [socket.create_connection(server, timeout=5) for _ in range(signer.MAX_CONNECTIONS)]
+    try:
+        with socket.create_connection(server, timeout=2) as extra:
+            assert extra.recv(1) == b""
+    finally:
+        for conn in held:
+            conn.close()
