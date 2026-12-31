@@ -973,6 +973,24 @@ async fn a_replica_s_stream_whose_client_left_before_its_headers_still_ends() {
 }
 
 #[tokio::test]
+async fn a_replica_s_stream_whose_client_leaves_during_its_prefill_is_cancelled_at_once() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(config());
+    let holder = tokio::spawn(gateway.clone().handle(post(PATH, KEY, STREAMED)));
+    let mut sent = engine.take().await;
+    // Its client leaves while the replica reads its prompt, before any header.
+    holder.abort();
+    _ = holder.await;
+    // The gateway closes the replica's connection, which cancels the stream, well before the headers timeout.
+    let mut rest = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), sent.socket.read_to_end(&mut rest))
+        .await
+        .expect("the gateway closes the replica's connection")
+        .unwrap();
+}
+
+#[tokio::test]
 async fn a_replica_s_stream_in_any_media_type_case_frees_its_slot_when_its_client_leaves() {
     let (mut world, engine) = World::alice();
     as_replica(&mut world, &engine, 1, &[PATH]);

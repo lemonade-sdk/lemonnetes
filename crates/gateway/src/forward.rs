@@ -92,7 +92,7 @@ impl Gateway {
         // known. A JSON body is checked in place, then built now, so one padded with whitespace
         // holds only what goes on while it waits; its engine's name and sampling go in once the
         // engine is known, which may not be the one it first waits for.
-        let (requested, agent, sent_type, form, compact, namespaced) = if route == Route::Transcriptions {
+        let (requested, agent, sent_type, form, compact, namespaced, streams) = if route == Route::Transcriptions {
             let content_type = content_type.as_ref().and_then(|v| v.to_str().ok());
             let checked = fields::check_form(route, content_type, body).await?;
             let found = (checked.model.clone(), checked.tools, checked.content_type());
@@ -103,6 +103,7 @@ impl Gateway {
                 Some(checked),
                 Vec::new(),
                 Namespaced::default(),
+                false,
             )
         } else {
             let json = body;
@@ -115,6 +116,7 @@ impl Gateway {
                 None,
                 compact,
                 checked.namespaced,
+                checked.streams,
             )
         };
         // What it holds is its allocation, which may be more than its length, with room for a
@@ -195,7 +197,7 @@ impl Gateway {
                 .header(ACCEPT, &accept)
                 .body(holding(std::mem::take(&mut sent), budget.take()))
                 .map_err(|_| Refusal::not_ready().audited())?;
-            let (answered, held_slot) = self.exchanged(&engine, upstream, slot).await;
+            let (answered, held_slot) = self.exchanged(&engine, upstream, slot, streams).await;
             let answered = match answered {
                 Ok(response) if kept.is_some() => begun(response, self.config.idle_timeout, route).await,
                 Ok(response) => Some(response.map(Begun::from)),
@@ -400,6 +402,7 @@ impl Gateway {
         engine: &Candidate,
         upstream: Request<BoxBody<Bytes, Infallible>>,
         slot: Slot,
+        streams: bool,
     ) -> (Result<Response<BoxBody<Bytes, hyper::Error>>, Unanswered>, Option<Slot>) {
         let asked = self.client.request(upstream);
         if !engine.replica {
@@ -416,10 +419,25 @@ impl Gateway {
             let _slot = slot;
             let mut told = Some(told);
             let mut asked = std::pin::pin!(asked);
+            // A stream whose client left before its headers ends here: closing its connection cancels
+            // it, prefill included.
+            let left = async {
+                match told.as_mut() {
+                    Some(told) if streams => told.closed().await,
+                    _ => std::future::pending().await,
+                }
+            };
+            let asked_or_left = tokio::select! {
+                response = tokio::time::timeout(headers, &mut asked) => Some(response),
+                () = left => None,
+            };
+            let Some(asked_in_time) = asked_or_left else {
+                return;
+            };
             // Past the headers timeout its client gets the timeout, but a replica can't cancel an
             // answer it isn't streaming, so the slot stays taken until it answers or its connection
             // closes, as when its liveness probe restarts it.
-            let response = if let Ok(response) = tokio::time::timeout(headers, &mut asked).await {
+            let response = if let Ok(response) = asked_in_time {
                 response
             } else {
                 if let Some(told) = told.take() {

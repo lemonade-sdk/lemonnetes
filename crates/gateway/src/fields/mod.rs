@@ -124,6 +124,8 @@ pub struct Checked<'a> {
     body: Body<'a>,
     pub model: String,
     pub(crate) tools: bool,
+    /// Whether it asks for its answer as a stream.
+    pub(crate) streams: bool,
     pub namespaced: Namespaced,
     /// What goes to the engine in place of the body's own fields of those names.
     set: Replaced,
@@ -297,11 +299,13 @@ pub fn check(route: Route, body: &[u8]) -> Result<Checked<'_>, Refusal> {
     let tools = raw("tools")
         .and_then(|tools| tools.strip_prefix('['))
         .is_some_and(|items| !items.trim_start().starts_with(']'));
+    let streams = raw("stream") == Some("true");
     Ok(Checked {
         route,
         body: Body::Json(fields),
         model,
         tools,
+        streams,
         namespaced,
         set,
     })
