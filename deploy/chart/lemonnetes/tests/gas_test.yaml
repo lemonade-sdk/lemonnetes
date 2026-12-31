@@ -22,7 +22,6 @@ set:
     - name: alice
       host: host-1
       keySecret: l8s-key-gas-alice
-      tags: []
       model: Qwen3-0.6B
       vcpus: 2
       memoryMiB: 2048
@@ -101,7 +100,7 @@ tests:
           path: spec.template.spec.volumes
           content: {name: key, secret: {secretName: l8s-key-gas-alice, items: [{key: key, path: key}]}}
 
-  - it: trusts /mcp by default when no tool the agent reaches has internet access
+  - it: trusts /mcp by default, with tools off
     documentSelector: {path: kind, value: ConfigMap}
     asserts:
       - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":true'}
@@ -122,16 +121,16 @@ tests:
     asserts:
       - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":false'}
 
-  - it: trusts /mcp under whenInternet for a tagged key, which the docs fetcher doesn't serve
+  - it: doesn't trust /mcp under whenInternet with tools on, whatever tags an agent's entry names, which its key may not have
     set:
       gas.taintScreening: whenInternet
       tools.enabled: true
       tools.docsFetch.hosts: [kubernetes.io]
       gas.agents:
-        - {name: bob, host: host-1, keySecret: l8s-key-gas-bob, tags: [finance], model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
+        - {name: bob, host: host-1, keySecret: l8s-key-gas-bob, model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
     documentSelector: {path: kind, value: ConfigMap}
     asserts:
-      - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":true'}
+      - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":false'}
 
   - it: turns screening off only in the dev profile
     set:
@@ -296,3 +295,11 @@ tests:
     documentSelector: {path: kind, value: ConfigMap}
     asserts:
       - matchRegex: {path: 'data["mcp-servers.json"]', pattern: '"trusted":false'}
+
+  - it: reserves and bounds the broker's and DefenseClaw's memory and CPU
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - exists: {path: 'spec.template.spec.initContainers[?(@.name == "broker")].resources.requests.memory'}
+      - exists: {path: 'spec.template.spec.initContainers[?(@.name == "broker")].resources.limits.memory'}
+      - exists: {path: 'spec.template.spec.containers[?(@.name == "policy")].resources.requests.cpu'}
+      - exists: {path: 'spec.template.spec.containers[?(@.name == "policy")].resources.limits.memory'}

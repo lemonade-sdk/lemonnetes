@@ -53,7 +53,7 @@ export GAS_MCP_SERVERS="$PWD/l8s-mcp.json" AXIS_ALLOWED_TOOLS=mcp__axis__run,mcp
 
 These steps run GAS's development profile, which screens no tool results. In its production profile, GAS screens every tool result, and a result from a server it doesn't trust taints the session, which may then call only servers it trusts ([GAS's outside servers](https://github.com/silogen/GAS/blob/main/stack/gateway/outside_mcp.js)). So with the gateway's `/mcp` untrusted, an agent gets one code-runner call, and GAS refuses the next. Lemonnetes's chart sets this with `gas.taintScreening`:
 
-- **`whenInternet`,** the default: `/mcp` is trusted for a key with tags, since the gateway never lets a tool that reaches the internet serve one, and for a key without tags only while tools are off, since any Tool, the docs fetcher or one added later, may reach the internet.
+- **`whenInternet`,** the default: `/mcp` is trusted only while tools are off, since any Tool, the docs fetcher or one added later, may reach the internet.
 - **`always`:** `/mcp` stays untrusted, so a session gets one call.
 - **`off`:** GAS screens nothing, in its development profile only.
 

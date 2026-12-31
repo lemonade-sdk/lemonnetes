@@ -95,7 +95,7 @@ tests:
   - it: refuses an agent and a pool of one name
     set:
       gas.agents:
-        - {name: small, host: host-1, keySecret: k, tags: [], model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
+        - {name: small, host: host-1, keySecret: k, model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
     template: gas.yaml
     asserts:
       - failedTemplate: {errorMessage: "gas.agents and gas.pools each need a name of their own"}

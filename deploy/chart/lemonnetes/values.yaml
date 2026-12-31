@@ -277,8 +277,8 @@ gas:
   image: ""
   # production, GAS's protected profile, or dev, which GAS itself says is for development.
   profile: production
-  # GAS screens every tool result either way. whenInternet: the gateway's /mcp is trusted for a key with tags,
-  # which no Tool reaching the internet may serve, and for one without only while tools are off; always: /mcp's results always taint a session, which may then
+  # GAS screens every tool result either way. whenInternet: the gateway's /mcp is trusted only while tools are off,
+  # since any Tool may reach the internet; always: /mcp's results always taint a session, which may then
   # call only trusted servers, so a session gets one /mcp call; off: GAS screens nothing, dev profile only.
   taintScreening: whenInternet
   # The PriorityClass value of GAS's pods, below priority's, the engines', so when both wait for room the engines are
@@ -329,13 +329,12 @@ gas:
     to: []
   # A Secret whose keys manifest.json and anchors.json are GAS's signed authority manifest and its anchors.
   authoritySecret: ""
-  # Each agent: its name; the host it runs on; the Secret, from l8s key create --secret, holding its key; the
-  # key's tags; the model it calls; and its microVM's vCPUs and memory.
+  # Each agent: its name; the host it runs on; the Secret, from l8s key create --secret, holding its key; the model
+  # it calls; and its microVM's vCPUs and memory.
   agents: []
   # - name: alice
   #   host: host-1
   #   keySecret: l8s-key-gas-alice
-  #   tags: []
   #   model: Qwen3-0.6B
   #   vcpus: 2
   #   memoryMiB: 2048
@@ -353,13 +352,27 @@ gas:
   # The key sidecar's Envoy, as the blueprints run it.
   keySidecar:
     image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
-  # GAS's own processes, besides the microVM: the gateway, broker, DefenseClaw, and helper.
+  # GAS's own processes, besides the microVM, whose memory the helper's request adds: its gateway, its broker, which
+  # writes the ledger, and DefenseClaw, which screens tool results.
   resources:
-    requests:
-      cpu: 250m
-      memory: 512Mi
-    limits:
-      memory: 1536Mi
+    gateway:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        memory: 1536Mi
+    broker:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+    policy:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
   # A Secret whose keys mcp-token and defenseclaw-token every session uses, in place of the chart's own per agent.
   tokensSecret: ""
   # Each session's ledger.

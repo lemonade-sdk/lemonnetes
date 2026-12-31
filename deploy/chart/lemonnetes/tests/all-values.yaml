@@ -166,7 +166,6 @@ gas:
     - name: alice
       host: node-a
       keySecret: l8s-key-gas-alice
-      tags: []
       model: Gemma-3-4b
       vcpus: 2
       memoryMiB: 2048
@@ -180,11 +179,24 @@ gas:
   keySidecar:
     image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
   resources:
-    requests:
-      cpu: 250m
-      memory: 512Mi
-    limits:
-      memory: 1536Mi
+    gateway:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        memory: 1536Mi
+    broker:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+    policy:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
   ledgerStorage: 1Gi
   extraEnv:
     GAS_APPROVAL_CARRY_S: "300"

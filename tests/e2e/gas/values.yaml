@@ -7,13 +7,13 @@ gas:
     - name: alice
       host: l8s-control-plane
       keySecret: l8s-key-gas-alice
-      tags: []
       model: Qwen3-0.6B-GGUF
       vcpus: 1
       memoryMiB: 2048
   resources:
-    requests:
-      cpu: 100m
-      memory: 512Mi
-    limits:
-      memory: 1536Mi
+    gateway:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        memory: 1536Mi

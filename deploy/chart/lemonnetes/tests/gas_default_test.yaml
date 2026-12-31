@@ -24,7 +24,7 @@ tests:
       gas.shape: perAgent
       gas.governance.host: host-1
       gas.agents:
-        - {name: alice, host: host-1, keySecret: l8s-key-gas-alice, tags: [], model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
+        - {name: alice, host: host-1, keySecret: l8s-key-gas-alice, model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
       gas.pools:
         - {name: small, model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048, warm: 1}
     asserts:

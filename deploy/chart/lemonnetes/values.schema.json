@@ -821,15 +821,6 @@
                 "type": "string",
                 "minLength": 1
               },
-              "tags": {
-                "type": [
-                  "array",
-                  "null"
-                ],
-                "items": {
-                  "$ref": "#/definitions/tag"
-                }
-              },
               "model": {
                 "type": "string",
                 "minLength": 1
@@ -901,7 +892,19 @@
           }
         },
         "resources": {
-          "$ref": "#/definitions/resources"
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "gateway": {
+              "$ref": "#/definitions/resources"
+            },
+            "broker": {
+              "$ref": "#/definitions/resources"
+            },
+            "policy": {
+              "$ref": "#/definitions/resources"
+            }
+          }
         },
         "ledgerStorage": {
           "type": "string",

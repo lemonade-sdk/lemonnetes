@@ -49,8 +49,9 @@
 {{- if and $perAgent $production (not (has $gas.governance.host $gas.signer.hosts)) }}
 {{- fail "gas.shape perAgent with GAS's production profile: gas.governance.host must be one of gas.signer.hosts, whose signer signs the ledgers" }}
 {{- end }}
-{{- /* Any Tool may reach the internet, the chart's docs fetcher or one an operator adds later, which the chart can't
-see; control lets one serve only keys with no tags (internet_tool_public_only). */}}
+{{- /* With tools on, any Tool may reach the internet, the chart's docs fetcher or one an operator adds later, which the
+chart can't see, and an agent's key may have no tags, which the chart can't read, so /mcp is trusted only with tools
+off. */}}
 {{- $internet := .Values.tools.enabled }}
 {{- $port := .Values.service.port }}
 {{- $gatewayHost := printf "%s.%s.svc" .Release.Name .Release.Namespace }}
@@ -78,7 +79,7 @@ see; control lets one serve only keys with no tags (internet_tool_public_only). 
 {{- if mod (int $agent.memoryMiB) 2 }}
 {{- fail (printf "gas.agents %s: memoryMiB must be even, as Firecracker takes it" $agent.name) }}
 {{- end }}
-{{- $trusted := and (eq $gas.taintScreening "whenInternet") (not (and $internet (empty $agent.tags))) }}
+{{- $trusted := and (eq $gas.taintScreening "whenInternet") (not $internet) }}
 {{- $labels := dict "app.kubernetes.io/name" "l8s" "app.kubernetes.io/instance" $.Release.Name "app.kubernetes.io/component" "gas" "l8s.lemonade-server.ai/gas-agent" $agent.name }}
 ---
 apiVersion: v1
@@ -361,6 +362,10 @@ spec:
             periodSeconds: 1
             failureThreshold: 120
           command: ["/opt/gas/bin/node", "/opt/gas/stack/broker/brokerd.mjs"]
+          {{- with $gas.resources.broker }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           workingDir: /var/lib/gas-broker
           env:
             {{- $broker := dict
@@ -435,6 +440,10 @@ spec:
             readOnlyRootFilesystem: false
             capabilities:
               drop: [ALL]
+          {{- with $gas.resources.policy }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           volumeMounts:
             - {name: tokens, mountPath: /etc/gas/policy/token, subPath: defenseclaw-token, readOnly: true}
             - {name: tmp, mountPath: /tmp}
@@ -498,7 +507,7 @@ spec:
             runAsUser: 64013
             runAsGroup: 64013
             {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
-          {{- with $gas.resources }}
+          {{- with $gas.resources.gateway }}
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
