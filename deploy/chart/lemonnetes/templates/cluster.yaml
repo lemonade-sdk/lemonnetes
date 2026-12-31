@@ -70,7 +70,13 @@ spec:
         operations: ["CREATE", "UPDATE"]
         resources: ["sessions"]
   validations:
+    {{- if and .Values.gas.enabled .Values.gas.pools }}
+    # With GAS's warm pools, the gateway issues a warm agent sandbox's key too: of class agent, naming its pod and claim,
+    # for at most an hour. Which User and tags the claim allows is the gateway's check; a policy can't read the claim.
+    - expression: "request.operation != 'CREATE' || 'l8s:operators' in request.userInfo.groups || (request.userInfo.username == 'system:serviceaccount:{{ .Release.Namespace }}:{{ .Release.Name }}-gateway' && has(object.metadata.annotations) && 'l8s.lemonade-server.ai/sandbox-pod-uid' in object.metadata.annotations && 'l8s.lemonade-server.ai/sandbox-claim-uid' in object.metadata.annotations && has(object.spec.class) && object.spec.class == 'agent' && timestamp(object.spec.expirationTime) - timestamp(object.metadata.creationTimestamp) <= duration('1h'))"
+    {{- else }}
     - expression: "request.operation != 'CREATE' || 'l8s:operators' in request.userInfo.groups"
+    {{- end }}
       message: only l8s:operators create sessions
       reason: Forbidden
     - expression: "request.operation != 'CREATE' || (has(object.metadata.ownerReferences) && size(object.metadata.ownerReferences) == 1 && object.metadata.ownerReferences[0].kind == 'User' && object.metadata.ownerReferences[0].apiVersion.startsWith('l8s.lemonade-server.ai/'))"
@@ -106,6 +112,23 @@ value: {{ .Values.priority }}
 preemptionPolicy: Never
 globalDefault: false
 description: Lemonnetes's gateway, Lemonade, and tools, in {{ .Release.Namespace }}
+{{- end }}
+{{- if and .Values.gas.enabled .Values.gas.priority }}
+{{- if and .Values.priority (ge (int .Values.gas.priority) (int .Values.priority)) }}
+{{- fail (printf "gas.priority, %d, must be below priority, %d, so GAS's pods are scheduled after Lemonade's engines" (int .Values.gas.priority) (int .Values.priority)) }}
+{{- end }}
+---
+# GAS's pods go after the engines when both wait for room, and never preempt any pod.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: {{ printf "%s-gas-%d" (include "l8s.clusterName" .) (int .Values.gas.priority) }}
+  labels:
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
+value: {{ .Values.gas.priority }}
+preemptionPolicy: Never
+globalDefault: false
+description: GAS's pods in {{ .Release.Namespace }}, after Lemonnetes's gateway, Lemonade, and tools
 {{- end }}
 {{- if .Values.tools.enabled }}
 {{- $sandboxes := include "l8s.sandboxNamespace" . }}

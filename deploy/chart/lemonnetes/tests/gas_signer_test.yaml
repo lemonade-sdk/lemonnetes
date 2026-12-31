@@ -1,0 +1,164 @@
+suite: GAS's per-host signer, which alone holds the TPM
+templates:
+  - gas-signer.yaml
+  - gas.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  devices: null
+  gateway.enabled: true
+  gateway.image: l8s-gateway:test
+  gateway.apiServer.cidrs: [192.0.2.1/32]
+  gateway.apiServer.ports: [6443]
+  gas.enabled: true
+  gas.image: gas:test
+  gas.signer.enabled: true
+  gas.signer.hosts: [host-1, host-2]
+  gas.witness.url: https://witness.example
+  gas.witness.publicKeySecret: gas-witness
+  gas.witness.to: [{ipBlock: {cidr: 192.0.2.10/32}}]
+  gas.authoritySecret: gas-authority
+  gas.microvm.kernelSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  gas.microvm.rootfsSha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+  gas.agents:
+    - name: alice
+      host: host-1
+      keySecret: l8s-key-gas-alice
+      model: Qwen3-0.6B
+      vcpus: 2
+      memoryMiB: 2048
+tests:
+  - it: runs one signer per listed host, pinned there, with that host's key and its TPM
+    template: gas-signer.yaml
+    documentSelector: {path: kind, value: Deployment, matchMany: true}
+    asserts:
+      - notExists: {path: spec.template.spec.nodeSelector}
+      - matchRegex:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields[0].values[0]
+          pattern: '^host-[12]$'
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[0].matchFields[0].key
+          value: metadata.name
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits["devic.es/tpmrm"]
+          value: "1"
+      - matchRegex:
+          path: spec.template.spec.volumes[0].secret.secretName
+          pattern: '^lemonade-gas-ledger-key-host-[12]$'
+
+  - it: reads only the host key's auth, through a group of its own, as no other account can
+    template: gas-signer.yaml
+    documentSelector: {path: metadata.name, value: lemonade-gas-signer-host-1}
+    asserts:
+      - equal: {path: spec.template.spec.securityContext.fsGroup, value: 64015}
+      - equal: {path: 'spec.template.spec.volumes[0].secret.items', value: [{key: auth, path: auth}]}
+
+  - it: admits only GAS's session pods' ServiceAccount, at the rate asked
+    template: gas-signer.yaml
+    documentSelector: {path: metadata.name, value: lemonade-gas-signer-host-1}
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].command
+          content: --allowed=system:serviceaccount:lemonade:lemonade-gas-session
+      - contains:
+          path: spec.template.spec.containers[0].command
+          content: --interval=10
+
+  - it: sends each session pod to its own host's signer
+    template: gas-signer.yaml
+    documentSelector: {path: kind, value: Service}
+    asserts:
+      - equal: {path: spec.internalTrafficPolicy, value: Local}
+
+  - it: lets only TokenReviews through its ClusterRoleBinding
+    template: gas-signer.yaml
+    documentSelector: {path: kind, value: ClusterRoleBinding}
+    asserts:
+      - equal: {path: roleRef.name, value: "system:auth-delegator"}
+
+  - it: lets only GAS's session pods reach the signer
+    template: gas-signer.yaml
+    documentSelector: {path: kind, value: NetworkPolicy}
+    asserts:
+      - equal:
+          path: spec.ingress[0].from[0].podSelector.matchLabels["app.kubernetes.io/component"]
+          value: gas
+
+  - it: gives a session pod a token for the signer alone, and the signer's address
+    template: gas.yaml
+    documentSelector: {path: kind, value: StatefulSet}
+    asserts:
+      - equal: {path: spec.template.spec.serviceAccountName, value: lemonade-gas-session}
+      - equal: {path: spec.template.spec.automountServiceAccountToken, value: false}
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: signer-token
+            projected:
+              sources:
+                - serviceAccountToken: {audience: gas-signer, expirationSeconds: 3600, path: token}
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "broker")].env
+          content: {name: GAS_SIGNER_URL, value: "http://lemonade-gas-signer.lemonade.svc:13500"}
+      - contains:
+          path: spec.template.spec.initContainers[?(@.name == "broker")].env
+          content: {name: LEDGER_TPM_PUBKEY_FILE, value: /etc/gas/ledger-key.pub.pem}
+      - contains:
+          path: spec.template.spec.volumes
+          content: {name: ledger-key, secret: {secretName: lemonade-gas-ledger-key-host-1, items: [{key: public.pem, path: public.pem}]}}
+
+  - it: tolerates the governance host's taints on that host's signer, under the per-agent shape
+    template: gas-signer.yaml
+    set:
+      gas.shape: perAgent
+      gas.governance.host: host-2
+      gas.governance.tolerations:
+        - {key: l8s.lemonade-server.ai/governance, operator: Exists, effect: NoSchedule}
+    asserts:
+      - equal:
+          path: 'spec.template.spec.tolerations[0].key'
+          value: l8s.lemonade-server.ai/governance
+        documentSelector: {path: metadata.name, value: lemonade-gas-signer-host-2}
+      - notExists: {path: spec.template.spec.tolerations}
+        documentSelector: {path: metadata.name, value: lemonade-gas-signer-host-1}
+
+  - it: gives the signer, which isn't root, the host groups that own /dev/tpmrm0, as the tss group owns it
+    template: gas-signer.yaml
+    documentSelector: {path: kind, value: Deployment, matchMany: true}
+    set:
+      gas.signer.tpmGroups: [105]
+    asserts:
+      - equal: {path: spec.template.spec.securityContext.supplementalGroups, value: [105]}
+
+  - it: adds no group where /dev/tpmrm0 is open to all
+    template: gas-signer.yaml
+    documentSelector: {path: kind, value: Deployment, matchMany: true}
+    asserts:
+      - notExists: {path: spec.template.spec.securityContext.supplementalGroups}
+
+  - it: refuses, in the dev profile too, an agent whose host runs no signer, whose ledger no TPM could sign
+    template: gas.yaml
+    set:
+      gas.profile: dev
+      gas.witness.url: ""
+      gas.witness.publicKeySecret: ""
+      gas.authoritySecret: ""
+      gas.agents:
+        - {name: alice, keySecret: l8s-key-gas-alice, model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
+    asserts:
+      - failedTemplate:
+          errorPattern: "gas.agents alice: with gas.signer.enabled, an agent's host must be one of gas.signer.hosts"
+
+  - it: refuses, in the dev profile too, an agent on a host that isn't a signer's
+    template: gas.yaml
+    set:
+      gas.profile: dev
+      gas.witness.url: ""
+      gas.witness.publicKeySecret: ""
+      gas.authoritySecret: ""
+      gas.agents:
+        - {name: alice, host: host-3, keySecret: l8s-key-gas-alice, model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
+    asserts:
+      - failedTemplate:
+          errorPattern: "gas.agents alice: with gas.signer.enabled, an agent's host must be one of gas.signer.hosts"

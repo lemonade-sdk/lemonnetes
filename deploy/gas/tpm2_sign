@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""tpm2_sign in a GAS session pod: sends GAS's checkpoint digest to its host's signer, which alone holds the TPM.
+
+GAS runs tpm2_sign -c HANDLE -p file:AUTH -g sha256 -s ecdsa -d -f plain -o SIG DIGEST, and checks the signature
+it writes against the host key's public key, so a wrong answer fails there. Any other use is refused.
+"""
+
+import argparse
+import json
+import os
+import pathlib
+import sys
+import urllib.request
+
+TOKEN = "/var/run/secrets/gas-signer/token"
+# Longer than the signer may take: reading the request, its TokenReview, and the TPM's signature.
+TIMEOUT = 35
+
+
+def parse(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(prog="tpm2_sign", description=__doc__.splitlines()[0])
+    parser.add_argument("-c", dest="handle", required=True)
+    parser.add_argument("-p", dest="auth", required=True)
+    parser.add_argument("-g", dest="hash", required=True, choices=["sha256"])
+    parser.add_argument("-s", dest="scheme", required=True, choices=["ecdsa"])
+    parser.add_argument("-d", dest="digest_mode", action="store_true", required=True)
+    parser.add_argument("-f", dest="format", required=True, choices=["plain"])
+    parser.add_argument("-o", dest="out", required=True, type=pathlib.Path)
+    parser.add_argument("digest", type=pathlib.Path)
+    args = parser.parse_args(argv)
+    if not args.digest_mode:
+        parser.error("signs only a digest, with -d")
+    return args
+
+
+def read_digest(path: pathlib.Path) -> bytes:
+    digest = path.read_bytes()
+    if len(digest) != 32:
+        raise ValueError(f"{path} holds {len(digest)} bytes, not a SHA-256 digest's 32")
+    return digest
+
+
+def signature_of(answer: dict) -> bytes:
+    """The signer's signature, r and s in 64 bytes or ASN.1 DER, as tpm2_sign writes either and GAS takes either."""
+    signature = bytes.fromhex(answer["signature"])
+    if len(signature) == 64 or (8 <= len(signature) <= 72 and signature[0] == 0x30 and signature[1] == len(signature) - 2):
+        return signature
+    raise ValueError(f"the signer answered {len(signature)} bytes, not an ECDSA P-256 signature")
+
+
+def main() -> int:
+    args = parse(sys.argv[1:])
+    try:
+        digest = read_digest(args.digest)
+        token = pathlib.Path(os.environ.get("GAS_SIGNER_TOKEN_FILE", TOKEN)).read_text().strip()
+        request = urllib.request.Request(
+            os.environ["GAS_SIGNER_URL"] + "/sign",
+            data=json.dumps({"digest": digest.hex()}).encode(),
+            headers={"content-type": "application/json", "authorization": f"Bearer {token}"},
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as answer:
+            args.out.write_bytes(signature_of(json.load(answer)))
+    except (OSError, ValueError, KeyError) as e:
+        print(f"tpm2_sign: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

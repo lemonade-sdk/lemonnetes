@@ -808,11 +808,12 @@ jobs:
           epoch=$(git log -1 --format=%ct)
           digest=$(tar -xOf "$RUNNER_TEMP/image/gateway.tar" index.json | jq -r '.manifests[0].digest')
           values=deploy/chart/lemonnetes/values.yaml
-          [ "$(grep -c '^  image: ""$' "$values")" = 1 ]
-          sed -i "s|^  image: \"\"$|  image: $IMAGE:$version@$digest|" "$values"
+          # Each is the one empty image in its own block, up to the next top-level key.
+          [ "$(sed -n '/^gateway:/,/^[a-zA-Z]/p' "$values" | grep -c '^  image: ""$')" = 1 ]
+          sed -i "/^gateway:/,/^[a-zA-Z]/ s|^  image: \"\"$|  image: $IMAGE:$version@$digest|" "$values"
           fetch=$(cat "$RUNNER_TEMP/docs-fetch-image/docs-fetch-digest")
-          [ "$(grep -c '^    image: ""$' "$values")" = 1 ]
-          sed -i "s|^    image: \"\"$|    image: $FETCH_IMAGE:$version@$fetch|" "$values"
+          [ "$(sed -n '/^tools:/,/^[a-zA-Z]/p' "$values" | grep -c '^    image: ""$')" = 1 ]
+          sed -i "/^tools:/,/^[a-zA-Z]/ s|^    image: \"\"$|    image: $FETCH_IMAGE:$version@$fetch|" "$values"
           lemonade=$(cat "$RUNNER_TEMP/lemonade-image/lemonade-digest")
           [ "$(grep -c '^slimImage: ""$' "$values")" = 1 ]
           sed -i "s|^slimImage: \"\"$|slimImage: $LEMONADE_IMAGE:$version@$lemonade|" "$values"

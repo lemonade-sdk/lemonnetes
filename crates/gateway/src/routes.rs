@@ -85,6 +85,48 @@ fn served(method: &Method, path: &str, anthropic: bool, trace_id: TraceId) -> Re
     }
 }
 
+/// A warm agent sandbox's key, for the pod whose projected token `headers` carry as a bearer
+/// token, as JSON; never cached.
+async fn sandbox_key(
+    keys: &crate::sandbox_key::SandboxKeys,
+    method: &Method,
+    headers: &HeaderMap,
+    trace_id: TraceId,
+) -> Response<Body> {
+    let mut response = if method == Method::POST {
+        let token = headers
+            .get(AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split_once(' '))
+            .and_then(|(scheme, token)| scheme.eq_ignore_ascii_case("bearer").then_some(token.trim()))
+            .unwrap_or_default();
+        match keys.exchange(token).await {
+            Ok(issued) => full(
+                StatusCode::OK,
+                "application/json",
+                json!({"key": issued.key, "expires_at": issued.expires_at.to_string()}).to_string(),
+            ),
+            Err(refusal) => refused(&refusal, false, trace_id),
+        }
+    } else {
+        let mut refusal = refused(
+            &Refusal::new(
+                StatusCode::METHOD_NOT_ALLOWED,
+                "method_not_allowed",
+                "this route doesn't take that method",
+            ),
+            false,
+            trace_id,
+        );
+        refusal.headers_mut().insert(ALLOW, HeaderValue::from_static("POST"));
+        refusal
+    };
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
 /// The key `headers` carry: a bearer token, or the x-api-key Anthropic's clients send unless given
 /// one.
 fn key(headers: &HeaderMap) -> Option<KeyHash> {
@@ -216,6 +258,10 @@ pub(crate) fn label_value(label: &control::policy::Label) -> String {
     json!({"version": 1, "confidentiality": tags, "integrity": "untrusted"}).to_string()
 }
 
+/// On `/v1/models`, whether an agent's governor may trust the gateway's /mcp for the key: `true` when no tool
+/// reaching the internet may serve it (`control::policy::mcp_trusted`). GAS's key sidecar reads it.
+pub const MCP_TRUSTED: &str = "l8s-mcp-trusted";
+
 /// The request ID every answer carries, by the name `OpenAI`'s API gives it; on `/v1/messages`,
 /// it's also in `request-id`, as Anthropic's API names it.
 pub(crate) const REQUEST_ID: &str = "x-request-id";
@@ -264,6 +310,11 @@ impl Gateway {
                 .insert(CONNECTION, HeaderValue::from_static("close"));
             return Ok(response);
         }
+        if path == "/sandbox/key"
+            && let Some(keys) = &self.sandbox_keys
+        {
+            return Ok(sandbox_key(keys, request.method(), request.headers(), trace_id).await);
+        }
         let served = match served(request.method(), &path, anthropic, trace_id) {
             Ok(served) => served,
             Err(mut refusal) => {
@@ -298,7 +349,7 @@ impl Gateway {
         let tags = label.to_string();
         let answered = match served {
             Served::Models => self
-                .models(&key, trace_id, path.strip_prefix(MODEL_PATH))
+                .models(&key, &label, trace_id, path.strip_prefix(MODEL_PATH))
                 .inspect(|r| self.metrics.request(name, &tags, "ok", r.status())),
             Served::Engine(route) => match class(request.headers(), best) {
                 Ok(class) => {
@@ -339,7 +390,13 @@ impl Gateway {
     }
 
     /// A model `key` may not use is refused the same as one that doesn't exist.
-    fn models(&self, key: &KeyHash, trace_id: TraceId, one: Option<&str>) -> Result<Response<Body>, Refusal> {
+    fn models(
+        &self,
+        key: &KeyHash,
+        label: &control::policy::Label,
+        trace_id: TraceId,
+        one: Option<&str>,
+    ) -> Result<Response<Body>, Refusal> {
         let list = self.control.list_models(key, trace_id)?;
         let mut data = list
             .models
@@ -360,7 +417,13 @@ impl Gateway {
                 .hint("use one that /v1/models lists")
             })?,
         };
-        Ok(full(StatusCode::OK, "application/json", body.to_string()))
+        let mut answer = full(StatusCode::OK, "application/json", body.to_string());
+        let trusted = control::policy::mcp_trusted(label, self.config.tools.is_some());
+        answer.headers_mut().insert(
+            MCP_TRUSTED,
+            HeaderValue::from_static(if trusted { "true" } else { "false" }),
+        );
+        Ok(answer)
     }
 }
 

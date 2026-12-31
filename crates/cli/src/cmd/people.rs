@@ -6,13 +6,14 @@ use std::io::IsTerminal;
 use std::path::Path;
 use std::str::FromStr;
 
-use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+use std::collections::BTreeMap;
+
 use control::KeyHash;
-use control::crd::{Class, Session, SessionSpec, User, UserSpec};
+use control::crd::{Class, Session, User, UserSpec};
+use control::issue::{self, Issued, Refused};
 use k8s_openapi::ByteString;
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::Secret;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::Time;
 use k8s_openapi::jiff::{SignedDuration, Span, SpanRelativeTo, Timestamp};
 use kube::api::{DeleteParams, ListParams, ObjectMeta, Patch, PatchParams, PostParams};
 use kube::{Api, Client, Resource, ResourceExt};
@@ -64,14 +65,6 @@ pub fn lifetime(text: &str) -> Result<SignedDuration, String> {
 
 fn is_key_id(given: &str) -> bool {
     given.len() == 64 && given.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-}
-
-fn new_key() -> Result<String, String> {
-    let mut bytes = [0u8; 32];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| "the system's random source failed".to_owned())?;
-    Ok(format!("l8s-{}", hex::encode(bytes)))
 }
 
 /// The API server's refusal, as l8s says it: what went wrong, and how to fix it.
@@ -141,12 +134,6 @@ async fn max_days(client: Client, namespace: &str) -> Result<i64, String> {
         .ok_or_else(|| format!("the gateway in {namespace} doesn't set {MAX_DAYS}"))
 }
 
-/// A key just issued, and when it stops working.
-pub struct Issued {
-    pub key: String,
-    pub expires_at: Timestamp,
-}
-
 /// Issues a key to `user` at `label`, its requests served as `class`; Lemonnetes keeps only its
 /// SHA-256.
 pub async fn create_key(
@@ -165,43 +152,26 @@ pub async fn create_key(
         ));
     }
     let users: Api<User> = Api::namespaced(client.clone(), namespace);
-    let owner = match users.get(user).await {
-        Ok(owner) => owner,
-        Err(kube::Error::Api(status)) if status.is_not_found() => {
-            return Err(format!("no User {user} in {namespace}: l8s user add {user} makes one"));
-        }
-        Err(e) => return Err(refusal(&e, &format!("reading User {user}"))),
-    };
-    if let Some(tag) = label.iter().find(|t| !owner.spec.clearance.contains(t)) {
-        return Err(format!("{user} isn't cleared for {tag}"));
-    }
-    let key = new_key()?;
-    // In whole seconds, as the Session keeps it.
-    let expires_at = Timestamp::now()
-        .checked_add(expires - CLOCK_SKEW_MARGIN)
-        .and_then(|t| Timestamp::from_second(t.as_second()))
-        .map_err(|e| e.to_string())?;
-    let session = Session {
-        metadata: ObjectMeta {
-            name: Some(String::from(KeyHash::of(&key))),
-            owner_references: owner.owner_ref(&()).map(|o| vec![o]),
-            ..ObjectMeta::default()
-        },
-        spec: SessionSpec {
-            label,
-            expiration_time: Time(expires_at),
-            class,
-        },
-    };
-    let params = PostParams {
+    let sessions: Api<Session> = Api::namespaced(client, namespace);
+    issue::issue(
+        &users,
+        &sessions,
+        user,
+        label,
+        class,
+        expires - CLOCK_SKEW_MARGIN,
+        BTreeMap::new(),
         dry_run,
-        ..PostParams::default()
-    };
-    Api::<Session>::namespaced(client, namespace)
-        .create(&params, &session)
-        .await
-        .map_err(|e| refusal(&e, "issuing the key"))?;
-    Ok(Issued { key, expires_at })
+    )
+    .await
+    .map_err(|refused| match refused {
+        Refused::NoUser => format!("no User {user} in {namespace}: l8s user add {user} makes one"),
+        Refused::ReadingUser(e) => refusal(&e, &format!("reading User {user}")),
+        Refused::NotCleared(tag) => format!("{user} isn't cleared for {tag}"),
+        Refused::Random => "the system's random source failed".to_owned(),
+        Refused::Clock(e) => e,
+        Refused::Creating(e) => refusal(&e, "issuing the key"),
+    })
 }
 
 /// Saves `key` as `user`'s in `saved`, readable only by you, and gives the ID of the saved key it
@@ -823,9 +793,9 @@ mod tests {
 
     #[test]
     fn a_key_is_long_and_random_and_its_id_is_a_sha256() {
-        let key = new_key().unwrap();
+        let key = issue::new_key().unwrap();
         assert!(key.starts_with("l8s-") && key.len() == 68);
-        assert_ne!(new_key().unwrap(), key);
+        assert_ne!(issue::new_key().unwrap(), key);
         assert!(is_key_id(&String::from(KeyHash::of(&key))));
         assert!(!is_key_id(&key));
     }

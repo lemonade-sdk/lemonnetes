@@ -268,6 +268,122 @@ tools:
         limits:
           memory: 256Mi
 
+gas:
+  # GAS, Silo AI's Governed Agentic Stack, unmodified, governing each agent: by default a session pod per agent,
+  # with GAS's gateway, broker, DefenseClaw, and its own sandbox helper booting one Firecracker microVM sized below.
+  # A proof of concept: docs/playbooks/agents-with-gas.md.
+  enabled: false
+  # The GAS image, built from deploy/gas/Dockerfile, with GAS's release under /opt/gas; a release pins it.
+  image: ""
+  # production, GAS's protected profile, or dev, which GAS itself says is for development.
+  profile: production
+  # GAS screens every tool result either way. whenInternet: the gateway's /mcp is trusted when no Tool that reaches
+  # the internet may serve the agent's key, as the gateway says for the key the pod holds; always: /mcp's results always taint a session, which may then
+  # call only trusted servers, so a session gets one /mcp call; off: GAS screens nothing, dev profile only.
+  taintScreening: whenInternet
+  # The PriorityClass value of GAS's pods, below priority's, the engines', so when both wait for room the engines are
+  # placed first; like theirs, it never preempts a pod. 0: none.
+  priority: 50000
+  # The device plugin's resource for /dev/kvm, one per session pod, as the shared generic device plugin names it.
+  kvmResource: devic.es/kvm
+  # The host groups that own /dev/kvm, by ID, such as the kvm group's, for GAS's helper, which isn't root; [] where
+  # /dev/kvm is open to all.
+  kvmGroups: []
+  # perSession: each agent's GAS, helper and microVM included, in one pod on the agent's host. perAgent: each
+  # agent's GAS gateway, broker, and ledger in a pod on the governance host, and its helper and microVM in a pod on
+  # the agent's host, joined by mutual-TLS tunnels, one per GAS socket between them, each pinned to the other pod.
+  shape: perSession
+  # Under perAgent, the host every agent's governance pod runs on, and tolerations for its taints, if any.
+  governance:
+    host: ""
+    tolerations: []
+  # Under perAgent, the tunnels' image.
+  tunnel:
+    image: docker.io/ghostunnel/ghostunnel:v1.12.1-alpine@sha256:68a6c4ed8d7900c2ee50a4350979c9af246c4dc3cd3550676fa288812dfc3a51
+  # The session microVM's kernel and root filesystem in the image, by SHA-256, as GAS's helper checks them: GAS
+  # v0.2.0's, which deploy/gas/Dockerfile installs. And the size of the read-only drive holding Claude Code, whose
+  # tree is 436 MiB, as GAS sizes it, plus room.
+  microvm:
+    kernelSha256: d13548861406c624946fdcf8d8cd89816ab5f997baac9ba44e1fc371a410c86e
+    rootfsSha256: 19168486e54ecddce1bc97752894788ff3a9aa3f147297fdc5c772818c6b3475
+    harnessSizeMiB: 768
+  # The per-host signer that alone holds the TPM; production refuses to render without it. Each host listed signs
+  # its own sessions' ledgers with its TPM key, made on the host as GAS's install_ledger_key.sh makes it, whose
+  # auth and public key go in the Secret RELEASE-gas-ledger-key-HOST, keys auth and public.pem.
+  signer:
+    enabled: false
+    hosts: []
+    # Its image: GAS's, which carries tpm2-tools and the signer. Empty: gas.image.
+    image: ""
+    # The device plugin's resource for /dev/tpmrm0, never /dev/tpm0.
+    tpmResource: devic.es/tpmrm
+    # The host groups that own /dev/tpmrm0, by ID, such as the tss group's, for the signer, which isn't root; []
+    # where /dev/tpmrm0 is open to all.
+    tpmGroups: []
+    keyHandle: "0x81010021"
+    # A session pod's signatures: a burst, then one per interval in seconds, near GAS's checkpoint cadence.
+    interval: 10
+    burst: 3
+  # GAS's witness, which cosigns each ledger's checkpoints, and a Secret whose key public.pem is its key. to: where
+  # the witness is, as NetworkPolicy peers, such as its address's ipBlock, which the broker may reach at the URL's port.
+  witness:
+    url: ""
+    publicKeySecret: ""
+    to: []
+  # A Secret whose keys manifest.json and anchors.json are GAS's signed authority manifest and its anchors.
+  authoritySecret: ""
+  # Each agent: its name; the host it runs on; the Secret, from l8s key create --secret, holding its key; the model
+  # it calls; and its microVM's vCPUs and memory.
+  agents: []
+  # - name: alice
+  #   host: host-1
+  #   keySecret: l8s-key-gas-alice
+  #   model: Qwen3-0.6B
+  #   vcpus: 2
+  #   memoryMiB: 2048
+  # Warm pools of session pods, each sized and started ahead, its microVM template built, with no key: an operator's
+  # SandboxClaim of the pool, annotated with the agent's User, label, and class, hands a pod an agent, and the
+  # gateway its key, while the claim holds it. Each: its name, the model it calls, its microVM's vCPUs and memory,
+  # how many pods wait, and optionally the host they run on. Its ledger lasts as long as its pod.
+  pools: []
+  # - name: small
+  #   model: Qwen3-0.6B-GGUF
+  #   vcpus: 2
+  #   memoryMiB: 2048
+  #   warm: 1
+  # Leave warm unset to let an autoscaler size the pool: SandboxWarmPool has the scale subresource, for an HPA or KEDA.
+  # The key sidecar's Envoy, as the blueprints run it.
+  keySidecar:
+    image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+  # GAS's own processes, besides the microVM, whose memory the helper's request adds: its gateway, its broker, which
+  # writes the ledger, and DefenseClaw, which screens tool results.
+  resources:
+    gateway:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        memory: 1536Mi
+    broker:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+    policy:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+  # A Secret whose keys mcp-token and defenseclaw-token every session uses, in place of the chart's own per agent.
+  tokensSecret: ""
+  # Each session's ledger.
+  ledgerStorage: 1Gi
+  # More of GAS's settings, by environment variable, for every container; the chart refuses those it sets or
+  # that would loosen its hardening.
+  extraEnv: {}
+
 egress:
   # The download and ROCm build Jobs, the docs fetcher's proxy, and namespaces l8s connect --internet
   # opens never connect on port 443 to the private, shared, loopback, link-local, IETF protocol,

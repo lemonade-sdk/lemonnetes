@@ -130,6 +130,77 @@ metrics:
   dashboard: true
 clusterDNS:
   serviceIP: 10.43.0.10
+gas:
+  enabled: true
+  image: example.com/l8s-gas:dev
+  profile: production
+  taintScreening: whenInternet
+  priority: 50000
+  kvmResource: devic.es/kvm
+  kvmGroups: [994]
+  shape: perSession
+  governance:
+    host: node-a
+    tolerations:
+      - {key: l8s.lemonade-server.ai/governance, operator: Exists, effect: NoSchedule}
+  tunnel:
+    image: docker.io/ghostunnel/ghostunnel:v1.12.1-alpine@sha256:68a6c4ed8d7900c2ee50a4350979c9af246c4dc3cd3550676fa288812dfc3a51
+  microvm:
+    kernelSha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    rootfsSha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    harnessSizeMiB: 768
+  signer:
+    enabled: true
+    hosts: [node-a]
+    tpmResource: devic.es/tpmrm
+    tpmGroups: [105]
+    keyHandle: "0x81010021"
+    interval: 10
+    burst: 3
+  witness:
+    url: https://witness.example
+    publicKeySecret: gas-witness
+    to: [{ipBlock: {cidr: 192.0.2.10/32}}]
+  authoritySecret: gas-authority
+  tokensSecret: gas-tokens
+  agents:
+    - name: alice
+      host: node-a
+      keySecret: l8s-key-gas-alice
+      model: Gemma-3-4b
+      vcpus: 2
+      memoryMiB: 2048
+  pools:
+    - name: small
+      host: node-a
+      model: Gemma-3-4b
+      vcpus: 2
+      memoryMiB: 2048
+      warm: 1
+  keySidecar:
+    image: docker.io/envoyproxy/envoy:distroless-v1.40.2@sha256:09ca6f2140a61ad8df11779a4a30d52b48433d444466328494f9188c9c35eded
+  resources:
+    gateway:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+      limits:
+        memory: 1536Mi
+    broker:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+    policy:
+      requests:
+        cpu: 100m
+        memory: 256Mi
+      limits:
+        memory: 1Gi
+  ledgerStorage: 1Gi
+  extraEnv:
+    GAS_APPROVAL_CARRY_S: "300"
 egress:
   extraExcludedCIDRs: [10.0.0.0/8, 203.0.113.0/24, "2001:db8::/32"]
   mirrorCIDRs: [192.168.1.20/32]

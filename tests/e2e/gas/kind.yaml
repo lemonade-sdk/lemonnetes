@@ -1,0 +1,7 @@
+# kind's node with the runner's /dev/kvm, which the device plugin offers to GAS's session pods.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraMounts:
+      - {hostPath: /dev/kvm, containerPath: /dev/kvm}

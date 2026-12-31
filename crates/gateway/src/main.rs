@@ -139,6 +139,13 @@ async fn run() -> Result<(), String> {
     let acceptor = TlsAcceptor::from(certificate.server_config().map_err(|e| e.to_string())?);
     let kube_config = kube::Config::infer().await.map_err(|e| e.to_string())?;
     let namespace = kube_config.default_namespace.clone();
+    let sandbox_keys = match std::env::var("L8S_SANDBOX_KEY_ACCOUNT") {
+        Ok(account) if !account.is_empty() => {
+            let client = kube::Client::try_from(kube_config.clone()).map_err(|e| e.to_string())?;
+            Some(gateway::sandbox_key::SandboxKeys::new(client, &namespace, account))
+        }
+        _ => None,
+    };
     let (control, mut control_tasks) = Control::start(
         kube_config,
         &namespace,
@@ -149,7 +156,11 @@ async fn run() -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     let writer = control.clone();
     let idle = settings.gateway.idle_timeout;
-    let gateway = Arc::new(Gateway::new(control, settings.gateway));
+    let mut gateway = Gateway::new(control, settings.gateway);
+    if let Some(keys) = sandbox_keys {
+        gateway = gateway.with_sandbox_keys(keys);
+    }
+    let gateway = Arc::new(gateway);
     tokio::spawn(certificate.clone().watch());
     tokio::spawn(gateway.clone().preload());
     let listener = TcpListener::bind(LISTEN).await.map_err(|e| format!("{LISTEN}: {e}"))?;

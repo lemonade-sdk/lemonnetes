@@ -44,6 +44,28 @@ pub fn tool_receives(label: &Label, approved: &Label, internet: bool) -> Result<
     }
 }
 
+/// Whether an agent's governor, GAS, may trust the gateway's /mcp for a key at `label`: whether no tool
+/// that reaches the internet may serve it, by `tool_receives`'s rule, with tools served or not. Any Tool
+/// may reach the internet, so with tools on, only a key with tags is beyond them.
+pub fn mcp_trusted(label: &Label, tools: bool) -> bool {
+    !tools || tool_receives(label, label, true).is_err()
+}
+
 /// How long the gateway and agentgateway wait for a tool's answer: each tool bounds its own work
 /// within it.
 pub const TOOL_ANSWER_TIMEOUT: Duration = Duration::from_secs(600);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mcp_is_trusted_only_where_no_tool_reaching_the_internet_may_serve_the_key() {
+        assert!(!mcp_trusted(&Label::public(), true), "a public key with tools on");
+        assert!(mcp_trusted(&Label::new(["finance"]), true), "a tagged key");
+        assert!(mcp_trusted(&Label::public(), false), "a public key with tools off");
+        for label in [Label::public(), Label::new(["finance"])] {
+            assert_eq!(mcp_trusted(&label, true), tool_receives(&label, &label, true).is_err());
+        }
+    }
+}

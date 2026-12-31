@@ -1,0 +1,32 @@
+suite: Without gas.enabled, no GAS object renders
+templates:
+  - gas.yaml
+  - gas-signer.yaml
+  - gas-tunnels.yaml
+  - gas-keys.yaml
+release:
+  name: lemonade
+  namespace: lemonade
+set:
+  devices: null
+  gateway.enabled: true
+  gateway.image: l8s-gateway:test
+tests:
+  - it: renders nothing from GAS's templates with the chart's defaults, its signer and tunnels' values set or not
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders nothing with GAS's signer, shape, and agents set but GAS off
+    set:
+      gas.signer.enabled: true
+      gas.signer.hosts: [host-1]
+      gas.shape: perAgent
+      gas.governance.host: host-1
+      gas.agents:
+        - {name: alice, host: host-1, keySecret: l8s-key-gas-alice, model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048}
+      gas.pools:
+        - {name: small, model: Qwen3-0.6B, vcpus: 2, memoryMiB: 2048, warm: 1}
+    asserts:
+      - hasDocuments:
+          count: 0

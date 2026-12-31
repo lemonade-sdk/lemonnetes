@@ -1,0 +1,160 @@
+{{- if and .Values.gas.enabled (eq .Values.gas.shape "perAgent") }}
+{{- $gas := .Values.gas }}
+{{- $caName := printf "%s-gas-tunnel-ca" .Release.Name }}
+{{- $caKept := (lookup "v1" "Secret" .Release.Namespace $caName).data | default dict }}
+{{- $ca := genCA "lemonnetes-gas-tunnels" 3650 }}
+{{- if $caKept }}
+{{- $ca = buildCustomCert (index $caKept "ca.crt") (index $caKept "ca.key") }}
+{{- end }}
+# The CA of every GAS tunnel's certificate, kept across upgrades.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $caName }}
+  labels:
+    app.kubernetes.io/name: l8s
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: gas
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+type: Opaque
+data:
+  ca.crt: {{ $ca.Cert | b64enc }}
+  ca.key: {{ $ca.Key | b64enc }}
+{{- range $agent := $gas.agents }}
+{{- $name := printf "%s-gas-%s" $.Release.Name $agent.name }}
+{{- $governanceLabels := dict "app.kubernetes.io/name" "l8s" "app.kubernetes.io/instance" $.Release.Name "app.kubernetes.io/component" "gas" "l8s.lemonade-server.ai/gas-agent" $agent.name }}
+{{- $sandboxLabels := dict "app.kubernetes.io/name" "l8s" "app.kubernetes.io/instance" $.Release.Name "app.kubernetes.io/component" "gas-sandbox" "l8s.lemonade-server.ai/gas-agent" $agent.name }}
+{{- range $side := list "governance" "sandbox" }}
+{{- $secret := printf "%s-tunnel-%s" $name $side }}
+{{- $kept := (lookup "v1" "Secret" $.Release.Namespace $secret).data | default dict }}
+{{- $dns := printf "%s-%s.%s.svc" $name $side $.Release.Namespace }}
+{{- $cert := genSignedCert $dns nil (list $dns) 365 $ca }}
+---
+# The {{ $side }} end's certificate, its name the only one the other end accepts.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $secret }}
+  labels:
+    {{- toYaml (ternary $governanceLabels $sandboxLabels (eq $side "governance")) | nindent 4 }}
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+type: kubernetes.io/tls
+data:
+  ca.crt: {{ $ca.Cert | b64enc }}
+  tls.crt: {{ index $kept "tls.crt" | default ($cert.Cert | b64enc) }}
+  tls.key: {{ index $kept "tls.key" | default ($cert.Key | b64enc) }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-{{ $side }}
+  labels:
+    {{- toYaml (ternary $governanceLabels $sandboxLabels (eq $side "governance")) | nindent 4 }}
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- toYaml (ternary $governanceLabels $sandboxLabels (eq $side "governance")) | nindent 4 }}
+  ports:
+    {{- if eq $side "governance" }}
+    - {name: broker, port: 13602, targetPort: 13602}
+    - {name: channel, port: 13603, targetPort: 13603}
+    {{- else }}
+    - {name: control, port: 13601, targetPort: 13601}
+    {{- end }}
+{{- end }}
+---
+# The agent's session sandbox on its KVM host: GAS's helper and its microVM, reaching the agent's GAS gateway and
+# broker on the governance host only through the tunnels.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-sandbox
+  labels:
+    {{- toYaml $sandboxLabels | nindent 4 }}
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- toYaml $sandboxLabels | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- toYaml $sandboxLabels | nindent 8 }}
+      annotations:
+        l8s.lemonade-server.ai/gas-config: {{ dict "a" $agent "g" $gas | toJson | sha256sum }}
+    spec:
+      {{- with $agent.host }}
+      {{- include "l8s.gasPin" . | nindent 6 }}
+      {{- end }}
+      {{- include "l8s.gasPriorityClass" $ | nindent 6 }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        {{- with $gas.kvmGroups }}
+        supplementalGroups: {{ toJson . }}
+        {{- end }}
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        {{- include "l8s.gasDirs" (dict "root" $ "gas" $gas "pod" "sandbox") | nindent 8 }}
+        {{- include "l8s.gasHelper" (dict "root" $ "gas" $gas "agent" $agent) | nindent 8 }}
+      containers:
+        {{- include "l8s.gasTunnels" (dict "root" $ "gas" $gas "name" $name "side" "sandbox") | nindent 8 }}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+        - name: tunnel
+          secret:
+            secretName: {{ $name }}-tunnel-sandbox
+            defaultMode: 0444
+        - {name: run, emptyDir: {medium: Memory, sizeLimit: 16Mi}}
+        - {name: tmp, emptyDir: {}}
+        # The microVM's disks and the snapshot template, which holds a copy of the VM's memory.
+        - name: sandbox
+          emptyDir:
+            sizeLimit: {{ printf "%dMi" (add (mul 2 (int $agent.memoryMiB)) 4096) }}
+---
+# The sandbox pod takes only its governance pod's tunnel, and reaches only its governance pod's tunnels and DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-sandbox
+  labels:
+    {{- toYaml $sandboxLabels | nindent 4 }}
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $sandboxLabels | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $governanceLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 13601}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $governanceLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 13602}
+        - {protocol: TCP, port: 13603}
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+{{- end }}
+{{- end }}

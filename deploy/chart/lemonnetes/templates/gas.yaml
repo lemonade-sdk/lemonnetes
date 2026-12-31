@@ -1,0 +1,762 @@
+{{- if .Values.gas.enabled }}
+{{- $gas := .Values.gas }}
+{{- if not .Values.gateway.enabled }}
+{{- fail "gas.enabled needs gateway.enabled: GAS's agents reach models and tools only through the gateway" }}
+{{- end }}
+{{- if not $gas.image }}
+{{- fail "set gas.image, the GAS image" }}
+{{- end }}
+{{- if or (not $gas.microvm.kernelSha256) (not $gas.microvm.rootfsSha256) }}
+{{- fail "set gas.microvm.kernelSha256 and gas.microvm.rootfsSha256, the image's microVM kernel and root filesystem, which GAS's helper checks" }}
+{{- end }}
+{{- $production := eq $gas.profile "production" }}
+{{- if and $production (not $gas.signer.enabled) }}
+{{- fail "gas.profile production signs each ledger's checkpoints with the host's TPM: set gas.signer.enabled, or gas.profile dev" }}
+{{- end }}
+{{- if and $gas.signer.enabled (not $gas.signer.hosts) }}
+{{- fail "gas.signer.hosts names the hosts whose TPM signs their sessions' ledgers: list at least one" }}
+{{- end }}
+{{- if and $production (eq $gas.taintScreening "off") }}
+{{- fail "gas.taintScreening off needs gas.profile dev: GAS's production profile screens every tool result" }}
+{{- end }}
+{{- if and $production (or (not $gas.witness.url) (not $gas.witness.publicKeySecret)) }}
+{{- fail "gas.profile production needs gas.witness.url and gas.witness.publicKeySecret: GAS's witness cosigns each ledger's checkpoints" }}
+{{- end }}
+{{- if and $production (not $gas.authoritySecret) }}
+{{- fail "gas.profile production needs gas.authoritySecret, GAS's signed authority manifest and its anchors" }}
+{{- end }}
+{{- if and $production (not $gas.witness.to) }}
+{{- fail "gas.profile production needs gas.witness.to, where the broker reaches its witness, as NetworkPolicy peers" }}
+{{- end }}
+{{- range $name, $_ := $gas.extraEnv }}
+{{- if eq $name "LEDGER_ROLLBACK_OVERRIDE" }}
+{{- fail "gas.extraEnv.LEDGER_ROLLBACK_OVERRIDE would start the broker over a ledger its witness doesn't vouch for" }}
+{{- end }}
+{{- if or (hasPrefix "AXIS_POLICY" $name) (hasPrefix "AXIS_CAPABILIT" $name) (hasPrefix "AXIS_GPU" $name) (contains "HIP_REMOTE" $name) }}
+{{- fail (printf "gas.extraEnv.%s would change AXIS's policies, which the chart keeps at GAS's pinned ones, with no GPU" $name) }}
+{{- end }}
+{{- if or (hasPrefix "FRONTIER_" $name) (has $name (list "LEMON_FORCE_FRONTIER" "LEMON_ROUTER" "LEMON_UPSTREAM" "GAS_RESPONSES_UPSTREAM")) }}
+{{- fail (printf "gas.extraEnv.%s would send model calls past the gateway's key sidecar" $name) }}
+{{- end }}
+{{- if has $name (list "GAS_PROFILE" "GAS_LAYOUT" "GAS_INGRESS" "GAS_WORK_TAINT" "GAS_LEDGER_CONTENT" "SANDBOX_PROFILE" "SANDBOX_SOCKET" "HARNESS_IN_VM" "GAS_MCP_SERVERS" "GAS_SELECTOR" "AXIS_SELECTOR_UID" "LEDGER_SIGNER" "LEDGER_CHECKPOINTS") }}
+{{- fail (printf "gas.extraEnv.%s is the chart's" $name) }}
+{{- end }}
+{{- end }}
+{{- $perAgent := eq $gas.shape "perAgent" }}
+{{- if and $perAgent (not $gas.governance.host) }}
+{{- fail "gas.shape perAgent runs each agent's GAS gateway and broker on the governance host: set gas.governance.host" }}
+{{- end }}
+{{- if and $perAgent $gas.signer.enabled (not (has $gas.governance.host $gas.signer.hosts)) }}
+{{- fail "gas.shape perAgent with gas.signer.enabled: gas.governance.host must be one of gas.signer.hosts, whose signer signs the ledgers" }}
+{{- end }}
+{{- $port := .Values.service.port }}
+{{- $gatewayHost := printf "%s.%s.svc" .Release.Name .Release.Namespace }}
+{{- $signerURL := printf "http://%s-gas-signer.%s.svc:13500" .Release.Name .Release.Namespace }}
+{{- if and $gas.pools $perAgent }}
+{{- fail "gas.pools takes gas.shape perSession: a warm pool's pod is a whole session" }}
+{{- end }}
+{{- $names := list }}
+{{- range concat ($gas.agents | default list) ($gas.pools | default list) }}
+{{- $names = append $names .name }}
+{{- end }}
+{{- if ne (len $names) (len (uniq $names)) }}
+{{- fail "gas.agents and gas.pools each need a name of their own" }}
+{{- end }}
+{{- /* A pool is a warm pool of session pods, each keyless until an operator's SandboxClaim hands it an agent. */}}
+{{- range $agent := concat ($gas.agents | default list) ($gas.pools | default list) }}
+{{- $pool := not (hasKey $agent "keySecret") }}
+{{- $name := printf "%s-gas-%s" $.Release.Name $agent.name }}
+{{- if gt (len $name) 52 }}
+{{- fail (printf "the GAS session %s would make names longer than Kubernetes allows; use a shorter agent name" $name) }}
+{{- end }}
+{{- /* The ledger's key, and its signer, are its host's; production signs every ledger, so it takes the signer. */}}
+{{- if and $gas.signer.enabled (not $perAgent) (not (has ($agent.host | default "") $gas.signer.hosts)) }}
+{{- fail (printf "gas.agents %s: with gas.signer.enabled, an agent's host must be one of gas.signer.hosts, whose signer signs its ledger with that host's TPM key: set its host to one of them" $agent.name) }}
+{{- end }}
+{{- if mod (int $agent.memoryMiB) 2 }}
+{{- fail (printf "gas.agents %s: memoryMiB must be even, as Firecracker takes it" $agent.name) }}
+{{- end }}
+{{- $labels := dict "app.kubernetes.io/name" "l8s" "app.kubernetes.io/instance" $.Release.Name "app.kubernetes.io/component" "gas" "l8s.lemonade-server.ai/gas-agent" $agent.name }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+data:
+  # GAS's own sandbox helper, one session: the VM's size is this agent's, and the pod is the VMM's jail.
+  sandbox-helper.json: |
+    {{- dict
+      "control_socket" "/run/gas/sandbox/helper.sock"
+      "control_socket_group" 64020
+      "allowed_uids" (list 64013)
+      "broker" (dict "socket" "/run/gas/broker/helper.sock" "uid" 64010)
+      "state_dir" "/var/lib/gas-sandbox/vms"
+      "export_root" "/var/lib/gas-sandbox/exports"
+      "max_sessions" 1
+      "require_enforcement" true
+      "profile" "high_assurance"
+      "harness_http_unix" "/run/gas/channel/http.sock"
+      "backend" (dict
+        "kind" "firecracker"
+        "firecracker_bin" "/opt/gas/microvm/firecracker"
+        "kernel" "/opt/gas/microvm/vmlinux"
+        "kernel_sha256" $gas.microvm.kernelSha256
+        "rootfs" "/opt/gas/microvm/rootfs.ext4"
+        "rootfs_sha256" $gas.microvm.rootfsSha256
+        "harness_source" "/opt/gas/microvm/claude-harness"
+        "harness_size_mib" (int $gas.microvm.harnessSizeMiB)
+        "vcpus" (int $agent.vcpus)
+        "mem_mib" (int $agent.memoryMiB)
+        "snapshot_template" true
+        "jail" (dict "enabled" false))
+      | toPrettyJson | nindent 4 }}
+  # The accounts that may start the session, the file GAS calls its desk users: the console container's.
+  console-users: |
+    gas-console
+  key-sds.yaml: |
+    resources:
+      - "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret
+        name: l8s-key
+        generic_secret:
+          secret:
+            filename: /etc/l8s-key/key
+            watched_directory: {path: /etc/l8s-key}
+  # The blueprints' key sidecar, on the port GAS takes for Lemonade.
+  envoy.yaml: |
+    node: {id: l8s-key, cluster: l8s-key}
+    static_resources:
+      listeners:
+        - name: apps
+          address:
+            socket_address: {address: 127.0.0.1, port_value: 13305}
+          filter_chains:
+            - filters:
+                - name: envoy.filters.network.http_connection_manager
+                  typed_config:
+                    "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                    stat_prefix: apps
+                    stream_idle_timeout: 3600s
+                    access_log:
+                      - name: envoy.access_loggers.stdout
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                          log_format:
+                            text_format_source:
+                              inline_string: "%START_TIME% %REQ(:METHOD)% %REQ(X-ENVOY-ORIGINAL-PATH?:PATH)% %RESPONSE_CODE% %DURATION%ms request-id=%RESP(X-REQUEST-ID)%\n"
+                    route_config:
+                      virtual_hosts:
+                        - name: gateway
+                          domains: ["*"]
+                          routes:
+                            - match: {prefix: /}
+                              route: {cluster: gateway, timeout: 0s}
+                    http_filters:
+                      - name: envoy.filters.http.credential_injector
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.credential_injector.v3.CredentialInjector
+                          overwrite: true
+                          credential:
+                            name: envoy.http.injected_credentials.generic
+                            typed_config:
+                              "@type": type.googleapis.com/envoy.extensions.http.injected_credentials.generic.v3.Generic
+                              credential:
+                                name: l8s-key
+                                sds_config:
+                                  path_config_source:
+                                    path: /etc/envoy/key-sds.yaml
+                                    watched_directory: {path: /etc/envoy}
+                              header: Authorization
+                              header_value_prefix: "Bearer "
+                      - name: envoy.filters.http.router
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+      clusters:
+        - name: gateway
+          connect_timeout: 5s
+          cluster_type:
+            name: envoy.clusters.dns
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.clusters.dns.v3.DnsCluster
+              dns_lookup_family: ALL
+          load_assignment:
+            cluster_name: gateway
+            endpoints:
+              - lb_endpoints:
+                  - endpoint:
+                      address:
+                        socket_address: {address: {{ $gatewayHost }}, port_value: {{ $port }}}
+          transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+              sni: {{ $gatewayHost }}
+              common_tls_context:
+                validation_context:
+                  trusted_ca: {filename: /etc/l8s-ca/ca.crt}
+                  match_typed_subject_alt_names:
+                    - san_type: DNS
+                      matcher: {exact: {{ $gatewayHost }}}
+{{- $tokens := $gas.tokensSecret | default (printf "%s-tokens" $name) }}
+{{- if not $gas.tokensSecret }}
+{{- $kept := (lookup "v1" "Secret" $.Release.Namespace $tokens).data | default dict }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $tokens }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+type: Opaque
+data:
+  mcp-token: {{ index $kept "mcp-token" | default (randAlphaNum 64 | sha256sum | b64enc) }}
+  defenseclaw-token: {{ index $kept "defenseclaw-token" | default (randAlphaNum 64 | sha256sum | b64enc) }}
+{{- end }}
+---
+{{- if $pool }}
+# Each warm pod's key comes at claim, from the gateway; its ledger lasts as long as the pod, which the claim's deletion
+# ends. agent-sandbox's own NetworkPolicy, which a template's sets, admits nothing, so only the chart's applies.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxTemplate
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+spec:
+  networkPolicy:
+    ingress: []
+    egress: []
+  envVarsInjectionPolicy: Disallowed
+  volumeClaimTemplatesPolicy: Disallowed
+  podTemplate:
+{{- else }}
+# A StatefulSet, so at most one pod ever writes the ledger: a second, as a Deployment may start while the first still
+# runs on an unreachable node, would fork it, which GAS's production profile refuses to start over.
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  volumeClaimTemplates:
+    - metadata:
+        name: ledger
+        labels:
+          {{- toYaml $labels | nindent 10 }}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ $gas.ledgerStorage }}
+  template:
+{{- end }}
+    metadata:
+      labels:
+        {{- toYaml $labels | nindent 8 }}
+      annotations:
+        l8s.lemonade-server.ai/gas-config: {{ dict "a" $agent "g" $gas | toJson | sha256sum }}
+    spec:
+      {{- with ternary $gas.governance.host $agent.host $perAgent }}
+      {{- include "l8s.gasPin" . | nindent 6 }}
+      {{- end }}
+      {{- include "l8s.gasPriorityClass" $ | nindent 6 }}
+      {{- if $perAgent }}
+      {{- with $gas.governance.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- end }}
+      {{- if or $gas.signer.enabled $pool }}
+      serviceAccountName: {{ $.Release.Name }}-gas-session
+      {{- end }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        # The broker's group, which owns the ledger's volume, so dirs-broker can make its directory where storage makes
+        # new volumes root's alone; GAS gives each socket a group of its own.
+        fsGroup: 64010
+        fsGroupChangePolicy: OnRootMismatch
+        {{- if not $perAgent }}
+        {{- with $gas.kvmGroups }}
+        supplementalGroups: {{ toJson . }}
+        {{- end }}
+        {{- end }}
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        {{- include "l8s.gasDirs" (dict "root" $ "gas" $gas "pod" "gas") | nindent 8 }}
+        {{- if $pool }}
+        # Trades the pod's token for its claim's key, which it writes for the key sidecar; started first, so the
+        # sidecar finds a key, empty until a claim holds the pod.
+        - name: keyfetch
+          image: {{ $gas.image }}
+          restartPolicy: Always
+          command:
+            - python3
+            - /opt/l8s/keyfetch.py
+            - --url=https://{{ $gatewayHost }}:{{ $port }}/sandbox/key
+            - --ca=/etc/l8s-ca/ca.crt
+            - --token=/var/run/secrets/l8s-sandbox-key/token
+            - --key=/etc/l8s-key/key
+            - --labels=/etc/podinfo/labels
+            - --trust=/etc/gas-trust/mcp-servers.json
+            - --screening={{ $gas.taintScreening }}
+            - --mcp-url=http://127.0.0.1:13305/mcp
+          startupProbe:
+            exec:
+              command: [test, -f, /etc/l8s-key/key]
+            periodSeconds: 1
+            failureThreshold: 30
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - {name: key, mountPath: /etc/l8s-key}
+            - {name: sandbox-key-token, mountPath: /var/run/secrets/l8s-sandbox-key, readOnly: true}
+            - {name: podinfo, mountPath: /etc/podinfo, readOnly: true}
+            - {name: trust, mountPath: /etc/gas-trust}
+            - {name: gateway-ca, mountPath: /etc/l8s-ca, readOnly: true}
+        {{- end }}
+        - name: l8s-key
+          image: {{ $gas.keySidecar.image }}
+          restartPolicy: Always
+          args: ["-c", "/etc/envoy/envoy.yaml", "--log-level", "warning", "--concurrency", "1", "--disable-hot-restart"]
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - {name: config, mountPath: /etc/envoy/envoy.yaml, subPath: envoy.yaml, readOnly: true}
+            - {name: config, mountPath: /etc/envoy/key-sds.yaml, subPath: key-sds.yaml, readOnly: true}
+            - {name: key, mountPath: /etc/l8s-key, readOnly: true}
+            - {name: gateway-ca, mountPath: /etc/l8s-ca, readOnly: true}
+        {{- if not $pool }}
+        # Asks the gateway, through the key sidecar, whether GAS may trust /mcp for the key it holds, and writes GAS's
+        # MCP servers so, again each minute, so a rotated key's label counts.
+        - name: mcp-trust
+          image: {{ $gas.image }}
+          restartPolicy: Always
+          command:
+            - python3
+            - /opt/l8s/keyfetch.py
+            - --models=http://127.0.0.1:13305/v1/models
+            - --trust=/etc/gas-trust/mcp-servers.json
+            - --screening={{ $gas.taintScreening }}
+            - --mcp-url=http://127.0.0.1:13305/mcp
+          securityContext:
+            runAsUser: 65532
+            runAsGroup: 65532
+            {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - {name: trust, mountPath: /etc/gas-trust}
+        {{- end }}
+        # GAS's broker and helper start first, as GAS's units do, so its gateway finds their sockets.
+        - name: broker
+          image: {{ $gas.image }}
+          restartPolicy: Always
+          startupProbe:
+            exec:
+              command: [test, -S, /run/gas/broker/gateway.sock]
+            periodSeconds: 1
+            failureThreshold: 120
+          command: ["/opt/gas/bin/node", "/opt/gas/stack/broker/brokerd.mjs"]
+          {{- with $gas.resources.broker }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          workingDir: /var/lib/gas-broker
+          env:
+            {{- $broker := dict
+              "GAS_LAYOUT" "system"
+              "BROKER_AUDIT_DB" "/var/lib/gas-broker/audit.db"
+              "BROKER_GATEWAY_SOCKET" "/run/gas/broker/gateway.sock"
+              "BROKER_HELPER_SOCKET" "/run/gas/broker/helper.sock"
+              "BROKER_PROXY_SOCKET" "/run/gas/broker/proxy.sock"
+              "BROKER_APPROVER_SOCKET" "/run/gas/broker/approver.sock"
+              "BROKER_GATEWAY_GID" "64021"
+              "BROKER_HELPER_GID" "64022"
+              "BROKER_PROXY_GID" "64023"
+              "BROKER_APPROVER_GID" "64024"
+              "GATEWAY_UID" "64013"
+              "AXIS_POLICY_DIR" "/opt/gas/stack/platforms/halo"
+              "AXIS_POLICY" "/opt/gas/stack/platforms/halo/axis-policy-readonly.yaml"
+              "LEDGER_SNAPSHOT_DIR" "/var/lib/gas-broker/snapshots"
+              "PATH" "/opt/gas/bin:/usr/bin:/bin" }}
+            {{- if $gas.signer.enabled }}
+            {{- $_ := merge $broker (dict "LEDGER_TPM_HANDLE" $gas.signer.keyHandle "LEDGER_TPM_AUTH_FILE" "/etc/gas/ledger-key.auth" "LEDGER_TPM_PUBKEY_FILE" "/etc/gas/ledger-key.pub.pem" "GAS_SIGNER_URL" $signerURL "GAS_SIGNER_TOKEN_FILE" "/var/run/secrets/gas-signer/token") }}
+            {{- end }}
+            {{- if $production }}
+            {{- $_ := merge $broker (dict "GAS_PROFILE" "production" "LEDGER_SIGNER" "tpm" "LEDGER_WITNESS_URL" $gas.witness.url "LEDGER_WITNESS_PUBKEY_FILE" "/etc/gas/witness.pub.pem" "GAS_AUTHORITY_MANIFEST" "/etc/gas/authority/manifest.json" "GAS_AUTHORITY_ANCHORS" "/etc/gas/authority/anchors.json") }}
+            {{- end }}
+            {{- range $k, $v := merge (dict) $broker $gas.extraEnv }}
+            - {name: {{ $k }}, value: {{ $v | toString | quote }}}
+            {{- end }}
+          securityContext:
+            runAsUser: 64010
+            runAsGroup: 64010
+            {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
+          volumeMounts:
+            - {name: run, mountPath: /run/gas/broker, subPath: broker}
+            - {name: ledger, mountPath: /var/lib/gas-broker, subPath: ledger}
+            {{- if $gas.signer.enabled }}
+            # GAS's production profile wants the TPM key's auth file to exist; the host's signer holds the real one.
+            - {name: run, mountPath: /etc/gas/ledger-key.auth, subPath: broker-secrets/ledger-key.auth}
+            - {name: ledger-key, mountPath: /etc/gas/ledger-key.pub.pem, subPath: public.pem, readOnly: true}
+            - {name: signer-token, mountPath: /var/run/secrets/gas-signer, readOnly: true}
+            {{- end }}
+            - {name: tmp, mountPath: /tmp}
+            {{- if $production }}
+            - {name: witness, mountPath: /etc/gas/witness.pub.pem, subPath: public.pem, readOnly: true}
+            - {name: authority, mountPath: /etc/gas/authority, readOnly: true}
+            {{- end }}
+        {{- if not $perAgent }}
+        {{- include "l8s.gasHelper" (dict "root" $ "gas" $gas "agent" $agent) | nindent 8 }}
+        {{- end }}
+      containers:
+        {{- if $perAgent }}
+        {{- include "l8s.gasTunnels" (dict "root" $ "gas" $gas "name" $name "side" "governance") | nindent 8 }}
+        {{- end }}
+        - name: policy
+          image: {{ $gas.image }}
+          # DefenseClaw's packs and configuration, as GAS's installer writes them, then DefenseClaw. Its home must be
+          # its own and not group-writable, which no volume is, so it's in the container's own filesystem.
+          command:
+            - /bin/bash
+            - -c
+            - bash /opt/gas/stack/platforms/halo/start_defenseclaw.sh --write-config && exec /bin/sh /opt/gas/stack/platforms/halo/defenseclaw_service.sh
+          env:
+            - {name: HALO_TOOLS, value: /opt/gas}
+            - {name: DEFENSECLAW_HOME, value: /var/lib/gas-policy/defenseclaw}
+            - {name: HOME, value: /var/lib/gas-policy/home}
+            - {name: DC_PORT, value: "18970"}
+            - {name: DC_GUARDRAIL_PORT, value: "18971"}
+            - {name: CREDENTIALS_DIRECTORY, value: /etc/gas/policy}
+          # Until DefenseClaw listens, GAS's admission guard refuses every tool call as unavailable. It listens on
+          # 127.0.0.1 alone, which the kubelet's own TCP check can't reach.
+          readinessProbe:
+            exec:
+              command: [/bin/bash, -c, ": <>/dev/tcp/127.0.0.1/18970"]
+            periodSeconds: 1
+          securityContext:
+            runAsUser: 64012
+            runAsGroup: 64012
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false
+            capabilities:
+              drop: [ALL]
+          {{- with $gas.resources.policy }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - {name: tokens, mountPath: /etc/gas/policy/token, subPath: defenseclaw-token, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+        - name: gateway
+          image: {{ $gas.image }}
+          # Once the key sidecar's keyfetch has written GAS's MCP servers, for the key it holds, a copy of them, which GAS
+          # reads only as it starts; then GAS's launch of Claude Code in the microVM, as its installer computes it, and
+          # its gateway.
+          command:
+            - /bin/bash
+            - -c
+            - until [ -s /etc/gas-trust/mcp-servers.json ]; do sleep 1; done; cp /etc/gas-trust/mcp-servers.json /var/lib/gas/mcp-servers.json && . /opt/gas/stack/scripts/tool_gating.env.sh && axis_guest_claude_tty_argv default && exec /bin/bash /opt/gas/stack/gateway/run_unified.sh
+          {{- if not $pool }}
+          # Ready once a session can start at its door; a warm pod's waits for its claim's key, so it's ready before.
+          readinessProbe:
+            exec:
+              command: [test, -S, /run/gas/session/door.sock]
+            periodSeconds: 1
+          {{- end }}
+          # Restarted, so GAS starts over with them, when whether it may trust /mcp changes, as with a rotated key.
+          livenessProbe:
+            exec:
+              command: [/bin/sh, -c, "[ ! -e /var/lib/gas/mcp-servers.json ] || cmp -s /etc/gas-trust/mcp-servers.json /var/lib/gas/mcp-servers.json"]
+            periodSeconds: 30
+            failureThreshold: 1
+          workingDir: /var/lib/gas
+          env:
+            {{- $gateway := dict
+              "GAS_LAYOUT" "system"
+              "AXIS_USER" "gas-console"
+              "GATEWAY_SESSION_DOOR" "/run/gas/session/door.sock"
+              "GATEWAY_SESSION_DOOR_GID" "64026"
+              "GAS_PEERCRED_BIN" "/opt/gas/bin/gas-peercred"
+              "GATEWAY_DESK_USERS_FILE" "/etc/gas/console-users"
+              "AUDIT_DB" "/var/lib/gas/audit.db"
+              "GAS_BROKER_SOCKET" "/run/gas/broker/gateway.sock"
+              "GATEWAY_BIND" "127.0.0.1"
+              "GATEWAY_PORT" "13400"
+              "GATEWAY_MCP_TOKEN_FILE" "/etc/gas/mcp-token"
+              "SANDBOX_SOCKET" "/run/gas/sandbox/helper.sock"
+              "SANDBOX_TREE_BIN" "/opt/gas/bin/sandbox-helper"
+              "SANDBOX_PROFILE" "high_assurance"
+              "HARNESS_IN_VM" "1"
+              "GATEWAY_CHANNEL" "1"
+              "AXIS_CHANNEL_DIR" "/run/gas/channel/private"
+              "AXIS_CHANNEL_HTTP_SOCK" "/run/gas/channel/http.sock"
+              "GATEWAY_CHANNEL_GID" "64025"
+              "AXIS_CHANNEL_BIN" "/opt/gas/bin/axis-channel"
+              "AXIS_CHANNEL_PRELOAD" "/opt/gas/bin/libaxis_channel.so"
+              "HARNESS_TTY" "1"
+              "GAS_UNGOVERNED_TOOLS" "refuse"
+              "GAS_SESSION_ENDS_WITH_HARNESS" "on"
+              "DEFENSECLAW_URL" "http://127.0.0.1:18970"
+              "DEFENSECLAW_TOKEN_FILE" "/etc/gas/defenseclaw-token"
+              "LEMON_UPSTREAM" "http://127.0.0.1:13305"
+              "LEMON_TRANSLATE_LOCAL" "0"
+              "LEMON_MODEL" $agent.model
+              "LEMON_ROUTER" "off"
+              "GAS_SELECTOR" "llm"
+              "AXIS_SELECTOR_URL" "http://127.0.0.1:13305"
+              "AXIS_SELECTOR_UID" "65532"
+              "AXIS_SELECTOR_MODEL" $agent.model
+              "GAS_MCP_SERVERS" "/var/lib/gas/mcp-servers.json"
+              "GAS_INGRESS" (ternary "off" "on" (eq $gas.taintScreening "off"))
+              "DEFENSECLAW_CONSULT" (ternary "off" "enforce" (eq $gas.taintScreening "off"))
+              "AXIS_SESSION" $name
+              "WORKDIR" "/tmp"
+              "PATH" "/opt/gas/bin:/usr/bin:/bin" }}
+            {{- if $production }}
+            {{- $_ := merge $gateway (dict "GAS_PROFILE" "production" "GAS_AUTHORITY_MANIFEST" "/etc/gas/authority/manifest.json" "GAS_AUTHORITY_ANCHORS" "/etc/gas/authority/anchors.json") }}
+            {{- end }}
+            {{- range $k, $v := merge (dict) $gateway $gas.extraEnv }}
+            - {name: {{ $k }}, value: {{ $v | toString | quote }}}
+            {{- end }}
+          securityContext:
+            runAsUser: 64013
+            runAsGroup: 64013
+            {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
+          {{- with $gas.resources.gateway }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            {{- range list "broker" "sandbox" "session" "channel" }}
+            - {name: run, mountPath: /run/gas/{{ . }}, subPath: {{ . }}}
+            {{- end }}
+            - {name: state, mountPath: /var/lib/gas, subPath: gateway}
+            - {name: tmp, mountPath: /tmp}
+            - {name: trust, mountPath: /etc/gas-trust, readOnly: true}
+            - {name: config, mountPath: /etc/gas/console-users, subPath: console-users, readOnly: true}
+            # The tokens, as copies only GAS's gateway's account reads, as GAS checks.
+            - {name: state, mountPath: /etc/gas/mcp-token, subPath: secrets/mcp-token}
+            - {name: state, mountPath: /etc/gas/defenseclaw-token, subPath: secrets/defenseclaw-token}
+            {{- if $production }}
+            - {name: authority, mountPath: /etc/gas/authority, readOnly: true}
+            {{- end }}
+        # Where a person attaches to Claude Code in the microVM: kubectl exec into it, then gas claude.
+        - name: console
+          image: {{ $gas.image }}
+          command: ["/bin/sh", "-c", "exec sleep infinity"]
+          env:
+            - {name: PATH, value: "/opt/gas/bin:/usr/bin:/bin"}
+          securityContext:
+            runAsUser: 64014
+            runAsGroup: 64014
+            {{- include "l8s.containerSecurityContext" $ | nindent 12 }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - {name: run, mountPath: /run/gas/session, subPath: session}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap:
+            name: {{ $name }}
+        - name: tokens
+          secret:
+            secretName: {{ $tokens }}
+        {{- if $pool }}
+        # The key keyfetch writes and Envoy reads, which no other container mounts.
+        - {name: key, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+        # The pod's labels, which a claim's additionalPodMetadata adds to as it takes the pod.
+        - name: podinfo
+          downwardAPI:
+            items:
+              - {path: labels, fieldRef: {fieldPath: metadata.labels}}
+        - name: sandbox-key-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: l8s-sandbox-key
+                  expirationSeconds: 3600
+                  path: token
+        {{- else }}
+        - name: key
+          secret:
+            secretName: {{ $agent.keySecret }}
+            items:
+              - {key: key, path: key}
+        {{- end }}
+        - name: gateway-ca
+          secret:
+            secretName: {{ include "l8s.tlsSecret" $ }}
+            items:
+              - {key: ca.crt, path: ca.crt}
+        {{- if $production }}
+        - name: witness
+          secret:
+            secretName: {{ $gas.witness.publicKeySecret }}
+        - name: authority
+          secret:
+            secretName: {{ $gas.authoritySecret }}
+            items:
+              - {key: manifest.json, path: manifest.json}
+              - {key: anchors.json, path: anchors.json}
+        {{- end }}
+        {{- if $gas.signer.enabled }}
+        # Only the host key's public key, which GAS checks each signature against; the host's signer holds its auth.
+        - name: ledger-key
+          secret:
+            secretName: {{ printf "%s-gas-ledger-key-%s" $.Release.Name (ternary $gas.governance.host $agent.host $perAgent) }}
+            items:
+              - {key: public.pem, path: public.pem}
+        - name: signer-token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: gas-signer
+                  expirationSeconds: 3600
+                  path: token
+        {{- end }}
+        {{- if $pool }}
+        - {name: ledger, emptyDir: {}}
+        {{- end }}
+        - {name: run, emptyDir: {medium: Memory, sizeLimit: 16Mi}}
+        # GAS's MCP servers, as keyfetch writes them for the key the sidecar holds.
+        - {name: trust, emptyDir: {medium: Memory, sizeLimit: 1Mi}}
+        - {name: state, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}
+        {{- if $perAgent }}
+        - name: tunnel
+          secret:
+            secretName: {{ $name }}-tunnel-governance
+            defaultMode: 0444
+        {{- else }}
+        # The microVMs' disks and the snapshot template, which holds a copy of the VM's memory.
+        - name: sandbox
+          emptyDir:
+            sizeLimit: {{ printf "%dMi" (add (mul 2 (int $agent.memoryMiB)) 4096) }}
+        {{- end }}
+{{- if $pool }}
+---
+# Warm pods, each started ahead with its microVM template built, so a claim waits only for its key and GAS's gateway.
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxWarmPool
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+spec:
+  {{- /* Unset, the pool's size is an autoscaler's: SandboxWarmPool has the scale subresource. */}}
+  {{- if hasKey $agent "warm" }}
+  replicas: {{ $agent.warm }}
+  {{- end }}
+  sandboxTemplateRef:
+    name: {{ $name }}
+  updateStrategy:
+    type: Recreate
+{{- end }}
+---
+# A session pod reaches the gateway, its host's signer, its witness, and DNS, and, under perAgent, its sandbox pod's
+# tunnel; only that sandbox pod reaches it, at its tunnels.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+    {{- include "l8s.chartLabels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- toYaml $labels | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  {{- $sandboxLabels := merge (dict "app.kubernetes.io/component" "gas-sandbox") (omit $labels "app.kubernetes.io/component") }}
+  {{- if $perAgent }}
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $sandboxLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 13602}
+        - {protocol: TCP, port: 13603}
+  {{- end }}
+  egress:
+    {{- if $perAgent }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- toYaml $sandboxLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 13601}
+    {{- end }}
+    {{- with $gas.witness.to }}
+    {{- $witness := urlParse $gas.witness.url }}
+    - to:
+        {{- toYaml . | nindent 8 }}
+      ports:
+        - {protocol: TCP, port: {{ regexFind "[0-9]+$" (regexFind ":[0-9]+$" $witness.host) | default (ternary 80 443 (eq $witness.scheme "http")) }}}
+    {{- end }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "l8s.selectorLabels" (list $ "gateway") | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: https}
+    {{- if $gas.signer.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: l8s
+              app.kubernetes.io/instance: {{ $.Release.Name }}
+              app.kubernetes.io/component: gas-signer
+      ports:
+        - {protocol: TCP, port: 13500}
+    {{- end }}
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+{{- end }}
+{{- end }}

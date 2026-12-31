@@ -1,0 +1,73 @@
+{{- if and .Values.gas.enabled (or .Values.gas.signer.enabled .Values.gas.pools) }}
+# GAS's session pods' own ServiceAccount, whose projected tokens, for the gas-signer and l8s-sandbox-key audiences,
+# are what the signer and the gateway's /sandbox/key admit.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-gas-session
+  labels:
+    app.kubernetes.io/name: l8s
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: gas
+    {{- include "l8s.chartLabels" . | nindent 4 }}
+automountServiceAccountToken: false
+{{- end }}
+{{- if and .Values.gas.enabled .Values.gas.pools }}
+{{- if not .Values.clusterResources }}
+{{- fail "gas.pools has the gateway check each warm pod's token with a TokenReview, which needs a ClusterRoleBinding: install with clusterResources=true" }}
+{{- end }}
+---
+# What the gateway's /sandbox/key needs beyond control's own rights: it reads a warm pod and the claims that may hold
+# it, and issues the pod's key as a Session, which the sessions policy admits from the gateway only for such a pod.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ .Release.Name }}-gateway-sandbox-keys
+  labels:
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+  - apiGroups: ["extensions.agents.x-k8s.io"]
+    resources: ["sandboxclaims"]
+    verbs: ["get", "list"]
+  - apiGroups: ["l8s.lemonade-server.ai"]
+    resources: ["sessions"]
+    verbs: ["create"]
+  # The claim's User, which issuing reads as l8s key create does.
+  - apiGroups: ["l8s.lemonade-server.ai"]
+    resources: ["users"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ .Release.Name }}-gateway-sandbox-keys
+  labels:
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ .Release.Name }}-gateway-sandbox-keys
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-gateway
+    namespace: {{ .Release.Namespace }}
+---
+# TokenReviews of the warm pods' tokens, and nothing else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Namespace }}-{{ .Release.Name }}-gateway-token-review
+  labels:
+    {{- include "l8s.labels" (list . "gateway") | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:auth-delegator
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Release.Name }}-gateway
+    namespace: {{ .Release.Namespace }}
+{{- end }}

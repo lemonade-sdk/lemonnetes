@@ -65,7 +65,7 @@ case "$flavor" in
     chmod +x "$bin/kind"
     bash "$(dirname "$0")/docker-network.sh" l8s-kind
     KIND_EXPERIMENTAL_DOCKER_NETWORK=l8s-kind kind create cluster --name l8s --wait 5m --retain \
-      --image "$(pin kindest/node:)"
+      --image "$(pin kindest/node:)" ${KIND_CONFIG:+--config "$KIND_CONFIG"}
     ;;
   k0s)
     # local-path keeps volumes in /opt/local-path-provisioner, which a user namespace can't ID-map on the container's overlay.

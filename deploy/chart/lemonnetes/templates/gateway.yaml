@@ -108,6 +108,11 @@ spec:
         - name: gateway
           image: {{ required "set gateway.image: a released chart pins it, and a chart from the repository runs an image built from crates/Dockerfile" .Values.gateway.image }}
           env:
+            {{- if and .Values.gas.enabled .Values.gas.pools }}
+            # The warm GAS pods' account, whose tokens /sandbox/key trades for their claims' keys.
+            - name: L8S_SANDBOX_KEY_ACCOUNT
+              value: system:serviceaccount:{{ .Release.Namespace }}:{{ .Release.Name }}-gas-session
+            {{- end }}
             - name: L8S_MAX_SESSION_DAYS
               value: {{ .Values.sessions.maxLifetimeDays | quote }}
             - name: L8S_IDLE_TIMEOUT_SECONDS
