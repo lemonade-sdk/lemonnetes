@@ -434,14 +434,17 @@ impl Gateway {
             let Some(asked_in_time) = asked_or_left else {
                 return;
             };
-            // Past the headers timeout its client gets the timeout, but a replica can't cancel an
-            // answer it isn't streaming, so the slot stays taken until it answers or its connection
-            // closes, as when its liveness probe restarts it.
+            // Past the headers timeout its client gets the timeout. A stream ends here, as closing its
+            // connection cancels it; a replica can't cancel an answer it isn't streaming, so that slot
+            // stays taken until it answers or its connection closes, as when its liveness probe restarts it.
             let response = if let Ok(response) = asked_in_time {
                 response
             } else {
                 if let Some(told) = told.take() {
                     drop(told.send(Err(None)));
+                }
+                if streams {
+                    return;
                 }
                 asked.await
             };

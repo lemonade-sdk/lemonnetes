@@ -1087,6 +1087,27 @@ async fn a_replica_past_the_headers_timeout_keeps_its_slot_until_it_answers() {
 }
 
 #[tokio::test]
+async fn a_replica_s_stream_past_the_headers_timeout_is_cancelled_and_its_slot_given_back() {
+    let (mut world, engine) = World::alice();
+    as_replica(&mut world, &engine, 1, &[PATH]);
+    let gateway = world.gateway(Config {
+        headers_timeout: Duration::from_millis(200),
+        ..config()
+    });
+    let first = tokio::spawn(gateway.clone().handle(post(PATH, KEY, STREAMED)));
+    let mut late = engine.take().await;
+    assert_eq!(first.await.unwrap().unwrap().status(), StatusCode::GATEWAY_TIMEOUT);
+    // A replica cancels a stream whose connection closes, so the gateway closes it and the next request runs.
+    let mut rest = Vec::new();
+    tokio::time::timeout(Duration::from_secs(5), late.socket.read_to_end(&mut rest))
+        .await
+        .expect("the gateway closes the replica's connection")
+        .unwrap();
+    let second = tokio::spawn(gateway.clone().handle(post(PATH, KEY, CHAT)));
+    ok(second, engine.take().await).await;
+}
+
+#[tokio::test]
 async fn a_replica_that_goes_before_answering_gives_its_slot_back() {
     let (mut world, engine) = World::alice();
     as_replica(&mut world, &engine, 1, &[PATH]);
