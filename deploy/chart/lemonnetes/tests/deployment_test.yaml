@@ -159,6 +159,26 @@ tests:
           value:
             example.com/npu: 1
 
+  - it: requests a device devices gives again at its count, where resources' requests had it at 0, as --npu leaves the GPU
+    template: deployment.yaml
+    set:
+      devices:
+        amd.com/gpu: 1
+        devic.es/npu: 0
+      resources:
+        requests: {amd.com/gpu: 0, cpu: 500m}
+        limits: {amd.com/gpu: 0}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits["amd.com/gpu"]
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests["amd.com/gpu"]
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.cpu
+          value: 500m
+
   - it: runs on the CPU when every device's count is 0, with no groups needed
     template: deployment.yaml
     set:
@@ -487,6 +507,57 @@ tests:
           path: metadata.name
           value: lemonade-defaults
         template: configmap.yaml
+
+  - it: starts a Lemonade given only the NPU without checking amdgpu's isolation, since its engines can't reach a GPU
+    set:
+      node: node-a
+      backend: cpu
+      devices: {amd.com/gpu: 0, devic.es/npu: 1}
+      models: [Qwen3-0.6B-GGUF]
+      engines:
+        - {name: public, model: Qwen3-0.6B-GGUF, tags: [], ctxSize: 4096}
+        - {name: finance, model: Qwen3-0.6B-GGUF, tags: [finance], ctxSize: 4096}
+      gateway.enabled: true
+    asserts:
+      - notMatchRegex:
+          path: spec.template.spec.containers[0].command[2]
+          pattern: enforce_isolation
+        template: deployment.yaml
+      - equal:
+          path: metadata.name
+          value: lemonade-defaults
+        template: configmap.yaml
+
+  - it: refuses an flm engine on a Lemonade whose only device is a GPU, which FastFlowLM can't run on
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: {amd.com/gpu: 1}
+      deviceGroups: [992]
+      models:
+        - {name: qwen3-0.6b-FLM, recipe: flm, weightsMiB: 1000, kvCacheKiBPerToken: 112, computeMiB: 100, checkpoints: {main: {checkpoint: "qwen3:0.6b"}}}
+      engines:
+        - {name: npu, model: qwen3-0.6b-FLM, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "model qwen3-0.6b-FLM is an flm model, which runs only on the NPU, and Lemonade has no NPU"
+
+  - it: serves an flm engine on an NPU that resources' limits give, with no devices
+    template: deployment.yaml
+    set:
+      node: node-a
+      backend: cpu
+      devices: null
+      resources:
+        limits: {devic.es/npu: 1}
+      models:
+        - {name: qwen3-0.6b-FLM, recipe: flm, weightsMiB: 1000, kvCacheKiBPerToken: 112, computeMiB: 100, checkpoints: {main: {checkpoint: "qwen3:0.6b"}}}
+      engines:
+        - {name: npu, model: qwen3-0.6b-FLM, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+    asserts:
+      - notFailedTemplate: {}
 
   - it: starts a Lemonade whose resources' limits give it 0 of a device without checking amdgpu's isolation
     set:
@@ -1074,6 +1145,27 @@ tests:
       - equal:
           path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
           value: "1536"
+        template: configmap.yaml
+
+  - it: counts an NPU engine, whose model FastFlowLM maps into host memory, in the memory request beside a GPU
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: {amd.com/gpu: 1, devic.es/npu: 1}
+      deviceGroups: [992]
+      models:
+        - *qwen
+        - &flm {name: qwen3-0.6b-FLM, recipe: flm, weightsMiB: 1000, kvCacheKiBPerToken: 112, computeMiB: 100, checkpoints: {main: {checkpoint: "qwen3:0.6b"}}}
+      engines:
+        - {name: gpu, model: Qwen3-0.6B, tags: [], ctxSize: 4096}
+        - {name: npu, model: qwen3-0.6b-FLM, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+    asserts:
+      # 512, engineMemoryMiB 1,024 for the GPU's engine, and for the NPU's, its files 1,000 once, then its weights 1,000,
+      # KV 112 KiB × 4,096 × 4 = 1,792, and computeMiB 100.
+      - equal:
+          path: metadata.annotations["l8s.lemonade-server.ai/memory-mib"]
+          value: "5428"
         template: configmap.yaml
 
   - it: on the CPU, reads the model's own -ub however Lemonade reads it, quoted or after two spaces

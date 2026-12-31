@@ -16,6 +16,12 @@ stopped, only for builds that Lemonade picks by the devices it sees. */}}
 {{- $devices := ternary (include "l8s.devices" . | fromJson) (dict) (and (not .Values.hostKinds) $builds.changed) }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $devices }}
 {{- $requests := deepCopy ((.Values.resources).requests | default dict) }}
+{{- /* A device's request is its limit, as Kubernetes requires, where resources' requests name it too. */}}
+{{- range $name, $count := $devices }}
+{{- if hasKey $requests $name }}
+{{- $_ := set $requests $name $count }}
+{{- end }}
+{{- end }}
 {{- /* Measured peaks: a core, and about 330 MiB the kernel can't reclaim. No limit, as the page cache it fills is
 reclaimable; a limit set alone is its request, and a larger default request would be refused. */}}
 {{- range $resource, $quantity := dict "cpu" "250m" "memory" "512Mi" }}

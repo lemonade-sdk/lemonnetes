@@ -4,6 +4,19 @@
 {{- end }}
 {{- range $i, $lemonade := include "l8s.lemonades" . | fromJsonArray }}
 {{- with $ }}
+{{- if not $lemonade.npu }}
+{{- range $model := include "l8s.models" . | fromJsonArray }}
+{{- /* On one host, an flm model's download and import need the NPU too, not only its engines. */}}
+{{- if and (eq $model.recipe "flm") (not $.Values.hostKinds) }}
+{{- fail (printf "model %s is an flm model, which runs only on the NPU, and Lemonade has no NPU: give it the NPU, as l8s install --npu does, or remove the model and its engines" $model.name) }}
+{{- end }}
+{{- range $engine := $lemonade.engines }}
+{{- if and (eq $model.recipe "flm") (eq $engine.model $model.name) }}
+{{- fail (printf "engine %s serves %s, an flm model, which runs only on the NPU, and its Lemonade has no NPU: give it the NPU, as l8s install --npu does, or remove the engine" $engine.name $model.name) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- /* The gateway loads every engine at once, so on a device, their sizes together must fit the host's GPU memory. */}}
 {{- if and $lemonade.gpuMemoryMiB $lemonade.devices (ne $lemonade.backend "cpu") }}
 {{- $models := dict }}
@@ -14,8 +27,9 @@
 {{- $sizes := list }}
 {{- range $engine := $lemonade.engines }}
 {{- with get $models $engine.model }}
-{{- /* Kokoro, and a recipe whose model sets its CPU build, run on the CPU, so they count below in host memory. */}}
-{{- if not (or (eq .recipe "kokoro") (eq (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString) "cpu")) }}
+{{- /* Kokoro, and a recipe whose model sets its CPU build, run on the CPU, and FastFlowLM maps its model into host memory
+for the NPU, so they count below in host memory. */}}
+{{- if not (or (eq .recipe "kokoro") (eq .recipe "flm") (eq (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString) "cpu")) }}
 {{- $size := add (required (printf "model %s needs weightsMiB, its files' size: the check against gpuMemoryMiB counts engine %s's weights. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .weightsMiB) $.Values.engineOverheadMiB }}
 {{- if $engine.ctxSize }}
 {{- $size = add $size (div (add (mul (required (printf "model %s needs kvCacheKiBPerToken: the check against gpuMemoryMiB counts engine %s's KV cache. Name a catalog model, or see the models playbook's Size engines section" .name $engine.name) .kvCacheKiBPerToken) $engine.ctxSize $.Values.engineParallel) 1023) 1024) (mul (.kvCacheMiBPerSlot | default 0) $.Values.engineParallel) }}
@@ -31,6 +45,12 @@
 {{- end }}
 {{- $limits := mergeOverwrite (deepCopy ((.Values.resources).limits | default dict)) $lemonade.devices }}
 {{- $requests := deepCopy ((.Values.resources).requests | default dict) }}
+{{- /* A device's request is its limit, as Kubernetes requires, where resources' requests name it too. */}}
+{{- range $name, $count := $lemonade.devices }}
+{{- if hasKey $requests $name }}
+{{- $_ := set $requests $name $count }}
+{{- end }}
+{{- end }}
 {{- /* On one host, the builds the download Job installed for this revision's values, by their key. */}}
 {{- $builds := ternary (include "l8s.builds" . | fromJson) dict (and (not $lemonade.host) (not (empty .Values.models))) }}
 {{- /* With the gateway, a memory request keeps Lemonade from being the first pod a node short of

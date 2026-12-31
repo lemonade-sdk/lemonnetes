@@ -149,8 +149,17 @@ jobs:
           helm template lemonade deploy/chart/lemonnetes -f "$every" | diff "$RUNNER_TEMP/every.yaml" -
           # The PodMonitor's schema comes from the CRDs catalog, and Lemonnetes's own kinds' from its CRDs. agent-sandbox's
           # have none there; the API server validates them in the end-to-end jobs.
+          # The NPU's device plugin, as l8s install --npu installs it: its chart at the CLI's pin, with its values.
+          cli=$(tr -d '\r\n' < crates/cli/src/cmd/install.rs)
+          npu=$(grep -o 'const NPU_PLUGIN_VERSION: &str = "[^"]*' <<< "$cli" | cut -d'"' -f2)
+          bash .github/scripts/fetch.sh \
+            "https://github.com/squat/generic-device-plugin/releases/download/generic-device-plugin-$npu/generic-device-plugin-$npu.tgz" \
+            "$(grep -o 'const NPU_PLUGIN_CHART_SHA256: &str = *"[^"]*' <<< "$cli" | cut -d'"' -f2)" "$RUNNER_TEMP/npu-device-plugin.tgz"
+          helm template npu-device-plugin "$RUNNER_TEMP/npu-device-plugin.tgz" -f crates/cli/src/host/npu-device-plugin.yaml --namespace kube-system \
+            > "$RUNNER_TEMP/npu-device-plugin.yaml"
           for kubernetes in 1.36.0 "${k3s#v}"; do
             bash .github/scripts/kubeconform.sh "$kubernetes" SandboxTemplate,SandboxWarmPool < "$RUNNER_TEMP/chart.yaml"
+            bash .github/scripts/kubeconform.sh "$kubernetes" < "$RUNNER_TEMP/npu-device-plugin.yaml"
           done
           # A namespace admin creates each Role the chart makes, which RBAC allows only for rights the admin aggregation holds.
           missing=$(comm -13 <(yq -N 'select(.metadata.labels["rbac.authorization.k8s.io/aggregate-to-admin"] == "true") | .rules[].resources[]' "$RUNNER_TEMP/chart.yaml" | sort -u) \

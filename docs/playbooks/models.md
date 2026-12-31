@@ -89,7 +89,7 @@ Lemonade downloads a repository as its `main` branch stands, and can't fetch an 
 
 - **With `backend: cpu`,** the chart runs `whispercpp` and `sd-cpp` on the CPU too, where Lemonade would pick their Vulkan build.
 - **`vllm`** runs Lemonade's own `image` ([why](../design.md#lemonades-image)). Its `files` name every file in its snapshot. A vLLM engine needs a GPU.
-- **`flm`** models have no `files`, since FastFlowLM keeps its own downloads: approving one approves a name. It needs the NPU in [`devices`](lemonade-on-kubernetes.md#change-a-setting), and is untested.
+- **`flm`** models have no `files`, since FastFlowLM keeps its own downloads: approving one approves a name. It needs the NPU ([Use the NPU](#use-the-npu)).
 - **Engine slot and cache settings** apply only to `llamacpp` and `llamacpp-hrx`.
 
 ### What an install or upgrade does
@@ -180,6 +180,18 @@ A request turns thinking on with `{"chat_template_kwargs": {"enable_thinking": t
 - **Thinking counts in `max_tokens`:** at 1,024 tokens, 16 of 30 Qwen3.6-35B-A3B answers ran out while thinking ([findings](../findings.md#on-an-r9700-qwen36-35b-a3b-answered-as-accurately-with-thinking-off-as-on-in-three-tasks-with-5-to-29-times-fewer-output-tokens)).
 - **A catalog model's sampling** comes from its card, which [catalog-inputs.json](../../.github/scripts/catalog-inputs.json) links.
 
+## Use the NPU
+
+Lemonade serves `flm` models from an AMD XDNA 2 NPU, such as a Strix Halo's, through FastFlowLM. `l8s install --npu` installs [squat's device plugin](https://github.com/squat/generic-device-plugin), which offers the NPU as `devic.es/npu`, gives it to Lemonade in place of the GPU, and runs the other models on the CPU. It runs on Linux with systemd, where l8s installs K3s; elsewhere, and on Windows, `l8s install` refuses `--npu`. It hasn't run on lab hardware yet.
+
+1. **Driver and firmware:** install them as Lemonade's [Linux NPU guide](https://lemonade-server.ai/flm_npu_linux.html) says, until `cat /sys/bus/pci/drivers/amdxdna/*/fw_version` shows 1.1.0.0 or later. Skip the guide's FastFlowLM and memlock steps: the install's download Job fetches FastFlowLM into the models' volume, as it does every engine's build, at the version the Lemonade release pins, and `--npu` lets K3s's pods lock 1 GiB of memory, where K3s's default, 8 MiB, is too little for FastFlowLM. Lemonade 2026.52.0 pins FastFlowLM 1.0.16, whose threads keep several CPU cores busy while the NPU answers ([FastFlowLM#1732](https://github.com/ROCm/FastFlowLM/issues/1732)); 1.0.18 uses fewer and arrives with a Lemonade update.
+2. **A model:** declare an `flm` model in a values file, as [Declare models](#declare-models) shows, with its sizes. FastFlowLM maps the model into the pod's memory, so its engines count in [Lemonade's host memory](#lemonades-host-memory), not the GPU's. Don't set a memory limit below that: the model would fail at its first request.
+3. **Install:** `l8s install --npu --values npu.yaml`. Over an install that's there, run `l8s install --npu`, then `l8s install --values npu.yaml`.
+
+**To switch back,** first, with the NPU still Lemonade's, remove the `flm` models and their engines, which run only on the NPU, with `l8s install --values` and a file whose `models` and `engines` leave them out; the chart refuses them on a Lemonade with no NPU, so a later install would too. Then `l8s install --cpu` runs every model on the CPU and sets K3s's limit back. For the GPU, run `l8s install --values gpu.yaml`, with a file that sets `backend: auto` and `devices: {amd.com/gpu: 1, devic.es/npu: 0}`, since an install on the GPU keeps the release's devices.
+
+**On a cluster l8s didn't install,** install the plugin's chart 0.2.1 with [its values](../../crates/cli/src/host/npu-device-plugin.yaml) in `kube-system`, raise the locked memory the container runtime gives pods, and set the chart's `devices` and `backend` as `--npu` does, and `deviceGroups` to the host's render group, `getent group render | cut -d: -f3`, which `--npu` finds itself.
+
 ## Size engines
 
 Each engine is a full copy of its model, with KV cache for `engineParallel` requests at once, each of `ctxSize` tokens. `engineParallel` is 4 by default, and 2 where `l8s install` runs engines on the CPU, unless a `--values` file sets it. A lower one fits more engines, with more requests waiting at the gateway. `l8s models show` gives a model's `ctxSize`, its KV cache per token, and an engine's memory on the CPU and a GPU. `ctxSize` sets a `llamacpp`, `llamacpp-hrx`, `vllm`, or `flm` engine's context. Without one, an engine gets its model's `ctxSize` from the catalog on a device, or else 16,384, and 4,096 on the CPU. Agents need at least 16,384 ([findings](../findings.md#on-a-strix-halos-gpu-qwen36-35b-a3b-and-gpt-oss-120b-each-passed-15-of-15-claude-code-tasks-and-recalled-a-planted-code-after-compaction)).
@@ -217,7 +229,7 @@ Without `gpuMemoryMiB`, as on the CPU, on Windows, after `l8s install --no-k3s`,
 
 With the gateway, Lemonade's pod requests 512 MiB of host memory, plus its engines'. Control resizes the request in place as engines come and go, without a restart. An engine that doesn't fit waits to register. Past the Node's allocatable memory, the chart stops the install or upgrade where Helm can read the Node; otherwise, `l8s status` shows the engines Lemonade hasn't loaded unready, with the reason `ResizeRefused` and Kubernetes' words.
 
-- **On a device,** each engine adds `engineMemoryMiB`, 1,024 by default and not measured, for its process.
+- **On a device,** each engine adds `engineMemoryMiB`, 1,024 by default and not measured, for its process. An `flm` engine counts as on the CPU, since FastFlowLM maps its model into host memory.
 - **On the CPU,** each model adds its `weightsMiB` once, for its files' page cache, and each engine adds ([findings](../findings.md#on-the-cpu-each-engine-holds-its-own-copy-of-its-weights-its-kv-cache-and-a-compute-buffer-its-batch-sizes-beside-one-page-cached-copy-of-the-files)):
   - its model's `weightsMiB` again, for the engine's own copy;
   - its KV cache, counted as on a GPU;

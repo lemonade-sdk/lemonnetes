@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::cluster::fits::{Fits, may_run_on};
 use crate::cluster::helm::{HELM_VERSION, check_release, fetch_helm, helm_output, pinned};
-use crate::cmd::install::{CPU_ENGINE_PARALLEL, DEVICE_PLUGIN_RELEASE, Removals, device_plugin_runs};
+use crate::cmd::install::{CPU_ENGINE_PARALLEL, DevicePluginKind, Removals};
 use crate::cmd::node::Admission;
 use crate::cmd::status::{self, condition};
 use crate::cmd::uninstall::{
@@ -322,6 +322,67 @@ pub fn checked_read(path: &Path, sha256: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// The release's own values, as helm get values gives them, or none before its first install.
+fn release_values(settings: &Settings) -> Result<Option<Value>, String> {
+    let release = &settings.release;
+    match helm_output(settings, &["get", "values", release, "-o", "json"]) {
+        Ok(values) => serde_json::from_str(&values).map_err(|e| format!("helm get values {release}: {e}")),
+        Err(e) if e.contains("release: not found") => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
+/// The values that give Lemonade `devices` `wanted`, with each other device of `release`, the
+/// release's own values, at 0, in its devices, and each device in its resources' limits and
+/// requests at its count in `wanted`, else 0, since Helm merges a map it's given over the
+/// release's and Kubernetes holds a device's request equal to its limit.
+/// The values that may give Lemonade devices: the release's, then each of the values files `files`.
+fn device_givers(settings: &Settings, files: &[PathBuf]) -> Result<Vec<Value>, String> {
+    let mut given: Vec<Value> = release_values(settings)?.into_iter().collect();
+    for file in files {
+        let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        given.push(serde_saphyr::from_str(&text).map_err(|e| format!("{}: {e}", file.display()))?);
+    }
+    Ok(given)
+}
+
+fn device_values(wanted: &Value, given_by: &[Value]) -> Value {
+    let given = |path: &str| {
+        given_by
+            .iter()
+            .filter_map(|values| values.pointer(path))
+            .filter_map(Value::as_object)
+            .flat_map(serde_json::Map::keys)
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let mut devices = wanted.as_object().cloned().unwrap_or_default();
+    for name in given("/devices") {
+        devices.entry(name).or_insert(json!(0));
+    }
+    let mut resources = serde_json::Map::new();
+    for kind in ["limits", "requests"] {
+        let counted: serde_json::Map<String, Value> = given(&format!("/resources/{kind}"))
+            .into_iter()
+            .filter(|name| {
+                !["cpu", "memory", "ephemeral-storage"].contains(&name.as_str()) && !name.starts_with("hugepages-")
+            })
+            .map(|name| {
+                let count = wanted.get(&name).cloned().unwrap_or(json!(0));
+                (name, count)
+            })
+            .collect();
+        if !counted.is_empty() {
+            resources.insert(kind.to_owned(), Value::Object(counted));
+        }
+    }
+    if resources.is_empty() {
+        json!({"devices": devices})
+    } else {
+        json!({"devices": devices, "resources": resources})
+    }
+}
+
 /// Writes `bytes` to `path` in a new file only you may read, which takes its place only once
 /// it's whole.
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -510,27 +571,35 @@ pub enum Kube {
     ServiceLb,
 }
 
-/// AMD's GPU device plugin's chart, fetched to `archive`, checked against `sha256`, and installed.
+/// A device plugin's chart, fetched to `archive`, checked against `sha256`, and installed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DevicePlugin {
+    pub kind: DevicePluginKind,
     pub fetch: Run,
     pub archive: PathBuf,
     pub sha256: &'static str,
     pub install: Run,
 }
 
+impl fmt::Display for DevicePlugin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "unless a device plugin already offers {}: {}, then sha256 {} == {}, then {}",
+            self.kind.resource(),
+            self.fetch,
+            self.archive.display(),
+            self.sha256,
+            self.install
+        )
+    }
+}
+
 impl fmt::Display for Kube {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Kube::WaitNode => write!(f, "wait for a Node to be Ready, for at most {}", spoken(NODE_TIMEOUT)),
-            Kube::DevicePlugin(plugin) => write!(
-                f,
-                "unless a DaemonSet already runs ROCm's device plugin or a Node offers amd.com/gpu: {}, then sha256 {} == {}, then {}",
-                plugin.fetch,
-                plugin.archive.display(),
-                plugin.sha256,
-                plugin.install
-            ),
+            Kube::DevicePlugin(plugin) => write!(f, "{plugin}"),
             Kube::ProxySecret { namespace, name, .. } => write!(
                 f,
                 "apply Secret {namespace}/{name}, holding the proxy's URL with its password, for the download and build Jobs"
@@ -672,11 +741,6 @@ pub enum Step {
     /// The `helm upgrade` of an existing release with values files, which the removal check reruns
     /// as a dry run.
     HelmUpgrade(Run),
-    /// Stops unless the file at `path`, which the next step reads, has SHA-256 `sha256`.
-    Check {
-        path: PathBuf,
-        sha256: &'static str,
-    },
     Write {
         path: PathBuf,
         file: Box<File>,
@@ -690,6 +754,14 @@ pub enum Step {
     /// Writes the values file at `path` that gives engines on the CPU `CPU_ENGINE_PARALLEL` slots,
     /// unless the release's own values set `engineParallel`, which Helm then keeps.
     CpuSlots(PathBuf),
+    /// Writes the values file at `path` that gives Lemonade `devices`, with each other device the
+    /// release's devices and resources give, or the values files `values` do, at 0, since Helm merges
+    /// a map over theirs.
+    Devices {
+        path: PathBuf,
+        devices: Value,
+        values: Vec<PathBuf>,
+    },
     Kube(Kube),
     /// Begins a stage of the plan, which the terminal shows as one line; the plan doesn't print
     /// it.
@@ -756,8 +828,7 @@ impl Step {
             Step::Kernel | Step::JoinFirewall | Step::GpuIsolationLeft => "sudo",
             Step::Run(_) => "you",
             Step::Helm(_) | Step::HelmUpgrade(_) | Step::Kube(Kube::DevicePlugin(_)) => "helm",
-            Step::Check { .. }
-            | Step::RancherDesktop
+            Step::RancherDesktop
             | Step::Removes(_)
             | Step::NoLemonadeHere(_)
             | Step::Fits(_)
@@ -768,7 +839,8 @@ impl Step {
             | Step::RegistryCa(_)
             | Step::Save { .. }
             | Step::Private { .. }
-            | Step::CpuSlots(_) => "write",
+            | Step::CpuSlots(_)
+            | Step::Devices { .. } => "write",
             Step::Kube(_) => "kube",
             Step::Stage(_) => "stage",
         }
@@ -783,7 +855,6 @@ impl fmt::Display for Step {
                 Some((limit, _)) => write!(f, "{run}, stopped after {}", spoken(limit)),
                 None => write!(f, "{run}"),
             },
-            Step::Check { path, sha256 } => write!(f, "sha256 {} == {sha256}", path.display()),
             Step::Save { path, input } => match input {
                 Input::Bytes { shown, .. } => write!(f, "{}: {shown}", path.display()),
                 Input::File(from) => write!(f, "{}: {}'s bytes", path.display(), from.display()),
@@ -798,6 +869,11 @@ impl fmt::Display for Step {
             Step::CpuSlots(path) => write!(
                 f,
                 "{}: {{\"engineParallel\":{CPU_ENGINE_PARALLEL}}}, unless the release's own values set engineParallel, which it keeps",
+                path.display()
+            ),
+            Step::Devices { path, devices, .. } => write!(
+                f,
+                "{}: devices {devices}, and 0 for each other device the release's devices and resources, or the values files', give",
                 path.display()
             ),
             Step::Kube(kube) => write!(f, "{kube}"),
@@ -967,22 +1043,19 @@ impl Plan {
                     waiting.done(&format!("{} returned", command.join(" ")));
                 }
                 Step::Run(run) | Step::Helm(run) | Step::HelmUpgrade(run) => run.run(None)?,
-                Step::Check { path, sha256 } => drop(checked_read(path, sha256)?),
                 Step::Write { path, file } => file.write(path)?,
                 Step::Save { path, input } => save(path, input)?,
                 Step::RegistryCa(dir) => crate::host::registry::make_ca(dir)?,
                 Step::Private { path, text, .. } => write_private(path, text.as_bytes())?,
+                Step::Devices { path, devices, values } => {
+                    let text = device_values(devices, &device_givers(settings, values)?);
+                    write_private(path, text.to_string().as_bytes())?;
+                }
                 Step::CpuSlots(path) => {
-                    let release = &settings.release;
-                    let set = match helm_output(settings, &["get", "values", release, "-o", "json"]) {
-                        Ok(values) => serde_json::from_str::<Value>(&values)
-                            .map_err(|e| format!("helm get values {release}: {e}"))?
-                            .get("engineParallel")
-                            .is_some(),
-                        Err(e) if e.contains("release: not found") => false,
-                        Err(e) => return Err(e),
-                    };
-                    let text = if set {
+                    let text = if release_values(settings)?
+                        .and_then(|values| values.get("engineParallel").cloned())
+                        .is_some()
+                    {
                         json!({})
                     } else {
                         json!({"engineParallel": CPU_ENGINE_PARALLEL})
@@ -1168,13 +1241,15 @@ async fn apply_namespace(client: Client, name: &str) -> Result<(), String> {
     }
 }
 
-/// Runs `install` unless the cluster already runs AMD's GPU device plugin; refuses to upgrade a
-/// release of its name that l8s didn't install.
+/// Runs `install` unless the cluster already runs the plugin; refuses to upgrade a release of its
+/// name that l8s didn't install.
 async fn device_plugin(client: Client, plugin: &DevicePlugin) -> Result<(), String> {
+    let kind = plugin.kind;
     // What l8s can't read could be a plugin running, so it stops rather than install a second.
     let unread = |what: &str, e: kube::Error| {
         format!(
-            "l8s can't tell whether AMD's GPU device plugin already runs, as listing {what} failed, so it installs none: {e}"
+            "l8s can't tell whether {} already runs, as listing {what} failed, so it installs none: {e}",
+            kind.named()
         )
     };
     let nodes = Api::<Node>::all(client.clone())
@@ -1189,13 +1264,14 @@ async fn device_plugin(client: Client, plugin: &DevicePlugin) -> Result<(), Stri
         .items;
     // Helm labels the Secret that records each revision with its upgrade's labels.
     let revisions = Api::<Secret>::namespaced(client, "kube-system")
-        .list(&ListParams::default().labels(&format!("owner=helm,name={DEVICE_PLUGIN_RELEASE}")))
+        .list(&ListParams::default().labels(&format!("owner=helm,name={}", kind.release())))
         .await
         .map(|list| list.items)
         .map_err(|e| unread("Helm's releases in kube-system", e));
-    if let Some(found) = device_plugin_runs(&nodes, &daemon_sets, revisions.as_deref())? {
+    if let Some(found) = kind.runs(&nodes, &daemon_sets, revisions.as_deref())? {
         crate::console::note(&format!(
-            "l8s: {found} already runs AMD's GPU device plugin, so l8s installs none of its own and leaves that one as it is"
+            "l8s: {found} already runs {}, so l8s installs none of its own and leaves that one as it is",
+            kind.named()
         ));
         return Ok(());
     }
@@ -2144,6 +2220,53 @@ mod tests {
     use crate::test_support::test_cluster;
 
     #[test]
+    fn devices_given_leave_out_every_other_device_a_values_file_brings_too() {
+        let wanted = json!({"amd.com/gpu": 0, "devic.es/npu": 0});
+        // l8s install --cpu --values gpu.yaml, on a release with no devices of its own.
+        let incoming = json!({
+            "devices": {"amd.com/gpu-pro-w7900": 1},
+            "resources": {"limits": {"amd.com/gpu": 1}, "requests": {"amd.com/gpu": 1, "cpu": "2"}}
+        });
+        assert_eq!(
+            device_values(&wanted, &[json!({}), incoming]),
+            json!({
+                "devices": {"amd.com/gpu": 0, "amd.com/gpu-pro-w7900": 0, "devic.es/npu": 0},
+                "resources": {"limits": {"amd.com/gpu": 0}, "requests": {"amd.com/gpu": 0}}
+            })
+        );
+    }
+
+    #[test]
+    fn devices_given_leave_out_every_other_device_the_release_has() {
+        let wanted = json!({"amd.com/gpu": 0, "devic.es/npu": 1});
+        let release = json!({
+            "devices": {"amd.com/gpu-pro-w7900": 1, "amd.com/gpu": 1},
+            "resources": {
+                "limits": {"amd.com/gpu": 1, "cpu": "8", "memory": "8Gi", "hugepages-2Mi": "1Gi"},
+                "requests": {"example.com/gpu": 1, "ephemeral-storage": "1Gi"}
+            }
+        });
+        assert_eq!(
+            device_values(&wanted, std::slice::from_ref(&release)),
+            json!({
+                "devices": {"amd.com/gpu": 0, "amd.com/gpu-pro-w7900": 0, "devic.es/npu": 1},
+                "resources": {"limits": {"amd.com/gpu": 0}, "requests": {"example.com/gpu": 0}}
+            })
+        );
+        // A device asked for takes its count in resources too, which Kubernetes holds equal to the limit devices set.
+        let npu_zeroed = json!({"resources": {"requests": {"devic.es/npu": 0}}});
+        assert_eq!(
+            device_values(&wanted, &[npu_zeroed]),
+            json!({"devices": wanted, "resources": {"requests": {"devic.es/npu": 1}}})
+        );
+        assert_eq!(device_values(&wanted, &[]), json!({"devices": wanted}));
+        assert_eq!(
+            device_values(&wanted, &[json!({"devices": null})]),
+            json!({"devices": wanted})
+        );
+    }
+
+    #[test]
     fn a_cluster_older_than_the_chart_s_kube_version_is_refused() {
         let version = |major: &str, minor: &str, git: &str| k8s_openapi::apimachinery::pkg::version::Info {
             major: major.to_owned(),
@@ -2924,41 +3047,6 @@ mod tests {
         cat.run(None).unwrap();
         assert_eq!(fs::read_to_string(&out).unwrap(), "echo k3s\n");
         assert_eq!(fs::metadata(&out).unwrap().permissions().mode() & 0o777, 0o600);
-        fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[tokio::test(flavor = "current_thread")]
-    async fn a_check_stops_the_plan_before_a_step_reads_a_file_with_another_sha256() {
-        let dir = scratch("check");
-        let chart = dir.join("amd-gpu.tgz");
-        fs::write(&chart, "echo k3s\n").unwrap();
-        let read = dir.join("read");
-        let settings = crate::test_support::settings(crate::config::Flags::default(), &dir, &dir);
-        let plan = |sha256| {
-            Plan(vec![
-                Step::Check {
-                    path: chart.clone(),
-                    sha256,
-                },
-                Step::Run(Run::new([
-                    "cp".to_owned(),
-                    chart.display().to_string(),
-                    read.display().to_string(),
-                ])),
-            ])
-        };
-        let refused = plan("0000000000000000000000000000000000000000000000000000000000000000")
-            .run(&settings)
-            .await
-            .unwrap_err();
-        assert!(refused.contains("not the pinned"), "{refused}");
-        assert!(!read.exists());
-        plan("a573c7e7cc74098d02593499cb6aa84f226f9382000f3a4fa5aa56b01f2bba97")
-            .run(&settings)
-            .await
-            .unwrap();
-        assert_eq!(fs::read_to_string(&read).unwrap(), "echo k3s\n");
         fs::remove_dir_all(&dir).unwrap();
     }
 

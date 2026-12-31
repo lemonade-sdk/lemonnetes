@@ -79,7 +79,7 @@ A host routes its pods', Services', and Docker networks' addresses to them, so a
 
 ### The hardware
 
-Lemonade serves from a GPU (Vulkan, ROCm, or CUDA), an NPU, or the CPU, and the chart requests whatever a device plugin offers. Tested with AMD's device plugin on a Strix Halo's GPU, a Radeon Pro W7900 on ROCm, and Radeon 860M and 890M GPUs on Vulkan ([findings](findings.md#7-what-does-serving-from-several-hosts-take)), and on the CPU in CI. A Strix Halo's GPU maps system memory, GTT, which Kubernetes doesn't count ([below](#engines-sized-under-the-gpus-memory)).
+Lemonade serves from a GPU (Vulkan, ROCm, or CUDA), an NPU, or the CPU, and the chart requests whatever a device plugin offers. Tested with AMD's device plugin on a Strix Halo's GPU, a Radeon Pro W7900 on ROCm, and Radeon 860M and 890M GPUs on Vulkan ([findings](findings.md#7-what-does-serving-from-several-hosts-take)), and on the CPU in CI. `l8s install --npu` offers the NPU through squat's generic device plugin, which CI starts on kind, though no NPU has served through it yet. A Strix Halo's GPU maps system memory, GTT, which Kubernetes doesn't count ([below](#engines-sized-under-the-gpus-memory)).
 
 ## Serving
 

@@ -69,6 +69,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="test several hosts, against the k3d install of tests/e2e/hosts.yaml",
     )
     parser.addoption(
+        "--npu-model",
+        help="an flm model the install declares, to test the NPU where a Node offers it",
+    )
+    parser.addoption(
         "--upgrades",
         action="store_true",
         help="upgrade the install and roll it back, to test what an upgrade changes",
@@ -97,6 +101,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             )
         if item.get_closest_marker("hosts") and not config.getoption("--hosts"):
             item.add_marker(pytest.mark.skip(reason="run with --hosts against the k3d install of tests/e2e/hosts.yaml"))
+        if item.get_closest_marker("npu") and config.getoption("--npu-model") is None:
+            item.add_marker(pytest.mark.skip(reason="run with --npu-model, an flm model the install declares"))
     gateway = config.getoption("--gateway")
     if gateway and urllib.parse.urlsplit(gateway).hostname in (
         "localhost",

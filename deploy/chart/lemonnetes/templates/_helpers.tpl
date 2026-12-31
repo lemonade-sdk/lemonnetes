@@ -347,12 +347,17 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 {{- end }}
 {{- end }}
 {{- end }}
-{{- /* Any resource beyond the CPU, memory, and storage, from any vendor, unless 0 of it, with any sign, may be a GPU. */}}
+{{- /* Any resource beyond the CPU, memory, and storage, from any vendor, unless 0 of it, with any sign, is a device,
+and may be a GPU unless it's the NPU, as l8s install --npu's device plugin names it. */}}
 {{- $resourceDevice := false }}
+{{- $resourceGpu := false }}
+{{- $resourceNpu := false }}
 {{- range $names := .Values.resources | default dict }}
 {{- range $name, $quantity := $names | default dict }}
 {{- if not (or (has $name (list "cpu" "memory" "ephemeral-storage")) (hasPrefix "hugepages-" $name) (regexMatch "^[-+]?(0+([.]0*)?|[.]0+)([eE][-+]?[0-9]+|[A-Za-z]*)$" (toString $quantity))) }}
 {{- $resourceDevice = true }}
+{{- $resourceGpu = or $resourceGpu (ne $name "devic.es/npu") }}
+{{- $resourceNpu = or $resourceNpu (eq $name "devic.es/npu") }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -372,8 +377,10 @@ amdgpu to run one process at a time and clear that memory between them, whatever
 {{- end }}
 {{- $_ := set $labels ($label | uniq | sortAlpha | join ",") true }}
 {{- end }}
-{{- /* A pod given no device, by devices or resources, can't reach a GPU, so its engines need none of amdgpu's isolation. */}}
-{{- $_ := set $lemonade "isolated" (and (or (not (empty $lemonade.devices)) $resourceDevice) (gt (len $labels) 1)) }}
+{{- $_ := set $lemonade "device" (or (not (empty $lemonade.devices)) $resourceDevice) }}
+{{- $_ := set $lemonade "npu" (or (gt (index ($lemonade.devices | default dict) "devic.es/npu" | default 0 | int) 0) $resourceNpu) }}
+{{- /* A pod given no GPU, by devices or resources, can't reach one, so its engines need none of amdgpu's isolation. */}}
+{{- $_ := set $lemonade "isolated" (and (or (not (empty (omit $lemonade.devices "devic.es/npu"))) $resourceGpu) (gt (len $labels) 1)) }}
 {{- /* The name carries the requirement, so engines that change it restart the pod, which checks it, before any registers. */}}
 {{- if $lemonade.isolated }}
 {{- $_ := set $lemonade "config" (printf "%s-isolated" $lemonade.config) }}
@@ -1150,7 +1157,8 @@ Tokens split on spaces, and quotes group and drop out, so "-ub" 2048 and -ub  20
 {{- /* With the gateway and no memory request or limit set, the memory a Lemonade's pod requests, in MiB: 512 for
 Lemonade, and on a device, engineMemoryMiB per engine; on the CPU, each model's files once, in the page cache, and
 each engine its own copy of its weights, which llama.cpp repacks, its KV cache, and its compute buffer, all from the
-model's sizes: findings.md, section 1. Beside a device, so do Kokoro and a recipe whose model sets its CPU build.
+model's sizes: findings.md, section 1. Beside a device, so do Kokoro, a recipe whose model sets its CPU build, and
+FastFlowLM, which maps its model into host memory for the NPU.
 Otherwise empty. */}}
 {{- define "l8s.memoryMiB" -}}
 {{- $root := index . 0 }}
@@ -1166,7 +1174,7 @@ Otherwise empty. */}}
 {{- $files := dict }}
 {{- range $engine := $lemonade.engines }}
 {{- with get $models $engine.model }}
-{{- if not (or (eq $lemonade.backend "cpu") (empty $lemonade.devices) (eq .recipe "kokoro") (eq (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString) "cpu")) }}
+{{- if not (or (eq $lemonade.backend "cpu") (empty $lemonade.devices) (eq .recipe "kokoro") (eq .recipe "flm") (eq (get (.recipeOptions | default dict) (printf "%s_backend" .recipe) | toString) "cpu")) }}
 {{- $memory = add $memory $root.Values.engineMemoryMiB }}
 {{- else }}
 {{- $gpu := ternary (printf "give engine %s a GPU kind's hostKind, so kind %s's hosts don't serve it" $engine.name $lemonade.kind) "serve this one on a GPU" (and (not (empty $lemonade.kind)) (or (eq $lemonade.backend "cpu") (empty $lemonade.devices))) }}

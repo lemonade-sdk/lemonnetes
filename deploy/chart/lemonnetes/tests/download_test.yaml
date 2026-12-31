@@ -241,8 +241,10 @@ tests:
     template: download.yaml
     documentIndex: 2
     set:
-      # No engines, so the model needs no sizes for a CPU memory request.
+      # No engines, so the model needs no sizes for a CPU memory request; FastFlowLM runs on the NPU.
       gateway.enabled: false
+      devices: {devic.es/npu: 1}
+      deviceGroups: [992]
       models:
         - name: Gemma3-1B-FLM
           recipe: flm
@@ -332,6 +334,25 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[0].command[2]
           pattern: '\n *for build in llamacpp: llamacpp:cpu llamacpp:vulkan vllm:rocm; do\n *recipe=\$\{build%%:\*\}\n *backend=\$\{build#\*:\}\n *\[ -n "\$backend" \] \|\| backend=\$\(curl -q -sf http://127\.0\.0\.1:13305/api/v1/system-info \|\n'
+
+  - it: requests a device devices gives again at its count, where resources' requests had it at 0, as --npu leaves the GPU
+    template: download.yaml
+    documentIndex: 2
+    set:
+      devices:
+        amd.com/gpu: 1
+        devic.es/npu: 0
+      deviceGroups: [992]
+      resources:
+        requests: {amd.com/gpu: 0, memory: 4Gi}
+        limits: {amd.com/gpu: 0}
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests["amd.com/gpu"]
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits["amd.com/gpu"]
+          value: 1
 
   - it: holds Lemonade's devices, with the groups that may open them, while Lemonade is stopped
     template: download.yaml

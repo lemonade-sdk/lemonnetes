@@ -172,6 +172,12 @@ settings:
 l8s install --values ctx.yaml
 ```
 
+### Loading an NPU model fails with "FLM NPU validation failed"
+
+The rest of the message says why. "NPU firmware is incompatible" means the host needs newer NPU firmware. "Memlock limits are too low" means Lemonade's pod started before K3s let pods lock enough memory.
+
+**Fix:** update the firmware, or run `l8s install --npu` again, which restarts K3s with the limit, then `kubectl -n lemonade rollout restart deploy/lemonade` ([Use the NPU](models.md#use-the-npu)).
+
 ### The pod restarts when it loads a model
 
 If `l8s status` shows `last ended OOMKilled`, Lemonade sized the context past the pod's memory limit, or a containerized node's. `l8s logs --previous` shows the log up to the kill.
