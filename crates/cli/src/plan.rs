@@ -732,6 +732,12 @@ impl Step {
         }
     }
 
+    /// The line the log, or the terminal with `--verbose`, gives this step as it runs, which, as
+    /// the plan's own, holds no secret: a file's contents show as what they're for.
+    pub fn logged(&self) -> String {
+        format!("l8s: [{}] {self}", self.tag())
+    }
+
     fn tag(&self) -> &'static str {
         match self {
             Step::Run(run) if run.root => "sudo",
@@ -918,7 +924,7 @@ impl Plan {
                 crate::console::begin(stage.clone());
                 continue;
             }
-            crate::console::detail(&format!("l8s: [{}] {step}", step.tag()));
+            crate::console::detail(&step.logged());
             match step {
                 Step::Helm(run) | Step::HelmUpgrade(run) if step.upgrades(&settings.release) => {
                     // An upgrade with --rollback-on-failure, whose rollback Helm may not finish, goes

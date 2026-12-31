@@ -223,7 +223,8 @@ pub struct Log {
 
 impl Log {
     /// A new log in `dir`, for `command`, such as `install`, named by the UTC time it began.
-    /// The log and its directory are yours alone: 0600 in 0700, on Unix.
+    /// The log and its directory are yours alone: 0600 in 0700 on Unix, where a directory made
+    /// wider before loses the rest; on Windows, `%LOCALAPPDATA%` is yours already.
     pub fn create(dir: &Path, command: &str) -> Result<Self, String> {
         let mut making = std::fs::DirBuilder::new();
         making.recursive(true);
@@ -236,6 +237,18 @@ impl Log {
             opening.mode(0o600);
         }
         making.create(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(dir)
+                .map_err(|e| format!("{}: {e}", dir.display()))?
+                .permissions()
+                .mode();
+            if mode & 0o077 != 0 {
+                std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode & 0o700))
+                    .map_err(|e| format!("{}: {e}", dir.display()))?;
+            }
+        }
         let time = Timestamp::now().strftime("%Y%m%dT%H%M%SZ");
         let path = std::path::absolute(dir.join(format!("{command}-{time}.log")))
             .map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -573,6 +586,9 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!("l8s-console-mode-{}", std::process::id()));
         let logs = dir.join("l8s").join("logs");
+        // A directory an earlier l8s made, open to others.
+        std::fs::create_dir_all(&logs).unwrap();
+        std::fs::set_permissions(&logs, std::fs::Permissions::from_mode(0o755)).unwrap();
         let log = Log::create(&logs, "install").unwrap();
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
         let (file, folder) = (mode(log.path()), mode(&logs));

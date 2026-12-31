@@ -897,6 +897,30 @@ mod tests {
         assert!(!plan.to_string().contains("abcdef"), "{plan}");
     }
 
+    #[test]
+    fn a_join_s_log_holds_no_part_of_its_token() {
+        let plan = plan(
+            &token(),
+            "host-2",
+            Some("192.0.2.0/24"),
+            (Panic::Reboot, GpuIsolation::On),
+            &linux(),
+            &alice(Flags::default()),
+        )
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!("l8s-join-log-{}", std::process::id()));
+        let mut log = crate::console::Log::create(&dir, "join").unwrap();
+        for step in &plan.0 {
+            log.line(&step.logged());
+        }
+        let logged = fs::read_to_string(log.path()).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(logged.contains("K3s's token, from the join token"), "{logged}");
+        for part in ["0a0a0a0a", "abcdef", "0123456789abcdef"] {
+            assert!(!logged.contains(part), "{part} in {logged}");
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn ufw_lets_in_k3s_s_networks_and_its_ports_from_the_lan() {
