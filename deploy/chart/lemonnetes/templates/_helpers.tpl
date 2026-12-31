@@ -351,11 +351,13 @@ kind, holding the engines it's trusted for, as Helm reads the Nodes; otherwise t
 and may be a GPU unless it's the NPU, as l8s install --npu's device plugin names it. */}}
 {{- $resourceDevice := false }}
 {{- $resourceGpu := false }}
+{{- $resourceNpu := false }}
 {{- range $names := .Values.resources | default dict }}
 {{- range $name, $quantity := $names | default dict }}
 {{- if not (or (has $name (list "cpu" "memory" "ephemeral-storage")) (hasPrefix "hugepages-" $name) (regexMatch "^[-+]?(0+([.]0*)?|[.]0+)([eE][-+]?[0-9]+|[A-Za-z]*)$" (toString $quantity))) }}
 {{- $resourceDevice = true }}
 {{- $resourceGpu = or $resourceGpu (ne $name "devic.es/npu") }}
+{{- $resourceNpu = or $resourceNpu (eq $name "devic.es/npu") }}
 {{- end }}
 {{- end }}
 {{- end }}
@@ -376,6 +378,7 @@ amdgpu to run one process at a time and clear that memory between them, whatever
 {{- $_ := set $labels ($label | uniq | sortAlpha | join ",") true }}
 {{- end }}
 {{- $_ := set $lemonade "device" (or (not (empty $lemonade.devices)) $resourceDevice) }}
+{{- $_ := set $lemonade "npu" (or (gt (index ($lemonade.devices | default dict) "devic.es/npu" | default 0 | int) 0) $resourceNpu) }}
 {{- /* A pod given no GPU, by devices or resources, can't reach one, so its engines need none of amdgpu's isolation. */}}
 {{- $_ := set $lemonade "isolated" (and (or (not (empty (omit $lemonade.devices "devic.es/npu"))) $resourceGpu) (gt (len $labels) 1)) }}
 {{- /* The name carries the requirement, so engines that change it restart the pod, which checks it, before any registers. */}}

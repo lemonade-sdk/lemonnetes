@@ -4,15 +4,15 @@
 {{- end }}
 {{- range $i, $lemonade := include "l8s.lemonades" . | fromJsonArray }}
 {{- with $ }}
-{{- if not $lemonade.device }}
+{{- if not $lemonade.npu }}
 {{- range $model := include "l8s.models" . | fromJsonArray }}
 {{- /* On one host, an flm model's download and import need the NPU too, not only its engines. */}}
 {{- if and (eq $model.recipe "flm") (not $.Values.hostKinds) }}
-{{- fail (printf "model %s is an flm model, which runs only on the NPU, and Lemonade has no device: give it the NPU, as l8s install --npu does, or remove the model and its engines" $model.name) }}
+{{- fail (printf "model %s is an flm model, which runs only on the NPU, and Lemonade has no NPU: give it the NPU, as l8s install --npu does, or remove the model and its engines" $model.name) }}
 {{- end }}
 {{- range $engine := $lemonade.engines }}
 {{- if and (eq $model.recipe "flm") (eq $engine.model $model.name) }}
-{{- fail (printf "engine %s serves %s, an flm model, which runs only on the NPU, and its Lemonade has no device: give it the NPU, as l8s install --npu does, or remove the engine" $engine.name $model.name) }}
+{{- fail (printf "engine %s serves %s, an flm model, which runs only on the NPU, and its Lemonade has no NPU: give it the NPU, as l8s install --npu does, or remove the engine" $engine.name $model.name) }}
 {{- end }}
 {{- end }}
 {{- end }}

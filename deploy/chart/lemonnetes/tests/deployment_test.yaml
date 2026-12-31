@@ -508,6 +508,21 @@ tests:
           value: lemonade-defaults
         template: configmap.yaml
 
+  - it: refuses an flm engine on a Lemonade whose only device is a GPU, which FastFlowLM can't run on
+    template: deployment.yaml
+    set:
+      node: node-a
+      devices: {amd.com/gpu: 1}
+      deviceGroups: [992]
+      models:
+        - {name: qwen3-0.6b-FLM, recipe: flm, weightsMiB: 1000, kvCacheKiBPerToken: 112, computeMiB: 100, checkpoints: {main: {checkpoint: "qwen3:0.6b"}}}
+      engines:
+        - {name: npu, model: qwen3-0.6b-FLM, tags: [], ctxSize: 4096}
+      gateway.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "model qwen3-0.6b-FLM is an flm model, which runs only on the NPU, and Lemonade has no NPU"
+
   - it: serves an flm engine on an NPU that resources' limits give, with no devices
     template: deployment.yaml
     set:
