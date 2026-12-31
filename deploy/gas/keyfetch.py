@@ -141,8 +141,16 @@ def main() -> int:
         if status == 200:
             write_key(args.key, body["key"])
             expires_at = body["expires_at"]
-            write_trust(args.trust, models(listed, body["key"], context)[1], args.screening, args.mcp_url)
             print(f"keyfetch: a key, until {body['expires_at']}", flush=True)
+            try:
+                header = models(listed, body["key"], context)[1]
+            except (OSError, ValueError) as e:
+                # Untrusted until the next check reads the gateway's answer, with the key kept.
+                print(f"keyfetch: {e}", file=sys.stderr, flush=True)
+                write_trust(args.trust, None, args.screening, args.mcp_url)
+                time.sleep(BUSY_WAIT)
+                continue
+            write_trust(args.trust, header, args.screening, args.mcp_url)
         wait = wait_after(status, body.get("expires_at"), time.time())
         if wait is None:
             print(f"keyfetch: refused, {status}: {body.get('error', body)}", file=sys.stderr, flush=True)

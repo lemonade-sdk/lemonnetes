@@ -1,10 +1,16 @@
 """keyfetch, in a warm agent sandbox: when it asks the gateway again for its key, and how it writes the key."""
 
 import datetime
+import http.server
 import importlib.util
 import json
 import pathlib
+import ssl
+import subprocess
 import sys
+import threading
+import time
+from typing import ClassVar
 
 import pytest
 from conftest import ROOT
@@ -67,3 +73,64 @@ def test_gas_trusts_mcp_as_the_gateway_says_for_the_key_unless_screening_is_alwa
         assert json.loads(trust.read_text()) == [
             {"name": "l8s", "url": "http://127.0.0.1:13305/mcp", "trusted": trusted}
         ]
+
+
+class Gateway(http.server.BaseHTTPRequestHandler):
+    """The gateway as a warm pod's keyfetch meets it: /sandbox/key issues a key, and /v1/models drops the connection
+    before it answers, as a gateway restarting does."""
+
+    issued: ClassVar[list[str]] = []
+
+    def do_POST(self) -> None:
+        Gateway.issued.append(self.path)
+        body = json.dumps({"key": "l8s-" + "b" * 64, "expires_at": "2099-01-01T00:00:00Z"}).encode()
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        self.close_connection = True
+        self.connection.close()
+
+    def log_message(self, *_: object) -> None:
+        pass
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="keyfetch runs in a Linux pod")
+def test_a_failed_trust_check_after_a_new_key_keeps_the_key_and_leaves_mcp_untrusted(tmp_path: pathlib.Path) -> None:
+    ca, private = tmp_path / "ca.crt", tmp_path / "ca.key"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "1"]
+        + ["-subj", "/CN=gateway", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", private, "-out", ca],
+        check=True,
+        capture_output=True,
+    )
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Gateway)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(ca, private)
+    server.socket = tls.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"https://127.0.0.1:{server.server_address[1]}"
+    labels, token, key, trust = (tmp_path / name for name in ["labels", "token", "key", "mcp-servers.json"])
+    labels.write_text('l8s.lemonade-server.ai/claimed="true"\n')
+    token.write_text("a projected token")
+    Gateway.issued.clear()
+    keyfetch_py = ROOT / "deploy" / "gas" / "keyfetch.py"
+    args = [f"--url={url}/sandbox/key", f"--ca={ca}", f"--token={token}", f"--key={key}", f"--labels={labels}"]
+    args += [f"--trust={trust}", "--screening=whenInternet", "--mcp-url=http://127.0.0.1:13305/mcp"]
+    process = subprocess.Popen([sys.executable, keyfetch_py, *args], stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 10
+        while not trust.exists() and process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        time.sleep(0.5)
+        assert process.poll() is None, process.stderr.read()
+        assert key.read_text() == "l8s-" + "b" * 64
+        assert json.loads(trust.read_text())[0]["trusted"] is False
+        assert Gateway.issued == ["/sandbox/key"], "it asked for another key"
+    finally:
+        process.kill()
+        process.wait()
+        server.shutdown()
