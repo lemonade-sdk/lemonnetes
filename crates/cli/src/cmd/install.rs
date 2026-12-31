@@ -23,7 +23,7 @@ use crate::host::k3s::{
     route_source, systemd,
 };
 use crate::host::proxy::Proxy;
-use crate::host::rancher_desktop::{RANCHER_DESKTOP_CONTEXT, rancher_desktop_steps};
+use crate::host::rancher_desktop::{RANCHER_DESKTOP_CONTEXT, RancherDesktopHere, rancher_desktop_steps};
 use crate::host::registry::{CA_CERT, REGISTRIES, REGISTRY_CA, REGISTRY_PORT, read_root, registries_steps};
 use crate::plan::{DevicePlugin, Input, Kube, Plan, Run, Step};
 
@@ -102,6 +102,8 @@ pub struct Host {
     pub proxy: Option<Proxy>,
     /// The K3s already here.
     pub k3s: K3sHere,
+    /// Rancher Desktop here, where l8s starts it.
+    pub rancher_desktop: RancherDesktopHere,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -441,6 +443,11 @@ impl Host {
             } else {
                 K3sHere::None
             },
+            rancher_desktop: if os.rancher_desktop() && !options.no_k3s {
+                RancherDesktopHere::this(os)
+            } else {
+                RancherDesktopHere::default()
+            },
         })
     }
 }
@@ -607,7 +614,7 @@ pub fn plan(
         steps.push(Step::Kube(Kube::EnableLb));
     } else {
         if rancher_desktop {
-            steps.extend(rancher_desktop_steps(settings, host.os));
+            steps.extend(rancher_desktop_steps(settings, host.os, &host.rancher_desktop));
             file.context = Some(RANCHER_DESKTOP_CONTEXT.to_owned());
         }
         steps.push(Step::Write {
@@ -1576,6 +1583,7 @@ mod tests {
             address: Some("192.0.2.10".to_owned()),
             registries: None,
             k3s: K3sHere::None,
+            rancher_desktop: RancherDesktopHere::default(),
         }
     }
 
@@ -3508,6 +3516,11 @@ mod tests {
             helm: PathBuf::from("/Users/alice/.cache/l8s/helm-v4.3.3/helm"),
             ..settings(local_chart(), "/Users/alice/.config/l8s", "/Users/alice/.cache/l8s")
         };
+        // A 24 GB Mac where Rancher Desktop, just installed, has never started.
+        let fresh = RancherDesktopHere {
+            rdctl: "/Applications/Rancher Desktop.app/Contents/Resources/resources/darwin/bin/rdctl".to_owned(),
+            first_start_memory_gb: Some(12),
+        };
         for arch in ["aarch64", "x86_64"] {
             let host = Host {
                 os: Os::MacOs,
@@ -3515,6 +3528,7 @@ mod tests {
                 render_gid: None,
                 gpu_memory_mib: None,
                 address: None,
+                rancher_desktop: fresh.clone(),
                 ..linux()
             };
             let (planned, installed) = plan(&host, &options, &settings, None).unwrap();

@@ -6,12 +6,14 @@ use std::io::{IsTerminal, Write as _};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::{ContainerStatus, Event, Pod};
 use k8s_openapi::jiff::Timestamp;
 use kube::api::{ListParams, LogParams};
 use kube::{Api, Client};
 
 use crate::cluster::live;
+use crate::cmd::install::Os;
 use crate::cmd::status::why_not_ready;
 
 /// How often a wait reads the cluster to say why it still waits.
@@ -34,6 +36,32 @@ pub fn answer(prompt: &str) -> Result<Option<String>, String> {
     let mut answer = String::new();
     std::io::stdin().read_line(&mut answer).map_err(|e| e.to_string())?;
     Ok(Some(answer.trim().to_owned()))
+}
+
+/// How long a command runs before l8s says in a notification that it ended, as one you may have
+/// left for another window.
+pub const NOTIFY_AFTER: Duration = Duration::from_secs(30);
+
+/// On a Mac, with a terminal on standard output, says `text` in a notification from Lemonnetes, as
+/// an app does; `text` reaches osascript as an argument, never as script. Any failure is ignored.
+pub fn notify(text: &str) {
+    if Os::this() != Os::MacOs || !std::io::stdout().is_terminal() {
+        return;
+    }
+    let _ = std::process::Command::new("/usr/bin/osascript")
+        .args([
+            "-e",
+            "on run argv",
+            "-e",
+            "display notification (item 1 of argv) with title \"Lemonnetes\"",
+            "-e",
+            "end run",
+            text,
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
 }
 
 /// One thing l8s waits for, shown until `done` or dropped.
@@ -339,16 +367,10 @@ pub fn pull(log: &str) -> Option<String> {
     let mut file: Option<String> = None;
     let mut progress: Option<String> = None;
     let mut last: Option<String> = None;
-    // The server's lines start with a timestamp, such as `2026-12-16 17:40:23.231 [Info]`, or as
-    // its libwebsockets writes them, `[2026/12/16 17:47:21:5716] W:`.
-    let server = |s: &str| {
-        (s.starts_with(|c: char| c.is_ascii_digit()) && s.get(23..25) == Some(" ["))
-            || (s.starts_with('[') && s.get(5..6) == Some("/"))
-    };
     for segment in log
         .split(['\r', '\n'])
         .map(str::trim)
-        .filter(|s| !s.is_empty() && !server(s))
+        .filter(|s| !s.is_empty() && !server_line(s))
     {
         let started = segment
             .strip_prefix("Pulling model: ")
@@ -411,6 +433,52 @@ pub fn pull(log: &str) -> Option<String> {
     }
 }
 
+/// What Lemonade said of the failure in `log`, the download Job's, which l8s's last line then names:
+/// its CLI's lines, and its server's errors, since the pull or backend install that failed began,
+/// without the download's percents or what l8s's line ends with already, at most the last 5.
+pub fn lemonade_errors(log: &str) -> Vec<String> {
+    let segments: Vec<&str> = log
+        .split(['\r', '\n'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let Some(end) = segments.iter().rposition(|s| s.starts_with("l8s: ")) else {
+        return Vec::new();
+    };
+    let before = segments.get(..end).unwrap_or_default();
+    // A reason the chart already put in l8s's line, as for an engine's install, isn't said twice.
+    let l8s_line = segments.get(end).copied().unwrap_or_default();
+    let start = before
+        .iter()
+        .rposition(|s| s.starts_with("Pulling model: ") || s.starts_with("Installing backend: "))
+        .map_or(0, |i| i + 1);
+    let said: Vec<String> = before
+        .get(start..)
+        .unwrap_or_default()
+        .iter()
+        .filter(|s| {
+            let progress = s.starts_with("Progress: ") || s.starts_with("Total: ") || s.starts_with('[');
+            let l8s = s.starts_with("l8s: ") || s.ends_with(": FAILED");
+            let new = !l8s_line.ends_with(**s);
+            if server_line(s) {
+                s.contains("[Error]") && new
+            } else {
+                !progress && !l8s && new
+            }
+        })
+        .map(|s| (*s).to_owned())
+        .collect();
+    said.get(said.len().saturating_sub(5)..).unwrap_or_default().to_vec()
+}
+
+/// Whether `segment` of the download's log is a line of Lemonade's server, which starts with a
+/// timestamp, such as `2026-12-16 17:40:23.231 [Info]`, or as its libwebsockets writes them,
+/// `[2026/12/16 17:47:21:5716] W:`.
+fn server_line(segment: &str) -> bool {
+    (segment.starts_with(|c: char| c.is_ascii_digit()) && segment.get(23..25) == Some(" ["))
+        || (segment.starts_with('[') && segment.get(5..6) == Some("/"))
+}
+
 /// Why `pod` isn't ready, with its newest event where that says more, such as an image's pull.
 pub async fn pod_state(client: &Client, pod: &Pod) -> Option<String> {
     let why = why_not_ready(pod)?;
@@ -460,6 +528,14 @@ pub async fn ended_pods(client: &Client, namespace: &str, release: &str) -> BTre
         .collect()
 }
 
+/// Which of a Job's tries its newest pod is, as the `pods` it made so far count them, of the
+/// `backoff_limit` and one Kubernetes makes before the Job fails, which Kubernetes takes as 6
+/// when unset.
+fn tries_text(pods: usize, backoff_limit: Option<i32>) -> String {
+    let most = backoff_limit.unwrap_or(6).saturating_add(1);
+    format!(" (try {pods} of {most}, after which Helm stops)")
+}
+
 /// What the pods of `release` in `namespace` do while Helm runs its hooks, past those `ended`
 /// before: the newest Job's pod first, with what its log says, such as Lemonade's pull in the
 /// download's, or why it failed, else why a pod isn't ready.
@@ -490,6 +566,24 @@ pub async fn release_state(
         .max_by_key(|pod| pod.metadata.creation_timestamp.as_ref().map(|t| t.0));
     if let Some(pod) = newest_job {
         let name = job(pod).unwrap_or_default();
+        // Once a try failed, which try this is, so a failure Kubernetes tries again reads as one of
+        // a bounded few, not a loop.
+        let of_job: Vec<&Pod> = listed
+            .iter()
+            .filter(|p| job(p).as_deref() == Some(name.as_str()))
+            .collect();
+        let failed = of_job.iter().any(|p| phase(p).as_deref() == Some("Failed"));
+        let tries = if failed {
+            let limit = Api::<Job>::namespaced(client.clone(), namespace)
+                .get_opt(&name)
+                .await
+                .ok()
+                .flatten()
+                .and_then(|j| j.spec?.backoff_limit);
+            tries_text(of_job.len(), limit)
+        } else {
+            String::new()
+        };
         // The container that runs, else the one that failed.
         let speaking = pod.status.as_ref().and_then(|status| {
             let mut containers = status
@@ -505,7 +599,7 @@ pub async fn release_state(
                 .map(|c| c.name.clone())
         });
         let Some(container) = speaking else {
-            return Some(format!("Job {name}, {}", pod_state(client, pod).await?));
+            return Some(format!("Job {name}, {}{tries}", pod_state(client, pod).await?));
         };
         // The download's own log names what it does; another Job's line needs the Job's name.
         let download = container == "download";
@@ -521,9 +615,9 @@ pub async fn release_state(
             .await
             .unwrap_or_default();
         return Some(match pull(&log) {
-            Some(said) if download => said,
-            Some(said) => format!("Job {name}: {said}"),
-            None => format!("Job {name} runs"),
+            Some(said) if download => format!("{said}{tries}"),
+            Some(said) => format!("Job {name}: {said}{tries}"),
+            None => format!("Job {name} runs{tries}"),
         });
     }
     for pod in &listed {
@@ -542,7 +636,6 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     #[ignore = "needs a test cluster in L8S_KUBECONFIG"]
     async fn a_release_s_job_reads_as_its_pod_s_reason_unless_it_ended_before() {
-        use k8s_openapi::api::batch::v1::Job;
         use k8s_openapi::api::core::v1::Namespace;
         use kube::api::{DeleteParams, Patch, PatchParams};
 
@@ -703,5 +796,39 @@ mod tests {
             said("downloading Qwen3-1.7B-GGUF, file 1 of 2, Qwen3-1.7B-Q4_0.gguf, 1.0 GiB in all")
         );
         assert_eq!(pull(""), None);
+    }
+
+    #[test]
+    fn a_failed_download_gives_lemonade_s_own_reason_above_l8s_s_line() {
+        let failed = include_str!("../tests/fixtures/download-log-failed.txt");
+        assert_eq!(
+            lemonade_errors(failed),
+            ["Error pulling model: Hugging Face repository not found or not accessible: lemonade-sdk/l8s-no-such-model-GGUF"]
+        );
+        let engine = "Installing backend: llamacpp:cpu\n[1/1] llama-b13171-bin-ubuntu-arm64.tar.gz\n  Progress: 50% (1.0/2.0 MB) 1.0 MB/s\r\
+            2026-12-31 18:08:12.001 [Info] (Server) Installing llamacpp:cpu\n\
+            2026-12-31 18:08:12.002 [Error] (BackendManager) Failed to extract llama-b13171-bin-ubuntu-arm64.tar.gz\n\
+            Error: Failed to install backend llamacpp:cpu\n\
+            l8s: Lemonade didn't install llamacpp's build cpu\n";
+        assert_eq!(
+            lemonade_errors(engine),
+            [
+                "2026-12-31 18:08:12.002 [Error] (BackendManager) Failed to extract llama-b13171-bin-ubuntu-arm64.tar.gz",
+                "Error: Failed to install backend llamacpp:cpu"
+            ]
+        );
+        // The chart's l8s line may end with Lemonade's last line, its reason, already.
+        let joined = engine.replace(
+            "build cpu\n",
+            "build cpu: Error: Failed to install backend llamacpp:cpu\n",
+        );
+        assert_eq!(lemonade_errors(&joined).len(), 1);
+        assert!(lemonade_errors("Pulling model: user.Qwen3-0.6B-GGUF\n").is_empty());
+    }
+
+    #[test]
+    fn a_job_s_try_is_counted_against_its_backoff_limit() {
+        assert_eq!(tries_text(2, Some(2)), " (try 2 of 3, after which Helm stops)");
+        assert_eq!(tries_text(1, None), " (try 1 of 7, after which Helm stops)");
     }
 }

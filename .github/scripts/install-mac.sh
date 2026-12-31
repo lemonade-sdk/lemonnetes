@@ -121,11 +121,13 @@ rd="$here/crates/cli/src/host/rancher_desktop.rs"
 k8s=$(sed -n 's/^pub const RANCHER_DESKTOP_KUBERNETES: &str = "\(.*\)";$/\1/p' "$rd")
 engine=$(sed -n 's/^pub const RANCHER_DESKTOP_ENGINE: &str = "\(.*\)";$/\1/p' "$rd")
 [ -n "$k8s" ] && [ -n "$engine" ] || die "$rd no longer pins Rancher Desktop's Kubernetes and engine as this reads them"
-# l8s install asks the virtual machine for 6,704 MiB: 10 GB leaves room, half of a larger Mac's more.
+# l8s install asks the virtual machine for 6,704 MiB: 10 GB leaves room, half of a larger Mac's more, and the Mac keeps
+# 4 GB. l8s install gives a first start the same, as vm_memory_gb in rancher_desktop.rs says.
 want=10
 if [ "$ram_gb" -ge 24 ]; then
   want=$((ram_gb / 2))
-elif [ "$ram_gb" -lt 16 ]; then
+fi
+if [ "$want" -gt $((ram_gb - 4)) ]; then
   want=$((ram_gb - 4))
 fi
 settings="$HOME/Library/Preferences/rancher-desktop/settings.json"
@@ -141,8 +143,8 @@ if [ "$dry_run" = 1 ]; then
     echo "Would run: rdctl start --no-modal-dialogs --virtual-machine.memory-in-gb=$want --wait" \
       "(or more, if it has more), keeping its other settings, which l8s install checks"
   else
-    echo "Would run: rdctl start --no-modal-dialogs --kubernetes.enabled --kubernetes.version=$k8s" \
-      "--container-engine.name=$engine --virtual-machine.memory-in-gb=$want --wait"
+    echo "First start: l8s install's plan, below, starts it, with Kubernetes $k8s on $engine, ${want} GB," \
+      "at login, in the background"
   fi
   step "l8s install's plan"
   "$l8s" --dry-run install ${model:+--model "$model"}
@@ -162,24 +164,28 @@ fi
 
 step "Rancher Desktop's virtual machine"
 # rdctl start applies the settings it's given, whether Rancher Desktop runs or not, and --wait waits
-# for Kubernetes; rdctl set has no --wait. It never lowers memory a user gave it.
+# for Kubernetes; rdctl set has no --wait. It never lowers memory a user gave it. l8s install never
+# resizes a virtual machine that has settings, so this script, which you ran to set it up, does.
 if "$rdctl" list-settings >/dev/null 2>&1; then
   have=$(memory)
   if [ "$have" -lt "$want" ]; then
     echo "Giving Rancher Desktop's virtual machine ${want} GB (it has ${have}); this restarts it"
     "$rdctl" start --no-modal-dialogs --virtual-machine.memory-in-gb="$want" --wait
   fi
+  echo "Virtual machine memory: $(memory) GB"
 elif [ -f "$settings" ]; then
   have=$(plutil -extract virtualMachine.memoryInGB raw -o - "$settings" 2>/dev/null || echo 0)
-  [ "$have" -gt "$want" ] && want=$have
+  if [ "$have" -gt "$want" ]; then
+    want=$have
+  fi
   echo "Starting Rancher Desktop with its own settings, which l8s install checks, and ${want} GB"
   "$rdctl" start --no-modal-dialogs --virtual-machine.memory-in-gb="$want" --wait
+  echo "Virtual machine memory: $(memory) GB"
 else
-  echo "First start: Kubernetes $k8s on $engine, ${want} GB (a few minutes)"
-  "$rdctl" start --no-modal-dialogs --kubernetes.enabled --kubernetes.version="$k8s" \
-    --container-engine.name="$engine" --virtual-machine.memory-in-gb="$want" --wait
+  # l8s install finds rdctl in the app, and gives a first start Kubernetes $k8s on $engine, the same memory, and a
+  # start at login, in the background.
+  echo "First start: l8s install starts it, with Kubernetes $k8s on $engine and ${want} GB (a few minutes)"
 fi
-echo "Virtual machine memory: $(memory) GB"
 
 step "l8s install (the model's download can sit quiet for several minutes)"
 "$l8s" install ${model:+--model "$model"}

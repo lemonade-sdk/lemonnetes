@@ -4269,6 +4269,16 @@ jobs:
             exit 1
           fi
 
+      # This runner's CPU has SVE and I8MM, which an Apple silicon Mac's lacks, so the build also answers under QEMU as a
+      # CPU no more capable than an M1, as it must in Rancher Desktop's virtual machine on a Mac.
+      - name: The slim Lemonade image on arm64 installs llama.cpp's CPU build, which answers with a tiny model, on this CPU and as a Mac's
+        timeout-minutes: 35
+        run: |
+          source .github/scripts/annotate-failures.sh "The slim Lemonade image on arm64 installs llama.cpp's CPU build, which answers as a Mac's CPU"
+          sudo apt-get -o Acquire::Retries=5 update -qq > /dev/null
+          sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends qemu-user-static > /dev/null
+          bash .github/scripts/lemonade-cpu-smoke.sh l8s-lemonade:ci --qemu-cpu neoverse-n1
+
       - *scan
 
       - name: K3s

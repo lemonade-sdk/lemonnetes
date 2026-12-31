@@ -79,7 +79,7 @@ helm -n lemonade rollback lemonade 3
 Good to know:
 
 - **Name the revision:** `helm rollback` without one fails after a failed upgrade on Helm 3, and on Helm 4 before 4.2.0.
-- **The Job retries** failures twice, within Helm's `--timeout`, except a pin's.
+- **The Job retries** failures twice, within Helm's `--timeout`, except a pin's. While it waits, `l8s install` says which try runs, such as `(try 2 of 3, after which Helm stops)`, and once Helm stops, it prints Lemonade's own error lines, such as an engine build's failed install, above l8s's line, and the `kubectl ... logs job/<release>-download` command that prints the whole log.
 - **A recipe that needs a device the Job lacks,** such as `flm` without an NPU, fails to import.
 - **A failed `lemonade-stop` Job's** log says why.
 
@@ -116,9 +116,9 @@ Lemonnetes needs Kubernetes 1.36 or newer (`kubectl version`).
 
 The message names a log that says why, such as an expired join token, or port 6443 closed between the hosts. **Fix:** once the port opens, the host joins. For an expired token, run `l8s join` again and follow what it says, with a new token from the server.
 
-### On a Mac, `l8s install` says "rdctl isn't on PATH"
+### On a Mac, `l8s install` says "Rancher Desktop isn't installed"
 
-Rancher Desktop puts `rdctl` in `~/.rd/bin` the first time it opens, and adds that to your shell's PATH, but only in terminals opened after that. **Fix:** open Rancher Desktop once, then a new terminal, and run `l8s install` again. If `rdctl` is still missing, add `export PATH="$HOME/.rd/bin:$PATH"` to `~/.zshrc`, or turn on **Automatic** in Rancher Desktop's **Preferences**, **Application**, **Environment**.
+`l8s install` runs Rancher Desktop's `rdctl` from your PATH, else from `~/.rd/bin`, else from the app in `/Applications` or `~/Applications`, and found none. **Fix:** run `brew install --cask rancher`, and run `l8s install` again, which starts it; you needn't open it first. Installed elsewhere, put its `rdctl` on your PATH.
 
 ### On a Mac, `l8s install` says "Rancher Desktop may be stuck starting"
 
@@ -130,7 +130,7 @@ Rancher Desktop sometimes hangs starting its virtual machine, and `l8s install` 
 
 ### On a Mac, `l8s install` says Lemonade's pod requests "more than the allocatable memory of any Node it may run on"
 
-Rancher Desktop's Kubernetes runs in a virtual machine, and Lemonade's pod asks it for 6,704 MiB, more than the virtual machine may have. **Fix:** give the virtual machine 10 GB, or more, in Rancher Desktop's **Preferences**, **Virtual Machine**, or with `rdctl set --virtual-machine.memory-in-gb=10`, which restarts it, and run `l8s install` again.
+Rancher Desktop's Kubernetes runs in a virtual machine, and Lemonade's pod asks it for 6,704 MiB, more than the virtual machine may have. `l8s install` sizes the virtual machine only on Rancher Desktop's first start, and never changes one you set up, since resizing restarts what runs there. **Fix:** run the `rdctl start --virtual-machine.memory-in-gb=` command the message gives, with 10 GB on a 16 GB Mac and half the Mac's memory from 24 GB, which restarts the virtual machine and waits for it, or set it in Rancher Desktop's **Preferences**, **Virtual Machine**; then run `l8s install` again. If the virtual machine has that much already, the message says to serve a smaller model, such as `--model Qwen3-0.6B-GGUF`.
 
 ### On a Mac, macOS won't open `l8s`: Apple "could not verify" it, or "the developer cannot be verified"
 

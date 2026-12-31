@@ -37,7 +37,7 @@ use crate::host::gpu::GPU_ISOLATION_RULE;
 use crate::host::k3s::{KERNEL_BEFORE, KUBELET_SYSCTLS_FILE};
 use crate::host::rancher_desktop::{
     RANCHER_DESKTOP_ENGINE, RANCHER_DESKTOP_KUBERNETES, RANCHER_DESKTOP_LIMA_NODE, check_rancher_desktop,
-    rancher_desktop_settings,
+    rancher_desktop_settings, suggested_vm_memory_gb,
 };
 use crate::progress::{self, Waiting};
 
@@ -659,8 +659,9 @@ pub enum Step {
     /// unless the release's own values set `engineParallel`, which Helm then keeps.
     CpuSlots(PathBuf),
     Kube(Kube),
-    /// Stops unless Rancher Desktop already runs, or will start, at the settings l8s starts it with.
-    RancherDesktop,
+    /// Stops unless Rancher Desktop already runs, or will start, at the settings l8s starts it with,
+    /// as the rdctl given reads them.
+    RancherDesktop(String),
     /// Makes the registry's CA in the directory, unless it's there; its key stays there, off the
     /// cluster.
     RegistryCa(PathBuf),
@@ -716,7 +717,7 @@ impl Step {
             Step::Run(_) => "you",
             Step::Helm(_) | Step::HelmUpgrade(_) | Step::Kube(Kube::DevicePlugin(_)) => "helm",
             Step::Check { .. }
-            | Step::RancherDesktop
+            | Step::RancherDesktop(_)
             | Step::Removes(_)
             | Step::NoLemonadeHere(_)
             | Step::Fits(_)
@@ -759,7 +760,7 @@ impl fmt::Display for Step {
             ),
             Step::Kube(kube) => write!(f, "{kube}"),
             Step::Fits(fits) => write!(f, "{fits}"),
-            Step::RancherDesktop => write!(
+            Step::RancherDesktop(_) => write!(
                 f,
                 "stop unless Rancher Desktop, as rdctl list-settings or its settings.json says, runs {RANCHER_DESKTOP_ENGINE} with Kubernetes off or at {RANCHER_DESKTOP_KUBERNETES}"
             ),
@@ -910,7 +911,13 @@ impl Plan {
                     waiting.done("K3s's install script finished");
                 }
                 Step::Run(run) if !run.root && run.deadline.is_some() => {
-                    let command = run.argv.iter().take(2).cloned().collect::<Vec<_>>();
+                    // The program by its name alone, as for rdctl in Rancher Desktop's app on a Mac.
+                    let mut command = run.argv.iter().take(2).cloned().collect::<Vec<_>>();
+                    if let Some(program) = command.first_mut()
+                        && let Some(name) = Path::new(program.as_str()).file_name()
+                    {
+                        *program = name.to_string_lossy().into_owned();
+                    }
                     let waiting = Waiting::start(format!("waiting for {}", command.join(" ")));
                     run.run(Some(&waiting))?;
                     waiting.done(&format!("{} returned", command.join(" ")));
@@ -938,8 +945,8 @@ impl Plan {
                     };
                     write_private(path, text.to_string().as_bytes())?;
                 }
-                Step::RancherDesktop => {
-                    check_rancher_desktop(rancher_desktop_settings("rdctl", Os::this())?.as_ref())?;
+                Step::RancherDesktop(rdctl) => {
+                    check_rancher_desktop(rancher_desktop_settings(rdctl, Os::this())?.as_ref())?;
                 }
                 Step::Removes(_) => {}
                 Step::Fits(fits) => {
@@ -1071,9 +1078,27 @@ async fn helm_upgrade(run: &Run, settings: &Settings, client: Option<Client>) ->
     ran.map(|()| waiting.done(&format!("Helm upgraded release {}", settings.release)))
         .map_err(|e| {
             let failure = progress::lock(&failure).take();
-            let failure = failure.map_or_else(String::new, |lines| format!("\nThe download Job failed:\n{lines}"));
+            let failure = failure.map_or_else(String::new, |lines| {
+                format!(
+                    "\nThe download Job failed:\n{lines}{} shows its whole log",
+                    job_log_command(settings, &format!("{}-download", settings.release))
+                )
+            });
             format!("{e}{}{failure}", last_seen(&waiting))
         })
+}
+
+/// The kubectl command that prints Job `job`'s log, on the cluster `settings` reach.
+pub fn job_log_command(settings: &Settings, job: &str) -> String {
+    let mut command = "kubectl".to_owned();
+    if let Some(kubeconfig) = &settings.kubeconfig {
+        let _ = write!(command, " --kubeconfig {}", quote(&kubeconfig.display().to_string()));
+    }
+    if let Some(context) = &settings.context {
+        let _ = write!(command, " --context {}", quote(context));
+    }
+    let _ = write!(command, " -n {} logs job/{job}", settings.namespace);
+    command
 }
 
 /// Where a wait that failed stood, as the cluster last said.
@@ -1681,7 +1706,7 @@ pub fn short_of_memory(pods: &[Pod], nodes: &[Node]) -> Option<ShortOfMemory> {
 
 /// How to give a pod of `nodes` more memory: in WSL, where a Node runs in it, as Rancher Desktop's
 /// on Windows does, or in Rancher Desktop's VM on macOS, else by asking for less.
-pub fn memory_fix(nodes: &[Node]) -> &'static str {
+pub fn memory_fix(nodes: &[Node]) -> String {
     let wsl = nodes.iter().any(|node| {
         node.status
             .as_ref()
@@ -1690,13 +1715,37 @@ pub fn memory_fix(nodes: &[Node]) -> &'static str {
     });
     let lima = nodes
         .iter()
-        .any(|node| node.metadata.name.as_deref() == Some(RANCHER_DESKTOP_LIMA_NODE));
+        .find(|node| node.metadata.name.as_deref() == Some(RANCHER_DESKTOP_LIMA_NODE));
     if wsl {
-        "Kubernetes runs in WSL, which gets half the computer's memory unless told otherwise: put memory=10GB, or more, under [wsl2] in %UserProfile%\\.wslconfig, run wsl --shutdown, and l8s install again"
-    } else if lima {
-        "Kubernetes runs in Rancher Desktop's virtual machine: give it 10 GB, or more, with rdctl set --virtual-machine.memory-in-gb=10, which restarts it, or in its Preferences, and run l8s install again"
+        "Kubernetes runs in WSL, which gets half the computer's memory unless told otherwise: put memory=10GB, or more, under [wsl2] in %UserProfile%\\.wslconfig, run wsl --shutdown, and l8s install again".to_owned()
+    } else if let Some(lima) = lima {
+        let capacity = lima
+            .status
+            .as_ref()
+            .and_then(|s| bytes(&s.capacity.as_ref()?.get("memory")?.0));
+        rancher_desktop_memory_fix(capacity, suggested_vm_memory_gb())
     } else {
-        "free memory on the Node, or serve a smaller model, a shorter ctxSize, or a lower engineParallel, and run l8s install again"
+        "free memory on the Node, or serve a smaller model, a shorter ctxSize, or a lower engineParallel, and run l8s install again".to_owned()
+    }
+}
+
+/// How to give Rancher Desktop's VM, whose Node has `capacity` bytes, `gb` GB, as l8s would on this
+/// Mac, with the command that restarts it at that size and waits for it; or, once it has about that
+/// already, to ask for less. l8s never resizes a VM that has settings, since that restarts what
+/// runs there.
+pub fn rancher_desktop_memory_fix(capacity: Option<f64>, gb: u32) -> String {
+    let gib = f64::from(1u32 << 30);
+    // The Node's capacity is the VM's memory less what its kernel keeps.
+    let has_it = capacity.is_some_and(|capacity| capacity >= f64::from(gb.saturating_sub(1)) * gib);
+    if has_it {
+        format!(
+            "Kubernetes runs in Rancher Desktop's virtual machine, which already has about the {gb} GB l8s gives it on this Mac: serve a smaller model, a shorter ctxSize, or a lower engineParallel, or give it more yourself, as rdctl start --virtual-machine.memory-in-gb={more} --wait does, which restarts it, and run l8s install again",
+            more = gb + 4
+        )
+    } else {
+        format!(
+            "Kubernetes runs in Rancher Desktop's virtual machine: give it {gb} GB with rdctl start --virtual-machine.memory-in-gb={gb} --wait, which restarts it, or in its Preferences, and run l8s install again"
+        )
     }
 }
 
@@ -2796,7 +2845,16 @@ mod tests {
         assert_eq!(bytes("500m"), Some(0.5));
         // Rancher Desktop's VM on a Mac, which rdctl resizes.
         let lima = crate::test_support::node(RANCHER_DESKTOP_LIMA_NODE, "6.6.58-0-virt", "5952180Ki");
-        assert!(memory_fix(&[lima]).contains("rdctl set --virtual-machine.memory-in-gb=10"));
+        assert!(memory_fix(&[lima]).contains("rdctl start --virtual-machine.memory-in-gb="));
+        let gib = f64::from(1u32 << 30);
+        let small = rancher_desktop_memory_fix(Some(5.7 * gib), 12);
+        assert!(small.contains("give it 12 GB with rdctl start --virtual-machine.memory-in-gb=12 --wait"));
+        assert!(rancher_desktop_memory_fix(None, 10).contains("give it 10 GB"));
+        let full = rancher_desktop_memory_fix(Some(11.6 * gib), 12);
+        assert!(
+            full.contains("serve a smaller model") && full.contains("memory-in-gb=16"),
+            "{full}"
+        );
     }
 
     #[test]

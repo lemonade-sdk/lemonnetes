@@ -265,6 +265,23 @@ enum Command {
         #[arg(long)]
         port: Option<u16>,
     },
+    // Attributes, not doc comments, since clippy's doc_markdown would take Open WebUI's name for code.
+    #[command(
+        about = "Chat in the browser: serve Open WebUI at localhost, through the API server, and open it, until interrupted",
+        long_about = "Chat in the browser: serve Open WebUI at localhost, through the API server, and open it, until interrupted.\n\nOpen WebUI runs in the cluster once docs/playbooks/connect-apps.md, \"Open WebUI\", installs it, in its own namespace."
+    )]
+    Open {
+        #[arg(
+            long,
+            value_name = "NAMESPACE",
+            default_value = "open-webui",
+            help = "Open WebUI's namespace"
+        )]
+        app_namespace: String,
+        /// The local port.
+        #[arg(long, default_value_t = 8080)]
+        port: u16,
+    },
     /// Print a log: Lemonade's, the gateway's, or the model download's.
     Logs {
         #[arg(value_enum, default_value = "lemonade")]
@@ -685,7 +702,8 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
             audit_days,
             ..
         } => {
-            Options {
+            let started = std::time::Instant::now();
+            let installed = Options {
                 models,
                 cpu,
                 no_k3s,
@@ -701,7 +719,17 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
                 audit_days,
             }
             .run(&settings, dry_run)
-            .await?;
+            .await;
+            let took = started.elapsed();
+            if !dry_run && took >= progress::NOTIFY_AFTER {
+                let waited = cluster::live::wait(took);
+                progress::notify(&if installed.is_ok() {
+                    format!("l8s install finished, after {waited}")
+                } else {
+                    format!("l8s install failed, after {waited}: the terminal says why")
+                });
+            }
+            installed?;
         }
         Command::Uninstall(args) => args.run(&settings, dry_run).await?,
         Command::Node(command) => command.run(&settings, dry_run).await?,
@@ -724,6 +752,9 @@ async fn run(cli: Cli) -> Result<ExitCode, String> {
         }
         Command::Forward { port } => {
             status::forward(&settings, port, dry_run).await?;
+        }
+        Command::Open { app_namespace, port } => {
+            status::open(&settings, &app_namespace, port, dry_run).await?;
         }
         Command::Logs {
             part,

@@ -12,7 +12,7 @@ fn l8s(args: &[&str]) -> String {
 fn each_shell_completes_the_subcommands() {
     for shell in ["bash", "zsh", "fish", "powershell", "elvish"] {
         let script = l8s(&["completions", shell]);
-        for subcommand in ["install", "models", "key", "completions"] {
+        for subcommand in ["install", "models", "key", "open", "completions"] {
             assert!(script.contains(subcommand), "{shell} lacks {subcommand}");
         }
     }
@@ -69,7 +69,7 @@ fn a_malformed_config_json_leaves_the_completions_and_the_manual_page() {
 fn the_manual_page_names_each_subcommand() {
     let page = l8s(&["man"]);
     assert!(page.contains(".TH l8s 1"), "{page}");
-    for subcommand in ["install", "join", "models", "key", "completions"] {
+    for subcommand in ["install", "join", "models", "key", "open", "completions"] {
         assert!(
             page.contains(&format!("\\fBl8s {subcommand}\\fR")),
             "the page lacks {subcommand}"

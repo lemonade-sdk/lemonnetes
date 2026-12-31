@@ -200,10 +200,14 @@ spec:
                 backend=${build#*:}
                 [ -n "$backend" ] || backend=$(curl -q -sf http://127.0.0.1:13305/api/v1/system-info |
                   RECIPE=$recipe perl -MJSON::PP -0777 -ne 'print decode_json($_)->{recipes}{$ENV{RECIPE}}{default_backend} // ""')
-                lemonade backends install "$recipe:$backend" || {
-                  echo "l8s: Lemonade didn't install $recipe's build ${backend:-for any of this pod's devices}"
+                {{- /* Lemonade's reason, its last line, joins l8s's own, which l8s install shows while it waits. */}}
+                rm -f /tmp/l8s-install-failed
+                { lemonade backends install "$recipe:$backend" 2>&1 || echo $? > /tmp/l8s-install-failed; } | stdbuf -oL tr '\r' '\n' | tee /tmp/l8s-install.log
+                if [ -e /tmp/l8s-install-failed ]; then
+                  reason=$(grep -v '^[[:space:]]*$' /tmp/l8s-install.log | tail -n 1)
+                  echo "l8s: Lemonade didn't install $recipe's build ${backend:-for any of this pod's devices}${reason:+: $reason}"
                   exit 1
-                }
+                fi
               done
               {{- if not .Values.hostKinds }}
               touch "$LEMONADE_CACHE_DIR/l8s-installed"

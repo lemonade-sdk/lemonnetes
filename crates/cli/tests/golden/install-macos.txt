@@ -4,7 +4,7 @@ Steps that need root (each runs through sudo):
 Plan:
   [you]   Helm v4.3.3 at /Users/alice/.cache/l8s/helm-v4.3.3/helm, unless it's there: from get.helm.sh, checked by SHA-256
   [check] stop unless Rancher Desktop, as rdctl list-settings or its settings.json says, runs containerd with Kubernetes off or at 1.37.1
-  [you]   rdctl start --no-modal-dialogs --kubernetes.enabled --kubernetes.version=1.37.1 --container-engine.name=containerd --wait --wait-timeout=330s > /Users/alice/.cache/l8s/rdctl-start.log 2>&1, stopped after 6 min
+  [you]   '/Applications/Rancher Desktop.app/Contents/Resources/resources/darwin/bin/rdctl' start --no-modal-dialogs --kubernetes.enabled --kubernetes.version=1.37.1 --container-engine.name=containerd --virtual-machine.memory-in-gb=12 --application.auto-start --application.start-in-background --wait --wait-timeout=330s > /Users/alice/.cache/l8s/rdctl-start.log 2>&1, stopped after 6 min
   [write] /Users/alice/.config/l8s/config.json: {"context":"rancher-desktop","namespace":"lemonade","release":"lemonade","chart":"deploy/chart/lemonnetes","as":"alice","asGroups":["l8s:operators"]}
   [kube]  wait for a Node to be Ready, for at most 5 min
   [check] stop if Helm holds the release pending, from an install, upgrade, or rollback that stopped partway

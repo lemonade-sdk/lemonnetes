@@ -15,6 +15,7 @@ use futures::{AsyncBufReadExt, StreamExt, TryStreamExt};
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::batch::v1::Job;
 use k8s_openapi::api::core::v1::{ConfigMap, Node, Pod, Secret, Service};
+use k8s_openapi::apimachinery::pkg::util::intstr::IntOrString;
 use k8s_openapi::jiff::Timestamp;
 use kube::api::{ListParams, LogParams};
 use kube::runtime::{WatchStreamExt, watcher};
@@ -963,10 +964,16 @@ pub async fn download_failures(
             continue;
         };
         // Lemonade's download progress rewrites its line with carriage returns.
-        let lines: Vec<&str> = log
+        let mut lines: Vec<String> = log
             .split(['\n', '\r'])
             .filter(|l| l.ends_with(": FAILED") || l.starts_with("l8s: "))
+            .map(str::to_owned)
             .collect();
+        // Lemonade's own reason, such as an engine's install's error, above l8s's last line, which
+        // names what failed.
+        let last = lines.pop();
+        lines.extend(progress::lemonade_errors(&log));
+        lines.extend(last);
         if !lines.is_empty() {
             *progress::lock(&failure) = Some(format!("  {}\n", lines.join("\n  ")));
         }
@@ -1001,14 +1008,124 @@ pub async fn forward(settings: &Settings, port: Option<u16>, dry_run: bool) -> R
     }
     let pods: Api<Pod> = Api::namespaced(client, &settings.namespace);
     let mut serving = tokio::task::JoinSet::new();
+    let to = (13308, "the gateway");
     for listener in localhost(port).await? {
-        serving.spawn(serve(listener, pods.clone(), settings.selector("gateway")));
+        serving.spawn(serve(listener, pods.clone(), settings.selector("gateway"), to));
     }
     eprintln!("l8s: forwarding https://localhost:{port} to the gateway; Ctrl-C stops");
     let Some(served) = serving.join_next().await else {
         return Ok(());
     };
     served.map_err(|e| e.to_string())?
+}
+
+/// The chat app's Service, as docs/playbooks/connect-apps.md installs it.
+const OPEN_WEBUI: &str = "open-webui";
+
+/// Serves the chat app's Service, `OPEN_WEBUI`, in `namespace`, as connect-apps.md installs it, at
+/// localhost's `port`, through the API server, and opens it in the default browser, until
+/// interrupted.
+pub async fn open(settings: &Settings, namespace: &str, port: u16, dry_run: bool) -> Result<(), String> {
+    let url = format!("http://localhost:{port}");
+    if dry_run {
+        outln!("would forward {url} to Open WebUI in {namespace}, and open it in the browser");
+        return Ok(());
+    }
+    let client = settings.client(false).await?;
+    let service = Api::<Service>::namespaced(client.clone(), namespace)
+        .get_opt(OPEN_WEBUI)
+        .await
+        .map_err(|e| format!("reading Service {namespace}/{OPEN_WEBUI}: {e}"))?
+        .ok_or_else(|| {
+            format!(
+                "no Open WebUI in namespace {namespace}: docs/playbooks/connect-apps.md, \"Open WebUI\", installs it; until then, l8s chat asks a model, and l8s watch shows requests live"
+            )
+        })?;
+    let labels = service
+        .spec
+        .as_ref()
+        .and_then(|s| s.selector.clone())
+        .unwrap_or_default();
+    if labels.is_empty() {
+        return Err(format!("Service {namespace}/{OPEN_WEBUI} selects no pods"));
+    }
+    let selector: Vec<String> = labels.iter().map(|(k, v)| format!("{k}={v}")).collect();
+    let selector = selector.join(",");
+    let pods: Api<Pod> = Api::namespaced(client, namespace);
+    let to = (target_port(&service, &pods, &selector).await?, "Open WebUI");
+    let mut serving = tokio::task::JoinSet::new();
+    for listener in localhost(port).await? {
+        serving.spawn(serve(listener, pods.clone(), selector.clone(), to));
+    }
+    eprintln!("l8s: forwarding {url} to Open WebUI in {namespace}, and opening it in your browser; Ctrl-C stops");
+    if let Err(e) = browse(&url) {
+        eprintln!("l8s: open {url} in your browser: {e}");
+    }
+    let Some(served) = serving.join_next().await else {
+        return Ok(());
+    };
+    served.map_err(|e| e.to_string())?
+}
+
+/// The port of a pod `selector` selects that `service`'s first port reaches: its target port, by
+/// number, or by name, from a running pod's containers.
+async fn target_port(service: &Service, pods: &Api<Pod>, selector: &str) -> Result<u16, String> {
+    let port = service
+        .spec
+        .as_ref()
+        .and_then(|s| s.ports.as_ref()?.first())
+        .ok_or("Open WebUI's Service has no port")?;
+    let number = |n: i32| u16::try_from(n).map_err(|_| format!("port {n} is out of range"));
+    let name = match &port.target_port {
+        None => return number(port.port),
+        Some(IntOrString::Int(n)) => return number(*n),
+        Some(IntOrString::String(name)) => name,
+    };
+    let running = pods
+        .list(&ListParams::default().labels(selector).fields("status.phase=Running"))
+        .await
+        .map_err(|e| e.to_string())?;
+    running
+        .items
+        .iter()
+        .filter_map(|pod| pod.spec.as_ref())
+        .flat_map(|spec| spec.containers.iter())
+        .flat_map(|container| container.ports.iter().flatten())
+        .find(|p| p.name.as_deref() == Some(name.as_str()))
+        .map(|p| p.container_port)
+        .ok_or_else(|| {
+            format!(
+                "Open WebUI isn't running, or its pod has no port {name}: kubectl -n {} get pods says why",
+                service.metadata.namespace.as_deref().unwrap_or_default()
+            )
+        })
+        .and_then(number)
+}
+
+/// Opens `url` in the default browser: with open on macOS, start on Windows, and xdg-open
+/// elsewhere.
+fn browse(url: &str) -> Result<(), String> {
+    let mut command = match Os::this() {
+        Os::MacOs => std::process::Command::new("/usr/bin/open"),
+        Os::Windows => {
+            let mut start = std::process::Command::new("cmd");
+            start.args(["/c", "start", ""]);
+            start
+        }
+        Os::Linux | Os::Other => std::process::Command::new("xdg-open"),
+    };
+    let status = command
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(status.to_string())
+    }
 }
 
 /// Listeners on localhost's `port`: 127.0.0.1's, and `::1`'s where the host has IPv6.
@@ -1025,8 +1142,10 @@ async fn localhost(port: u16) -> Result<Vec<TcpListener>, String> {
     }
 }
 
-/// Sends each connection to `listener` to a running gateway pod, through the API server.
-async fn serve(listener: TcpListener, pods: Api<Pod>, selector: String) -> Result<(), String> {
+/// Sends each connection to `listener` to `to`'s port of a running pod of `pods` that `selector`
+/// selects, through the API server: the gateway's 13308, or another app's, which `to` names.
+async fn serve(listener: TcpListener, pods: Api<Pod>, selector: String, to: (u16, &'static str)) -> Result<(), String> {
+    let (port, app) = to;
     loop {
         let (mut connection, _) = listener.accept().await.map_err(|e| e.to_string())?;
         let pods = pods.clone();
@@ -1041,9 +1160,9 @@ async fn serve(listener: TcpListener, pods: Api<Pod>, selector: String) -> Resul
                     .items
                     .first()
                     .and_then(|p| p.metadata.name.clone())
-                    .ok_or("the gateway isn't running")?;
-                let mut forwarder = pods.portforward(&pod, &[13308]).await.map_err(|e| e.to_string())?;
-                let mut upstream = forwarder.take_stream(13308).ok_or("no stream")?;
+                    .ok_or_else(|| format!("{app} isn't running"))?;
+                let mut forwarder = pods.portforward(&pod, &[port]).await.map_err(|e| e.to_string())?;
+                let mut upstream = forwarder.take_stream(port).ok_or("no stream")?;
                 tokio::io::copy_bidirectional(&mut connection, &mut upstream)
                     .await
                     .map_err(|e| e.to_string())?;

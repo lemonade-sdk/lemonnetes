@@ -49,13 +49,15 @@ bash .github/scripts/install-mac.sh
 
 Run it again after a failure, and it skips what's done; it logs to `mac-report/install.log`. Add `--model Qwen3-0.6B-GGUF` for a smaller model, or `--dry-run` to stop before Rancher Desktop starts and see what `l8s install` would do.
 
-From the next release, Homebrew or a download installs the CLI instead. Install [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/) first, from `brew install --cask rancher` or its site; open it once, which puts its `rdctl` in `~/.rd/bin`, then open a new terminal, which finds it. Rancher Desktop's Kubernetes runs in a virtual machine, and the install asks it for 6,704 MiB. So with 16 GB, first give the virtual machine 10 GB: in Rancher Desktop's **Preferences**, **Virtual Machine**, or with `rdctl set --virtual-machine.memory-in-gb=10` while it runs. With too little, `l8s install` says so while it waits. Homebrew puts the CLI on your PATH, with its zsh completions, and `l8s install` starts Rancher Desktop's Kubernetes:
+From the next release, Homebrew or a download installs the CLI instead, beside [Rancher Desktop](https://docs.rancherdesktop.io/getting-started/installation/), whose Kubernetes runs in a virtual machine. `l8s install` finds Rancher Desktop's `rdctl` in the app, so you needn't open it first or open a new terminal. On its first start, `l8s install` gives the virtual machine 10 GB on a 16 GB Mac, or half the memory of a Mac with 24 GB or more, and has Rancher Desktop start at login, in the background. It never shrinks a virtual machine you already set up; if yours has too little for the model, `l8s install` stops and says the `rdctl start --virtual-machine.memory-in-gb=` command that resizes it. Install Rancher Desktop with `brew install --cask rancher`, or from its site; then Homebrew puts the CLI on your PATH, with its zsh completions:
 
 ```bash
 brew tap lemonade-sdk/lemonnetes https://github.com/lemonade-sdk/lemonnetes
 brew install lemonade-sdk/lemonnetes/l8s
 l8s install
 ```
+
+An install that takes 30 seconds or more ends with a notification, so you can switch to another window while it downloads. Once Open WebUI runs, as [Chat in your browser](#4-chat-in-your-browser) installs it, `l8s open` opens it in your browser.
 
 Without Homebrew, download the CLI, `l8s-macos-arm64`, or `l8s-macos-amd64` on an Intel Mac, and put it on your PATH:
 
@@ -199,7 +201,7 @@ kubectl -n open-webui port-forward svc/open-webui 8080:80
 kubectl -n open-webui port-forward svc/open-webui 8080:80
 ```
 
-It prints `Forwarding from 127.0.0.1:8080 -> 8080`; if not, see [The port-forward fails](troubleshooting.md#the-port-forward-fails). Open `http://localhost:8080`, create the first account, which administers Open WebUI, pick a model, and say hello. Leave the port-forward running while you chat.
+It prints `Forwarding from 127.0.0.1:8080 -> 8080`; if not, see [The port-forward fails](troubleshooting.md#the-port-forward-fails). Open `http://localhost:8080`, create the first account, which administers Open WebUI, pick a model, and say hello. Leave the port-forward running while you chat. Later, `l8s open` does both: it serves Open WebUI at `http://localhost:8080` through Kubernetes's API, as `l8s forward` serves the gateway, and opens it in your browser, until Ctrl-C.
 
 ## 5. Give bob a key with a label
 

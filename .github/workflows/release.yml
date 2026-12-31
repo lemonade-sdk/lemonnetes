@@ -415,6 +415,54 @@ jobs:
           name: ${{ matrix.again && 'again-lemonade-image' || 'lemonade-image' }}
           path: ${{ matrix.again && format('{0}/image/lemonade-digest', runner.temp) || format('{0}/image/', runner.temp) }}
 
+  # Each architecture's image, the very manifest the chart's index pins, on its own architecture: Lemonade installs
+  # llama.cpp's CPU build as the download Job does, and answers with a tiny model. arm64 is what Rancher Desktop runs on
+  # an Apple silicon Mac, whose CPU lacks SVE and I8MM, which GitHub's arm64 runners have, so there the build also
+  # answers under QEMU as a CPU no more capable than an M1.
+  lemonade-image-serves:
+    name: The slim Lemonade image for ${{ matrix.arch }} installs llama.cpp's CPU build and answers
+    needs: lemonade-image-arch
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - *checkout
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: lemonade-image-${{ matrix.arch }}
+          path: ${{ runner.temp }}/arch
+
+      - name: Load the image, and QEMU's user-mode emulator on arm64
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          source .github/scripts/annotate-failures.sh "Load the image"
+          packages=()
+          command -v skopeo > /dev/null || packages+=(skopeo)
+          [ "$ARCH" != arm64 ] || packages+=(qemu-user-static)
+          if [ "${#packages[@]}" -gt 0 ]; then
+            sudo apt-get -o Acquire::Retries=5 update -qq > /dev/null
+            sudo apt-get -o Acquire::Retries=5 install -y -qq --no-install-recommends "${packages[@]}" > /dev/null
+          fi
+          skopeo copy "oci-archive:$RUNNER_TEMP/arch/lemonade-$ARCH.tar" docker-daemon:l8s-lemonade:release
+          [ "$(docker image inspect -f '{{.Architecture}}' l8s-lemonade:release)" = "$ARCH" ]
+
+      - name: Lemonade installs llama.cpp's CPU build and answers with a tiny model${{ matrix.arch == 'arm64' && ', and the build answers as a Mac''s CPU' || '' }}
+        timeout-minutes: 35
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          source .github/scripts/annotate-failures.sh "Lemonade installs llama.cpp's CPU build and answers"
+          qemu=()
+          [ "$ARCH" != arm64 ] || qemu=(--qemu-cpu neoverse-n1)
+          bash .github/scripts/lemonade-cpu-smoke.sh l8s-lemonade:release "${qemu[@]}"
+
   cli:
     name: Build the CLI for ${{ matrix.build.platform }}${{ matrix.again && ', again on another runner' || '' }}
     runs-on: ubuntu-24.04
@@ -470,7 +518,8 @@ jobs:
   cli-macos:
     name: Build the CLI for macOS${{ matrix.again && ', again on another runner' || '' }}
     runs-on: macos-15
-    timeout-minutes: 30
+    # With a Developer ID, Apple's notary service may take a while.
+    timeout-minutes: 90
     permissions:
       contents: read
     strategy:
@@ -501,6 +550,108 @@ jobs:
           cp target/aarch64-apple-darwin/release/l8s "$RUNNER_TEMP/cli/l8s-macos-arm64"
           cp target/x86_64-apple-darwin/release/l8s "$RUNNER_TEMP/cli/l8s-macos-amd64"
           file "$RUNNER_TEMP"/cli/*
+          # The build as the linker left it, which package compares with the other runner's, since a signature differs
+          # each time it's made.
+          cp -R "$RUNNER_TEMP/cli" "$RUNNER_TEMP/unsigned"
+
+      - if: ${{ !matrix.again }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-macos
+          path: ${{ runner.temp }}/unsigned/
+
+      # With a Developer ID, which the repository's secrets hold once it has one, the push that drafts a release signs
+      # the CLI with the hardened runtime and a secure timestamp, and Apple's notary service checks it, so Gatekeeper lets
+      # a downloaded copy run. A bare Mach-O can't be stapled: only an app, a disk image, or an installer package holds a
+      # ticket, so Gatekeeper fetches it from Apple the first time the CLI runs. Without the secrets, and on pull
+      # requests, the CLI stays signed ad hoc, as the linker signs it. The checksums the formula pins come later, in
+      # package, from these files.
+      - name: Sign the CLI with the Developer ID, and notarize it, when the repository holds one
+        if: ${{ !matrix.again && contains(fromJSON('["push", "workflow_dispatch"]'), github.event_name) && github.repository == 'lemonade-sdk/lemonnetes' }}
+        env:
+          APPLE_DEVELOPER_ID_P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
+          APPLE_DEVELOPER_ID_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_PASSWORD }}
+          APPLE_NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: |
+          source ../.github/scripts/annotate-failures.sh "Sign the CLI with the Developer ID, and notarize it"
+          if [ -z "$APPLE_DEVELOPER_ID_P12" ] || [ -z "$APPLE_DEVELOPER_ID_PASSWORD" ] || [ -z "$APPLE_NOTARY_KEY" ] ||
+            [ -z "$APPLE_NOTARY_KEY_ID" ] || [ -z "$APPLE_NOTARY_ISSUER" ]; then
+            echo "::notice::The CLI for macOS stays signed ad hoc: the repository has no APPLE_DEVELOPER_ID_P12, APPLE_DEVELOPER_ID_PASSWORD, APPLE_NOTARY_KEY, APPLE_NOTARY_KEY_ID, and APPLE_NOTARY_ISSUER"
+            exit 0
+          fi
+          # A keychain of this job's own, with a random password, which the cleanup step deletes.
+          keychain=$RUNNER_TEMP/signing.keychain-db
+          password=$(openssl rand -hex 24)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          (umask 077; base64 --decode <<< "$APPLE_DEVELOPER_ID_P12" > "$RUNNER_TEMP/developer-id.p12")
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" -f pkcs12 -P "$APPLE_DEVELOPER_ID_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/developer-id.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          # In the search list, beside the login keychain, so codesign finds the certificate's chain.
+          # shellcheck disable=SC2046 # One keychain per word, as security prints them.
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Developer ID Application: .*"$/\1/p' | head -n 1)
+          [ -n "$identity" ] || { echo "::error::APPLE_DEVELOPER_ID_P12 holds no Developer ID Application identity"; exit 1; }
+          (umask 077; printf '%s\n' "$APPLE_NOTARY_KEY" > "$RUNNER_TEMP/notary-key.p8")
+          for file in "$RUNNER_TEMP"/cli/l8s-macos-*; do
+            codesign --force --options runtime --timestamp --identifier ai.lemonade-server.l8s \
+              --keychain "$keychain" --sign "$identity" "$file"
+            codesign --verify --strict --verbose=2 "$file"
+            # Signing changed only the signature: without it, the file is the build package compares.
+            name=$(basename "$file")
+            cp "$file" "$RUNNER_TEMP/$name.signed"
+            cp "$RUNNER_TEMP/unsigned/$name" "$RUNNER_TEMP/$name.unsigned"
+            codesign --remove-signature "$RUNNER_TEMP/$name.signed"
+            codesign --remove-signature "$RUNNER_TEMP/$name.unsigned"
+            cmp "$RUNNER_TEMP/$name.signed" "$RUNNER_TEMP/$name.unsigned"
+            # The notary service takes a zip of the bare binary, and checks the binary inside.
+            ditto -c -k "$file" "$RUNNER_TEMP/$name.zip"
+            xcrun notarytool submit "$RUNNER_TEMP/$name.zip" --key "$RUNNER_TEMP/notary-key.p8" --key-id "$APPLE_NOTARY_KEY_ID" \
+              --issuer "$APPLE_NOTARY_ISSUER" --wait --timeout 30m --output-format json | tee "$RUNNER_TEMP/$name.notary.json"
+            if [ "$(jq -r .status "$RUNNER_TEMP/$name.notary.json")" != Accepted ]; then
+              xcrun notarytool log "$(jq -r .id "$RUNNER_TEMP/$name.notary.json")" --key "$RUNNER_TEMP/notary-key.p8" \
+                --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER" || true
+              echo "::error::Apple's notary service didn't accept $name"
+              exit 1
+            fi
+          done
+
+      - name: Delete the signing keychain and keys
+        if: ${{ always() && !matrix.again }}
+        run: |
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2> /dev/null || true
+          rm -f "$RUNNER_TEMP/developer-id.p12" "$RUNNER_TEMP/notary-key.p8"
+
+      # The tag's run rebuilds the CLI, which can't make the draft's signature again, so it takes the draft's files, once
+      # their signature checks and, without it, they are this run's build. Unsigned, they must be this build already.
+      - name: On the release, take the draft's signed CLI, if it is this run's build
+        if: ${{ !matrix.again && github.event_name == 'release' }}
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          source ../.github/scripts/annotate-failures.sh "On the release, take the draft's signed CLI"
+          "$GITHUB_WORKSPACE/.github/scripts/retry.sh" gh release download "$TAG" --dir "$RUNNER_TEMP/draft" --clobber \
+            --pattern l8s-macos-arm64 --pattern l8s-macos-amd64
+          for file in "$RUNNER_TEMP"/draft/l8s-macos-*; do
+            name=$(basename "$file")
+            codesign -dvv "$file" 2>&1 | grep -q '^Authority=Developer ID Application: ' || continue
+            codesign --verify --strict --verbose=2 "$file"
+            cp "$file" "$RUNNER_TEMP/$name.signed"
+            cp "$RUNNER_TEMP/unsigned/$name" "$RUNNER_TEMP/$name.unsigned"
+            codesign --remove-signature "$RUNNER_TEMP/$name.signed"
+            codesign --remove-signature "$RUNNER_TEMP/$name.unsigned"
+            if ! cmp "$RUNNER_TEMP/$name.signed" "$RUNNER_TEMP/$name.unsigned"; then
+              echo "::error::The draft's $name, without its signature, isn't the CLI built from $TAG"
+              exit 1
+            fi
+            cp "$file" "$RUNNER_TEMP/cli/$name"
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -542,6 +693,22 @@ jobs:
           [ "$("$RUNNER_TEMP/cli/$FILE" --version | tr -d '\r')" = "l8s $version" ]
           "$RUNNER_TEMP/cli/$FILE" install --dry-run --no-k3s --cpu | tee "$RUNNER_TEMP/plan"
           grep -qF "oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $version " "$RUNNER_TEMP/plan"
+
+      - name: On a Mac that never ran l8s, its install plans to start Rancher Desktop's Kubernetes with rdctl start, and a Developer ID signature, if any, checks
+        if: runner.os == 'macOS'
+        env:
+          FILE: ${{ matrix.file }}
+        run: |
+          source .github/scripts/annotate-failures.sh "On a Mac, l8s install plans to start Rancher Desktop"
+          cli=$RUNNER_TEMP/cli/$FILE
+          env -u KUBECONFIG -u L8S_KUBECONFIG HOME="$(mktemp -d)" "$cli" --dry-run install | tee "$RUNNER_TEMP/mac-plan"
+          grep -qF " rdctl start " "$RUNNER_TEMP/mac-plan" ||
+            { echo "::error::$FILE's install plan on a Mac doesn't start Rancher Desktop with rdctl start"; exit 1; }
+          codesign -dvv "$cli" 2>&1 | tee "$RUNNER_TEMP/codesign"
+          if grep -q '^Authority=Developer ID Application: ' "$RUNNER_TEMP/codesign"; then
+            codesign --verify --strict --verbose=2 "$cli"
+            grep -q 'flags=.*runtime' "$RUNNER_TEMP/codesign" || { echo "::error::$FILE is signed without the hardened runtime"; exit 1; }
+          fi
 
       - name: The playbook's Mac download, from this run's files in place of the release's, checks the CLI and puts it on PATH
         if: matrix.file == 'l8s-macos-arm64'
@@ -600,7 +767,7 @@ jobs:
 
   package:
     name: Package the chart, and check the release's files
-    needs: [image, docs-fetch-image, lemonade-image, cli, cli-macos, cli-check]
+    needs: [image, docs-fetch-image, lemonade-image, lemonade-image-serves, cli, cli-macos, cli-check]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -676,6 +843,11 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/again
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-macos
+          path: ${{ runner.temp }}/unsigned
+
       - name: The other runners built the same images and CLI, byte for byte, as the tag's run must to publish
         run: |
           source .github/scripts/annotate-failures.sh "The other runners built the same images and CLI, byte for byte, as the tag's run must to publish"
@@ -683,8 +855,15 @@ jobs:
           cmp "$RUNNER_TEMP/again/docs-fetch-digest" "$RUNNER_TEMP/docs-fetch-image/docs-fetch-digest"
           cmp "$RUNNER_TEMP/again/lemonade-digest" "$RUNNER_TEMP/lemonade-image/lemonade-digest"
           [ "$(find "$RUNNER_TEMP/again" -name 'l8s-*' | wc -l)" = 6 ]
+          # The macOS CLI as the linker left it, since the release's may carry a Developer ID signature, which cli-macos
+          # checked is all that differs.
           for file in "$RUNNER_TEMP"/again/l8s-*; do
-            cmp "$file" "$RUNNER_TEMP/release/$(basename "$file")"
+            name=$(basename "$file")
+            if [[ $name == l8s-macos-* ]]; then
+              cmp "$file" "$RUNNER_TEMP/unsigned/$name"
+            else
+              cmp "$file" "$RUNNER_TEMP/release/$name"
+            fi
           done
 
       - name: An SBOM for each CLI, from the crates cargo-auditable recorded, to attach to the release
@@ -942,6 +1121,23 @@ jobs:
             helm push "$RUNNER_TEMP/release/$name-$VERSION.tgz" oci://localhost:5000/charts --plain-http 2>&1 | tee "$RUNNER_TEMP/dry-run-push.log"
             [[ $(sed -n 's/^Digest: //p' "$RUNNER_TEMP/dry-run-push.log") == sha256:* ]]
           done
+
+      # publish's mac-images job checks the same once the images and the chart are on ghcr.io.
+      - name: Every image the chart runs on a Mac, as l8s install renders it there, has a linux/arm64 build, and a linux/amd64 one
+        env:
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          source .github/scripts/annotate-failures.sh "Every image the chart runs on a Mac has a linux/arm64 build"
+          # l8s install's values on a Mac: Rancher Desktop's Node, which offers no GPU, and its default model.
+          helm template lemonade "$RUNNER_TEMP/release/lemonnetes-$VERSION.tgz" --namespace lemonade \
+            --set-json 'models=["Qwen3-4B-Instruct-2507-GGUF"]' --set-json 'devices={"amd.com/gpu":0}' --set-json 'backend="cpu"' \
+            --set engineParallel=2 > "$RUNNER_TEMP/mac.yaml"
+          # And each of the release's own images, the docs fetcher's too, which the Mac's values may leave off.
+          helm show values "$RUNNER_TEMP/release/lemonnetes-$VERSION.tgz" | grep -E '^ *(slimImage|image): ghcr\.io/lemonade-sdk/l8s-' |
+            sed 's/slimImage:/image:/' >> "$RUNNER_TEMP/mac.yaml"
+          [ "$(grep -c 'image: ghcr\.io/lemonade-sdk/l8s-' "$RUNNER_TEMP/mac.yaml")" -ge 3 ]
+          # The release's own images from this job's registry, where the step above pushed them, by the same digests.
+          bash .github/scripts/image-platforms.sh --tls-verify=false --rewrite ghcr.io/lemonade-sdk/l8s-=localhost:5000/l8s- < "$RUNNER_TEMP/mac.yaml"
 
       - name: Draft a release only if this push changed the version to an unreleased release's
         id: decide
@@ -1529,9 +1725,81 @@ jobs:
           push-to-registry: true
           create-storage-record: false
 
+  # What a Mac pulls, once publish pushed it: every image the chart runs there has a linux/arm64 build on ghcr.io.
+  published-images:
+    name: Every image the published chart runs on a Mac has a linux/arm64 build on its registry
+    needs: [package, publish]
+    if: github.event_name == 'release' && github.repository == 'lemonade-sdk/lemonnetes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: read # to read the chart and the images on ghcr.io, as anyone can once they're public
+    steps:
+      - *checkout
+
+      - *helm
+
+      - name: Every image the published chart runs on a Mac, as l8s install renders it there, has a linux/arm64 build, and a linux/amd64 one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          source .github/scripts/annotate-failures.sh "Every image the published chart runs on a Mac has a linux/arm64 build"
+          skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          chart=oci://ghcr.io/lemonade-sdk/charts/lemonnetes
+          # l8s install's values on a Mac: Rancher Desktop's Node, which offers no GPU, and its default model.
+          bash .github/scripts/retry.sh helm template lemonade "$chart" --version "$VERSION" --namespace lemonade \
+            --set-json 'models=["Qwen3-4B-Instruct-2507-GGUF"]' --set-json 'devices={"amd.com/gpu":0}' --set-json 'backend="cpu"' \
+            --set engineParallel=2 > "$RUNNER_TEMP/mac.yaml"
+          bash .github/scripts/retry.sh helm show values "$chart" --version "$VERSION" | grep -E '^ *(slimImage|image): ghcr\.io/lemonade-sdk/l8s-' |
+            sed 's/slimImage:/image:/' >> "$RUNNER_TEMP/mac.yaml"
+          [ "$(grep -c 'image: ghcr\.io/lemonade-sdk/l8s-' "$RUNNER_TEMP/mac.yaml")" -ge 3 ]
+          bash .github/scripts/image-platforms.sh < "$RUNNER_TEMP/mac.yaml"
+
+  # The published CLI for Apple silicon, as the Quickstart's download gets it, on a Mac.
+  published-cli-macos:
+    name: The published CLI for macOS runs on Apple silicon and plans to start Rancher Desktop
+    needs: [package, publish]
+    if: github.event_name == 'release' && github.repository == 'lemonade-sdk/lemonnetes'
+    runs-on: macos-15
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: The release's l8s-macos-arm64 matches its SHA256SUMS, gives its version, plans to start Rancher Desktop with rdctl start, and a Developer ID signature, if any, checks
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          dir=$RUNNER_TEMP/published
+          for try in 1 2 3 4 5; do
+            gh release download "$TAG" --dir "$dir" --clobber --pattern l8s-macos-arm64 --pattern SHA256SUMS && break
+            [ "$try" -lt 5 ] || exit 1
+            sleep $((try * 10))
+          done
+          (cd "$dir" && grep ' l8s-macos-arm64$' SHA256SUMS | shasum -a 256 -c -)
+          # As curl leaves it: not executable, and without the quarantine a browser adds.
+          chmod +x "$dir/l8s-macos-arm64"
+          [ "$("$dir/l8s-macos-arm64" --version)" = "l8s $VERSION" ]
+          env -u KUBECONFIG -u L8S_KUBECONFIG HOME="$(mktemp -d)" "$dir/l8s-macos-arm64" --dry-run install | tee "$RUNNER_TEMP/plan"
+          grep -qF " rdctl start " "$RUNNER_TEMP/plan" ||
+            { echo "::error::The published l8s-macos-arm64's install plan doesn't start Rancher Desktop with rdctl start"; exit 1; }
+          grep -qF "oci://ghcr.io/lemonade-sdk/charts/lemonnetes --version $VERSION" "$RUNNER_TEMP/plan" ||
+            { echo "::error::The published l8s-macos-arm64 doesn't install its own release's chart, $VERSION"; exit 1; }
+          codesign -dvv "$dir/l8s-macos-arm64" 2>&1 | tee "$RUNNER_TEMP/codesign"
+          if grep -q '^Authority=Developer ID Application: ' "$RUNNER_TEMP/codesign"; then
+            codesign --verify --strict --verbose=2 "$dir/l8s-macos-arm64"
+          else
+            echo "::notice::The published l8s-macos-arm64 has no Developer ID signature, so Gatekeeper refuses a copy a browser downloads"
+          fi
+
   manifests:
     name: Push a branch that points Homebrew and Scoop at the release, for its publisher's pull request
-    needs: [package, publish]
+    needs: [package, publish, published-images, published-cli-macos]
     if: github.event_name == 'release' && github.repository == 'lemonade-sdk/lemonnetes'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
