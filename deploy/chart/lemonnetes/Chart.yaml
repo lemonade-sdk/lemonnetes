@@ -34,5 +34,23 @@ annotations:
       description: "demo.sh issues the workspace's key at the agent class, so people's requests go first"
     - kind: fixed
       description: "Clearer refusals for --expires without a unit, kernel.yama.ptrace_scope, and a host's clock"
+    - kind: added
+      description: "A request whose engine fails before it answers moves once to another ready engine, at its original turn, never back to the same one; a failed engine is skipped for 2 s, doubling to 30 s, until it finishes an answer"
+    - kind: changed
+      description: "K3s v1.37.4+k3s1, which l8s install and l8s join set up, and Coder v2.40.4 for the agents workspace, where Coder 2.40.3 refuses cross-origin writes to non-public workspace apps"
+    - kind: changed
+      description: "Claude Code 2.1.358 in the agents workspace and the deskside blueprint"
+    - kind: security
+      description: "The agents workspace's and the deskside blueprint's Claude Code managed settings pin BUN_INSPECT_PRELOAD, beside BUN_OPTIONS and NODE_OPTIONS"
+    - kind: changed
+      description: "zot's chart 0.2.3, with the same zot v2.1.24 image"
+    - kind: changed
+      description: "The dashboards playbook's kube-prometheus-stack 96.14.0, with Prometheus v3.17.0, prometheus-operator v0.96.0, and kube-state-metrics v2.21.0, and Perses's chart 0.24.2"
+    - kind: fixed
+      description: "The download Job retries a model's import that Hugging Face answers with 429 or 503, for at most 150 s, then says what limited it"
+    - kind: fixed
+      description: "l8s forward says which end of a connection reset, the app's or the gateway's, and that it keeps forwarding"
+    - kind: fixed
+      description: "l8s watch's compact screen pads no row for a class it doesn't have, so a refusal's reason stays whole"
     - kind: changed
       description: "Known issue: Lemonade's server can't load a vLLM model offline when its config.json names no quant_method (lemonade-sdk/lemonade#4034), which lemonade-sdk/lemonade#4035 fixes"
