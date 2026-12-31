@@ -967,12 +967,13 @@ fn chart_steps(
         steps.push(Step::CpuSlots(path.clone()));
         path
     });
+    // The devices last, so no values file gives back a device the install took away.
     chart_args.extend(
         cpu.iter()
-            .chain(devices.iter())
             .map(PathBuf::as_path)
             .chain(proxy.map(|(values, _)| values))
             .chain(options.values.iter().map(PathBuf::as_path))
+            .chain(devices.iter().map(PathBuf::as_path))
             .flat_map(|file| ["-f".to_owned(), file.display().to_string()]),
     );
     let upgrade = helm(installed, chart_args, &installed.namespace);
@@ -3181,7 +3182,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn values_files_go_to_a_fresh_install_after_its_own_settings() {
+    fn values_files_go_to_a_fresh_install_after_its_own_settings_and_before_its_devices() {
         let options = Options {
             device: Device::Cpu,
             values: vec![
@@ -3195,7 +3196,7 @@ mod tests {
             .0
             .to_string();
         assert!(
-            planned.contains(" -f /home/alice/.cache/l8s/cpu-values.lemonade.lemonade.json -f /home/alice/.cache/l8s/devices.lemonade.lemonade.json -f /home/alice/tools.yaml -f /home/alice/docs-fetch.yaml"),
+            planned.contains(" -f /home/alice/.cache/l8s/cpu-values.lemonade.lemonade.json -f /home/alice/tools.yaml -f /home/alice/docs-fetch.yaml -f /home/alice/.cache/l8s/devices.lemonade.lemonade.json"),
             "{planned}"
         );
     }
