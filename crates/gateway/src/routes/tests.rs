@@ -675,3 +675,38 @@ fn a_request_may_ask_for_a_later_class_than_its_keys_and_never_a_better_one() {
         assert_eq!(asks(asked, Class::Agent), served, "{asked:?}");
     }
 }
+
+#[tokio::test]
+async fn models_say_whether_an_agent_s_governor_may_trust_mcp_for_the_key() {
+    let (mut world, _engine) = World::alice();
+    let (user, mut public, ..) = objects(0);
+    public.metadata.name = Some(String::from(control::KeyHash::of(OTHER_KEY)));
+    public.metadata.uid = Some("uid-public-session".to_owned());
+    public.spec.label = Vec::new();
+    put(&mut world.sessions, public);
+    put(&mut world.users, user);
+    let trusted = async |gateway: &Arc<Gateway>, key: &str| {
+        let request = Request::get("/v1/models")
+            .header(AUTHORIZATION, format!("Bearer {key}"))
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let response = gateway.clone().handle(request).await.unwrap();
+        response.headers()[MCP_TRUSTED].to_str().unwrap().to_owned()
+    };
+    let tools_on = world.gateway(Config {
+        tools: Some("http://127.0.0.1:9".to_owned()),
+        ..config()
+    });
+    assert_eq!(
+        trusted(&tools_on, OTHER_KEY).await,
+        "false",
+        "a public key with tools on"
+    );
+    assert_eq!(trusted(&tools_on, KEY).await, "true", "a tagged key");
+    let tools_off = world.gateway(config());
+    assert_eq!(
+        trusted(&tools_off, OTHER_KEY).await,
+        "true",
+        "a public key with tools off"
+    );
+}

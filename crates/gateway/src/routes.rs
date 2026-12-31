@@ -246,6 +246,10 @@ pub fn label_value(label: &control::policy::Label) -> String {
     json!({"version": 1, "confidentiality": tags, "integrity": "untrusted"}).to_string()
 }
 
+/// On `/v1/models`, whether an agent's governor may trust the gateway's /mcp for the key: `true` when no tool
+/// reaching the internet may serve it (`control::policy::mcp_trusted`). GAS's key sidecar reads it.
+pub const MCP_TRUSTED: &str = "l8s-mcp-trusted";
+
 /// The request ID every answer carries, by the name `OpenAI`'s API gives it; on `/v1/messages`,
 /// it's also in `request-id`, as Anthropic's API names it.
 pub const REQUEST_ID: &str = "x-request-id";
@@ -333,7 +337,7 @@ impl Gateway {
         let tags = label.to_string();
         let answered = match served {
             Served::Models => self
-                .models(&key, trace_id, path.strip_prefix(MODEL_PATH))
+                .models(&key, &label, trace_id, path.strip_prefix(MODEL_PATH))
                 .inspect(|r| self.metrics.request(name, &tags, "ok", r.status())),
             Served::Engine(route) => match class(request.headers(), best) {
                 Ok(class) => {
@@ -374,7 +378,13 @@ impl Gateway {
     }
 
     /// A model `key` may not use is refused the same as one that doesn't exist.
-    fn models(&self, key: &KeyHash, trace_id: TraceId, one: Option<&str>) -> Result<Response<Body>, Refusal> {
+    fn models(
+        &self,
+        key: &KeyHash,
+        label: &control::policy::Label,
+        trace_id: TraceId,
+        one: Option<&str>,
+    ) -> Result<Response<Body>, Refusal> {
         let list = self.control.list_models(key, trace_id)?;
         let mut data = list
             .models
@@ -394,7 +404,13 @@ impl Gateway {
                 )
             })?,
         };
-        Ok(full(StatusCode::OK, "application/json", body.to_string()))
+        let mut answer = full(StatusCode::OK, "application/json", body.to_string());
+        let trusted = control::policy::mcp_trusted(label, self.config.tools.is_some());
+        answer.headers_mut().insert(
+            MCP_TRUSTED,
+            HeaderValue::from_static(if trusted { "true" } else { "false" }),
+        );
+        Ok(answer)
     }
 }
 
