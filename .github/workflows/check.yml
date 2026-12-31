@@ -3835,9 +3835,10 @@ jobs:
             model: Qwen3-4B-Instruct-2507-GGUF
             # Its playbook adds this to the shared step's l8s connect.
             connect: --internet
-            # Without Yahoo Finance's data, the app asks the model nothing.
+            # Without Yahoo Finance's data, the app asks the model nothing and reports this sentence, which the model never sees;
+            # a model may write "No data is available" itself, of a figure it lacks.
             check: >-
-              jq -e '.[0] | contains("No data is available") | not' analysis.json &&
+              jq -e '.[0] | contains("No data is available for AMD in the selected date range") | not' analysis.json &&
               jq -e '.[0] | contains("RECOMMENDATION FOR AMD") and test("\\b(BUY|SELL|HOLD)\\b")' analysis.json &&
               jq -e '.[1][-1].content[0].text | length > 0 and (startswith("The chat response could not be generated") | not)' chat.json
             summary: jq -rs '"a report of \(.[0][0] | length) characters, and an answer of \(.[1][1][-1].content[0].text | length)"' analysis.json chat.json
