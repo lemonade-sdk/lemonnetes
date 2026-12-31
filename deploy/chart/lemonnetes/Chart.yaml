@@ -57,7 +57,7 @@ annotations:
     - kind: changed
       description: "The Quickstart's legal engine runs Qwen3-4B-Instruct-2507-GGUF, and its public engine Qwen3-0.6B-GGUF, the same two models with the same memory"
     - kind: changed
-      description: "l8s install, join, uninstall, and upgrades with --values show one line per stage, and write every step to a log, 0600, under ~/.local/state/l8s/logs, or %LOCALAPPDATA%\\l8s\\logs on Windows; -v or --verbose shows every step, as before. l8s watch times requests in milliseconds under a second"
+      description: "l8s install, join, uninstall, and upgrades with --values show one line per stage, and write every step to a log, 0600, under ~/.local/state/l8s/logs, or %LOCALAPPDATA%\\l8s\\logs on Windows; -v or --verbose shows every step, as before, and a failure names the log. l8s watch times requests in milliseconds under a second"
     - kind: changed
       description: "Breaking: the gateway's refusals give a short message and a separate hint field, so an app that reads an error body's message gets the hint apart from it; l8s chat prints them as two lines"
     - kind: changed
