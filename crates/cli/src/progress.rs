@@ -356,8 +356,10 @@ pub fn pull(log: &str) -> Option<String> {
     let mut progress: Option<String> = None;
     let mut last: Option<String> = None;
     // Whether the pull fetched a file, once a file's line says: a file the volume holds says it was
-    // already downloaded.
+    // already downloaded. Only a log that holds the pull's start says so of every file, since a
+    // tail may start past a file it fetched.
     let mut fetched: Option<bool> = None;
+    let mut whole = false;
     // The server's lines start with a timestamp, such as `2026-12-16 17:40:23.231 [Info]`, or as
     // its libwebsockets writes them, `[2026/12/16 17:47:21:5716] W:`.
     let server = |s: &str| {
@@ -379,6 +381,7 @@ pub fn pull(log: &str) -> Option<String> {
             });
         if let Some(started) = started {
             (doing, total, file, progress, last, fetched) = (Some(started), None, None, None, None, None);
+            whole = segment.starts_with("Pulling model: ");
         } else if let Some(rest) = segment.strip_prefix("Total: ")
             && let Some((size, files)) = rest.split_once(", ")
         {
@@ -413,7 +416,7 @@ pub fn pull(log: &str) -> Option<String> {
             last = None;
         } else if let Some(name) = segment.strip_prefix("Model pulled successfully: ") {
             let name = name.trim_start_matches("user.");
-            last = Some(if fetched == Some(false) {
+            last = Some(if whole && fetched == Some(false) {
                 format!("{name} was already downloaded")
             } else {
                 format!("downloaded {name}")
@@ -731,5 +734,8 @@ mod tests {
         // A model whose files the volume holds, as one a later install declared already, isn't downloaded again.
         let there = "Pulling model: user.Qwen3-0.6B-GGUF\n[1/1] Qwen3-0.6B-Q4_0.gguf (already downloaded)\nModel pulled successfully: user.Qwen3-0.6B-GGUF\n";
         assert_eq!(pull(there), said("Qwen3-0.6B-GGUF was already downloaded"));
+        // A tail that starts past the pull's first file, which it fetched, can't say every file was there.
+        let cut = "Progress: 100% (1.0/1.0 MB)\n[2/2] mmproj.gguf (already downloaded)\nModel pulled successfully: user.Qwen3-VL-GGUF\n";
+        assert_eq!(pull(cut), said("downloaded Qwen3-VL-GGUF"));
     }
 }
